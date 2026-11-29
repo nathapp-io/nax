@@ -227,6 +227,11 @@ describe("resolveChatTheme — glyphs", () => {
     expect(theme({}, 3).glyphs.busy).toBe("✳");
   });
 
+  test("AC-12: the check glyph marks a chosen option, ✓ or + in ASCII", () => {
+    expect(theme({}, 3).glyphs.check).toBe("✓");
+    expect(theme({ NAX_ASCII: "1" }, 3).glyphs.check).toBe("+");
+  });
+
   test("AC-12: NAX_ASCII=1 selects the ASCII bullet and spinner", () => {
     const resolved = theme({ NAX_ASCII: "1" }, 3);
     expect(resolved.glyphs.bullet).toBe("*");

@@ -50,6 +50,8 @@ export interface ToolCardModel {
 export const TOOL_ARG_LIMIT = 60;
 /** A collapsed Bash result shows this many preview lines. */
 export const BASH_PREVIEW_LINES = 3;
+/** A collapsed ask_human result shows this many answer lines. */
+export const ASK_PREVIEW_LINES = 4;
 /** A collapsed Edit diff shows this many lines. */
 export const DIFF_PREVIEW_LINES = 12;
 /** A running agent card previews this many of its nested tool calls. */
@@ -68,6 +70,7 @@ const SKILL_LOAD_TOOL = "nax-skills__load";
 /** Tools whose argument is the file they touch. */
 const PATH_TOOLS: ReadonlySet<string> = new Set(["Read", "Write", "Edit", "Delete"]);
 const TITLES: ReadonlyMap<string, string> = new Map([
+  ["ask_human", "Asked"],
   [AGENT_RUN_TOOL, "Agent"],
   [SKILL_LOAD_TOOL, "Skill"],
 ]);
@@ -321,6 +324,13 @@ function bashSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
   return capped(lines.map(plain), BASH_PREVIEW_LINES, expanded);
 }
 
+/** An ask_human result is the answer text itself, with a bounded collapsed preview. */
+function askHumanSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
+  const lines = previewLines(entry);
+  if (lines.length === 0) return textSummary(entry);
+  return capped(lines.map(muted), ASK_PREVIEW_LINES, expanded);
+}
+
 /**
  * Whole seconds between two timestamps; a missing end or an unparseable pair counts as
  * none. Exported because `layout.ts` measures a thinking entry's duration the same way.
@@ -353,6 +363,8 @@ function okSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
       return readSummary(entry);
     case "Bash":
       return bashSummary(entry, expanded);
+    case "ask_human":
+      return askHumanSummary(entry, expanded);
     case AGENT_RUN_TOOL:
       return agentSummary(entry, expanded);
     default:

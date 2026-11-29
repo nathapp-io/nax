@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type ChoiceAnswer, type ChoiceQuestion, formatChoiceAnswers } from "@nathapp/nax-agent";
+import type { ChoiceQuestion } from "@nathapp/nax-agent";
 import type { ChatPendingAsk, HostChoiceAsk } from "@/chat";
 import { askCardLayout, measureAskCard } from "@/tui/chat/AskCard";
 import { type AskCardChoiceQuestion, askCardModel } from "@/tui/chat/ask-card";
@@ -13,10 +13,22 @@ import { type ChatTheme, resolveChatTheme } from "@/tui/chat/theme";
 const THEME: ChatTheme = resolveChatTheme({ env: {}, colorLevel: 0 });
 /** Wide enough that no row in these cases wraps. */
 const WIDTH = 80;
-/** An expiry that does not parse, so the countdown is the one row `expires in 0:00`. */
+/** An expiry that does not parse, so the countdown is the label `expires in 0:00`. */
 const EXPIRES_AT = "later";
 /** The instant the card's clock is read at; the model reads none. */
 const NOW_MS = Date.parse("2026-01-01T00:00:00.000Z");
+/** The countdown's label at this expiry, and the title row that carries it. */
+const COUNTDOWN = "expires in 0:00";
+/** The title the choice card draws above every question. */
+const TITLE = "nax asks";
+/**
+ * The title row at `width` columns: the card's title, the blank columns that reach across it and
+ * the countdown at its right end — where it rides whenever the two fit one row together.
+ */
+function titleRow(width: number): string {
+  return `${TITLE}${" ".repeat(width - TITLE.length - COUNTDOWN.length)}${COUNTDOWN}`;
+}
+
 /** "Unlimited": a budget no card can reach, so nothing is withheld. */
 const UNLIMITED = Number.POSITIVE_INFINITY;
 /** The pointer row's prefix, and the blank columns that keep an option's boxes in column. */
@@ -92,11 +104,6 @@ const MANY: readonly ChoiceQuestion[] = [
   }),
 ];
 
-/** One question's answer out of a whole selection, as the review assertions spell it. */
-function answerAt(selected: readonly (readonly number[])[], tab: number): ChoiceAnswer {
-  return { selected: selected[tab] ?? [] };
-}
-
 describe("choiceQuestionLayout tab strip", () => {
   test("AC-3: two questions draw a tab strip naming both headers and Submit", () => {
     const card = model([
@@ -104,25 +111,30 @@ describe("choiceQuestionLayout tab strip", () => {
       question({ header: "Scope", question: "Which scope?", options: [{ label: "unit" }, { label: "e2e" }] }),
     ]);
     const frame = rows(draw(card, stateFor(card))).join("\n");
+    // Only the tab being shown is bracketed; `Submit` is a step, not a question.
     expect(frame).toContain("[Runner]");
-    expect(frame).toContain("[Scope]");
-    expect(frame).toContain("[Submit]");
+    expect(frame).toContain("Scope");
+    expect(frame).not.toContain("[Scope]");
+    expect(frame).toContain("Submit");
+    expect(frame).not.toContain("[Submit]");
   });
 
   test("AC-3: one question draws no tab strip", () => {
     const card = model([question({ header: "Runner" })]);
     const frame = rows(draw(card, stateFor(card))).join("\n");
-    expect(frame).not.toContain("[Submit]");
+    expect(frame).not.toContain("Submit");
     expect(frame).not.toContain("[Runner]");
   });
 });
 
 describe("choiceQuestionLayout option rows", () => {
-  test("AC-4: single-select rows draw the cursor pointer and (*) / ( )", () => {
+  test("AC-4: single-select rows draw the pointer with no box, and check a chosen option", () => {
     const card = model([question({ allowOther: false })]);
     const drawn = rows(draw(card, stateFor(card, { selected: [[0]], cursor: 1 })));
-    expect(drawn).toContain(`${BLANK_POINTER}(*) 1. bun`);
-    expect(drawn).toContain(`${POINTER}( ) 2. vitest`);
+    expect(drawn).toContain(`${BLANK_POINTER}1. bun ${THEME.glyphs.check}`);
+    expect(drawn).toContain(`${POINTER}2. vitest`);
+    expect(drawn.join("\n")).not.toContain("( )");
+    expect(drawn.join("\n")).not.toContain("(*)");
   });
 
   test("AC-4: multi-select rows draw the cursor pointer and [x] / [ ]", () => {
@@ -132,7 +144,7 @@ describe("choiceQuestionLayout option rows", () => {
     expect(drawn).toContain(`${POINTER}[ ] 2. vitest`);
   });
 
-  test("AC-5: an option's description follows its label in the muted colour, cut to the width", () => {
+  test("AC-5: an option's description is its own muted row under the label, cut to the width", () => {
     const card = model([
       question({
         allowOther: false,
@@ -144,12 +156,14 @@ describe("choiceQuestionLayout option rows", () => {
     ]);
     const drawn = draw(card, stateFor(card), UNLIMITED, 40);
     const optionRows = drawn.middle.map(plainText);
-    expect(optionRows[0]).toBe(`${POINTER}( ) 1. bun  the fast runtime`);
-    const description = drawn.middle[0]?.find((span) => span.text === "  the fast runtime");
+    // The label row no longer carries the description: it is the row under it.
+    expect(optionRows[0]).toBe(`${POINTER}1. bun`);
+    expect(optionRows[1]).toBe(`${BLANK_POINTER}the fast runtime`);
+    const description = drawn.middle[1]?.find((span) => span.text === "the fast runtime");
     expect(description?.color).toBe("muted");
-    // The wide description is cut, so the row is exactly the width and ends in the ellipsis.
-    expect(displayWidth(optionRows[1] ?? "")).toBe(40);
-    expect(optionRows[1]?.endsWith(THEME.glyphs.ellipsis)).toBe(true);
+    // The wide description is cut, so its row is exactly the width and ends in the ellipsis.
+    expect(displayWidth(optionRows[3] ?? "")).toBe(40);
+    expect(optionRows[3]?.endsWith(THEME.glyphs.ellipsis)).toBe(true);
   });
 
   test("AC-6: a last Other... row shows the stored other, and is absent when allowOther is false", () => {
@@ -172,7 +186,7 @@ describe("choiceQuestionLayout window", () => {
     const atTop = draw(card, stateFor(card), budget);
     const topRows = atTop.middle.map(plainText);
     expect(atTop.rows).toBeLessThanOrEqual(budget);
-    expect(topRows.some((row) => row.includes(`${POINTER}( ) 1. option 1`))).toBe(true);
+    expect(topRows.some((row) => row.includes(`${POINTER}1. option 1`))).toBe(true);
     expect(topRows.at(-1)).toContain("more below");
     expect(topRows[0]).not.toContain("more above");
 
@@ -201,14 +215,20 @@ function isMarker(row: StyledLine): boolean {
 }
 
 describe("choiceQuestionLayout minimum", () => {
-  test("AC-8: the minimum is never more than the card draws, and it is drawn whole there", () => {
+  test("AC-8: the minimum is the card drawn with its blank rows withheld, never more", () => {
     const card = model([question({ allowOther: false })]);
     const measurement = measure(card);
     expect(measurement.minimum).toBeLessThanOrEqual(measurement.desired);
     const fitted = draw(card, stateFor(card), measurement.minimum);
     expect(fitted.rows).toBeLessThanOrEqual(measurement.minimum);
-    expect(fitted.rows).toBe(measurement.desired);
     expect(fitted.elided).toBe(0);
+    // The minimum is `desired` less the blank rows: at it the card gives up its spacing and
+    // keeps every row it needs, rather than the whole drawing it no longer has room for.
+    const full = rows(draw(card, stateFor(card)));
+    const blank = (row: string): boolean => row.trim() === "";
+    expect(full.filter(blank).length).toBeGreaterThan(0);
+    expect(measurement.minimum).toBe(measurement.desired - full.filter(blank).length);
+    expect(rows(fitted)).toEqual(full.filter((row) => !blank(row)));
   });
 
   test("AC-8: at the measured minimum the question, one option, the hint and the countdown survive", () => {
@@ -236,8 +256,8 @@ describe("choiceQuestionLayout minimum", () => {
     const { minimum } = measure(card, 40);
     const fitted = draw(card, stateFor(card, { cursor: 1 }), minimum, 40);
     expect(fitted.middle.map(plainText)).toEqual([
-      `${BLANK_POINTER}( ) 1. bun`,
-      `${POINTER}( ) 2. vitest`,
+      `${BLANK_POINTER}1. bun`,
+      `${POINTER}2. vitest`,
       `${BLANK_POINTER}Other...`,
     ]);
     expect(fitted.elided).toBe(0);
@@ -248,7 +268,7 @@ describe("choiceQuestionLayout minimum", () => {
     const card = model([FOUR_ROWS], "context");
     const { minimum } = measure(card, 40);
     const fitted = draw(card, stateFor(card, { cursor: 1 }), minimum, 40);
-    expect(fitted.middle.map(plainText)).toEqual(["(1 more above)", `${POINTER}( ) 2. vitest`, "(2 more below)"]);
+    expect(fitted.middle.map(plainText)).toEqual(["(1 more above)", `${POINTER}2. vitest`, "(2 more below)"]);
     expect(fitted.rows).toBeLessThanOrEqual(minimum);
   });
 
@@ -262,7 +282,7 @@ describe("choiceQuestionLayout minimum", () => {
     }
     // What a starved card keeps is the top of the card: its frame and its title.
     const tiny = draw(card, stateFor(card), 2);
-    expect(tiny.head.map(plainText)).toEqual([THEME.glyphs.rule.repeat(WIDTH), "nax asks"]);
+    expect(tiny.head.map(plainText)).toEqual([THEME.glyphs.rule.repeat(WIDTH), titleRow(WIDTH)]);
     expect(tiny.middle).toEqual([]);
     expect(tiny.tail).toEqual([]);
   });
@@ -274,6 +294,27 @@ describe("choiceQuestionLayout minimum", () => {
     expect(starved.head).toEqual([]);
     expect(starved.middle).toEqual([]);
     expect(starved.tail).toEqual([]);
+  });
+
+  test("AC-8: no state draws more rows than the budget, at any budget and width", () => {
+    // A tabbed card with a prompt and an option description: every blank row the card can draw
+    // is applicable, so a budget swept past all of them exercises each withholding step.
+    const card = model(
+      [
+        question({ options: [{ label: "bun", description: "the fast runtime" }, { label: "vitest" }] }),
+        question({ header: "Scope", question: "Which scope?", options: [{ label: "unit" }, { label: "e2e" }] }),
+      ],
+      "context ".repeat(6).trim(),
+    );
+    const { desired } = measure(card, 40);
+    const states = [stateFor(card), stateFor(card, { tab: 1 }), stateFor(card, { review: true })];
+    for (let budget = 0; budget <= desired + 2; budget += 1) {
+      for (const state of states) {
+        const fitted = draw(card, state, budget, 40);
+        expect(fitted.rows).toBeLessThanOrEqual(budget);
+        expect(fitted.head.length + fitted.middle.length + fitted.tail.length).toBe(fitted.rows);
+      }
+    }
   });
 
   test("AC-8: a multi-row prompt never withholds the question, an option or the bottom rule", () => {
@@ -379,8 +420,10 @@ describe("choiceQuestionLayout single-row text", () => {
       expect(rows(drawn).some((row) => row.includes("\n"))).toBe(false);
     }
     const options = draw(card, stateFor(card)).middle.map(plainText);
-    expect(options[0]).toBe(`${POINTER}( ) 1. bun extra row  the fast runtime`);
-    expect(options[1]).toBe(`${BLANK_POINTER}( ) 2. vi test`);
+    expect(options[0]).toBe(`${POINTER}1. bun extra row`);
+    // The description is a row of its own, flattened the same way.
+    expect(options[1]).toBe(`${BLANK_POINTER}the fast runtime`);
+    expect(options[2]).toBe(`${BLANK_POINTER}2. vi test`);
     const other = rows(draw(card, stateFor(card, { other: ["nei\nther"] }))).find((row) => row.includes("Other..."));
     expect(other).toBe(`${BLANK_POINTER}Other... nei ther`);
   });
@@ -398,7 +441,7 @@ describe("choiceQuestionLayout single-row text", () => {
 });
 
 describe("choiceQuestionLayout review step", () => {
-  test("AC-9: the review step lists each header with its formatChoiceAnswers line", () => {
+  test("AC-9: the review step lists each header, its question text and its answer", () => {
     const questions: readonly [ChoiceQuestion, ChoiceQuestion] = [
       question({ header: "Runner" }),
       question({ header: "Scope", question: "Which scope?", options: [{ label: "unit" }, { label: "e2e" }] }),
@@ -406,9 +449,11 @@ describe("choiceQuestionLayout review step", () => {
     const card = model(questions);
     const drawn = rows(draw(card, stateFor(card, { review: true, selected: [[1], [0]] })));
     expect(drawn).toContain("Runner");
-    expect(drawn).toContain(formatChoiceAnswers([questions[0]], [{ selected: [1] }]));
+    expect(drawn).toContain("Which runner?");
+    expect(drawn).toContain("  vitest");
     expect(drawn).toContain("Scope");
-    expect(drawn).toContain(formatChoiceAnswers([questions[1]], [{ selected: [0] }]));
+    expect(drawn).toContain("Which scope?");
+    expect(drawn).toContain("  unit");
   });
 
   test("AC-9: every question's review answer is reachable at the measured minimum", () => {
@@ -416,25 +461,29 @@ describe("choiceQuestionLayout review step", () => {
       question({ header: `Q${n}`, question: `Question ${n}?`, options: [{ label: "yes" }, { label: "no" }] }),
     );
     const selected = [[0], [1], [0], [1]];
+    /** The row a question's answer draws: the labels alone, indented two columns. */
+    const answerRow = (tab: number) => `  ${questions[tab]?.options[selected[tab]?.[0] ?? 0]?.label ?? ""}`;
     const card = model(questions);
     const minimum = measure(card).minimum;
     for (const [cursor, question] of questions.entries()) {
       const drawn = draw(card, stateFor(card, { review: true, cursor, selected }), minimum);
       const frame = rows(drawn);
       expect(drawn.rows).toBeLessThanOrEqual(minimum);
-      // The question the window is on is drawn whole: its header and its answer.
+      // The question the window is on is drawn whole: its header, its question text and its answer.
       expect(frame).toContain(question.header);
-      expect(frame).toContain(formatChoiceAnswers([question], [answerAt(selected, cursor)]));
+      expect(frame).toContain(question.question);
+      expect(frame).toContain(answerRow(cursor));
       // Nothing is clipped: the frame's rules still close the card.
       expect(frame[0]).toBe(THEME.glyphs.rule.repeat(WIDTH));
       expect(frame.at(-1)).toBe(THEME.glyphs.rule.repeat(WIDTH));
     }
-    // The window really moved: the last question's answer is only on screen at the bottom.
+    // The window really moved: the last question is only on screen at the bottom. The answer
+    // rows of two questions can read alike, so the header is what names the question drawn.
     const atTop = rows(draw(card, stateFor(card, { review: true, cursor: 0, selected }), minimum));
-    expect(atTop).not.toContain(formatChoiceAnswers([questions[3]], [answerAt(selected, 3)]));
+    expect(atTop).not.toContain(questions[3]?.header ?? "");
     expect(atTop.join("\n")).toContain("more below");
     const atBottom = rows(draw(card, stateFor(card, { review: true, cursor: 3, selected }), minimum));
-    expect(atBottom).not.toContain(formatChoiceAnswers([questions[0]], [answerAt(selected, 0)]));
+    expect(atBottom).not.toContain(questions[0]?.header ?? "");
     expect(atBottom.join("\n")).toContain("more above");
     expect(atBottom.at(-1)).toBe(THEME.glyphs.rule.repeat(WIDTH));
   });
@@ -473,11 +522,12 @@ describe("measureAskCard choice-question", () => {
     expect(layout.rows).toBe(layout.head.length + layout.middle.length + layout.tail.length);
     expect(layout.rows).toBeLessThanOrEqual(12);
     expect(layout.elided).toBeGreaterThan(0);
-    // The rules frame the card, the options live between them and the countdown closes it.
+    // The rules frame the card, the options live between them and the countdown rides the title.
     const rule = THEME.glyphs.rule.repeat(WIDTH);
     expect(layout.head.map(plainText)[0]).toBe(rule);
+    expect(layout.head.map(plainText)[1]).toBe(titleRow(WIDTH));
     expect(layout.middle.map(plainText).some((row) => row.includes("1. option 1"))).toBe(true);
-    expect(layout.tail.map(plainText)).toContain("expires in 0:00");
+    expect(layout.tail.map(plainText).some((row) => row.includes(COUNTDOWN))).toBe(false);
     expect(layout.tail.map(plainText).at(-1)).toBe(rule);
   });
 });

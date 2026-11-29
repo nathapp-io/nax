@@ -1,0 +1,430 @@
+{
+  "project": "nax-monorepo",
+  "feature": "chat-ask-card-polish",
+  "branchName": "feat/chat-ask-card-polish",
+  "createdAt": "2026-11-29T03:41:39.453Z",
+  "updatedAt": "2026-11-29T05:51:50.230Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Choice card option rows and windowing",
+      "description": "**Goal** — Make choice options readable with box-free single selection, separate description rows and atomic option windowing.\n\n**Motivation** — Every single-select option draws `( ) ` (`SINGLE_OFF`, `choice-question-layout.ts:40`), the focused one included; the box only fills on a tab revisited after choosing, so the pointer is the only real cue and the empty circles read as broken radio buttons.\n\n**Approach** — Design § File-size budget:\n`choice-question-layout.ts` is 569 lines against the 600-line source cap, and `AskCard.tsx` is 682 lines (grandfathered by `check:file-sizes`, so it may not grow). New row-drawing code goes in two new modules, and `choice-question-layout.ts` imports from them, never the reverse (no runtime import cycle for `check:import-cycles`):\n\n- `packages/nax/src/tui/chat/choice-question-rows.ts` owns the row builders (option rows, tab strip, review groups, the hint) and the small helpers they share, moved and exported from there: `cutRow`, `ellipsis`, `pointer`, `textRows`, `elidedRow`, `answerOf`, `markerRow`.\n- `packages/nax/src/tui/chat/choice-question-window.ts` owns the option and review windowing, moved from the layout: `windowStart`, `windowRows`, `reviewRun`, `reviewRunRows`, `groupRows`, `widenReview`, `reviewWindow`.\n\nNone of the new modules is exported from a barrel.\n\nDesign § Option rows:\n- Single-select: `<pointer or blank> N. <label>`; when chosen (a revisited tab), the row ends with `<space><check>`. Multi-select: `<pointer or blank>[ ] N. <label>` / `[x]`.\n- An option whose description is absent, empty or whitespace-only draws no second row.\n- An option with a description draws a second row: blank columns up to where the option's number starts, then the description in the muted style, flattened to one line and cut to the width with the theme's ellipsis. The label row no longer carries the description.\n- The option window treats an option and its description row as one item: a window edge never shows a description row without its label row, and the `more above` / `more below` markers count options, not rows.\n- `choiceQuestionMeasurement` counts description rows in `desired`, and its floor reserves the tallest option item (2 rows when any option of the question set has a description) instead of `ONE_OPTION_ROW`, so at `minimum` the cursor option is drawn with its description.\n\n`ChatGlyphs` (`theme.ts`). Target: gains `check` — Unicode `✓`, ASCII `+`.\n\n**Scope** — In: extract the two choice helper modules; implement option rows, item-aware windows, description measurement and the tallest-item floor; update old radio-box and inline-description test expectations in both layout and mounted-card tests. Out: US-002 tab/review/key/hint behavior, US-003 spacing/minimum formula, US-004 title/countdown helper and countdown accounting, US-005 host titles, US-006 transcript summaries. Mouse or click selection of options. The free-text and choice question cards' title `nax asks` is unchanged. Moving tab/review/hint builders here preserves their baseline behavior until US-002.\n\n**Interface** — Read-only: `ChoiceQuestion`, `ChoiceAnswer`, `formatChoiceAnswers(questions, answers)` from `@nathapp/nax-agent` (`packages/nax-agent/src/session/choice-questions.ts`); `ChoiceState` and `reduceChoiceKey` (`packages/nax/src/tui/chat/choice-question.ts`). Exercise the new module-internal seams through `choiceQuestionLayout`, `choiceQuestionMeasurement` and the mounted card, without new barrel exports. All drawing changes are in `packages/nax/src/tui/chat/`; no change reaches nax-agent, the ask controller's contract, or the answers sent to a session. Every drawn string stays sanitised by `askCardModel` as today.",
+      "acceptanceCriteria": [
+        "[unit] choiceQuestionLayout for a single-select question with options bun and vitest, nothing chosen, at colour level 0, draws the cursor row as <pointer> 1. bun and the other as blank columns then 2. vitest, with no ( ) on either row.",
+        "[unit] choiceQuestionLayout for a single-select question whose state has option index 1 selected, state.selected[state.tab] = [1] (a revisited tab), draws that option's row ending with a space and theme.glyphs.check.",
+        "[unit] choiceQuestionLayout for a multi-select question with option 0 selected draws [x] 1. <label> for it and [ ] 2. <label> for the other.",
+        "[unit] choiceQuestionLayout for an option with description Squash-merge with --admin draws the label row without the description and, on the next row, blank columns up to the column where 1. starts followed by Squash-merge with --admin in the muted style.",
+        "[unit] choiceQuestionLayout at width 40 for a description longer than the row draws the description row exactly 40 columns wide, ending with theme.glyphs.ellipsis.",
+        "[unit] choiceQuestionLayout for a description containing a line break draws it as one row with the break flattened.",
+        "[unit] choiceQuestionLayout with a budget that fits only part of a long option list never draws a description row as the first row of the option window without its label row directly above it.",
+        "[unit] choiceQuestionLayout with a budget that fits only part of a long list of described options never draws a label row as the last row of the option window without its description row directly below it.",
+        "[unit] choiceQuestionLayout with a budget that fits only part of a long option list draws a more below marker that states the number of withheld options, not withheld rows.",
+        "[unit] choiceQuestionLayout for a question whose options all have descriptions, at a budget equal to choiceQuestionMeasurement(...).minimum, draws the cursor option's label row and its description row, the hint, and the countdown.",
+        "[unit] choiceQuestionMeasurement for three options that each have a description reports desired rows three greater than for the same options without descriptions.",
+        "[unit] resolveChatTheme with Unicode glyphs has glyphs.check equal to ✓, and with ASCII glyphs +.",
+        "[unit] choiceQuestionLayout for an option whose description is the whitespace-only string '   ' draws the label row and no second row for that option.",
+        "[unit] choiceQuestionLayout for an option label containing a line break draws that label as one row with the break flattened, as oneLine does today."
+      ],
+      "tags": [
+        "feature",
+        "tui",
+        "chat",
+        "layout"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "Extracts two cooperating modules and changes row budgeting/windowing from physical rows to atomic variable-height options while preserving cursor visibility and measurement invariants.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/choice-question-layout.ts",
+        "packages/nax/src/tui/chat/theme.ts",
+        "packages/nax/src/tui/chat/ask-card.ts",
+        "packages/nax-agent/src/session/choice-questions.ts",
+        "packages/nax/test/unit/tui/chat/choice-question-layout.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/tui/chat/choice-question-rows.ts",
+        "packages/nax/src/tui/chat/choice-question-window.ts",
+        "packages/nax/test/unit/tui/chat/choice-question-rows.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/tui/chat/choice-question-layout.test.ts",
+          "reason": "assertions that a single-select option row starts with `( ) ` or `(*) ` and that a description follows the label on the same row. The invariant that replaces them: single-select rows carry no box and a chosen one ends with the `check` glyph; a description is its own muted row under the label, and the option window and floor treat the two rows as one item."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/choice-question-card.test.tsx",
+          "reason": "frame assertions that read single-select rows as `( ) N. label` or `(*) N. label`, or a description on the label's row. Same replacement invariant as the layout test above."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "a582fd490eb876c3ad522d1995a0c58dd91e4c6c"
+    },
+    {
+      "id": "US-002",
+      "title": "Choice card tab strip, review step, keys and hint",
+      "description": "**Goal** — Give choice tabs explicit non-colour states, separate review questions from answers, and enable discoverable plain-Tab navigation.\n\n**Motivation** — The tab strip `[Spec writer] [Spec reviewer] [Submit]` marks the active tab with bold only and an answered tab with the success colour only (`tabStripRows`, line 174).\n\n**Approach** — Design § Tab strip:\nShown only for two or more questions, as today. Each question tab reads `<check> <header>` when answered and `<header>` when not. The active tab is wrapped in brackets around that label, so an active answered tab reads `[<check> <header>]`; the others are not bracketed. Tabs are separated by two spaces. The last tab reads `Submit`, unbracketed; the review step draws no tab strip, as today. Bold, success and muted styles stay as today on top of these marks.\n\nDesign § Keys and hint:\n- Tab (no shift) does what right does in every state except editing `Other...`, where it is ignored and leaves the draft unchanged.\n- `HINT_TABS` becomes `tab or left/right for tabs`.\n- A single-select question's hint adds `1-N picks` after `enter chooses`, N being its option count capped at 9 (a parsed question always has at least two options, so N is 2 or more).\n\nDesign § Review step:\nEach question is three rows: its header (bold), its question text (muted, flattened and cut to one row with the theme's ellipsis), and its answer indented by two spaces. The answer row is the `formatChoiceAnswers([question], [answer])` line with its leading `<question> -> ` removed, so a skipped question reads `(skipped)`.\n\n`choiceKey` in `ChoiceQuestionCard.tsx`. Baseline: `key.tab` returns `undefined`. Target: a plain Tab returns `{ kind: \"right\" }`; shift+Tab still returns `undefined`.\n\nThis story also draws the blank row between the last option row (the `Other...` row when allowed) and the first hint row, as its explicit AC requires; US-003 completes the remaining spacing and short-budget withholding policy. Keep all review groups reachable after changing their height from two rows to three. Update the existing layout and mounted-card assertions for tabs, review rows and hints, including the review reachability test.\n\n**Scope** — In: modify the upstream row builders, plain-Tab key mapping and hints, three-row review groups and the specified before-hint blank. Out: US-001 option representation/tallest-item floor, US-003 remaining spacing and blank-row minimum, US-004 countdown/title composition, US-005 host titles and US-006 transcript summaries. Mouse or click selection of options. shift+Tab inside a choice card: it keeps cycling the chat mode. `choiceKey` test fixtures: Ink's `Key` has every field required, so the US-002 tests build a full `Key` with a helper; no production change follows from that.\n\n**Interface** — Read-only: `ChoiceState` and `reduceChoiceKey` (`packages/nax/src/tui/chat/choice-question.ts`). A digit key `1`-`9` already picks that option (`DIGIT`, `charKey`). Read-only formatter: `formatChoiceAnswers(questions, answers)` from `@nathapp/nax-agent`; one answer line reads `<question> -> <answer>`; an empty non-required entry reads `(skipped)`. New row/window modules are internal and reached through `choiceQuestionLayout`, `choiceQuestionMeasurement` and mounted `AskCard`; do not add barrel exports or change session answers. Every drawn string stays sanitised by `askCardModel` as today.",
+      "acceptanceCriteria": [
+        "[unit] choiceQuestionLayout for two questions with tab 0 active draws the tab strip with the first header in brackets, [Runner], and the second header with no brackets.",
+        "[unit] choiceQuestionLayout for two questions with question 0 answered and tab 1 active draws the first tab as theme.glyphs.check + space + Runner, unbracketed, and the second tab bracketed.",
+        "[unit] choiceQuestionLayout for two questions with question 0 answered and tab 0 active draws the first tab as '[' + theme.glyphs.check + space + 'Runner]'.",
+        "[unit] choiceQuestionLayout draws the tab strip's last tab as Submit with no brackets, and separates tabs by two spaces.",
+        "[unit] choiceQuestionLayout in the review step draws each question as three rows: its header, its question text, then its answer indented by two spaces.",
+        "[unit] In the review step, the answer row for Which checks? with lint and tests selected reads '  lint, tests', without the question text.",
+        "[unit] In the review step, the answer row of a skipped non-required question reads '  (skipped)'.",
+        "[unit] choiceQuestionLayout in the review step at width 40 draws a question text longer than the row as one row ending with theme.glyphs.ellipsis.",
+        "[unit] choiceKey('\t', a full Ink Key with tab: true and shift: false) returns { kind: 'right' }.",
+        "[unit] choiceKey('', a full Ink Key with tab: true and shift: true) returns undefined.",
+        "[integration] A mounted AskCard for a two-question choice ask, after a plain Tab, draws the second question's text.",
+        "[integration] A mounted AskCard with the Other... text box open holding draft den, after a plain Tab, still shows the draft den and stays on the same tab.",
+        "[unit] choiceQuestionLayout at width 160 for two questions draws a hint row containing tab or left/right for tabs.",
+        "[unit] choiceQuestionLayout at width 160 for a single-select question with three options draws a hint row starting with enter chooses · 1-3 picks.",
+        "[unit] choiceQuestionLayout at width 160 for a single-select question with twelve options draws 1-9 picks in its hint row.",
+        "[unit] choiceQuestionLayout at width 160 for a multi-select question draws no picks text in its hint row.",
+        "[unit] choiceQuestionLayout draws a blank row between the last option row (the Other... row when allowed) and the first hint row.",
+        "[unit] choiceQuestionLayout at width 160 with a question header 'Spec\nwriter' draws that tab's header as 'Spec writer' on one tab-strip row, with the line break flattened as oneLine does today.",
+        "[unit] choiceQuestionLayout in the review step draws an answer containing a line break flattened to one answer row, as oneLine does today."
+      ],
+      "tags": [
+        "feature",
+        "tui",
+        "chat",
+        "keyboard"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Uses the extracted row/window modules and existing reducer semantics to change visual tab/review states and a small Ink key mapping; no new state contract or permission behavior.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/ChoiceQuestionCard.tsx",
+        "packages/nax/src/tui/chat/choice-question.ts",
+        "packages/nax/src/tui/chat/choice-question-rows.ts",
+        "packages/nax/src/tui/chat/choice-question-window.ts",
+        "packages/nax/test/ui/chat/choice-question-card.test.tsx"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/tui/chat/choice-question-tabs.test.ts"
+      ],
+      "suggestedCriteria": [
+        "When answered-tab check glyphs cause a tab strip to wrap at a narrow width, choiceQuestionMeasurement.desired is at least the row count of choiceQuestionLayout's unlimited drawing for that answered state."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/tui/chat/choice-question-layout.test.ts",
+          "reason": "assertions that every tab reads `[<header>]`; that a review group's second row is the whole `<question> -> <answer>` line, including the review reachability test near lines 414-440 whose groups become three rows; and that the hint reads \"left/right for tabs\" or \"enter chooses\" alone. The replacement: only the active tab is bracketed and an answered tab starts with the `check` glyph; a review group is header, question, then the answer indented by two spaces; the hint reads \"tab or left/right for tabs\" and a single-select hint adds \"1-N picks\"."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/choice-question-card.test.tsx",
+          "reason": "frame assertions that read tabs as `[Header]` or review rows as `<question> -> <answer>`. Same replacement invariant as the layout test above."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "18324ad5d352c0a177166a581ddedd5a26d9b4bc"
+    },
+    {
+      "id": "US-003",
+      "title": "Choice card spacing",
+      "description": "**Goal** — Add readable spacing and a bold question while withholding optional blanks before meaningful content under row pressure.\n\n**Motivation** — Title, tab strip, the multi-line prompt, the question, the options, the hint and the countdown are drawn as one block with no blank row, and the question line has the same weight as the prompt above it.\n\n**Approach** — Design § Spacing and emphasis:\n- One blank row after the title row, or after the tab strip when there is one.\n- One blank row between the prompt and the question when the prompt is not empty.\n- The question row is bold.\n- One blank row between the last option row (or `Other...` row) and the hint.\n- The review step draws the blank row after the title row and the blank row before the hint, and none between question groups.\n- A blank row is a row holding one space span (the `CARD_BLANK` convention of `AskCard.tsx`), never an empty `StyledLine`, which Ink renders as no row at all.\n- Blank rows are the first rows withheld when the budget is short, in this order: the one before the hint, then the one between prompt and question, then the one after the title row or tab strip. Only when all are withheld does the card cut any text, option, hint or countdown row.\n- `choiceQuestionMeasurement` returns `minimum = min(floor, desired - blankRows)`, where `blankRows` is how many blank rows the largest measured state draws; the floor itself counts no blank row. `desired` counts them.\n\nBuild on the before-hint blank introduced by US-002 rather than drawing it twice. Preserve US-001's option-item measurement and windowing. Update exact-row, row-index, unstyled-question and contiguous-frame assertions; in particular, replace the old assumption that drawing at minimum always draws desired rows. Test spacing through layout/measurement and a mounted card.\n\n**Scope** — In: blank placement, priority withholding, bold question including its elided form, blank-free floor and largest-state blank accounting. Out: US-002 tab/review/key/hint wording changes, US-004 countdown placement and removal of countdown rows from the floor, US-005 host model titles and US-006 transcript summaries.\n\n**Interface** — `choiceQuestionLayout` and `choiceQuestionMeasurement` remain the integration seams; this story owns `minimum = min(floor, desired - blankRows)` in `choiceQuestionMeasurement`. New helper modules remain internal to `src/tui/chat/` with no barrel export. No ask-controller, nax-agent or submitted-answer contract changes; every drawn string stays sanitised by `askCardModel` as today.",
+      "acceptanceCriteria": [
+        "[unit] choiceQuestionLayout with an unlimited budget for one question with a non-empty prompt draws a blank row directly after the title row.",
+        "[unit] choiceQuestionLayout for two questions draws a blank row directly after the tab strip and none between the title row and the tab strip.",
+        "[unit] choiceQuestionLayout with a non-empty prompt draws a blank row between the last prompt row and the question row.",
+        "[unit] choiceQuestionLayout with an empty prompt draws the question row directly after the blank row that follows the title row.",
+        "[unit] choiceQuestionLayout draws the question row bold.",
+        "[unit] For one single-select question with a one-row prompt, three options without descriptions and allowOther: false, at width 100, choiceQuestionMeasurement reports desired minus minimum equal to 3, the number of blank rows that card draws.",
+        "[unit] For that same card, choiceQuestionLayout at a budget equal to minimum draws all three option rows, the hint and no blank row.",
+        "[unit] For that same card, choiceQuestionLayout at a budget of desired minus 1 draws no blank row before the hint and keeps the other two blank rows.",
+        "[unit] For that same card, choiceQuestionLayout at a budget of desired minus 2 keeps only the blank row after the title row.",
+        "[unit] choiceQuestionLayout in the review step with an unlimited budget draws a blank row after the title row, a blank row before the hint, and no blank row between question groups.",
+        "[integration] A mounted AskCard for a choice ask with a prompt draws, in its frame, a row that is empty after trimming between the title row and the first prompt row.",
+        "[unit] When a choice card's budget is below desired, choiceQuestionLayout changes no nonblank row's text, style, order or visibility while any applicable optional blank row can still be withheld; only after all such blanks are withheld do the existing elision rules apply."
+      ],
+      "tags": [
+        "feature",
+        "tui",
+        "chat",
+        "layout"
+      ],
+      "dependencies": [
+        "US-002"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Adds optional-row accounting and question styling to two existing layout modules using established row builders and state-free measurement; focused budget tests can drive this bounded change without introducing another abstraction.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/choice-question-layout.ts",
+        "packages/nax/src/tui/chat/choice-question-rows.ts",
+        "packages/nax/src/tui/chat/AskCard.tsx",
+        "packages/nax/test/unit/tui/chat/choice-question-layout.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/tui/chat/choice-question-spacing.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/tui/chat/choice-question-layout.test.ts",
+          "reason": "the assertion near lines 204-212 that a card drawn at `minimum` draws `desired` rows, and assertions on exact row counts or row indexes of a drawn card or on the question row being unstyled. The replacement: `minimum = min(floor, desired - blankRows)`, so at `minimum` the card withholds its blank rows; drawn rows include the blank rows of the spacing rules when the budget allows; the question row is bold."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/choice-question-card.test.tsx",
+          "reason": "frame assertions that depend on rows directly following each other with no blank row between them. The replacement: the blank rows of Design § Spacing and emphasis appear where the budget allows."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "58ee76eb0b486ecba1dce38ff48faa68a8a2e7fd"
+    },
+    {
+      "id": "US-004",
+      "title": "Countdown on the title row and free-text card rules",
+      "description": "**Goal** — Share title/countdown composition across all ask cards and let the free-text answer box close its card without a redundant bottom rule.\n\n**Motivation** — Every card spends a full row on `expires in 9:59`.\n\n**Approach** — Design § Countdown on the title row:\nEvery card (approval, host choice, free-text question, choice question) draws its countdown at the right end of its title row when the title fits one row and `drawn title row + two spaces + countdown label` fits the width. The drawn title row is everything the card puts on its first title row today: the title, an approval's subagent tag, and the ` · outside the sandbox` suffix. Blank columns fill the space between. The card then draws no separate countdown row, and `choiceQuestionMeasurement`'s floor stops counting the countdown rows. When the title wraps or the countdown does not fit, the countdown keeps its own row exactly as today. The countdown keeps its warning style below `COUNTDOWN_WARNING_SECONDS`.\n\nDesign § Free-text card:\nThe free-text question card draws no bottom rule of its own: the answer box's bottom rule closes the card. With the countdown on the title row its rows read: top rule, title row, the question text, the answer box (its two rules included). When the countdown cannot join the title row, its row(s) sit between the question text and the answer box, so the box's bottom rule still closes the card.\n\nThe framed card's title-with-countdown row goes in a new `packages/nax/src/tui/chat/ask-card-title.ts`. `AskCard.tsx` must end no longer than it starts. None of the new modules is exported from a barrel.\n\nCreate `ask-card-title.ts` for the title row with the countdown, used by the framed cards and the choice card per Design § Countdown on the title row; this story owns the floor no longer counting countdown rows when the countdown is on the title row. The free-text card drops its bottom rule per Design § Free-text card. `AskCard.tsx` ends no longer than it starts.\n\nIntegrate the helper through `askCardLayout` (framed cards) and `choiceQuestionLayout` (choice card), using the same composition for drawing and measurement. Preserve expiry clocks, warning tokens, wrapped fallback rows, actual title/tag/sandbox text and all ChatInput rules. Relocated free-text countdown rows are protected content above ChatInput, not body rows that fitHead may elide. Update the existing ask-card UI test row sums, narrow-width measurement differences, countdown-tail assertions and bottom-rule assumptions; update choice layout and mounted-card countdown assertions, chat-app-frame open-card boundaries, and chat-app-layout rule counts and title-row equality assertions to match the new drawing.\n\n**Scope** — In: the shared title helper, all four card integrations, countdown-aware measurement and free-text rule/order changes. Out: US-001 option/window rules, US-002 tab/review/keys/hints, US-003 spacing priorities and blank-row minimum, US-005 friendly model titles and US-006 transcript summaries. The free-text and choice question cards' title `nax asks` is unchanged. Do not alter approval policy, permission resolution, submitted answers or shorten commands.\n\n**Interface** — Read-only: `countdownRows(expiresAt, nowMs, context)` and `countdownLabel` (`packages/nax/src/tui/chat/countdown.ts`). `askCardLayout` and `choiceQuestionLayout` call the new module; drive the framed seam through `askCardLayout` / a mounted `AskCard`. Keep `measureAskCard` and `choiceQuestionMeasurement` synchronized with their layouts, without importing a card component into a helper and introducing a runtime cycle. Every drawn string stays sanitised by `askCardModel` as today.",
+      "acceptanceCriteria": [
+        "[unit] askCardLayout for a Bash approval at width 80 draws the title row as Bash command, blank columns, then the countdown label ending at column 80, and no other row contains the countdown label.",
+        "[unit] askCardLayout for a Bash approval at a width where the title, two spaces and the countdown label do not fit draws the countdown on its own row as today.",
+        "[unit] askCardLayout for a host choice ask at width 80 draws the countdown at the right end of its title row.",
+        "[unit] askCardLayout for a free-text question at width 80 draws the countdown at the right end of the nax asks title row.",
+        "[unit] choiceQuestionLayout at width 80 draws the countdown at the right end of the nax asks title row and draws no separate countdown row.",
+        "[unit] askCardLayout with fewer than COUNTDOWN_WARNING_SECONDS left draws the countdown on the title row in the warning style the countdown row uses today.",
+        "[unit] askCardLayout for an approval raised by a subagent (reason starting '[agent explore] ') at width 80 draws the title row as the title, the tag, blank columns, then the countdown label ending at column 80.",
+        "[unit] askCardLayout for an approval whose title, tag and countdown label do not fit one row at width 40 draws the countdown on its own row as today.",
+        "[integration] A mounted AskCard for a free-text question at width 80 draws exactly three rule rows: the card's top rule and the answer box's two rules.",
+        "[integration] A mounted AskCard for a free-text question at width 10, where the countdown cannot join the title row, draws the countdown row(s) above the answer box and ends with the answer box's bottom rule."
+      ],
+      "tags": [
+        "feature",
+        "tui",
+        "chat",
+        "layout"
+      ],
+      "dependencies": [
+        "US-003"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "Introduces shared span-aware title composition across four card types and changes protected-content ordering and frame measurement under narrow widths, within a no-growth component budget; approval policy is untouched.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/AskCard.tsx",
+        "packages/nax/src/tui/chat/countdown.ts",
+        "packages/nax/src/tui/chat/choice-question-layout.ts",
+        "packages/nax/src/tui/chat/ChatInput.tsx",
+        "packages/nax/test/ui/chat/ask-card.test.tsx"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/tui/chat/ask-card-title.ts",
+        "packages/nax/test/unit/tui/chat/ask-card-title.test.ts",
+        "packages/nax/test/ui/chat/ask-card-polish.test.tsx"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/ui/chat/ask-card.test.tsx",
+          "reason": "assertions that the countdown (`expires in …`) is its own row between the options and the bottom rule; that a free-text card ends with its own bottom rule, including the narrow free-text cases near lines 930-941 and 972-973 whose last three rows are the countdown and the card's rule; the row sum near line 849 (`2+1+3+2`); and the narrow-width measurement near lines 944-956 (`narrow.minimum == fitted.minimum + 1`). The replacement: when it fits, the countdown is at the right end of the title row and no countdown row is drawn; when it does not, a free-text card draws it above the answer box and ends with the box's bottom rule; the row sums and the narrow-minus-fitted difference follow from those rows."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/chat-app-frame.test.tsx",
+          "reason": "the row-boundary assertions around the open ask card (the 9-row boundary near lines 99-110), which shift when the countdown joins the title row and the free-text card drops its bottom rule. The replacement: the same boundaries computed from the card's new row count."
+        },
+        {
+          "path": "packages/nax/test/unit/tui/chat/choice-question-layout.test.ts",
+          "reason": "assertions that the countdown is a tail row of the choice card or that the floor counts countdown rows. The replacement: it is on the title row when it fits, and the floor then counts no countdown row."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/choice-question-card.test.tsx",
+          "reason": "frame assertions that read the countdown as its own row. The replacement: it is on the title row when it fits."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/chat-app-layout.test.tsx",
+          "reason": "the rule-row count of a screen with an open free-text ask (5 today, near line 655), and the exact-row assertions that a row equals `nax asks` or `Bash command` (near lines 643 and 695). The replacement: one rule fewer, and the title row starts with `nax asks` / `Bash command` and ends with the countdown label when it fits."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "144c3949d84ff12d1fd6b2f8bb3f0c45992767c5"
+    },
+    {
+      "id": "US-005",
+      "title": "Host card titles and duplicate launch summary",
+      "description": "**Goal** — Name nax-owned approval and choice cards in user-facing terms and remove duplicate single-launch summaries when a command already states the action.\n\n**Motivation** — A nax-jobs launch approval shows `MCP tool nax-jobs__bot_fix` (`mcpTitle`), although `nax-jobs` is nax's own provider, not an MCP server, and draws a summary (`nax bot fix #3078`) right under a command that already says the same thing.\n\n**Approach** — Design § Host card titles:\n`askCardModel` titles an approval whose tool is `nax-jobs__<kind>` with `JOB_CARD_TITLES`: `plan` -> `nax plan`, `run` -> `nax run`, `bot_review` -> `nax bot review`, `bot_fix` -> `nax bot fix`, `publish` -> `nax publish`, `cancel` -> `Cancel nax job`, `chain` -> `nax chain`. An unknown kind reads `nax <kind with _ as space>`. Any other provider-qualified tool keeps `MCP tool <tool>`.\n\nFor an approval whose tool is one of the single-launch kinds (`nax-jobs__plan`, `__run`, `__bot_review`, `__bot_fix`, `__publish`) and whose command is non-empty, the model's summary is the empty string, so the card draws the command (which states exactly what will run) and not the near-duplicate summary. A chain approval keeps its summary (`full run of N steps: …` says what the argv list does not). The command text itself is unchanged.\n\nA host choice is titled with `HOST_CHOICE_TITLES`: `nax-close` -> `Quit nax chat`, `nax-memory-compact` -> `Compact memory`, `nax-run__ask` -> `nax run asks`. Any other host choice keeps its sanitised tool id.\n\nUpdate the existing ask-card model tests for mapped titles and suppression and the mounted nax-close frame assertion. New tests call `askCardModel` and mount `AskCard`; the model's empty summary naturally suppresses its optional row. Preserve the existing Bash summary deduplication and approval attribution/sandbox suffix behavior.\n\n**Scope** — In: only model title resolution and single-launch summary suppression, with unchanged command display. Out: US-001 through US-004 row, window, input and countdown changes; US-006 transcript titles/summaries; changing host producers or approval decisions. Shortening the command a nax-jobs approval card draws: it stays the exact argv, so an approval shows exactly what will run (`jobs-launch.test.ts` \"command is the exact argv display\"). Cost or cost-limit lines on billed launch cards: no pre-launch cost estimate exists to show; that is a separate feature.\n\n**Interface** — Read-only: `HostApprovalCard` / `HostChoiceCard` (`packages/nax/src/chat/ask-controller.ts`): the host passes `tool`, `summary`, `command` and `reason` through to the pending ask unchanged. nax-jobs tool names: `nax-jobs__<kind>` for a launch (`jobs-launch.ts:475`, kinds `plan`, `run`, `bot_review`, `bot_fix`, `publish`), `nax-jobs__cancel` (`jobs-provider.ts:89`) and `nax-jobs__chain` (`chain-tools.ts:401`). US-005 changes only `askCardModel`'s output; its ACs call `askCardModel` and mount `AskCard`. Every drawn string stays sanitised by `askCardModel` as today.",
+      "acceptanceCriteria": [
+        "[unit] askCardModel for a host choice ask with tool nax-close returns title Quit nax chat.",
+        "[unit] askCardModel for a host choice ask with tool nax-memory-compact returns title Compact memory.",
+        "[unit] askCardModel for a host choice ask with tool nax-run__ask returns title nax run asks.",
+        "[unit] askCardModel for a host choice ask with tool some-other-tool returns title some-other-tool.",
+        "[unit] askCardModel for an approval with tool nax-jobs__bot_fix returns title nax bot fix, not MCP tool nax-jobs__bot_fix.",
+        "[unit] askCardModel titles approvals with tools nax-jobs__plan, nax-jobs__run, nax-jobs__bot_review, nax-jobs__publish, nax-jobs__cancel and nax-jobs__chain as nax plan, nax run, nax bot review, nax publish, Cancel nax job and nax chain.",
+        "[unit] askCardModel titles an approval with tool nax-jobs__new_kind nax new kind.",
+        "[unit] askCardModel for an approval with tool github__create_issue keeps title MCP tool github__create_issue.",
+        "[unit] askCardModel for an approval with tool nax-jobs__bot_fix, command 'nax bot fix 3078 --profile bot-astra' and summary 'nax bot fix #3078' returns summary '' and the command unchanged.",
+        "[unit] askCardModel for an approval with tool nax-jobs__cancel, no command and summary 'cancel nax run f (run-1)' keeps that summary.",
+        "[unit] askCardModel for an approval with tool nax-jobs__chain, a non-empty command and summary 'full run of 2 steps: plan → run' keeps that summary.",
+        "[integration] A mounted AskCard for an approval with tool nax-jobs__bot_fix and a command draws the command row and no row reading the summary text."
+      ],
+      "tags": [
+        "feature",
+        "tui",
+        "chat",
+        "presentation"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Localized pure-model mappings and summary suppression with mounted rendering verification; no changes to permissions, access control, controller decisions or command execution.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/ask-card.ts",
+        "packages/nax/src/chat/jobs/jobs-launch.ts",
+        "packages/nax/src/chat/close-confirm.ts",
+        "packages/nax/src/chat/memory-compact-offer.ts",
+        "packages/nax/src/chat/jobs/run-asks.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/tui/chat/ask-card-host-titles.test.ts",
+        "packages/nax/test/ui/chat/ask-card-host-titles.test.tsx"
+      ],
+      "suggestedCriteria": [
+        "askCardModel keeps a single-launch nax-jobs approval's summary when command is undefined, empty or whitespace-only.",
+        "askCardModel retains an unknown nax-jobs kind's summary when its command is non-empty.",
+        "askCardModel preserves the outside-the-sandbox suffix when mapping a nax-jobs approval's title."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/tui/chat/ask-card.test.ts",
+          "reason": "any assertion that an approval with a `nax-jobs__` tool is titled `MCP tool nax-jobs__…`, that a host choice is titled with the raw id `nax-close`, `nax-memory-compact` or `nax-run__ask` (the `toEqual` near line 358), or that a single-launch `nax-jobs__` approval with a command keeps its summary. The replacement: `JOB_CARD_TITLES` / `HOST_CHOICE_TITLES` title them and a single-launch approval's summary is empty when a command is present; other MCP titles are unchanged."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/ask-card.test.tsx",
+          "reason": "the host-choice frame assertion near line 777 that the drawn card contains `nax-close`. The replacement: the card's title reads `Quit nax chat`."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "a071dd952ae7b1097758ed00c8e1ee0c1c05b0e6"
+    },
+    {
+      "id": "US-006",
+      "title": "Transcript card for answered asks",
+      "description": "**Goal** — Render replayed ask_human results as Asked cards with readable, expandable previews of every answer line.\n\n**Motivation** — That card shows only the first line of the result (`textSummary`, `tool-card.ts`), so the answer to every question after the first is hidden with no `+N lines` marker, and it is titled `ask_human`.\n\n**Approach** — Design § Transcript:\nThis card is drawn for a replayed session (`nax chat --resume`, `history-replay.ts`); a live `ask_human` exchange emits no tool events and keeps no transcript entry, which this feature does not change. `toolTitle(\"ask_human\")` returns `Asked`. A finished `ask_human` card shows every line of its result in the muted style, up to `ASK_PREVIEW_LINES` (4) collapsed, with the rest counted as hidden lines the layout advertises the way it does for Bash; expanded, it shows every line. An empty result shows `Done`. Every other tool keeps its current summary.\n\nUse the successful-result summary dispatch and existing capped/preview helpers in `tool-card.ts` so `hiddenLines` flows into `layout.ts`'s existing expansion marker. Empty or whitespace-only results show `Done`. Preserve existing error/running summaries and replay's redaction and preview caps. The read-only event reference is `packages/nax-agent/src/session/turn-event.ts:19-22`, which confirms no live ask_human tool events. No existing test asserts on an `ask_human` card, and every other tool's summary is unchanged; the story's tests live in its new test file.\n\n**Scope** — In: toolTitle mapping, muted multi-line successful ask_human preview, ASK_PREVIEW_LINES cap, hidden-line count and expanded output in the existing transcript card path. Out: US-001 through US-004 active-card layout and keyboard changes, US-005 host titles, changing replay storage or generating tool events. Transcript cards of ACP agents' questions, which do not go through an `ask_human` tool call. A transcript record of an `ask_human` exchange in a live session: a native `ask_human` call emits no tool events, so recording it needs a new transcript entry kind; separate feature.\n\n**Interface** — `toolTitle` / `okSummary` (`tool-card.ts`) implement the title and preview change; the existing `toolCardModel` summary and `hiddenLines` connect to `layout.ts`, and `history-replay.ts` continues to supply stored tool entries unchanged. No new transcript entry kind, session contract or nax-agent change.",
+      "acceptanceCriteria": [
+        "[unit] toolTitle('ask_human') returns Asked.",
+        "[unit] The tool card for a finished ask_human entry (status: 'ok') whose preview is 'Who should draft the spec? -> This chat' and 'Who should review it? -> acp:codex' on two lines shows both lines, in that order, in the muted style.",
+        "[unit] The tool card for a finished ask_human entry (status: 'ok') with a six-line preview, collapsed, shows the first ASK_PREVIEW_LINES (4) lines and its card model has hiddenLines 2.",
+        "[unit] The same entry expanded shows all six lines and its card model has hiddenLines 0.",
+        "[unit] The tool card for a finished ask_human entry (status: 'ok') with a whitespace-only preview shows Done.",
+        "[unit] The tool card for a finished entry (status: 'ok') of a tool named nax-memory__search with a two-line preview still shows only its first line.",
+        "[unit] The tool card for a finished ask_human entry (status: 'ok') with an empty result shows Done."
+      ],
+      "tags": [
+        "feature",
+        "tui",
+        "chat",
+        "transcript"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "simple",
+        "testStrategy": "tdd-simple",
+        "reasoning": "One source module gains a tool-title mapping and capped muted summary branch using existing preview and expansion infrastructure; stored-session lifecycle and backend events are read-only context.",
+        "initialComplexity": "simple",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/tool-card.ts",
+        "packages/nax/src/tui/chat/layout.ts",
+        "packages/nax/src/tui/chat/history-replay.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/tui/chat/tool-card-ask-human.test.ts"
+      ],
+      "suggestedCriteria": [
+        "When layout renders a collapsed ask_human entry with six preview lines, its expansion marker advertises two hidden lines using the same marker format as Bash.",
+        "The tool card for a finished ask_human entry with exactly ASK_PREVIEW_LINES result lines has hiddenLines 0 while collapsed."
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "2ab68f4c44b34510e013916d1e0da483ae449731"
+    }
+  ],
+  "analysis": "Exploration and boundaries\nThis is an enhancement of the existing TypeScript React/Ink chat UI, not a greenfield feature. The codebase-memory MCP tools were unavailable, so navigation used direct reads and targeted text searches rooted at /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax. All implementation changes belong to packages/nax, with production drawing changes confined to src/tui/chat/. No change belongs in nax-agent, the ask-controller contract, tool-event production, stored-session formats, job launch commands, or answers submitted to sessions. docs/architecture/ARCHITECTURE.md:145-157 documents the 600-line hard source cap, 800-line hard test cap, short functions, named constants and external-call seams. Package instructions require Bun-native APIs and bun:test, shared test helpers, failing behavioral tests before implementation, and package-scoped commands; do not run bare bun test or bun run nax. The pipeline runs validation. Do not run coverage in a sandboxed nax session. No implementation or tests were executed while drafting this PRD.\n\nExisting architecture and integration seams\npackages/nax/src/tui/chat/ask-card.ts:227 builds the four AskCardModel variants. Its choiceQuestions mapper at :211 sanitizes headers, questions, option labels and descriptions; askCardModel sanitizes host titles, command, summary and reason at :240-264. Retain that sanitization boundary for all new drawn text. The read-only shared contract is packages/nax-agent/src/session/choice-questions.ts:9-34: zero-based selected indexes, optional other text, multiSelect, allowOther and required. Its formatChoiceAnswers at :251 returns one '<question> -> <answer>' line per question; formatAnswer at :244-249 provides '(skipped)', comma-separated labels and Other text. Keep that formatter authoritative for review answers and do not modify its output contract.\npackages/nax/src/tui/chat/AskCard.tsx:414 delegates choice layout to choiceQuestionLayout; :464 delegates measurement to choiceQuestionMeasurement through measureChoiceQuestion. ChoiceQuestionCard.tsx:78 mounts state, clock, reducer and layout, while :126-151 submits original unsanitized question labels through controller.answerChoices. This is an intentional separation between safe display text and exact session answers; rendering changes must not alter submission. packages/nax/src/tui/chat/frame-surfaces.ts:20-34 calls measureAskCard without choice state, so measurement must remain safe across every tab and review, not merely the visible question.\n\nUS-001 findings\npackages/nax/src/tui/chat/choice-question-layout.ts is currently 569 lines. :38-60 defines the old single/multi markers, hints and inline description gap; :193 builds one option row with a radio box and inline description; :234 builds a flat option list. :356-383 windows physical rows and therefore must change to preserve whole option items once descriptions add rows. :425-452 allocates body rows with list-first text compression; :539-569 computes the floor with ONE_OPTION_ROW and countdown rows. Introduce choice-question-rows.ts for row builders/shared helpers and choice-question-window.ts for windowing exactly as specified, with layout importing both and window importing row helpers if needed, never a runtime import back into layout. Keep these modules off barrels. Their types must not create a runtime cycle. Cursor indexes continue to identify options, not physical rows. Count markers in options, preserve described label/description pairs, and reserve the tallest option item across the question set. desired uses the largest unlimited draw over tabs and review (:510-525), so measurement changes must use the same drawing primitives. theme.ts:46 declares ChatGlyphs and :170/:208 defines Unicode/ASCII glyph objects; add check to the interface and both glyph sets, using display widths rather than JS string lengths. Existing layout tests at test/unit/tui/chat/choice-question-layout.test.ts:1-100 provide model/state/row fixtures; update old '( )'/'(*)' and inline-description assertions there and in test/ui/chat/choice-question-card.test.tsx. Create the rows regression tests listed in expectedFiles, exercising public layout/measurement rather than making internal module exports a public API.\n\nUS-002 findings\nChoiceQuestionCard.tsx:56-69 translates Ink Key; :58 currently ignores all Tab. Change only plain Tab to right, keeping shift+Tab undefined. choice-question.ts:123-139 already dispatches left/right, :175-182 ignores right during Other editing, :250-258 makes right a no-op in review, and :226-232 already implements digit selection; no new tab-reducer contract or digit behavior is needed. Test fixtures must construct a full Ink Key through a helper rather than relaxing production types. tabStripRows currently brackets every tab and uses style-only answered state (choice-question-layout.ts:174-186); reviewGroups at :246 produces two-row groups and must become three-row groups, keeping header/question/answer separate and stripping exactly the leading question prefix from formatter output before flattening. Avoid splitting on an arbitrary ' -> ' inside user content. The review window already operates on groups (:262-330); retain reachability when each group becomes three rows. Update legacy tab, review and hint assertions in choice-question-layout.test.ts and choice-question-card.test.tsx, including the review reachability case at choice-question-layout.test.ts:414-440. The spec explicitly assigns a blank-before-hint AC to US-002; implement that blank here. US-003 then completes spacing and applies blank withholding priorities, rather than moving this AC to a different story.\n\nUS-003 findings\nchoice-question-layout.ts:451-480 currently assembles a contiguous head/body/tail; :434 renders question text without bold. Its clipToBudget at :493-514 enforces no overdraw even below minimum; preserve that safety after spacing. AskCard.tsx:91 defines CARD_BLANK as one space span because an empty StyledLine renders no Ink row. Use the same convention for all new blanks. Budget blank rows globally before invoking existing text compression/windowing; do not sacrifice text/options/hint/countdown while any specified blank could instead be removed. Preserve bold on the question even when fittedText collapses it (:398). Measure desired with blanks and minimum without them using min(floor, desired - blankRows), accounting for the largest measured state, not arbitrary initial state spacing. The current minimum test at choice-question-layout.test.ts:204-212 incorrectly assumes minimum always draws desired; replace that anchor rather than retaining incompatible row counts. Update row-index/count and mounted-frame assertions, and add choice-question-spacing.test.ts.\n\nUS-004 findings\nAskCard.tsx is currently 682 lines, grandfathered, and must finish no longer than that starting count. Extract reusable title/countdown composition to new ask-card-title.ts rather than growing this file. AskCard.tsx:207-217 currently has separate approval/host-choice and question title builders; :267-291 constructs approval frame/body/tail and :299-313 constructs question parts. Both must use the shared composition, as must choiceQuestionLayout. countdown.ts:59-67 supplies text and warning token, with warning strictly below COUNTDOWN_WARNING_SECONDS (60); :74 wraps standalone countdown rows. Preserve the existing clock seam/timer chain and exported countdown symbols. Joining depends on the actual drawn title including the muted subagent tag and the existing outside-sandbox suffix, not just model.title width. If the complete title wraps, or two spaces plus countdown do not fit, retain exactly the old countdown wrapping and styling. Use displayWidth/span-aware widths for right alignment and padding. When joined, choice measurement must count no separate countdown row.\nFree-text rendering currently orders layout.head, ChatInput, middle, tail (AskCard.tsx:655-681); questionParts currently puts countdown and an extra bottom rule in tail. Relocate standalone free-text countdown into the portion before ChatInput and remove only the free-text card's own bottom rule. ChatInput.tsx:189 and :196 define two rule rows and its minimum; do not remove those rules or change editor behavior. questionBox (:353-368), fitHead (:384-405), measureAskCard (:464-481) and their row sums must reflect relocated countdown as protected content, not accidentally elidable body text. Existing UI tests use ink-testing-library, real controller wiring, fake clocks and cleanup (test/ui/chat/ask-card.test.tsx:11-69); reuse shared makeFakeClock/frame harness patterns. Update its old countdown-tail/bottom-rule/row-sum assertions, especially :930-956 and :972-973, plus choice layout/card countdown assertions. Update test/ui/chat/chat-app-frame.test.tsx open-ask row boundaries and test/ui/chat/chat-app-layout.test.tsx rule count/title equality expectations: fewer free-text rules, title now starts with its title and may end in countdown. New ask-card-title unit tests should drive askCardLayout/choiceQuestionLayout as well as any helper, and ask-card-polish UI tests must mount AskCard at wide and narrow widths.\n\nUS-005 findings\nask-card.ts:121-132 currently resolves known approval titles, nax-agents tools and generic MCP titles; :188-194 only suppresses a redundant Bash summary. Add JOB_CARD_TITLES/HOST_CHOICE_TITLES at the model layer, recognize nax-jobs before generic provider-qualified MCP names, and retain existing Bash/agent/unsandboxed attribution behavior. Restrict launch-summary suppression to the five exact launch kinds and a nonblank command; chain/cancel/unknown kinds retain their summaries. Sanitize before constructing fallback titles; preserve command bytes after existing sanitation rather than abbreviating argv. The controller passes host fields unchanged (packages/nax/src/chat/ask-controller.ts:130-162). Verified producers: jobs/jobs-launch.ts:467-478 uses nax-jobs__<kind>, summary, and command argv.join(' '); jobs/jobs-provider.ts:89 uses cancel; jobs/chain-tools.ts:401 uses chain; close-confirm.ts:40, memory-compact-offer.ts:64 and jobs/run-asks.ts:287 use the three host-choice ids. These are read-only context, not modification targets. Update test/unit/tui/chat/ask-card.test.ts old raw-title/summary assertions, including the host-choice equality around :358, and test/ui/chat/ask-card.test.tsx's raw nax-close frame assertion near :777. Create the host-title unit and mounted UI test files. This is approval presentation only, not a change to permission resolution, approval policy, or access control.\n\nUS-006 findings\ntool-card.ts:77-80 maps tool titles, :265-273 normalizes preview lines and generic first-line summaries, :250-253 caps items with a hidden count, :346-363 dispatches successful summaries and :420-437 builds the final model. Add only an ask_human successful-result branch and ASK_PREVIEW_LINES=4, using muted lines and Done for empty/whitespace previews. Keep generic textSummary and non-success behavior unchanged, including nax-memory__search. layout.ts:237-245 maps summary tones to rendered colors and :272-290 already renders hiddenLines in the same expandable marker as Bash; consume that existing path, not a new transcript entry type. history-replay.ts:69-85 converts stored tool calls/results into ordinary completed tool entries using existing redacted/capped preview helpers; :116-131 replays native assistant calls. The correct no-live-tool-event reference is packages/nax-agent/src/session/turn-event.ts:19-22 (not src/native/turn-event.ts). It explicitly states ask_human emits no tool events; do not add live recording, alter backend events or remove preview safety caps. Existing test/unit/tui/chat/tool-card.test.ts:439-458 covers Bash cap/expansion and :528-535 generic summaries; no existing ask_human test needs modification. Add the specified tool-card-ask-human.test.ts and assert both model lines/hiddenLines and rendered hidden-marker behavior where appropriate.\n\nRisks, sequencing and migration\nThe principal risk is layout/measurement drift causing footer overflow, unreachable review answers, split described options, or lost countdown at narrow widths. Maintain public layout and measurement entrypoints, maximum-state measurement, existing under-minimum clipping, ASCII/Unicode widths, color-off state cues, sanitation and fake-clock behavior. New modules must form a one-way import graph and stay within file-size budgets; do not increase grandfathered AskCard.tsx or export new modules through a barrel. US-001 changes only the tallest-item floor; US-003 owns blank-row minimum; US-004 owns countdown-row accounting. Execute US-001 -> US-002 -> US-003 -> US-004; US-005 and US-006 are independent in the required dependency graph. They share some files/tests with the chain, so coordinate edits without adding dependency edges. This is a UI-only migration: update asserted rendered strings and row calculations, with no persisted data migration, API version bump or package release. Preserve all other tools' summaries, exact job argv, question title 'nax asks', shift+Tab chat-mode cycling and original session answer text. Failure-table cases are assigned explicitly: multiline labels/descriptions to US-001, multiline headers/review answers to US-002, blank-first short budgets to US-003, narrow title/countdown fallback to US-004, and empty ask results to US-006.\n\nRefine-pass fidelity audit\nAll 69 explicitly listed spec acceptance criteria remain in their original stories and original order. The following ordinal ledger enumerates each spec assertion and maps it to the same-numbered acceptanceCriteria entry in that story; additional failure-table assertions follow those original entries, never replace them. US-001 (13): 1 box-free colour-off cursor/other rows; 2 chosen option check on revisiting; 3 unchanged multi-select [x]/[ ] marks; 4 separate muted aligned description; 5 40-column description ellipsis; 6 multiline description flattened; 7 no orphan description at window start; 8 no orphan label at window end; 9 more-below counts options; 10 cursor label/description, hint and countdown at minimum; 11 three descriptions add three desired rows; 12 Unicode/ASCII check glyphs; 13 whitespace description adds no row. US-002 (17): 1 only active unanswered tab bracketed; 2 answered inactive tab check; 3 active answered tab check in brackets; 4 unbracketed Submit and two-space separators; 5 three-row review group; 6 indented lint/tests answer without question; 7 indented skipped answer; 8 40-column review-question ellipsis; 9 plain Tab maps right; 10 shift+Tab undefined; 11 mounted Tab switches question; 12 Tab leaves Other draft den and tab unchanged; 13 tab hint wording; 14 three-option 1-3 picks hint prefix; 15 twelve-option 1-9 cap; 16 no picks for multi-select; 17 blank before hint including Other row. US-003 (11): 1 blank after title with prompt; 2 blank after strip and none before strip; 3 prompt/question blank; 4 empty-prompt question directly follows title blank; 5 bold question; 6 desired-minus-minimum equals three for the specified fixture; 7 all options/hint and no blanks at minimum; 8 desired-minus-one removes only before-hint blank; 9 desired-minus-two keeps only post-title blank; 10 review title/hint blanks without inter-group blanks; 11 mounted trimmed-empty title/prompt separator. US-004 (10): 1 Bash title/countdown ends at column 80 without duplicate countdown; 2 narrow Bash fallback as today; 3 host-choice joined countdown; 4 free-text joined countdown; 5 choice-question joined countdown without tail countdown; 6 warning style retained below threshold; 7 subagent title/tag with right-aligned countdown; 8 width-40 title/tag fallback as today; 9 mounted wide free-text exactly three rules; 10 mounted width-10 countdown above input and box rule closes card. US-005 (12): 1 Quit nax chat; 2 Compact memory; 3 nax run asks; 4 unknown host id unchanged; 5 bot_fix friendly title not MCP; 6 remaining six JOB_CARD_TITLES mappings; 7 unknown job-kind underscore fallback; 8 github MCP title retained; 9 bot_fix summary empty with command unchanged; 10 cancel without command retains summary; 11 chain with command retains summary; 12 mounted launch command without duplicate summary. US-006 (6): 1 Asked title; 2 both answer lines in order and muted; 3 collapsed four of six with hiddenLines 2; 4 expanded all six with hiddenLines 0; 5 whitespace result Done; 6 other-tool two-line preview still first-line only.\nAll trailing regression qualifiers remain attached: revisited-tab state, colour level 0, marker counts in options rather than rows, Other when allowed, no question text in review answer, unchanged draft/tab, no extra countdown row, countdown fallback as today, existing warning style, unchanged command, retained cancel/chain summaries and other-tool first-line behavior. No deprecated file-check tags occur. The single-select index criterion now explicitly uses selected[state.tab] = [1], matching the zero-based contract; finished transcript-result criteria explicitly use status ok to match tool-card.ts:346's successful-summary dispatch. A header-newline failure case now uses a short concrete header and width 160 so it asserts flattening without conflating it with legitimate narrow tab-strip wrapping.\nEvery story already has a negative-path AC: US-001 whitespace descriptions and truncated windows; US-002 ignored shift+Tab and Tab while editing; US-003 short-budget blank removal; US-004 narrow fallback; US-005 unknown tools/kinds and commandless cancel; US-006 whitespace/empty results. Regression anchors are respectively multi-select marks and removed empty radios; shift+Tab/draft preservation and skipped formatting; unchanged nonblank drawing before blank exhaustion and existing list-first elision afterward; fallback countdown/warning style and answer-box rules; generic MCP title and exact command/chain/cancel summary preservation; unchanged nax-memory__search summary. All are observable through model/layout returns or mounted frames.\nContextFiles match all spec-recommended context lists within the five-file cap (5/5/4/5/5/3 respectively). The two upstream-created helper modules in US-002 are valid context from US-001; no story lists its own outputs as context. All expectedFiles are exactly the new files assigned by the spec. Binding ids, package workdirs and dependency edges remain unchanged. US-003 is reduced to medium/tdd-simple because it modifies established row allocation and measurement in two modules, not a new abstraction. US-001 remains complex for atomic variable-height windowing and extraction; US-004 remains complex for a shared title helper and protected countdown/input ordering across four card kinds. US-002 and US-005 remain bounded medium model/key/presentation changes, and US-006 remains a simple tool-card branch. None changes session lifecycle, permission resolution or access control.\nThe nine feature out-of-scope items are preserved verbatim and unmerged: cost estimates, exact argv display, unchanged nax asks title, shift+Tab chat mode, mouse selection, ACP-question transcript cards, live ask_human transcript recording, full-Key fixtures without production accommodations, and all other audit topics. Nearby story scopes echo these exclusions without excluding their own helper/test work. The apparent US-002/US-003 spacing overlap is resolved in favor of US-002's explicit blank-before-hint AC; US-003 adds remaining spacing and priority accounting. No implementation story or dependency has been added, merged, split or renamed.\nRe-read source anchors for implementation: titleRows/questionTitleRows are AskCard.tsx:207-217; approvalParts/questionParts are :267-313; questionBox is :353-368; fitHead is :384-405; CARD_BLANK is :91. choice-question-layout.ts:226 builds the option list, :237 review groups, :416 body rows, :493 clipping, :517 measured states and :524 unlimited desired rows. tool-card.ts:250 implements capped, :265 previewLines, :271 textSummary and :346 okSummary. A remaining implementation risk is that newly added answered-tab glyphs can widen the strip relative to unanswered initial states; the existing state-free measurement at choice-question-layout.ts:517 should not reserve fewer rows than an answered strip draws. Any extra hardening criteria beyond the specified cases remain suggestions, not replacements for spec ACs.",
+  "outOfScope": [
+    "Cost or cost-limit lines on billed launch cards: no pre-launch cost estimate exists to show; that is a separate feature.",
+    "Shortening the command a nax-jobs approval card draws: it stays the exact argv, so an approval shows exactly what will run (`jobs-launch.test.ts` \"command is the exact argv display\").",
+    "The free-text and choice question cards' title `nax asks` is unchanged.",
+    "shift+Tab inside a choice card: it keeps cycling the chat mode.",
+    "Mouse or click selection of options.",
+    "Transcript cards of ACP agents' questions, which do not go through an `ask_human` tool call.",
+    "A transcript record of an `ask_human` exchange in a live session: a native `ask_human` call emits no tool events, so recording it needs a new transcript entry kind; separate feature.",
+    "`choiceKey` test fixtures: Ink's `Key` has every field required, so the US-002 tests build a full `Key` with a helper; no production change follows from that.",
+    "The other 2026-11-29 audit items (slash menu, `/help`, trust prompt, model picker, transcript JSON rendering): separate features."
+  ],
+  "routingProfile": "native-codex-ds"
+}

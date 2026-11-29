@@ -52,10 +52,14 @@ export type ChoiceQuestionCardProps = Omit<AskCardProps, "model"> & { readonly m
  * "no shifted keys" guard would silently drop the first letter of every capitalised word typed
  * into `Other...` — `Deno` arriving as `eno`. Only the shifted keys that mean something else to
  * the screen are refused: a shifted arrow (transcript scroll) and shift-tab (`cycleMode`).
+ *
+ * A plain tab is the right arrow: it moves to the next tab, and the one state it must not move
+ * in — the `Other...` box being typed in — is the reducer's, which ignores a tab there and
+ * leaves the draft alone.
  */
 export function choiceKey(input: string, key: Key): ChoiceKey | undefined {
   if (key.escape) return { kind: "escape" };
-  if (key.tab) return undefined;
+  if (key.tab) return key.shift ? undefined : { kind: "right" };
   if (key.shift && (key.upArrow || key.downArrow || key.leftArrow || key.rightArrow)) return undefined;
   if (key.upArrow) return { kind: "up" };
   if (key.downArrow) return { kind: "down" };

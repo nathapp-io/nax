@@ -355,7 +355,8 @@ test("US-012 AC-9: host choice model carries numbered labels and opaque ids", ()
   );
   expect(model).toEqual({
     kind: "choice",
-    title: "nax-close",
+    // US-005: the host's own choice is titled in the user's words, not by its tool id.
+    title: "Quit nax chat",
     summary: "Quit?",
     reason: "Tasks are running",
     fallback: "stay",

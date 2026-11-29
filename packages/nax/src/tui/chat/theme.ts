@@ -61,6 +61,8 @@ export interface ChatGlyphs {
   readonly progressFull: string;
   readonly progressEmpty: string;
   readonly ellipsis: string;
+  /** A chosen option's mark, and an answered tab's. */
+  readonly check: string;
   readonly rule: string;
   readonly codeTop: string;
   readonly codeSide: string;
@@ -175,6 +177,7 @@ const UNICODE_GLYPHS: ChatGlyphs = {
   progressFull: "█",
   progressEmpty: "░",
   ellipsis: "…",
+  check: "✓",
   rule: "─",
   codeTop: "┌",
   codeSide: "│",
@@ -209,6 +212,7 @@ const ASCII_GLYPHS: ChatGlyphs = {
   progressFull: "#",
   progressEmpty: ".",
   ellipsis: "...",
+  check: "+",
   rule: "-",
   codeTop: "+",
   codeSide: "|",
