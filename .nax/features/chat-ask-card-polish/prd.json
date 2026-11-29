@@ -3,7 +3,7 @@
   "feature": "chat-ask-card-polish",
   "branchName": "feat/chat-ask-card-polish",
   "createdAt": "2026-11-29T03:41:39.453Z",
-  "updatedAt": "2026-11-29T04:57:53.933Z",
+  "updatedAt": "2026-11-29T05:15:22.556Z",
   "userStories": [
     {
       "id": "US-001",
@@ -176,14 +176,17 @@
       "dependencies": [
         "US-002"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Adds optional-row accounting and question styling to two existing layout modules using established row builders and state-free measurement; focused budget tests can drive this bounded change without introducing another abstraction."
+        "reasoning": "Adds optional-row accounting and question styling to two existing layout modules using established row builders and state-free measurement; focused budget tests can drive this bounded change without introducing another abstraction.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/choice-question-layout.ts",
@@ -208,7 +211,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "58ee76eb0b486ecba1dce38ff48faa68a8a2e7fd"
     },
     {
       "id": "US-004",
