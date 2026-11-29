@@ -19,6 +19,13 @@
  * leaves the session closed: later turns end AGENT_SESSION_CLOSED. The baseline
  * is written to the transcript document after each priced turn, so a resume in a
  * new process prices its first turn from it (D6-a).
+ *
+ * US-005: every caller that needs a replacement at the same time shares one
+ * reconnect, which waits for the old process to exit before it opens the new one;
+ * a close waits for a reconnect in flight before it picks the process and tool
+ * host to retire, so a replacement is never left running. A failure to persist the
+ * final transcript at close rejects ACP_FINAL_TRANSCRIPT_FAILED, with the store's
+ * error in the context — a process failure would be AGENT_SESSION_BACKEND_UNAVAILABLE.
  */
 
 import type { SessionConfigOption } from "@agentclientprotocol/sdk";
@@ -97,6 +104,8 @@ interface AcpSession {
   readonly serverName: string | undefined;
   live: Live;
   closing: Promise<void> | undefined;
+  /** US-005: the reconnect in flight, shared by every caller that needs a replacement now (single-flight). */
+  reconnecting: Promise<Live> | undefined;
   /** Whether the agent has the session instructions (#2364): set on real receipt, or read from the document at open (US-003). */
   instructionsSent: boolean;
   /** US-003: the stored document carries `instructionsDelivered: true`; false while a write is still owed. */
@@ -257,6 +266,7 @@ async function openBackend(base: ResolvedAcpOptions, ctx: BackendOpenContext): P
     serverName,
     live,
     closing: undefined,
+    reconnecting: undefined,
     instructionsSent,
     deliverySaved: instructionsSent,
     lost: false,
@@ -314,7 +324,16 @@ async function liveFor(s: AcpSession, signal: AbortSignal): Promise<Live> {
       "its agent process is gone and the agent supports neither session/resume nor session/load",
     );
   }
-  return reconnect(s, signal);
+  // US-005: callers that need a replacement at the same time share one open, so an agent is
+  // never launched twice for one disconnection. The slot clears as soon as that reconnect
+  // settles, failure included, so a later call reconnects again rather than awaiting a
+  // reconnect that is already over. The shared open runs under the initiating caller's
+  // signal: cancelling that caller cancels it for every waiter, and the waiters' later calls
+  // may reconnect again (out of scope to give each its own).
+  s.reconnecting ??= reconnect(s, signal).finally(() => {
+    s.reconnecting = undefined;
+  });
+  return s.reconnecting;
 }
 
 /** D6-g: a new process restores the session; a stopped attempt may be retried, a failed one ends the session. */
@@ -322,6 +341,11 @@ async function reconnect(s: AcpSession, signal: AbortSignal): Promise<Live> {
   const old = s.live;
   old.acp.launched.kill();
   old.acp.link.close();
+  // US-005: the old process is gone before the replacement is opened, so a close that lands
+  // mid-reconnect never has two processes to retire. kill() SIGKILLs the process group and
+  // `exited` never rejects, so this wait has no time bound (as US-004's is not either); the
+  // open steps below keep their initializeTimeoutMs bound.
+  await old.acp.launched.exited;
   // The old tool host stops and its token is revoked (§6.6).
   await old.host?.stop();
   const restore: Restore = {
@@ -445,6 +469,11 @@ function warn(message: string, sessionId: string): void {
 }
 
 async function shutdown(s: AcpSession): Promise<void> {
+  // US-005: a reconnect in flight opens a replacement this close must also retire, so wait for
+  // it before `s.live` is read; otherwise that process is left running. A rejection is the
+  // waiting callers' to see (they still reject) — here it only means nothing was opened. The
+  // wait has no time bound: the reconnect's own open steps keep their initializeTimeoutMs.
+  await s.reconnecting?.catch(() => {});
   const { acp, options, status, host } = s.live;
   if (!status.disconnected && acp.record.close) {
     await race(acp.link.closeSession(acp.agentSessionId), { timeoutMs: options.cancelGraceMs });
@@ -456,8 +485,26 @@ async function shutdown(s: AcpSession): Promise<void> {
   await saveFinal(s.ctx.transcriptStore, s.ctx.sessionId);
 }
 
-/** §6.3 step 4.5: the document with its final savedAt. Load-merge keeps the facade's turn marker and the baseline. */
+/**
+ * §6.3 step 4.5: the document with its final savedAt. Load-merge keeps the facade's turn marker and the baseline.
+ * US-005: this is the session's last persistence and it runs after every process is retired, so its failure gets a
+ * code of its own — a caller reading ACP_AGENT_EXITED would take it for a process failure. The per-turn writes
+ * (saveBaseline, saveDelivery) stay best effort. NaxError has no `cause`, so the store's error travels in the context.
+ */
 async function saveFinal(store: TranscriptStore, sessionId: string): Promise<void> {
-  const doc = await store.load(sessionId);
-  if (doc !== null) await store.save(sessionId, { ...doc, savedAt: new Date().toISOString() });
+  try {
+    const doc = await store.load(sessionId);
+    if (doc !== null) await store.save(sessionId, { ...doc, savedAt: new Date().toISOString() });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new NaxError(
+      `The ACP session "${sessionId}" could not persist its final transcript: ${detail}`,
+      "ACP_FINAL_TRANSCRIPT_FAILED",
+      {
+        stage: "acp",
+        sessionId,
+        cause: err,
+      },
+    );
+  }
 }

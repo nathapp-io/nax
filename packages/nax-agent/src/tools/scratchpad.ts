@@ -67,6 +67,14 @@ export const scratchpadWriteTool: CodingTool = {
       };
     }
 
+    // US-002: the effect boundary, after the ceiling check -- which is
+    // preflight, and whose refusal the model needs to see. Placed before
+    // `mkdir` for the same reason the ceiling is: a refused write must leave
+    // no empty directory (nor a file) at the target.
+    if (ctx.signal?.aborted === true) {
+      return { content: "ScratchpadWrite cancelled: the turn ended before the change was made", isError: true };
+    }
+
     try {
       await mkdir(dirname(target), { recursive: true });
       await writeFile(target, content, "utf8");

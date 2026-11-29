@@ -34,6 +34,8 @@ interface Harness {
   }>;
   readonly slot: { callId: string | undefined };
   readonly fireTimers: () => void;
+  /** The turn's controller: `deps.turnSignal()` is its signal. */
+  readonly turn: AbortController;
 }
 
 function harness(outcome: CodingToolOutcome, tools: readonly EmbedderTool[] = []): Harness {
@@ -71,7 +73,7 @@ function harness(outcome: CodingToolOutcome, tools: readonly EmbedderTool[] = []
   const fireTimers = (): void => {
     for (const fn of timers.splice(0)) fn();
   };
-  return { deps, events, table, runtimeCalls, slot, fireTimers };
+  return { deps, events, table, runtimeCalls, slot, fireTimers, turn };
 }
 
 function codingTool(
@@ -200,8 +202,13 @@ describe("createSessionInteractionHandler", () => {
       callIdDuring: "call-1",
     });
     // The request carried no signal, so the resolved turn signal is forwarded
-    // to the tool (the pre-fix code dropped it and the tool saw none).
-    expect(h.runtimeCalls[0]?.context?.signal).toBe(h.deps.turnSignal());
+    // to the tool (the pre-fix code dropped it and the tool saw none) — joined,
+    // since US-001, with the handler's own close signal, which is why it is a
+    // new signal rather than the turn's.
+    const forwarded = h.runtimeCalls[0]?.context?.signal;
+    expect(forwarded?.aborted).toBe(false);
+    h.turn.abort();
+    expect(forwarded?.aborted).toBe(true);
     expect(h.slot.callId).toBeUndefined();
   });
 

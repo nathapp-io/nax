@@ -229,13 +229,49 @@ describe("answerElicitation: a plain reply and a cancelled choice ask (US-003)",
     });
   });
 
-  test("AC-11: a two-field form's plain reply declines as no match", async () => {
-    const request = form({ runner: RUNNER, mode: { type: "string", title: "Mode", enum: ["fast", "safe"] } });
-    const port = choicePort({ text: "1" });
-    const response = await answerElicitation(request, context(port.asks));
+  const twoFieldRequest = () =>
+    form({ runner: RUNNER, mode: { type: "string", title: "Mode", enum: ["fast", "safe"] } });
 
-    expect(response).toEqual({ action: "decline" });
+  test("AC-1/2/3: a two-field text-only choice reply asks fields in order and uses their replies", async () => {
+    const port = choicePort({ text: "1" }, { replies: ["1", "2"] });
+    const response = await answerElicitation(twoFieldRequest(), context(port.asks));
+
+    expect(port.texts).toHaveLength(2);
+    expect(port.texts[0]).toContain("(1/2) Runner");
+    expect(port.texts[1]).toContain("(2/2) Mode");
+    expect(response).toEqual({ action: "accept", content: { runner: "bun", mode: "safe" } });
+    expect(port.notes).toEqual([]);
+  });
+
+  test("AC-4: a null reply in the multi-field fallback cancels", async () => {
+    const port = choicePort({ text: "1" }, { replies: ["1", null] });
+    expect(await answerElicitation(twoFieldRequest(), context(port.asks))).toEqual({ action: "cancel" });
+    expect(port.texts).toHaveLength(2);
+  });
+
+  test("AC-5/6: an unmatched fallback reply declines with one no-match note", async () => {
+    const port = choicePort({ text: "1" }, { replies: ["1", "no choice"] });
+    expect(await answerElicitation(twoFieldRequest(), context(port.asks))).toEqual({ action: "decline" });
     expect(port.notes).toEqual([NO_MATCH_NOTE]);
+    expect(port.texts).toHaveLength(2);
+  });
+
+  test("AC-7/8: a one-field plain reply uses matching without asking a text question", async () => {
+    const port = choicePort({ text: "2" });
+    expect(await answerElicitation(runnerForm(), context(port.asks))).toEqual({
+      action: "accept",
+      content: { runner: "vitest" },
+    });
+    expect(port.texts).toEqual([]);
+  });
+
+  test("AC-9/10: structured answers still map directly without text questions", async () => {
+    const port = choicePort({ text: "", answers: [{ selected: [1] }, { selected: [0] }] });
+    expect(await answerElicitation(twoFieldRequest(), context(port.asks))).toEqual({
+      action: "accept",
+      content: { runner: "vitest", mode: "fast" },
+    });
+    expect(port.texts).toEqual([]);
   });
 
   test("AC-12: a null result and a rejecting askChoices both cancel", async () => {

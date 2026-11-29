@@ -103,6 +103,14 @@ export const editTool: CodingTool = {
       };
     }
 
+    // US-002: the effect boundary. Everything above this line -- the ceiling,
+    // the read, the uniqueness checks -- is preflight whose answer the model
+    // needs even on a turn that has ended: a stale `old_string` is a fact about
+    // the file, not about the turn. Only the write itself is conditional.
+    if (ctx.signal?.aborted === true) {
+      return { content: "Edit cancelled: the turn ended before the change was made", isError: true };
+    }
+
     try {
       // Literal composition, NOT `source.replace(oldString, newString)`: a
       // string replacement is read as a template, so the dollar-substitution

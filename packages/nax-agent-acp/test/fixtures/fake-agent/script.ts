@@ -107,6 +107,12 @@ export interface FakeScript {
   readonly agentInfo?: { readonly name: string; readonly version: string };
   readonly capabilities?: AgentCapabilities;
   readonly hangInitialize?: boolean;
+  /**
+   * A test-held initialize: the fake answers initialize only once this resolves, so a
+   * replacement's open can be observed mid-flight (US-005 lifecycle races). Put it in
+   * `relaunch` to hold only the replacement's initialize.
+   */
+  readonly initializeGate?: Promise<void>;
   readonly initializeFailure?: RpcFailure;
   readonly newSessionFailure?: RpcFailure;
   /** The `_meta` session/new answers with (pi-acp's `piAcp.startupInfo`, nax#2591). */

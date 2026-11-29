@@ -9,6 +9,7 @@
  * A failed tool is reported by throwing: the tool batch turns a handler throw
  * into an isError result whose content is the thrown message.
  */
+import { getLogger } from "#src/infra/index";
 import { NaxError } from "#src/infra/nax-error";
 import { capStrings, redactSecrets } from "#src/internal/redact";
 import { askDenyReason } from "#src/tools/ask-request";
@@ -57,12 +58,20 @@ export interface SessionInteractionDeps {
    * above `MAX_CANCEL_GRACE_MS` is that ceiling.
    */
   readonly cancelGraceByTool?: ReadonlyMap<string, number>;
-  /** The timer seam the grace runs on. Defaults to the process globals. */
+  /** The timer seam the grace and the close bound run on. Defaults to the process globals. */
   readonly timers?: {
     readonly setTimeout: (fn: () => void, ms: number) => unknown;
     readonly clearTimeout: (id: unknown) => void;
   };
 }
+
+/**
+ * US-001: the handler also owns a close. Opening one is what the native
+ * backend's `close` returns, so `AgentSession.close()` can wait, within a
+ * bound, for the tool work it already admitted instead of resolving while a
+ * write is still in flight.
+ */
+export type SessionInteractionHandler = InteractionHandler & { close(): Promise<void> };
 
 type SessionTimers = NonNullable<SessionInteractionDeps["timers"]>;
 
@@ -78,6 +87,108 @@ const PROCESS_TIMERS: SessionTimers = {
   // it opaque, so this is the one place that recovers the concrete type.
   clearTimeout: (id) => globalThis.clearTimeout(id as ReturnType<typeof globalThis.setTimeout>),
 };
+
+/** The reason a request admitted after close is abandoned with, and close's abort reason. */
+function sessionClosed(sessionId: string): NaxError {
+  return new NaxError(`Session "${sessionId}" is closed`, "AGENT_SESSION_CLOSED", {
+    stage: "agent-session",
+    sessionId,
+  });
+}
+
+/**
+ * US-001: the calls this handler has admitted, and the close signal joined into
+ * every one of them.
+ *
+ * The abandon race above answers the turn at once, which is what keeps a tool
+ * that ignores its signal from hanging it — but it also hides when the tool's
+ * own work finishes. So each admitted call's UNDERLYING work promise (the
+ * `runtime.callTool` promise, or an embedder tool's run) is held here until it
+ * settles, independently of the race, and `close()` waits for the last of them.
+ *
+ * The wait is bounded by `MAX_CANCEL_GRACE_MS`: the filesystem tools that made
+ * a write land after close finish in milliseconds, and a tool still running at
+ * the bound is logged and left behind exactly as every abandoned tool is today.
+ * Repeated `close()` calls return the same promise.
+ */
+interface AdmittedWork {
+  /** The request's signal together with this book's close signal. */
+  join(turn: AbortSignal): AbortSignal;
+  /** Hold `work` until it settles, whichever way, and return it unchanged. */
+  hold<T>(name: string, work: Promise<T>): Promise<T>;
+  close(): Promise<void>;
+}
+
+function createAdmittedWork(sessionId: string, timers: SessionTimers): AdmittedWork {
+  const controller = new AbortController();
+  /** Admission order: id -> the tool name, dropped the moment that work settles. */
+  const pending = new Map<number, string>();
+  let nextId = 1;
+  let closing: Promise<void> | undefined;
+  /** Settles the promise `close()` returned, once every held call has settled. */
+  let drain: (() => void) | undefined;
+  let bound: unknown;
+
+  function finishWait(): void {
+    if (drain === undefined) return;
+    if (bound !== undefined) timers.clearTimeout(bound);
+    bound = undefined;
+    const finish = drain;
+    drain = undefined;
+    finish();
+  }
+
+  /** Every held call has settled: nothing left to wait for, whatever the clock says. */
+  function drained(): void {
+    if (pending.size === 0) finishWait();
+  }
+
+  function atBound(): void {
+    bound = undefined;
+    try {
+      const tools = [...new Set(pending.values())];
+      getLogger().warn("session", "Session closed with tool calls still running", { sessionId, tools });
+    } catch {
+      // The logger is an embedder-installed slot and may throw. The bound's job
+      // is to finish the wait either way: nothing may escape the timer, because
+      // an escaping throw would leave close pending for good.
+    } finally {
+      finishWait();
+    }
+  }
+
+  function wait(): Promise<void> {
+    // Nothing admitted: nothing to drain, and no timer to arm.
+    if (pending.size === 0) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      drain = resolve;
+      bound = timers.setTimeout(atBound, MAX_CANCEL_GRACE_MS);
+    });
+  }
+
+  return {
+    join: (turn) => AbortSignal.any([turn, controller.signal]),
+    hold(name, work) {
+      const id = nextId++;
+      pending.set(id, name);
+      // Observed, never rethrown: the race has usually answered already, and a
+      // late rejection must not surface as an unhandled one.
+      const settled = (): void => {
+        pending.delete(id);
+        drained();
+      };
+      void work.then(settled, settled);
+      return work;
+    },
+    close() {
+      if (closing === undefined) {
+        controller.abort(sessionClosed(sessionId));
+        closing = wait();
+      }
+      return closing;
+    },
+  };
+}
 
 /** What the model sees of an embedder tool. The facade's handler runs it; this run is never reached. */
 export function embedderToolDescriptor(tool: EmbedderTool): CodingTool {
@@ -185,26 +296,36 @@ async function raceAbort<T>(work: Promise<T>, signal: AbortSignal, onAbort: () =
 /**
  * Runs the tool, but answers at once when the turn aborts: the batch awaits
  * this handler with no abort race of its own, so a run that ignores its signal
- * would otherwise hang the turn. See `raceAbort`.
+ * would otherwise hang the turn. See `raceAbort`. The run is held by
+ * `admitted` first, so US-001's close can wait for it.
  */
-async function invoke(tool: EmbedderTool, input: unknown, ctx: EmbedderToolContext): Promise<EmbedderToolResult> {
+async function invoke(
+  tool: EmbedderTool,
+  input: unknown,
+  ctx: EmbedderToolContext,
+  admitted: AdmittedWork,
+): Promise<EmbedderToolResult> {
   const abandoned = (): EmbedderToolResult => ({
     content: abandonedToolMessage(tool.name, ctx.signal),
     isError: true,
   });
   if (ctx.signal.aborted) return abandoned();
-  return raceAbort(runSafely(tool, input, ctx), ctx.signal, abandoned);
+  return raceAbort(admitted.hold(tool.name, runSafely(tool, input, ctx)), ctx.signal, abandoned);
 }
 
 async function runEmbedderTool(
   deps: SessionInteractionDeps,
   tool: EmbedderTool,
   request: CodingToolRequest,
+  admitted: AdmittedWork,
 ): Promise<AdapterInteractionResponse> {
   const toolCallId = request.toolCallId ?? "";
-  const signal = request.signal ?? deps.turnSignal();
+  const signal = admitted.join(request.signal ?? deps.turnSignal());
   const input = request.input ?? {};
-  if (tool.approval === "always") {
+  // US-001: a request that arrives after close asks for no approval — the ask
+  // would be answered cancelled the moment it was issued, and the person would
+  // see a question they cannot usefully answer.
+  if (tool.approval === "always" && !signal.aborted) {
     const ask = {
       tool: tool.name,
       summary: summaryFor(tool, input),
@@ -217,7 +338,7 @@ async function runEmbedderTool(
       return { answer: `Denied: ${reason}`, denied: { reason, breach: false } };
     }
   }
-  const result = await invoke(tool, input, { sessionId: deps.sessionId, toolCallId, signal });
+  const result = await invoke(tool, input, { sessionId: deps.sessionId, toolCallId, signal }, admitted);
   if (result.isError === true) throw toolError(result.content, tool.name);
   return { answer: result.content };
 }
@@ -290,8 +411,12 @@ async function callTool(
   request: CodingToolRequest,
   signal: AbortSignal,
   abandoned: () => CodingToolOutcome,
+  admitted: AdmittedWork,
 ): Promise<CodingToolOutcome> {
-  const work = deps.runtime.callTool(request.name, request.input ?? {}, { ...toolCallContext(request), signal });
+  const work = admitted.hold(
+    request.name,
+    deps.runtime.callTool(request.name, request.input ?? {}, { ...toolCallContext(request), signal }),
+  );
   const graceMs = normaliseCancelGrace(deps.cancelGraceByTool?.get(request.name));
   if (graceMs === undefined) return raceAbort(work, signal, abandoned);
   return raceCancelGrace({ work, signal, graceMs, timers: deps.timers ?? PROCESS_TIMERS, onExpire: abandoned });
@@ -316,16 +441,23 @@ function answerFor(outcome: CodingToolOutcome, name: string): AdapterInteraction
 async function runCodingTool(
   deps: SessionInteractionDeps,
   request: CodingToolRequest,
+  admitted: AdmittedWork,
 ): Promise<AdapterInteractionResponse> {
   deps.setCurrentCallId(request.toolCallId);
   try {
-    const signal = request.signal ?? deps.turnSignal();
+    // US-001: the request's turn signal and the handler's close signal, so a
+    // call admitted before close is aborted by it (and a call arriving after
+    // close is abandoned before it reaches the runtime).
+    const signal = admitted.join(request.signal ?? deps.turnSignal());
     const abandoned = (): CodingToolOutcome => ({
       kind: "error",
       content: abandonedToolMessage(request.name, signal),
     });
     // An already-aborted signal never reaches the tool, grace or no grace.
-    return answerFor(signal.aborted ? abandoned() : await callTool(deps, request, signal, abandoned), request.name);
+    return answerFor(
+      signal.aborted ? abandoned() : await callTool(deps, request, signal, abandoned, admitted),
+      request.name,
+    );
   } finally {
     deps.setCurrentCallId(undefined);
   }
@@ -351,7 +483,8 @@ async function answerQuestion(
   return answer === null ? null : { answer };
 }
 
-export function createSessionInteractionHandler(deps: SessionInteractionDeps): InteractionHandler {
+export function createSessionInteractionHandler(deps: SessionInteractionDeps): SessionInteractionHandler {
+  const admitted = createAdmittedWork(deps.sessionId, deps.timers ?? PROCESS_TIMERS);
   return {
     async onInteraction(request) {
       if (request.kind === "question") return answerQuestion(deps, request);
@@ -365,7 +498,10 @@ export function createSessionInteractionHandler(deps: SessionInteractionDeps): I
         throw toolError(`Unknown tool "${request.name}"`, request.name);
       }
       const tool = deps.embedderTools.get(request.name);
-      return tool !== undefined ? runEmbedderTool(deps, tool, request) : runCodingTool(deps, request);
+      return tool !== undefined
+        ? runEmbedderTool(deps, tool, request, admitted)
+        : runCodingTool(deps, request, admitted);
     },
+    close: () => admitted.close(),
   };
 }

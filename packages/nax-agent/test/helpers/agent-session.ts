@@ -140,6 +140,32 @@ export interface ManualTimers {
   pendingDelays(): number[];
 }
 
+/**
+ * A gate a test opens to settle a "never settles on its own" tool fixture
+ * (US-001). The fixture still ignores its signal — the test, not the abort,
+ * releases it — and a run that starts after `open()` settles at once, so
+ * opening the gate before the call is admitted is not a race. The session
+ * facade's close now waits, within `MAX_CANCEL_GRACE_MS`, for the tool work it
+ * admitted, so every such fixture must be releasable.
+ */
+export interface ReleaseGate {
+  /** Settles once `open()` has been called. */
+  readonly settled: Promise<void>;
+  /** Settle every run waiting on this gate, and every later one. */
+  open(): void;
+}
+
+export function makeReleaseGate(): ReleaseGate {
+  let open: () => void = () => {};
+  const settled = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return {
+    settled,
+    open: () => open(),
+  };
+}
+
 /** Replaces the facade's timers. Pair with withDepsRestore(_agentSessionDeps). */
 export function installManualTimers(): ManualTimers {
   const pending = new Map<number, { readonly fn: () => void; readonly ms: number }>();

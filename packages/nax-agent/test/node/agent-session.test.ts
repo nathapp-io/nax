@@ -26,6 +26,7 @@ import {
   faultRound,
   installManualTimers,
   installScriptedProvider,
+  makeReleaseGate,
   reader,
   resetScriptedProvider,
   type SessionTestOptions,
@@ -42,7 +43,18 @@ const CREDENTIALS: CredentialSource = { kind: "memory", credentials: { openai: {
 const SAVED_DEPS = { ..._agentSessionDeps };
 const SAVED_SANDBOX_DEPS = { ..._sessionSandboxDeps };
 
+/**
+ * US-001: the gate that settles `stuckTool`'s runs. The tool still ignores its
+ * signal; the test releases it before closing, so close drains instead of
+ * waiting out `MAX_CANCEL_GRACE_MS`.
+ */
+let runGate = makeReleaseGate();
+
 afterEach(() => {
+  // US-001: a case that failed before its own release must not leave the
+  // cleanup close waiting out the bound.
+  runGate.open();
+  runGate = makeReleaseGate();
   Object.assign(_agentSessionDeps, SAVED_DEPS);
   Object.assign(_sessionSandboxDeps, SAVED_SANDBOX_DEPS);
   resetScriptedProvider();
@@ -65,7 +77,7 @@ function lookupTool(approval: "never" | "always", runs: unknown[]): EmbedderTool
   };
 }
 
-/** Ignores its signal and never settles: the facade must abandon it. */
+/** Ignores its signal and never settles on its own: the facade must abandon it. */
 function stuckTool(seen: EmbedderToolContext[]): EmbedderTool {
   return {
     name: "wait",
@@ -74,7 +86,7 @@ function stuckTool(seen: EmbedderToolContext[]): EmbedderTool {
     approval: "never",
     run(_input, ctx) {
       seen.push(ctx);
-      return new Promise(() => {});
+      return runGate.settled.then(() => ({ content: "released by the test" }));
     },
   };
 }
@@ -212,6 +224,8 @@ describe("agent session on Node: cancellation and teardown", () => {
     session.cancel("person pressed stop");
     expect(turnEndOf(await events.rest()).status).toBe("cancelled");
     expect(seen[0]?.signal.aborted).toBe(true);
+    // US-001: released before close, so close drains at once.
+    runGate.open();
     await session.close();
   });
 
@@ -227,6 +241,7 @@ describe("agent session on Node: cancellation and teardown", () => {
     expect(session.lastTurn?.status).toBe("cancelled");
     provider.push(textRound("ok"));
     expect(turnEndOf(await collect(session.send("second"))).status).toBe("completed");
+    runGate.open();
     await session.close();
   });
 
@@ -238,6 +253,8 @@ describe("agent session on Node: cancellation and teardown", () => {
     const session = await createAgentSession(options);
     const events = reader(session.send("go"));
     await events.until("tool_call");
+    // US-001: released before close, so close drains at once.
+    runGate.open();
     const closing = session.close();
     expect(turnEndOf(await events.rest()).status).toBe("cancelled");
     await closing;

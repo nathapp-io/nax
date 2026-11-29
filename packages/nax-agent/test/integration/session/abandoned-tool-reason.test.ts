@@ -18,6 +18,7 @@ import {
   collect,
   eventsOf,
   installScriptedProvider,
+  makeReleaseGate,
   resetScriptedProvider,
   sessionOptions,
   toolRound,
@@ -32,15 +33,26 @@ const TURN_TIMEOUT_SECONDS = 600;
 
 const sessions: AgentSession[] = [];
 
+/**
+ * US-001: the gate that settles the fixture's run. The tool still ignores its
+ * signal; the test releases it, so `close()` drains instead of waiting out
+ * `MAX_CANCEL_GRACE_MS`.
+ */
+let runGate = makeReleaseGate();
+
 afterEach(async () => {
+  // US-001: a case that failed before its own release must not leave the
+  // cleanup close waiting out the bound.
+  runGate.open();
   try {
     await Promise.all(sessions.splice(0).map((session) => session.close()));
   } finally {
     resetScriptedProvider();
+    runGate = makeReleaseGate();
   }
 });
 
-/** A tool that never answers, reporting when its run has started. */
+/** A tool that never answers on its own, reporting when its run has started. */
 function neverSettlingTool(): { readonly tool: EmbedderTool; readonly started: Promise<void> } {
   let reportStart: () => void = () => {};
   const started = new Promise<void>((resolve) => {
@@ -53,7 +65,7 @@ function neverSettlingTool(): { readonly tool: EmbedderTool; readonly started: P
     approval: "never",
     run() {
       reportStart();
-      return new Promise(() => {});
+      return runGate.settled.then(() => ({ content: "released by the test" }));
     },
   };
   return { tool, started };

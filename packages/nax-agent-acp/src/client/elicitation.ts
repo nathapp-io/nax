@@ -332,6 +332,7 @@ async function askChoiceForm(
     .askChoices(shown(message, ctx.secrets), questions, { signal: ctx.signal })
     .catch(() => null);
   if (result === null) return CANCEL;
+  if (result.answers === undefined && fields.length > 1) return undefined;
   const outcome = result.answers === undefined ? plainReply(fields, result.text) : answersReply(fields, result.answers);
   if (outcome.ok) return { action: "accept", content: outcome.content };
   ctx.asks.noteQuestion(outcome.note);

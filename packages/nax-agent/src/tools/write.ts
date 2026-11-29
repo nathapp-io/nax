@@ -37,6 +37,16 @@ export const writeTool: CodingTool = {
       };
     }
 
+    // US-002: the effect boundary. Every refusal above is a fact about the
+    // CALL, and the model has to see it to fix its next attempt; this one is a
+    // fact about the TURN, and the only thing left to decide is whether to
+    // touch the disk. Checked here rather than at the top of `run` so an
+    // aborted signal never masks a malformed call -- and here rather than
+    // after `mkdir` so a refused write leaves no empty directory behind.
+    if (ctx.signal?.aborted === true) {
+      return { content: "Write cancelled: the turn ended before the change was made", isError: true };
+    }
+
     try {
       await mkdir(dirname(target), { recursive: true });
       await writeFile(target, content, "utf8");

@@ -237,8 +237,11 @@ async function openNative(resolved: ResolvedNativeOptions, ctx: BackendOpenConte
       ...(raw.loopHandlers !== undefined ? { loopHandlers: raw.loopHandlers } : {}),
     }),
     // Native owns no per-session resource beyond the adapter, which
-    // closeSession (the facade's step before this) already releases.
-    close: async () => {},
+    // closeSession (the facade's step before this) already releases. US-001:
+    // what is left is the tool work this session already admitted, so close
+    // drains it — within MAX_CANCEL_GRACE_MS — instead of resolving early and
+    // letting a write or an edit land after the session closed.
+    close: () => interactionHandler.close(),
   };
 }
 
