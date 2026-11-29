@@ -323,8 +323,14 @@ describe("reduceChoiceKey tabs", () => {
     const ignored = reduceChoiceKey(editing.state, questions, RIGHT);
     expect(ignored.state).toMatchObject({ editing: true, draft: "den", review: false });
     const reviewing = reduceChoiceKey(lastTab, questions, RIGHT).state;
-    expect(reduceChoiceKey(reviewing, questions, RIGHT).state).toMatchObject({ review: true, cursor: reviewing.cursor });
-    expect(reduceChoiceKey(reviewing, questions, LEFT).state).toMatchObject({ review: false, tab: questions.length - 1 });
+    expect(reduceChoiceKey(reviewing, questions, RIGHT).state).toMatchObject({
+      review: true,
+      cursor: reviewing.cursor,
+    });
+    expect(reduceChoiceKey(reviewing, questions, LEFT).state).toMatchObject({
+      review: false,
+      tab: questions.length - 1,
+    });
   });
 
   test("changing tab puts the cursor on the first selected option, else on row 0", () => {
