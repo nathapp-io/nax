@@ -10,12 +10,14 @@
 import { afterEach, describe, expect, type Mock, mock, test } from "bun:test";
 import { AgentSessionError, type AnswerReply, type ChoiceQuestion, formatChoiceAnswers } from "@nathapp/nax-agent";
 import { withTimerSpy } from "@test/helpers";
+import type { Key } from "ink";
 import { cleanup, render } from "ink-testing-library";
 import { act } from "react";
 import { type ChatPendingAsk, createChatAskController } from "@/chat";
 import { _askCardDeps, AskCard, COUNTDOWN_TICK_MS } from "@/tui/chat/AskCard";
 import { askCardModel } from "@/tui/chat/ask-card";
 import { EMPTY_DRAFT } from "@/tui/chat/ChatInput";
+import { choiceKey } from "@/tui/chat/ChoiceQuestionCard";
 import { resolveChatTheme } from "@/tui/chat/theme";
 import { frameHarness } from "./frame-harness";
 
@@ -35,10 +37,42 @@ const SPACE = " ";
 /** A shifted arrow and shift-tab: the transcript's and `cycleMode`'s, not the card's. */
 const SHIFT_DOWN = "\x1b[1;2B";
 const SHIFT_TAB = "\x1b[Z";
+/** A plain tab, which the card answers to as the right arrow does. */
+const TAB = "\t";
 /** The pointer row's prefix in the plain theme, as a drawn row starts. */
 const POINTER = `${THEME.glyphs.pointer} `;
 
 type ChatQuestion = Extract<ChatPendingAsk, { type: "question" }>;
+
+/**
+ * One ink keypress with every field spoken for: ink's `Key` has no optional flag, so a case
+ * states only the flags it is about and the helper fills in the rest as unpressed.
+ */
+function inkKey(pressed: Partial<Key> = {}): Key {
+  return {
+    upArrow: false,
+    downArrow: false,
+    leftArrow: false,
+    rightArrow: false,
+    pageDown: false,
+    pageUp: false,
+    home: false,
+    end: false,
+    return: false,
+    escape: false,
+    ctrl: false,
+    shift: false,
+    tab: false,
+    backspace: false,
+    delete: false,
+    meta: false,
+    super: false,
+    hyper: false,
+    capsLock: false,
+    numLock: false,
+    ...pressed,
+  };
+}
 
 /** One choice question as the shared contract carries it. */
 function question(overrides: Partial<ChoiceQuestion> = {}): ChoiceQuestion {
@@ -230,6 +264,52 @@ describe("choice question card submission", () => {
   });
 });
 
+describe("choice question card keys", () => {
+  test("AC-9: a plain tab is the right arrow", () => {
+    expect(choiceKey(TAB, inkKey({ tab: true }))).toEqual({ kind: "right" });
+  });
+
+  test("AC-10: shift-tab stays off the card", () => {
+    // Shift-tab keeps cycling the chat's mode, so the card reads nothing from it.
+    expect(choiceKey("", inkKey({ tab: true, shift: true }))).toBeUndefined();
+  });
+});
+
+describe("choice question card tab key", () => {
+  test("AC-11: a plain tab draws the second question's tab", () => {
+    const two = [
+      question({ header: "Runner" }),
+      question({ header: "Scope", question: "Which scope?", options: [{ label: "unit" }, { label: "e2e" }] }),
+    ];
+    const card = mount(askEvent(two));
+    expect(card.frame()).toContain("Which runner?");
+    card.type(TAB);
+    const frame = card.frame();
+    expect(frame).toContain("Which scope?");
+    expect(frame).toContain("1. unit");
+  });
+
+  test("AC-12: a plain tab while the Other... box is open leaves the draft and the tab alone", () => {
+    const two = [
+      question({ allowOther: true }),
+      question({ header: "Scope", question: "Which scope?", options: [{ label: "unit" }, { label: "e2e" }] }),
+    ];
+    const card = mount(askEvent(two));
+    card.type(DOWN);
+    card.type(DOWN);
+    card.type(RETURN);
+    card.type("den");
+    expect(card.frame()).toContain("den");
+    card.type(TAB);
+    const frame = card.frame();
+    // Editing is the one state the tab key does nothing in: the draft is still being typed.
+    expect(frame).toContain("den");
+    expect(frame).toContain("Which runner?");
+    expect(frame).not.toContain("Which scope?");
+    expect(card.answer).not.toHaveBeenCalled();
+  });
+});
+
 describe("choice question card countdown", () => {
   test("the countdown arms one tick through the card's clock seam and clears it on unmount", async () => {
     const original = { ..._askCardDeps };
@@ -268,7 +348,8 @@ describe("choice question card in the chat screen", () => {
     const frame = (screen.ui.lastFrame() ?? "").split("\n").map((row) => Bun.stripANSI(row).trimEnd());
     const drawn = frame.join("\n");
     expect(drawn).toContain("[Runner]");
-    expect(drawn).toContain("[Submit]");
+    expect(drawn).toContain("Submit");
+    expect(drawn).not.toContain("[Submit]");
     expect(drawn).toContain("Which runner?");
     expect(drawn).toContain("1. bun");
     expect(drawn).toContain("expires in");
@@ -288,8 +369,11 @@ describe("choice question card drawing", () => {
     const card = mount(askEvent(two));
     const frame = card.frame();
     expect(frame).toContain("[Runner]");
-    expect(frame).toContain("[Scope]");
-    expect(frame).toContain("[Submit]");
+    expect(frame).toContain("Scope");
+    expect(frame).toContain("Submit");
+    // Only the tab being shown is bracketed.
+    expect(frame).not.toContain("[Scope]");
+    expect(frame).not.toContain("[Submit]");
     expect(frame).toContain("Which runner?");
     expect(frame).toContain("1. bun");
     expect(frame).toContain("Other...");

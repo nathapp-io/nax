@@ -35,10 +35,23 @@ const HINT_SEPARATOR = " · ";
 const HINT_SINGLE = "enter chooses";
 const HINT_MULTI = "space toggles · enter continues";
 const HINT_OTHER = "down for Other";
-const HINT_TABS = "left/right for tabs";
+const HINT_TABS = "tab or left/right for tabs";
 const HINT_EDITING = "type · enter keeps · esc cancels";
 const HINT_REVIEW = "enter submits · up/down scrolls · left goes back";
 const HINT_DECLINE = "esc declines";
+/** The most options a number key picks: a digit picks `1` to `9`, and never a tenth. */
+const MAX_PICKS = 9;
+/** What separates two tabs in the strip: two columns, so a tab's own brackets stand apart. */
+const TAB_SEPARATOR = SPACE.repeat(2);
+/** The strip's last tab, always offered and never bracketed: it is a step, not a question. */
+const SUBMIT_LABEL = "Submit";
+/** The brackets the tab being shown is wrapped in, so the active tab reads without colour. */
+const ACTIVE_TAB_OPEN = "[";
+const ACTIVE_TAB_CLOSE = "]";
+/** How far a review answer is indented: two columns, so it reads under its question text. */
+const REVIEW_ANSWER_INDENT = SPACE.repeat(2);
+/** What `formatChoiceAnswers` puts between a question and its answer. */
+const ANSWER_ARROW = " -> ";
 
 /**
  * The text an option's description row draws, flattened, or `undefined` when the option draws
@@ -97,18 +110,46 @@ export function markerRow(count: number, text: string, context: LayoutContext): 
   return cutRow([styled(`(${count} ${text})`, { color: "muted" })], context);
 }
 
-/** The tab strip `[Header] [Header] [Submit]`: the active tab bold, an answered one in success. */
+/**
+ * The blank row a card draws between its last option and its hint. It carries one space, not no
+ * spans: a row of no spans draws nothing at all, so the row the frame reserved would not exist.
+ */
+export function blankRow(): StyledLine {
+  return [styled(SPACE)];
+}
+
+/**
+ * One tab's label: the check glyph and the header when the question is answered, the header
+ * alone when it is not — flattened, because a tab is one row by definition. The tab being shown
+ * is wrapped in brackets around that label, so the active tab reads without its colour, and an
+ * answered one reads without its colour too.
+ */
+function tabLabel(question: ChoiceQuestion, answered: boolean, active: boolean, context: LayoutContext): string {
+  const check = answered ? `${context.theme.glyphs.check}${SPACE}` : "";
+  const label = `${check}${oneLine(question.header)}`;
+  return active ? `${ACTIVE_TAB_OPEN}${label}${ACTIVE_TAB_CLOSE}` : label;
+}
+
+/**
+ * The tab strip `[✓ Header]  Header  Submit`: the active tab bold and in brackets, an answered
+ * one in the success colour behind its check glyph, the rest muted, and `Submit` last and
+ * unbracketed. Two spaces separate the tabs.
+ *
+ * The styles stay exactly as they were — bold for the tab being shown, success for an answered
+ * one, muted for the rest — and the marks are drawn on top of them, so neither the colour nor
+ * the brackets is the only thing saying which tab is which.
+ */
 export function tabStripRows(model: AskCardChoiceQuestion, state: ChoiceState, context: LayoutContext): StyledLine[] {
   if (model.questions.length < 2 || state.review) return [];
   const spans: Span[] = [];
   for (const [index, question] of model.questions.entries()) {
-    if (index > 0) spans.push(styled(SPACE));
+    if (index > 0) spans.push(styled(TAB_SEPARATOR));
     const answered = (state.selected[index]?.length ?? 0) > 0 || state.other[index] !== undefined;
     const style: SpanStyle =
       index === state.tab ? { bold: true } : answered ? { color: "success" } : { color: "muted" };
-    spans.push(styled(`[${oneLine(question.header)}]`, style));
+    spans.push(styled(tabLabel(question, answered, index === state.tab, context), style));
   }
-  spans.push(styled(SPACE), styled("[Submit]", { color: "muted" }));
+  spans.push(styled(TAB_SEPARATOR), styled(SUBMIT_LABEL, { color: "muted" }));
   return [...wrapSpans(spans, { width: context.width })];
 }
 
@@ -185,23 +226,45 @@ export function optionListItems(question: ChoiceQuestion, state: ChoiceState, co
 }
 
 /**
- * The review step's rows in groups, one per question: its header and then the line its answer
- * reads as. The window keeps a group whole, so the review never shows a question's header with
- * its answer scrolled out of the card — and both rows are flattened, because each is one row by
- * definition while `formatChoiceAnswers` passes a question's own line breaks through.
+ * The answer one question's review row draws: the line `formatChoiceAnswers` reports, with its
+ * leading `<question> -> ` taken off, so the row carries the answer alone and a skipped
+ * question reads `(skipped)`.
+ */
+function reviewAnswer(question: ChoiceQuestion, answer: ChoiceAnswer): string {
+  const line = oneLine(formatChoiceAnswers([question], [answer]));
+  const questionPart = `${oneLine(question.question)}${ANSWER_ARROW}`;
+  return line.startsWith(questionPart) ? line.slice(questionPart.length) : line;
+}
+
+/**
+ * The review step's rows in groups, three per question: its header (bold), its question text
+ * (muted, and one cut row whatever it says) and its answer indented by two spaces. The window
+ * keeps a group whole, so the review never shows a question's header with its answer scrolled
+ * out of the card.
+ *
+ * All three are flattened: each is one row by definition while `formatChoiceAnswers` passes a
+ * question's own line breaks through.
  */
 export function reviewGroups(model: AskCardChoiceQuestion, state: ChoiceState, context: LayoutContext): StyledLine[][] {
   return model.questions.map((question, tab) => [
     cutRow([styled(oneLine(question.header), { bold: true })], context),
-    cutRow([styled(oneLine(formatChoiceAnswers([question], [answerOf(state, tab)])))], context),
+    elidedRow(question.question, { color: "muted" }, context),
+    cutRow([styled(`${REVIEW_ANSWER_INDENT}${reviewAnswer(question, answerOf(state, tab))}`)], context),
   ]);
+}
+
+/** How many options a single-select question's number keys pick: at least two, at most nine. */
+function picksText(question: ChoiceQuestion): string {
+  return `1-${Math.min(question.options.length, MAX_PICKS)} picks`;
 }
 
 /** The hint row's words: what the keys do in the state the card is in. */
 function hintText(question: ChoiceQuestion, state: ChoiceState, multiTab: boolean): string {
   if (state.editing) return `${HINT_EDITING}${HINT_SEPARATOR}${HINT_DECLINE}`;
   if (state.review) return `${HINT_REVIEW}${HINT_SEPARATOR}${HINT_DECLINE}`;
-  const parts = [question.multiSelect ? HINT_MULTI : HINT_SINGLE];
+  // A single-select question's numbers pick an option outright; a multi-select's only toggle.
+  const enter = question.multiSelect ? HINT_MULTI : `${HINT_SINGLE}${HINT_SEPARATOR}${picksText(question)}`;
+  const parts = [enter];
   if (question.allowOther) parts.push(HINT_OTHER);
   if (multiTab) parts.push(HINT_TABS);
   parts.push(HINT_DECLINE);

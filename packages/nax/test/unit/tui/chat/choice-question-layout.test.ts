@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type ChoiceAnswer, type ChoiceQuestion, formatChoiceAnswers } from "@nathapp/nax-agent";
+import type { ChoiceQuestion } from "@nathapp/nax-agent";
 import type { ChatPendingAsk, HostChoiceAsk } from "@/chat";
 import { askCardLayout, measureAskCard } from "@/tui/chat/AskCard";
 import { type AskCardChoiceQuestion, askCardModel } from "@/tui/chat/ask-card";
@@ -92,11 +92,6 @@ const MANY: readonly ChoiceQuestion[] = [
   }),
 ];
 
-/** One question's answer out of a whole selection, as the review assertions spell it. */
-function answerAt(selected: readonly (readonly number[])[], tab: number): ChoiceAnswer {
-  return { selected: selected[tab] ?? [] };
-}
-
 describe("choiceQuestionLayout tab strip", () => {
   test("AC-3: two questions draw a tab strip naming both headers and Submit", () => {
     const card = model([
@@ -104,15 +99,18 @@ describe("choiceQuestionLayout tab strip", () => {
       question({ header: "Scope", question: "Which scope?", options: [{ label: "unit" }, { label: "e2e" }] }),
     ]);
     const frame = rows(draw(card, stateFor(card))).join("\n");
+    // Only the tab being shown is bracketed; `Submit` is a step, not a question.
     expect(frame).toContain("[Runner]");
-    expect(frame).toContain("[Scope]");
-    expect(frame).toContain("[Submit]");
+    expect(frame).toContain("Scope");
+    expect(frame).not.toContain("[Scope]");
+    expect(frame).toContain("Submit");
+    expect(frame).not.toContain("[Submit]");
   });
 
   test("AC-3: one question draws no tab strip", () => {
     const card = model([question({ header: "Runner" })]);
     const frame = rows(draw(card, stateFor(card))).join("\n");
-    expect(frame).not.toContain("[Submit]");
+    expect(frame).not.toContain("Submit");
     expect(frame).not.toContain("[Runner]");
   });
 });
@@ -404,7 +402,7 @@ describe("choiceQuestionLayout single-row text", () => {
 });
 
 describe("choiceQuestionLayout review step", () => {
-  test("AC-9: the review step lists each header with its formatChoiceAnswers line", () => {
+  test("AC-9: the review step lists each header, its question text and its answer", () => {
     const questions: readonly [ChoiceQuestion, ChoiceQuestion] = [
       question({ header: "Runner" }),
       question({ header: "Scope", question: "Which scope?", options: [{ label: "unit" }, { label: "e2e" }] }),
@@ -412,9 +410,11 @@ describe("choiceQuestionLayout review step", () => {
     const card = model(questions);
     const drawn = rows(draw(card, stateFor(card, { review: true, selected: [[1], [0]] })));
     expect(drawn).toContain("Runner");
-    expect(drawn).toContain(formatChoiceAnswers([questions[0]], [{ selected: [1] }]));
+    expect(drawn).toContain("Which runner?");
+    expect(drawn).toContain("  vitest");
     expect(drawn).toContain("Scope");
-    expect(drawn).toContain(formatChoiceAnswers([questions[1]], [{ selected: [0] }]));
+    expect(drawn).toContain("Which scope?");
+    expect(drawn).toContain("  unit");
   });
 
   test("AC-9: every question's review answer is reachable at the measured minimum", () => {
@@ -422,25 +422,29 @@ describe("choiceQuestionLayout review step", () => {
       question({ header: `Q${n}`, question: `Question ${n}?`, options: [{ label: "yes" }, { label: "no" }] }),
     );
     const selected = [[0], [1], [0], [1]];
+    /** The row a question's answer draws: the labels alone, indented two columns. */
+    const answerRow = (tab: number) => `  ${questions[tab]?.options[selected[tab]?.[0] ?? 0]?.label ?? ""}`;
     const card = model(questions);
     const minimum = measure(card).minimum;
     for (const [cursor, question] of questions.entries()) {
       const drawn = draw(card, stateFor(card, { review: true, cursor, selected }), minimum);
       const frame = rows(drawn);
       expect(drawn.rows).toBeLessThanOrEqual(minimum);
-      // The question the window is on is drawn whole: its header and its answer.
+      // The question the window is on is drawn whole: its header, its question text and its answer.
       expect(frame).toContain(question.header);
-      expect(frame).toContain(formatChoiceAnswers([question], [answerAt(selected, cursor)]));
+      expect(frame).toContain(question.question);
+      expect(frame).toContain(answerRow(cursor));
       // Nothing is clipped: the frame's rules still close the card.
       expect(frame[0]).toBe(THEME.glyphs.rule.repeat(WIDTH));
       expect(frame.at(-1)).toBe(THEME.glyphs.rule.repeat(WIDTH));
     }
-    // The window really moved: the last question's answer is only on screen at the bottom.
+    // The window really moved: the last question is only on screen at the bottom. The answer
+    // rows of two questions can read alike, so the header is what names the question drawn.
     const atTop = rows(draw(card, stateFor(card, { review: true, cursor: 0, selected }), minimum));
-    expect(atTop).not.toContain(formatChoiceAnswers([questions[3]], [answerAt(selected, 3)]));
+    expect(atTop).not.toContain(questions[3]?.header ?? "");
     expect(atTop.join("\n")).toContain("more below");
     const atBottom = rows(draw(card, stateFor(card, { review: true, cursor: 3, selected }), minimum));
-    expect(atBottom).not.toContain(formatChoiceAnswers([questions[0]], [answerAt(selected, 0)]));
+    expect(atBottom).not.toContain(questions[0]?.header ?? "");
     expect(atBottom.join("\n")).toContain("more above");
     expect(atBottom.at(-1)).toBe(THEME.glyphs.rule.repeat(WIDTH));
   });

@@ -4,7 +4,8 @@
  * The card is framed like every other ask: the theme's rule across the top, the title, then
  * the question set. A set of two or more questions gets a tab strip; the tab being shown gets
  * its prompt, its question and its options; and the card closes on the keys it answers to, the
- * countdown and the bottom rule. `choiceQuestionLayout` never draws more rows than the budget
+ * countdown and the bottom rule, with a blank row between the last option and the hint when the
+ * budget leaves room for one. `choiceQuestionLayout` never draws more rows than the budget
  * it is given, so the screen can reserve exactly what the card will draw.
  *
  * The rows themselves are built by `choice-question-rows.ts` and windowed by
@@ -30,6 +31,7 @@ import type { ChoiceQuestion } from "@nathapp/nax-agent";
 import type { AskBorder, AskCardChoiceQuestion } from "./ask-card";
 import { type ChoiceState, initialChoiceState } from "./choice-question";
 import {
+  blankRow,
   elidedRow,
   hasDescriptionRow,
   hintRows,
@@ -53,6 +55,8 @@ const OPTION_ITEM_ROWS = 1;
 const OPTION_ITEM_WITH_DESCRIPTION_ROWS = 2;
 /** What a text section keeps when it is collapsed: one row, cut to the width and marked. */
 const ONE_TEXT_ROW = 1;
+/** The blank row the card draws between its last option row and its hint. */
+const BLANK_ROW = 1;
 /** "Unlimited": a budget no card can reach, so a measurement sees the whole drawing. */
 export const CHOICE_UNLIMITED_BUDGET = Number.POSITIVE_INFINITY;
 
@@ -82,7 +86,11 @@ export interface ChoiceQuestionLayout {
    * withholds first.
    */
   readonly middle: readonly StyledLine[];
-  /** The hint row, the countdown and the frame's bottom rule — never withheld. */
+  /**
+   * The blank row above the hint when the budget leaves room for it, then the hint row, the
+   * countdown and the frame's bottom rule. None of them is ever withheld, and the blank is
+   * drawn only when nothing else needed its row (see `blankRowFits`).
+   */
   readonly tail: readonly StyledLine[];
   /** How many list items the window withheld — the count its `(n more ...)` rows stand for. */
   readonly elided: number;
@@ -126,6 +134,17 @@ interface BodyRows {
   readonly questionRows: readonly StyledLine[];
   readonly middle: readonly StyledLine[];
   readonly elided: number;
+}
+
+/**
+ * Whether the card can afford the blank row it draws between its last option row and the hint.
+ * The blank is the first row a short budget withholds: it is drawn only when the option window
+ * withheld nothing and left a row spare, so reserving it never costs the person an option, a
+ * question row or a prompt row they would otherwise have seen.
+ */
+function blankRowFits(drawn: BodyRows, room: number): boolean {
+  const used = drawn.promptRows.length + drawn.questionRows.length + drawn.middle.length;
+  return drawn.elided === 0 && used + BLANK_ROW <= room;
 }
 
 /** A section's rows: none of them, all of them, or — collapsed — the one marked row. */
@@ -221,7 +240,12 @@ export function choiceQuestionLayout(
   const promptAll = model.prompt === "" ? [] : textRows(model.prompt, {}, context);
   const body = bodyRows(model, state, question, promptAll, room, context);
   head.push(...body.promptRows, ...body.questionRows);
-  return clipToBudget(head, body.middle, tail, body.elided, budget);
+  // The blank row between the last option row and the hint, drawn only when the body left the
+  // row spare. It opens the tail so the option window's own rows stay the window's: nothing the
+  // window reports is a row it did not draw.
+  const blank = question !== undefined && !state.review && blankRowFits(body, room);
+  const fittedTail = blank ? [blankRow(), ...tail] : tail;
+  return clipToBudget(head, body.middle, fittedTail, body.elided, budget);
 }
 
 /**

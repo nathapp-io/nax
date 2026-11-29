@@ -1,0 +1,270 @@
+/**
+ * US-002: the choice card's tab strip, its review step, its hint and the blank row between the
+ * last option and that hint.
+ *
+ * The rows are built by `choice-question-rows.ts`, which is module-internal to `src/tui/chat/`
+ * (no barrel export), so every case here reaches them the way the screen does: through
+ * `choiceQuestionLayout`.
+ */
+import { describe, expect, test } from "bun:test";
+import type { ChoiceQuestion } from "@nathapp/nax-agent";
+import type { ChatPendingAsk } from "@/chat";
+import { type AskCardChoiceQuestion, askCardModel } from "@/tui/chat/ask-card";
+import { type ChoiceState, initialChoiceState } from "@/tui/chat/choice-question";
+import { choiceQuestionLayout } from "@/tui/chat/choice-question-layout";
+import { displayWidth, plainText } from "@/tui/chat/styled-line";
+import { type ChatTheme, resolveChatTheme } from "@/tui/chat/theme";
+
+/** Colour off: every row is the plain characters, so a row can be compared whole. */
+const THEME: ChatTheme = resolveChatTheme({ env: {}, colorLevel: 0 });
+/** Wide enough that no row in these cases wraps. */
+const WIDTH = 160;
+/** An expiry that does not parse, so the countdown is the one row `expires in 0:00`. */
+const EXPIRES_AT = "later";
+/** The instant the card's clock is read at; the model reads none. */
+const NOW_MS = Date.parse("2026-01-01T00:00:00.000Z");
+/** "Unlimited": a budget no card can reach, so nothing is withheld. */
+const UNLIMITED = Number.POSITIVE_INFINITY;
+/** An answered tab's mark, and what separates two tabs. */
+const CHECK = `${THEME.glyphs.check} `;
+const TWO_SPACES = "  ";
+/** What separates the parts of the hint row. */
+const HINT_SEPARATOR = " · ";
+/** The blank row a card draws: one space, because a row of no spans draws nothing at all. */
+const BLANK_ROW = " ";
+/** The blank columns that keep the rows in column. */
+const BLANK_POINTER = " ".repeat(displayWidth(THEME.glyphs.pointer) + 1);
+
+type ChatQuestion = Extract<ChatPendingAsk, { type: "question" }>;
+
+/** One choice question as the shared contract carries it. */
+function question(overrides: Partial<ChoiceQuestion> = {}): ChoiceQuestion {
+  return {
+    header: "Runner",
+    question: "Which runner?",
+    options: [{ label: "bun" }, { label: "vitest" }],
+    multiSelect: false,
+    allowOther: true,
+    required: true,
+    ...overrides,
+  };
+}
+
+/** One question ask, as the session raises it. */
+function ask(questions: readonly ChoiceQuestion[]): ChatQuestion {
+  return {
+    type: "question",
+    sessionId: "s1",
+    turnId: "t1",
+    at: "2026-01-01T00:00:00.000Z",
+    metadata: {},
+    requestId: "q1",
+    text: "the rendered text the card does not draw",
+    expiresAt: EXPIRES_AT,
+    questions,
+  };
+}
+
+/** The choice-question model the card draws, built the way the screen builds it. */
+function model(questions: readonly ChoiceQuestion[]): AskCardChoiceQuestion {
+  const built = askCardModel(ask(questions), { canRemember: false, entries: [] });
+  if (built.kind !== "choice-question") throw new Error(`expected a choice-question, got ${built.kind}`);
+  return built;
+}
+
+/** A card's state on its first tab: nothing chosen, nothing open. */
+function stateFor(card: AskCardChoiceQuestion, overrides: Partial<ChoiceState> = {}): ChoiceState {
+  return { ...initialChoiceState(card.questions), ...overrides };
+}
+
+/** Every row the card draws, in the order it draws them. */
+function rows(layout: ReturnType<typeof choiceQuestionLayout>): string[] {
+  return [...layout.head, ...layout.middle, ...layout.tail].map(plainText);
+}
+
+/** The card's rows at one width and budget, in the plain theme. */
+function draw(card: AskCardChoiceQuestion, state: ChoiceState, budget = UNLIMITED, width = WIDTH) {
+  return choiceQuestionLayout(card, state, { width, budget, theme: THEME, expiresAt: EXPIRES_AT, nowMs: NOW_MS });
+}
+
+/** The one row of a drawing that carries `marker`. */
+function rowWith(drawn: ReturnType<typeof choiceQuestionLayout>, marker: string): string {
+  const found = rows(drawn).filter((row) => row.includes(marker));
+  expect(found).toHaveLength(1);
+  return found[0] ?? "";
+}
+
+/** Two questions: enough for a tab strip, and enough for a two-group review. */
+function twoQuestions(): readonly ChoiceQuestion[] {
+  return [
+    question({ header: "Runner" }),
+    question({ header: "Scope", question: "Which scope?", options: [{ label: "unit" }, { label: "e2e" }] }),
+  ];
+}
+
+describe("choiceQuestionLayout tab strip", () => {
+  test("AC-1: only the active tab is bracketed", () => {
+    const card = model(twoQuestions());
+    const strip = rowWith(draw(card, stateFor(card)), "Submit");
+    expect(strip).toBe(`[Runner]${TWO_SPACES}Scope${TWO_SPACES}Submit`);
+    expect(strip).toContain("[Runner]");
+    // The second header carries no brackets of its own.
+    expect(strip).not.toContain("[Scope");
+  });
+
+  test("AC-2: an answered tab starts with the check glyph and keeps no brackets while it is inactive", () => {
+    const card = model(twoQuestions());
+    // The first question is answered and the second tab is the one shown.
+    const strip = rowWith(draw(card, stateFor(card, { selected: [[0], []], tab: 1 })), "Submit");
+    expect(strip).toBe(`${CHECK}Runner${TWO_SPACES}[Scope]${TWO_SPACES}Submit`);
+    expect(strip.startsWith(THEME.glyphs.check + " ")).toBe(true);
+  });
+
+  test("AC-3: an active answered tab wraps the check and the header in one pair of brackets", () => {
+    const card = model(twoQuestions());
+    const strip = rowWith(draw(card, stateFor(card, { selected: [[0], []], tab: 0 })), "Submit");
+    expect(strip).toBe(`[${CHECK}Runner]${TWO_SPACES}Scope${TWO_SPACES}Submit`);
+    expect(strip.startsWith(`[${THEME.glyphs.check} Runner]`)).toBe(true);
+  });
+
+  test("AC-4: the strip ends in an unbracketed Submit, two spaces from the tab before it", () => {
+    const card = model(twoQuestions());
+    const strip = rowWith(draw(card, stateFor(card)), "Submit");
+    expect(strip.endsWith("Submit")).toBe(true);
+    expect(strip).not.toContain("[Submit]");
+    // Splitting on exactly two spaces gives the three tabs and nothing between them.
+    expect(strip.split(TWO_SPACES)).toEqual(["[Runner]", "Scope", "Submit"]);
+    expect(strip).not.toContain("   ");
+  });
+
+  test("AC-18: a header carrying a line break stays on the one strip row, flattened", () => {
+    const card = model([question({ header: "Spec\nwriter" }), question({ header: "Scope", question: "Which scope?" })]);
+    const drawn = draw(card, stateFor(card));
+    const strip = rows(drawn).filter((row) => row.includes("Submit"));
+    expect(strip).toHaveLength(1);
+    expect(strip[0]).toBe(`[Spec writer]${TWO_SPACES}Scope${TWO_SPACES}Submit`);
+    expect(rows(drawn).some((row) => row.includes("\n"))).toBe(false);
+  });
+});
+
+describe("choiceQuestionLayout review step", () => {
+  test("AC-5: each question draws its header, its question text and its indented answer", () => {
+    const card = model(twoQuestions());
+    const drawn = draw(card, stateFor(card, { review: true, selected: [[1], [0]] }));
+    expect(drawn.middle.map(plainText)).toEqual([
+      "Runner",
+      "Which runner?",
+      "  vitest",
+      "Scope",
+      "Which scope?",
+      "  unit",
+    ]);
+    // The header is bold, the question text muted, and the answer indented by two spaces.
+    expect(drawn.middle[0]?.[0]?.bold).toBe(true);
+    expect(drawn.middle[1]?.[0]?.color).toBe("muted");
+    expect(plainText(drawn.middle[2] ?? []).startsWith("  ")).toBe(true);
+  });
+
+  test("AC-6: the answer row carries the labels alone, not the question text", () => {
+    const checks = question({
+      header: "Checks",
+      question: "Which checks?",
+      multiSelect: true,
+      allowOther: false,
+      options: [{ label: "lint" }, { label: "tests" }, { label: "e2e" }],
+    });
+    const card = model([checks]);
+    const drawn = draw(card, stateFor(card, { review: true, selected: [[0, 1]] }));
+    expect(plainText(drawn.middle[2] ?? [])).toBe("  lint, tests");
+    expect(plainText(drawn.middle[2] ?? [])).not.toContain("Which checks?");
+  });
+
+  test("AC-7: an unanswered question's answer row reads (skipped)", () => {
+    const optional = question({ header: "Notes", question: "Any notes?", required: false });
+    const card = model([optional]);
+    const drawn = draw(card, stateFor(card, { review: true }));
+    expect(plainText(drawn.middle[2] ?? [])).toBe("  (skipped)");
+  });
+
+  test("AC-8: a question text wider than the card is one row, cut and marked", () => {
+    const wordy = question({ question: "word ".repeat(20).trim() });
+    const card = model([wordy]);
+    const drawn = draw(card, stateFor(card, { review: true, selected: [[0]] }), UNLIMITED, 40);
+    // Three rows for the one question: the cut text did not become a second row.
+    expect(drawn.middle).toHaveLength(3);
+    const questionRow = plainText(drawn.middle[1] ?? []);
+    expect(displayWidth(questionRow)).toBe(40);
+    expect(questionRow.endsWith(THEME.glyphs.ellipsis)).toBe(true);
+  });
+
+  test("AC-19: an answer carrying a line break stays on the one answer row", () => {
+    const card = model([question({ allowOther: true })]);
+    const drawn = draw(card, stateFor(card, { review: true, selected: [[]], other: ["fix\nlater"] }));
+    expect(drawn.middle.map(plainText)).toEqual(["Runner", "Which runner?", '  Other: "fix later"']);
+    expect(rows(drawn)).toHaveLength(drawn.rows);
+  });
+});
+
+describe("choiceQuestionLayout hint", () => {
+  test("AC-13: a multi-question card names the tab key beside the arrows", () => {
+    const card = model(twoQuestions());
+    const hint = rowWith(draw(card, stateFor(card)), "enter chooses");
+    expect(hint).toContain("tab or left/right for tabs");
+  });
+
+  test("AC-14: a single-select hint says how many numbers pick an option", () => {
+    const three = question({ allowOther: false, options: [{ label: "bun" }, { label: "vitest" }, { label: "node" }] });
+    const card = model([three]);
+    const hint = rowWith(draw(card, stateFor(card)), "enter chooses");
+    expect(hint.startsWith(`enter chooses${HINT_SEPARATOR}1-3 picks`)).toBe(true);
+  });
+
+  test("AC-15: the picks count stops at nine", () => {
+    const many = question({
+      allowOther: false,
+      options: Array.from({ length: 12 }, (_unused, index) => ({ label: `option ${index + 1}` })),
+    });
+    const card = model([many]);
+    const hint = rowWith(draw(card, stateFor(card)), "enter chooses");
+    expect(hint).toContain("1-9 picks");
+    expect(hint).not.toContain("1-12 picks");
+  });
+
+  test("AC-16: a multi-select hint states no picks count", () => {
+    const card = model([question({ multiSelect: true })]);
+    const hint = rowWith(draw(card, stateFor(card)), "space toggles");
+    expect(hint).not.toContain("picks");
+  });
+});
+
+describe("choiceQuestionLayout blank row before the hint", () => {
+  test("AC-17: a blank row separates the Other... row from the first hint row", () => {
+    const card = model([question({ allowOther: true })]);
+    const drawn = rows(draw(card, stateFor(card)));
+    const other = drawn.indexOf(`${BLANK_POINTER}Other...`);
+    expect(other).toBeGreaterThan(-1);
+    expect(drawn[other + 1]).toBe(BLANK_ROW);
+    expect(drawn[other + 2]).toContain("enter chooses");
+  });
+
+  test("AC-17: without an Other... row the blank follows the last option", () => {
+    const card = model([question({ allowOther: false })]);
+    const drawn = rows(draw(card, stateFor(card)));
+    const last = drawn.indexOf(`${BLANK_POINTER}2. vitest`);
+    expect(last).toBeGreaterThan(-1);
+    expect(drawn[last + 1]).toBe(BLANK_ROW);
+    expect(drawn[last + 2]).toContain("enter chooses");
+    // The blank row is a row with a space in it, not an empty line ink would not draw.
+    expect(drawn).toHaveLength(draw(card, stateFor(card)).rows);
+  });
+
+  test("AC-17: the blank is a row carrying one space, counted as a row", () => {
+    const card = model([question({ allowOther: true })]);
+    const drawn = draw(card, stateFor(card));
+    // A row of no spans draws nothing at all, so the blank carries one space and is a row the
+    // layout counts: the drawing is as many rows as it says it is.
+    const blanks = [...drawn.middle, ...drawn.tail].map(plainText).filter((row) => row === BLANK_ROW);
+    expect(blanks).toHaveLength(1);
+    expect(rows(drawn)).toHaveLength(drawn.rows);
+  });
+});

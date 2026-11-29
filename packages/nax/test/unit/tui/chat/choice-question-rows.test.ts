@@ -279,14 +279,18 @@ describe("choice card option window", () => {
   test("F1: a budget too small for one whole item draws none of it, never half", () => {
     const card = model([question({ allowOther: false, options: DESCRIBED_OPTIONS })]);
     const full = draw(card, stateFor(card));
+    // The rows the option window's budget does not share: the head, and the tail without the
+    // blank row US-002 draws above the hint — the blank is only drawn when the window left a
+    // row spare, so counting it here would be counting a row the window already had.
+    const fixed = full.head.length + full.tail.filter((row) => plainText(row).trim() !== "").length;
     // `head` already carries the question row, so one more row is all the list is given: a
     // two-row option item cannot fit in it at all.
-    const oneRow = draw(card, stateFor(card, { cursor: 1 }), full.head.length + full.tail.length + 1);
+    const oneRow = draw(card, stateFor(card, { cursor: 1 }), fixed + 1);
     expect(oneRow.middle).toEqual([]);
     expect(oneRow.elided).toBe(DESCRIBED_OPTIONS.length);
     // One row more fits the item itself — its marker rows are what is given up — and it is
     // drawn whole, label row and description row together.
-    const itemOnly = draw(card, stateFor(card, { cursor: 1 }), full.head.length + full.tail.length + 2);
+    const itemOnly = draw(card, stateFor(card, { cursor: 1 }), fixed + 2);
     expect(itemOnly.middle.map(plainText)).toEqual([`${POINTER}2. two`, `${BLANK_POINTER}the two`]);
     // The floor is what those budgets are below: at `minimum` the item keeps its markers too.
     expect(draw(card, stateFor(card, { cursor: 1 }), measure(card).minimum).middle.map(plainText)).toContain(
