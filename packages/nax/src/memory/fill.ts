@@ -1,6 +1,6 @@
 /**
- * How full the rendered memory index is — the measurement the compaction offer,
- * the compaction prompt and the run's nearly-full notice share.
+ * How full the rendered memory index is — the measurement the chat's compaction
+ * card, the compaction prompt and the run's nearly-full notice share.
  *
  * The index the agent is handed is bounded by two caps (`renderMemoryIndex`): a
  * byte cap and a line cap. Fill is therefore the larger of the two ratios — an

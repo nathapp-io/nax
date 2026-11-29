@@ -2,7 +2,7 @@
  * compact-project.ts — one compaction: the plan a model proposes, checked, and
  * applied only if a person says yes.
  *
- * The flow is one shared by `nax memory compact` and the chat offer, and it has
+ * The flow is one shared by `nax memory compact` and the chat's compaction, and it has
  * exactly one billed step. Everything around it is deterministic: the candidates
  * come from the mirror, the facts from the repository, the fill from the index,
  * and the plan is re-validated against the mirror before anything is written.

@@ -234,7 +234,7 @@ function logCounts(report: CloseReport): void {
  * The line a run whose index is at its cap logs, or none when it has room.
  *
  * One read of the index, measured against the configured threshold and byte cap by the
- * same `memoryNearlyFull` the chat's offer asks: a run and a chat must agree on what
+ * same `memoryNearlyFull` the chat's memory notice asks: a run and a chat must agree on what
  * "nearly full" means. Nothing is compacted here — `nax run` never runs a compaction, so
  * the line names the command for the person instead.
  *
