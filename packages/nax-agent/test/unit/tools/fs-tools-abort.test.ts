@@ -48,9 +48,29 @@ function abortedSignal(): AbortSignal {
   return controller.signal;
 }
 
-/** A per-call signal that is present and live -- the signal-absent behaviour, plus a signal. */
-function liveSignal(): AbortSignal {
-  return new AbortController().signal;
+/**
+ * A live, non-aborted signal that counts every read of `aborted`.
+ *
+ * The parity ACs (AC-9..AC-12) say a present, live signal must change nothing --
+ * but "changes nothing" is also what an implementation that never looks at the
+ * signal does, so the write alone cannot tell a consulted signal from an
+ * ignored one. The read count is that difference, and it is the only
+ * observable one available: any OTHER difference in behaviour between a live
+ * signal and an absent one is exactly what those ACs forbid. The own getter
+ * shadows `AbortSignal.prototype.aborted` without changing its value, so the
+ * tool still sees an ordinary live signal.
+ */
+function countingSignal(): { readonly signal: AbortSignal; readonly reads: () => number } {
+  const controller = new AbortController();
+  let reads = 0;
+  Object.defineProperty(controller.signal, "aborted", {
+    configurable: true,
+    get() {
+      reads += 1;
+      return false;
+    },
+  });
+  return { signal: controller.signal, reads: () => reads };
 }
 
 function ctx(root: string, target: string, signal?: AbortSignal): ToolRunContext {
@@ -64,15 +84,16 @@ function ctx(root: string, target: string, signal?: AbortSignal): ToolRunContext
 }
 
 /**
- * A temporary git repository with two tracked files, so both halves of the
- * Delete ACs (aborted and live signal) run on a file Delete would otherwise
- * remove.
+ * A temporary git repository with the three tracked files the Delete ACs use:
+ * one deleted under a live signal, one with no signal at all, and one that a
+ * live signal must leave in place once its turn is over.
  */
 async function makeTrackedRepo(): Promise<string> {
   const root = makeTestDir("nax-fs-abort-git-");
   mkdirSync(join(root, "src"), { recursive: true });
   writeFileSync(join(root, "src", "live.ts"), "export const live = 1;\n");
   writeFileSync(join(root, "src", "absent.ts"), "export const absent = 2;\n");
+  writeFileSync(join(root, "src", "cancelled.ts"), "export const cancelled = 3;\n");
   await gitWithTimeout(["init", "-q", "."], root, 30_000);
   await gitWithTimeout(["config", "user.email", "t@example.com"], root, 30_000);
   await gitWithTimeout(["config", "user.name", "t"], root, 30_000);
@@ -203,62 +224,106 @@ describe("US-002: a present, live signal changes nothing", () => {
   test("AC-9: Write still writes, as it does with no signal", async () => {
     const live = join(root, "src", "live.ts");
     const absent = join(root, "src", "absent.ts");
+    const cancelled = join(root, "src", "cancelled.ts");
+    const counted = countingSignal();
+    // The counter starts at zero, so a read below can only come from the tool.
+    expect(counted.reads()).toBe(0);
 
-    const liveRes = await writeTool.run({ path: "src/live.ts", content: "written" }, ctx(root, live, liveSignal()));
+    const liveRes = await writeTool.run({ path: "src/live.ts", content: "written" }, ctx(root, live, counted.signal));
     const absentRes = await writeTool.run({ path: "src/absent.ts", content: "written" }, ctx(root, absent));
+    const cancelledRes = await writeTool.run(
+      { path: "src/cancelled.ts", content: "written" },
+      ctx(root, cancelled, abortedSignal()),
+    );
 
     expect(liveRes.isError).toBeFalsy();
     expect(absentRes.isError).toBeFalsy();
     expect(readFileSync(live, "utf8")).toBe("written");
     expect(readFileSync(absent, "utf8")).toBe("written");
+    // The live signal was CONSULTED, not ignored: an implementation that never
+    // reads `aborted` records no read here.
+    expect(counted.reads()).toBeGreaterThan(0);
+    // Same input, turn already over: refused with no effect. This contrast is
+    // why the test fails against code with no guard at all.
+    expect(cancelledRes.isError).toBe(true);
+    expect(existsSync(cancelled)).toBe(false);
   });
 
   test("AC-10: Edit still replaces, as it does with no signal", async () => {
     const live = join(root, "src", "live-edit.ts");
     const absent = join(root, "src", "absent-edit.ts");
-    writeFileSync(live, "before\n");
-    writeFileSync(absent, "before\n");
+    const cancelled = join(root, "src", "cancelled-edit.ts");
+    for (const file of [live, absent, cancelled]) writeFileSync(file, "before\n");
+    const counted = countingSignal();
+    expect(counted.reads()).toBe(0);
 
     const liveRes = await editTool.run(
       { path: "src/live-edit.ts", old_string: "before", new_string: "after" },
-      ctx(root, live, liveSignal()),
+      ctx(root, live, counted.signal),
     );
     const absentRes = await editTool.run(
       { path: "src/absent-edit.ts", old_string: "before", new_string: "after" },
       ctx(root, absent),
+    );
+    const cancelledRes = await editTool.run(
+      { path: "src/cancelled-edit.ts", old_string: "before", new_string: "after" },
+      ctx(root, cancelled, abortedSignal()),
     );
 
     expect(liveRes.isError).toBeFalsy();
     expect(absentRes.isError).toBeFalsy();
     expect(readFileSync(live, "utf8")).toBe("after\n");
     expect(readFileSync(absent, "utf8")).toBe("after\n");
+    expect(counted.reads()).toBeGreaterThan(0);
+    expect(cancelledRes.isError).toBe(true);
+    expect(readFileSync(cancelled, "utf8")).toBe("before\n");
   });
 
   test("AC-11: Delete still removes a tracked file, as it does with no signal", async () => {
     const repo = await makeTrackedRepo();
     const live = join(repo, "src", "live.ts");
     const absent = join(repo, "src", "absent.ts");
+    const cancelled = join(repo, "src", "cancelled.ts");
+    const counted = countingSignal();
+    expect(counted.reads()).toBe(0);
 
-    const liveRes = await deleteTool.run({ path: "src/live.ts" }, ctx(repo, live, liveSignal()));
+    const liveRes = await deleteTool.run({ path: "src/live.ts" }, ctx(repo, live, counted.signal));
     const absentRes = await deleteTool.run({ path: "src/absent.ts" }, ctx(repo, absent));
+    const cancelledRes = await deleteTool.run({ path: "src/cancelled.ts" }, ctx(repo, cancelled, abortedSignal()));
 
     expect(liveRes.isError).toBeFalsy();
     expect(absentRes.isError).toBeFalsy();
     expect(existsSync(live)).toBe(false);
     expect(existsSync(absent)).toBe(false);
+    expect(counted.reads()).toBeGreaterThan(0);
+    expect(cancelledRes.isError).toBe(true);
+    expect(existsSync(cancelled)).toBe(true);
   });
 
   test("AC-12: ScratchpadWrite still writes, as it does with no signal", async () => {
     const live = join(root, ".nax", "scratchpad", "live.md");
     const absent = join(root, ".nax", "scratchpad", "absent.md");
+    const cancelled = join(root, ".nax", "scratchpad", "cancelled.md");
+    const counted = countingSignal();
+    expect(counted.reads()).toBe(0);
 
-    const liveRes = await scratchpadWriteTool.run({ path: "live.md", content: "notes" }, ctx(root, live, liveSignal()));
+    const liveRes = await scratchpadWriteTool.run(
+      { path: "live.md", content: "notes" },
+      ctx(root, live, counted.signal),
+    );
     const absentRes = await scratchpadWriteTool.run({ path: "absent.md", content: "notes" }, ctx(root, absent));
+    const cancelledRes = await scratchpadWriteTool.run(
+      { path: "cancelled.md", content: "notes" },
+      ctx(root, cancelled, abortedSignal()),
+    );
 
     expect(liveRes.isError).toBeFalsy();
     expect(absentRes.isError).toBeFalsy();
     expect(readFileSync(live, "utf8")).toBe("notes");
     expect(readFileSync(absent, "utf8")).toBe("notes");
+    expect(counted.reads()).toBeGreaterThan(0);
+    expect(cancelledRes.isError).toBe(true);
+    expect(existsSync(cancelled)).toBe(false);
   });
 });
 
