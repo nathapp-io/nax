@@ -17,6 +17,7 @@ import {
   makeNaxConfig,
   makeTempDir,
   makeTestRuntime,
+  stampArtifactMtimes,
 } from "@test/helpers";
 import {
   CARRIED_RECORD_PREFIX,
@@ -118,11 +119,16 @@ const forge: ForgeDeps = {
 /** The real post step, with a recording forge in place of gh/glab. */
 const post = mock<typeof _botReviewDeps.postPrReview>(async (postInput) => postPrReview({ ...postInput, deps: forge }));
 
+/**
+ * Every persisted artifact gets a distinct, increasing mtime: "the newest artifact of this head" must not
+ * depend on the filesystem's timestamp resolution (see `stampArtifactMtimes`).
+ */
 beforeEach(() => {
   initLogger({ level: "silent" });
   tempDir = makeTempDir("bot-carried-");
   // The runtime's output dir is the artifact store `loadLatestReview` globs (B1).
   config = makeNaxConfig({ outputDir: tempDir });
+  stampArtifactMtimes();
   info = {
     number: PR,
     title: "PR",
