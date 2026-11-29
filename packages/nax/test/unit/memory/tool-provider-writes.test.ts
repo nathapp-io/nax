@@ -5,11 +5,13 @@
  * Covers US-009 AC-1..AC-12: a save that hands the host the note the model wrote in
  * the scope it named and answers with the result the host resolved, a save refused
  * for its shape before the host is asked, a save the store refuses (the reason the
- * model gets back), a forget that hands the host the scope, slug and reason, a
- * forget of a note the repository owns (the read-only refusal, which names the file
- * to edit), a forget of a note no scope holds (the same `no note` line `get`
- * answers with), and the two throws that are not refusals at all — a search and a
- * save that fail, which come back as `isError` rather than escaping the tool.
+ * model gets back), a save whose host still throws `MEMORY_FULL` — a code no branch
+ * maps any more, answered as the generic `save failed` line — a forget that hands the
+ * host the scope, slug and reason, a forget of a note the repository owns (the
+ * read-only refusal, which names the file to edit), a forget of a note no scope
+ * holds (the same `no note` line `get` answers with), and the two throws that are
+ * not refusals at all — a search and a save that fail, which come back as `isError`
+ * rather than escaping the tool.
  *
  * Everything runs against the real host over a temp global directory and a temp
  * repository, with its write and search methods wrapped in `mock()` so a case can
@@ -63,6 +65,16 @@ const REPLAY_BUDGET_INPUT = {
 
 /** What the host answers a forget of `old` with, when a case stubs the write. */
 const FORGET_RESULT: MemoryForgetResult = { slug: "old", status: "deleted", delivered: true };
+
+/**
+ * The message a `MEMORY_FULL` throw carries.
+ *
+ * nax refuses no save for being full any more, so no `failure()` branch maps this code: it
+ * reaches the tool as an ordinary failure and is reported as one. The code survives as a
+ * regression fixture for exactly that — a host (an older one, or a resumed run) still able to
+ * raise it must not get a line of its own back.
+ */
+const INDEX_FULL_MESSAGE = "memory index is full: a new note would drop entries from the index";
 
 describe("memory tool provider writes", () => {
   let globalDir: string;
@@ -195,20 +207,24 @@ describe("memory tool provider writes", () => {
       expect(result).toEqual({ isError: true, content: "[memory] save refused: secret (aws) must not be stored" });
     });
 
-    test("AC-18 (US-012) reports a full index with the compaction hint", async () => {
+    test("AC-6 answers a save whose host throws MEMORY_FULL as an error", async () => {
       saveSpy.mockImplementation(async () => {
-        throw new NaxError("memory index is full: a new note would drop entries from the index", "MEMORY_FULL", {
-          stage: "memory",
-        });
+        throw new NaxError(INDEX_FULL_MESSAGE, "MEMORY_FULL", { stage: "memory" });
       });
 
       const result = await run("save", REPLAY_BUDGET_INPUT);
 
-      expect(result).toEqual({
-        isError: true,
-        content:
-          "[memory] save refused: memory index is full: a new note would drop entries from the index; run nax memory compact, or overwrite an existing note",
+      expect(result.isError).toBe(true);
+    });
+
+    test("AC-7 answers that save with the generic failure line, without a compaction hint", async () => {
+      saveSpy.mockImplementation(async () => {
+        throw new NaxError(INDEX_FULL_MESSAGE, "MEMORY_FULL", { stage: "memory" });
       });
+
+      const result = await run("save", REPLAY_BUDGET_INPUT);
+
+      expect(result).toEqual({ isError: true, content: `[memory] save failed: ${INDEX_FULL_MESSAGE}` });
     });
 
     test("AC-12 resolves, rather than rejecting, when the host throws something else", async () => {

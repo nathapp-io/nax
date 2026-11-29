@@ -420,8 +420,8 @@ describe("createRunMemory", () => {
     await memory.close();
 
     expect({ before, after: memory.summary() }).toEqual({
-      before: { saved: 0, pending: 0, refusedFull: 0 },
-      after: { saved: 0, pending: 0, refusedFull: 0 },
+      before: { saved: 0, pending: 0 },
+      after: { saved: 0, pending: 0 },
     });
   });
 
@@ -431,7 +431,23 @@ describe("createRunMemory", () => {
 
       await runTool(memory, "save", REPLAY_BUDGET_INPUT);
 
-      expect(memory.summary()).toEqual({ saved: 1, pending: 0, refusedFull: 0 });
+      expect(memory.summary()).toEqual({ saved: 1, pending: 0 });
+    });
+
+    // The summary is two counts and nothing else: the run reports saves that landed, so a
+    // field counting a refusal would be a field nothing can ever raise. The key list is
+    // asserted as well as the object, because a shape that grew a third count would still
+    // equal the two fields above.
+    test("AC-8 reports one landed save as the two counts, and carries no refusal field", async () => {
+      const memory = await runMemory({ save: async (write) => saveResult(write.slug, "active") });
+
+      await runTool(memory, "save", REPLAY_BUDGET_INPUT);
+
+      const summary = memory.summary();
+      expect({ summary, keys: Object.keys(summary).sort() }).toEqual({
+        summary: { saved: 1, pending: 0 },
+        keys: ["pending", "saved"],
+      });
     });
 
     test("counts a pending save as both saved and pending", async () => {
@@ -439,7 +455,7 @@ describe("createRunMemory", () => {
 
       await runTool(memory, "save", REPLAY_BUDGET_INPUT);
 
-      expect(memory.summary()).toEqual({ saved: 1, pending: 1, refusedFull: 0 });
+      expect(memory.summary()).toEqual({ saved: 1, pending: 1 });
     });
 
     test("counts nothing for a save the store refused", async () => {
@@ -447,7 +463,7 @@ describe("createRunMemory", () => {
 
       await runTool(memory, "save", REPLAY_BUDGET_INPUT);
 
-      expect(memory.summary()).toEqual({ saved: 0, pending: 0, refusedFull: 0 });
+      expect(memory.summary()).toEqual({ saved: 0, pending: 0 });
     });
 
     test("does not count a refusal after a save the store took", async () => {
@@ -463,7 +479,7 @@ describe("createRunMemory", () => {
 
       await runTool(memory, "save", { ...REPLAY_BUDGET_INPUT, slug: "replay-window" });
 
-      expect(memory.summary()).toEqual({ saved: 1, pending: 0, refusedFull: 0 });
+      expect(memory.summary()).toEqual({ saved: 1, pending: 0 });
     });
 
     test("leaves the counts alone when a forget runs", async () => {
@@ -479,9 +495,9 @@ describe("createRunMemory", () => {
       const forgotten = await runTool(memory, "forget", { slug: "replay-budget", reason: "stale" });
 
       expect({ before, forgotten, after: memory.summary() }).toEqual({
-        before: { saved: 2, pending: 1, refusedFull: 0 },
+        before: { saved: 2, pending: 1 },
         forgotten: { content: JSON.stringify(FORGET_RESULT) },
-        after: { saved: 2, pending: 1, refusedFull: 0 },
+        after: { saved: 2, pending: 1 },
       });
     });
 
