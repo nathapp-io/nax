@@ -22,7 +22,10 @@
  *
  * The measurement is built from the same drawing code, which is what keeps a state-free
  * measurement honest — `measureFrameSurfaces` has no card state — by reporting the largest
- * draw the card can produce over every tab and the review step.
+ * draw the card can produce over every tab, answered and unanswered, and the review step.
+ * Answering is measured too because an answered tab carries the check glyph and so wraps into
+ * rows the unanswered strip does not: a card measured on the unanswered strip alone reserved
+ * fewer rows than it drew, and the strip took them out of the option window.
  *
  * Long option lists are windowed rather than truncated: the rows that fit keep the cursor
  * visible and `(n more above)` / `(n more below)` name the options the window refused, and
@@ -465,11 +468,37 @@ function clipToBudget(
   };
 }
 
-/** Every state the card can be measured in: each tab, and the review step it ends on. */
+/**
+ * The state with every question answered, on `tab`. An answered tab is drawn with the theme's
+ * check glyph and a space in front of its header — two columns wider than the same tab
+ * unanswered — so a strip of answered tabs can wrap into rows an unanswered strip does not.
+ * That makes these states the widest strip, and every tab a drawing the card can produce.
+ */
+function answeredState(model: AskCardChoiceQuestion, tab: number): ChoiceState {
+  const base = initialChoiceState(model.questions);
+  return { ...base, tab, selected: model.questions.map(() => [0]) };
+}
+
+/**
+ * Every state the card can be measured in: each tab and the review step it ends on, each with
+ * nothing answered and with every question answered. Both answers matter, because answering
+ * makes the strip taller: measuring only the unanswered strip reserved fewer rows than the card
+ * draws once a question is answered, and the strip took them out of the option window.
+ */
 function measuredStates(model: AskCardChoiceQuestion): readonly ChoiceState[] {
   const base = initialChoiceState(model.questions);
   const tabs = model.questions.map((_question, tab) => ({ ...base, tab }));
-  return [...tabs, { ...base, review: true }];
+  const answered = model.questions.map((_question, tab) => answeredState(model, tab));
+  return [...tabs, ...answered, { ...base, review: true }];
+}
+
+/** The most rows the tab strip occupies in any state the card can be drawn in. */
+function tallestTabStripRows(
+  model: AskCardChoiceQuestion,
+  states: readonly ChoiceState[],
+  context: LayoutContext,
+): number {
+  return Math.max(...states.map((state) => tabStripRows(model, state, context).length));
 }
 
 /**
@@ -528,8 +557,7 @@ export function choiceQuestionMeasurement(
 ): ChoiceQuestionMeasurement {
   const context = contextFor(options);
   const states = measuredStates(model);
-  const state = states[0] ?? initialChoiceState([]);
-  const tabRows = tabStripRows(model, state, context).length;
+  const tabRows = tallestTabStripRows(model, states, context);
   const hint = Math.max(
     0,
     ...states.map((each) => {

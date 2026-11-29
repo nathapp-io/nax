@@ -10,8 +10,12 @@ import { describe, expect, test } from "bun:test";
 import type { ChoiceQuestion } from "@nathapp/nax-agent";
 import type { ChatPendingAsk } from "@/chat";
 import { type AskCardChoiceQuestion, askCardModel } from "@/tui/chat/ask-card";
-import { type ChoiceState, initialChoiceState } from "@/tui/chat/choice-question";
-import { choiceQuestionLayout } from "@/tui/chat/choice-question-layout";
+import { type ChoiceState, initialChoiceState, reduceChoiceKey } from "@/tui/chat/choice-question";
+import {
+  type ChoiceQuestionMeasurement,
+  choiceQuestionLayout,
+  choiceQuestionMeasurement,
+} from "@/tui/chat/choice-question-layout";
 import { displayWidth, plainText } from "@/tui/chat/styled-line";
 import { type ChatTheme, resolveChatTheme } from "@/tui/chat/theme";
 
@@ -85,6 +89,11 @@ function rows(layout: ReturnType<typeof choiceQuestionLayout>): string[] {
 /** The card's rows at one width and budget, in the plain theme. */
 function draw(card: AskCardChoiceQuestion, state: ChoiceState, budget = UNLIMITED, width = WIDTH) {
   return choiceQuestionLayout(card, state, { width, budget, theme: THEME, expiresAt: EXPIRES_AT, nowMs: NOW_MS });
+}
+
+/** What the card measures at one width. */
+function measure(card: AskCardChoiceQuestion, width = WIDTH): ChoiceQuestionMeasurement {
+  return choiceQuestionMeasurement(card, { width, theme: THEME, expiresAt: EXPIRES_AT, nowMs: NOW_MS });
 }
 
 /** The one row of a drawing that carries `marker`. */
@@ -234,6 +243,73 @@ describe("choiceQuestionLayout hint", () => {
     const card = model([question({ multiSelect: true })]);
     const hint = rowWith(draw(card, stateFor(card)), "space toggles");
     expect(hint).not.toContain("picks");
+  });
+});
+
+describe("choiceQuestionMeasurement with an answered tab strip", () => {
+  /**
+   * Four nine-column headers over described options: at a narrow width the strip already wraps
+   * unanswered, and every answered tab adds the theme's check glyph and a space in front of its
+   * header — so answering is what makes the strip the tallest the card can draw. The labels and
+   * descriptions are short enough to be drawn whole in the ten columns the card gets.
+   */
+  function wrappingQuestions(): readonly ChoiceQuestion[] {
+    return [0, 1, 2, 3].map((index) =>
+      question({
+        header: `Question${index + 1}`,
+        question: `Which option ${index + 1}?`,
+        allowOther: false,
+        options: [
+          { label: "bun", description: "fast" },
+          { label: "vet", description: "slow" },
+          { label: "nod", description: "slack" },
+        ],
+      }),
+    );
+  }
+
+  /** The state a person reaches after answering every question and stepping back to the last tab. */
+  function answeredAndRevisited(card: AskCardChoiceQuestion): ChoiceState {
+    let state = initialChoiceState(card.questions);
+    for (let round = 0; round < card.questions.length; round += 1) {
+      // A number key chooses the option and moves on; the last answer opens the review step.
+      state = reduceChoiceKey(state, card.questions, { kind: "char", char: "1" }).state;
+    }
+    expect(state.review).toBe(true);
+    // Left returns to the last question; down walks the pointer off the option it chose.
+    state = reduceChoiceKey(state, card.questions, { kind: "left" }).state;
+    state = reduceChoiceKey(state, card.questions, { kind: "down" }).state;
+    return state;
+  }
+
+  test("AC-10: the floor reserves the answered strip, so the minimum still draws the cursor's option", () => {
+    const card = model(wrappingQuestions());
+    // Narrow enough that the strip wraps, and that the check glyphs change how it wraps.
+    const width = 10;
+    const { minimum } = measure(card, width);
+    const state = answeredAndRevisited(card);
+    const fitted = draw(card, state, minimum, width);
+    const drawn = rows(fitted);
+    // Nothing is drawn into a row nobody reserved.
+    expect(fitted.rows).toBeLessThanOrEqual(minimum);
+    // The option the cursor is on, and the description row under it, are both drawn: the strip
+    // grew, and what it grew by was not taken out of the option window.
+    const label = drawn.findIndex((row) => row.includes("2. vet"));
+    expect(label).toBeGreaterThan(-1);
+    expect(drawn[label + 1]).toContain("slow");
+    expect(drawn[label + 1]).not.toMatch(/^\s*\d\. /);
+    // The hint and the countdown are still there, on rows of their own.
+    expect(drawn.some((row) => row.includes("enter"))).toBe(true);
+    expect(drawn.some((row) => row.includes("expires"))).toBe(true);
+  });
+
+  test("AC-20: desired is at least the drawing an answered tab strip produces", () => {
+    const card = model(wrappingQuestions());
+    const width = 10;
+    const state = answeredAndRevisited(card);
+    // The largest drawing the card can produce: this answered state, at no budget at all.
+    const full = draw(card, state, UNLIMITED, width);
+    expect(measure(card, width).desired).toBeGreaterThanOrEqual(full.rows);
   });
 });
 
