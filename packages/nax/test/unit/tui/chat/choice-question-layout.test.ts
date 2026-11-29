@@ -118,11 +118,13 @@ describe("choiceQuestionLayout tab strip", () => {
 });
 
 describe("choiceQuestionLayout option rows", () => {
-  test("AC-4: single-select rows draw the cursor pointer and (*) / ( )", () => {
+  test("AC-4: single-select rows draw the pointer with no box, and check a chosen option", () => {
     const card = model([question({ allowOther: false })]);
     const drawn = rows(draw(card, stateFor(card, { selected: [[0]], cursor: 1 })));
-    expect(drawn).toContain(`${BLANK_POINTER}(*) 1. bun`);
-    expect(drawn).toContain(`${POINTER}( ) 2. vitest`);
+    expect(drawn).toContain(`${BLANK_POINTER}1. bun ${THEME.glyphs.check}`);
+    expect(drawn).toContain(`${POINTER}2. vitest`);
+    expect(drawn.join("\n")).not.toContain("( )");
+    expect(drawn.join("\n")).not.toContain("(*)");
   });
 
   test("AC-4: multi-select rows draw the cursor pointer and [x] / [ ]", () => {
@@ -132,7 +134,7 @@ describe("choiceQuestionLayout option rows", () => {
     expect(drawn).toContain(`${POINTER}[ ] 2. vitest`);
   });
 
-  test("AC-5: an option's description follows its label in the muted colour, cut to the width", () => {
+  test("AC-5: an option's description is its own muted row under the label, cut to the width", () => {
     const card = model([
       question({
         allowOther: false,
@@ -144,12 +146,14 @@ describe("choiceQuestionLayout option rows", () => {
     ]);
     const drawn = draw(card, stateFor(card), UNLIMITED, 40);
     const optionRows = drawn.middle.map(plainText);
-    expect(optionRows[0]).toBe(`${POINTER}( ) 1. bun  the fast runtime`);
-    const description = drawn.middle[0]?.find((span) => span.text === "  the fast runtime");
+    // The label row no longer carries the description: it is the row under it.
+    expect(optionRows[0]).toBe(`${POINTER}1. bun`);
+    expect(optionRows[1]).toBe(`${BLANK_POINTER}the fast runtime`);
+    const description = drawn.middle[1]?.find((span) => span.text === "the fast runtime");
     expect(description?.color).toBe("muted");
-    // The wide description is cut, so the row is exactly the width and ends in the ellipsis.
-    expect(displayWidth(optionRows[1] ?? "")).toBe(40);
-    expect(optionRows[1]?.endsWith(THEME.glyphs.ellipsis)).toBe(true);
+    // The wide description is cut, so its row is exactly the width and ends in the ellipsis.
+    expect(displayWidth(optionRows[3] ?? "")).toBe(40);
+    expect(optionRows[3]?.endsWith(THEME.glyphs.ellipsis)).toBe(true);
   });
 
   test("AC-6: a last Other... row shows the stored other, and is absent when allowOther is false", () => {
@@ -172,7 +176,7 @@ describe("choiceQuestionLayout window", () => {
     const atTop = draw(card, stateFor(card), budget);
     const topRows = atTop.middle.map(plainText);
     expect(atTop.rows).toBeLessThanOrEqual(budget);
-    expect(topRows.some((row) => row.includes(`${POINTER}( ) 1. option 1`))).toBe(true);
+    expect(topRows.some((row) => row.includes(`${POINTER}1. option 1`))).toBe(true);
     expect(topRows.at(-1)).toContain("more below");
     expect(topRows[0]).not.toContain("more above");
 
@@ -236,8 +240,8 @@ describe("choiceQuestionLayout minimum", () => {
     const { minimum } = measure(card, 40);
     const fitted = draw(card, stateFor(card, { cursor: 1 }), minimum, 40);
     expect(fitted.middle.map(plainText)).toEqual([
-      `${BLANK_POINTER}( ) 1. bun`,
-      `${POINTER}( ) 2. vitest`,
+      `${BLANK_POINTER}1. bun`,
+      `${POINTER}2. vitest`,
       `${BLANK_POINTER}Other...`,
     ]);
     expect(fitted.elided).toBe(0);
@@ -248,7 +252,7 @@ describe("choiceQuestionLayout minimum", () => {
     const card = model([FOUR_ROWS], "context");
     const { minimum } = measure(card, 40);
     const fitted = draw(card, stateFor(card, { cursor: 1 }), minimum, 40);
-    expect(fitted.middle.map(plainText)).toEqual(["(1 more above)", `${POINTER}( ) 2. vitest`, "(2 more below)"]);
+    expect(fitted.middle.map(plainText)).toEqual(["(1 more above)", `${POINTER}2. vitest`, "(2 more below)"]);
     expect(fitted.rows).toBeLessThanOrEqual(minimum);
   });
 
@@ -379,8 +383,10 @@ describe("choiceQuestionLayout single-row text", () => {
       expect(rows(drawn).some((row) => row.includes("\n"))).toBe(false);
     }
     const options = draw(card, stateFor(card)).middle.map(plainText);
-    expect(options[0]).toBe(`${POINTER}( ) 1. bun extra row  the fast runtime`);
-    expect(options[1]).toBe(`${BLANK_POINTER}( ) 2. vi test`);
+    expect(options[0]).toBe(`${POINTER}1. bun extra row`);
+    // The description is a row of its own, flattened the same way.
+    expect(options[1]).toBe(`${BLANK_POINTER}the fast runtime`);
+    expect(options[2]).toBe(`${BLANK_POINTER}2. vi test`);
     const other = rows(draw(card, stateFor(card, { other: ["nei\nther"] }))).find((row) => row.includes("Other..."));
     expect(other).toBe(`${BLANK_POINTER}Other... nei ther`);
   });

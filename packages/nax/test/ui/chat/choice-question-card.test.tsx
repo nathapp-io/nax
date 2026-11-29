@@ -215,7 +215,7 @@ describe("choice question card submission", () => {
     const card = mount(askEvent(questions));
     // A shifted arrow is the transcript's: the pointer must not move.
     card.type(SHIFT_DOWN);
-    expect(card.frame()).toContain(`${POINTER}( ) 1. bun`);
+    expect(card.frame()).toContain(`${POINTER}1. bun`);
     // Shift-tab is `cycleMode` in the chat screen: it must not open the Other... box either.
     card.type(SHIFT_TAB);
     expect(card.answer).not.toHaveBeenCalled();
