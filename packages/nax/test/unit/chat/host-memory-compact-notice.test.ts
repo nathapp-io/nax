@@ -149,6 +149,11 @@ interface Harness {
   releaseIndex(): void;
   /** Fail the next `notes("project")` read, as a count that could not be read once would. */
   failNotesOnce(): void;
+  /** Hold every note-count read until {@link Harness.releaseNotes}, so a claim can be paused. */
+  holdNotes(): void;
+  releaseNotes(): void;
+  /** How many times a tool call asked the host for its project note count. */
+  notesReads(): number;
   /** Run one tool of the wrapped provider, as the parent model would. */
   run(name: string, input?: Record<string, unknown>): Promise<ToolResult>;
 }
@@ -162,6 +167,9 @@ function harness(options: HarnessOptions = {}): Harness {
   // When held, every index read waits here: two calls can then be inside one read at once, which
   // is the only way to reach the announcement race deterministically.
   let gate: { readonly promise: Promise<void>; release(): void } | undefined;
+  // The same idea for the note count, which is the read a claim is held across.
+  let notesGate: { readonly promise: Promise<void>; release(): void } | undefined;
+  let notesRequests = 0;
   let notesFailing = false;
   const notes = options.notes ?? NOTES_115;
   const logger = makeLogger();
@@ -180,6 +188,8 @@ function harness(options: HarnessOptions = {}): Harness {
       return index;
     },
     notes: async () => {
+      notesRequests += 1;
+      if (notesGate !== undefined) await notesGate.promise;
       if (notesFailing) {
         notesFailing = false;
         throw new Error("the notes could not be read once");
@@ -235,6 +245,16 @@ function harness(options: HarnessOptions = {}): Harness {
     failNotesOnce: () => {
       notesFailing = true;
     },
+    holdNotes: () => {
+      const held = Promise.withResolvers<void>();
+      notesGate = { promise: held.promise, release: held.resolve };
+    },
+    releaseNotes: () => {
+      const held = notesGate;
+      notesGate = undefined;
+      held?.release();
+    },
+    notesReads: () => notesRequests,
     run: async (name, input = {}) => {
       const tool = (await wrapped.tools("/repo")).find((entry) => entry.localName === name);
       assertDefined(tool, `the ${name} tool`);
@@ -314,6 +334,53 @@ describe("the nax-memory provider's full-memory notice", () => {
     expect(first.content).toBe(SAVE_JSON);
     expect(h.logger.warn).toHaveBeenCalledTimes(1);
     expect(second.content).toBe(`${SAVE_JSON}\n${NEARLY_LINE}`);
+  });
+
+  // A claim belongs to the conversation that took it. Here one call is paused inside its note
+  // count — the claim is taken, nothing is recorded — when the conversation is replaced: the new
+  // conversation's own call must announce, and the paused call's completion must not count for it.
+  test("a claim taken before a session change cannot cost the new conversation its notice", async () => {
+    const h = harness();
+    h.holdNotes();
+
+    const stale = h.run("save", SAVE_INPUT);
+    await waitForAsyncCondition(
+      async () => h.notesReads(),
+      (read) => read >= 1,
+    );
+    h.setSession("s2");
+    h.factory.sessionChanged("s2");
+    const current = h.run("save", SAVE_INPUT);
+    h.releaseNotes();
+    const [staleResult, currentResult] = await Promise.all([stale, current]);
+
+    expect(currentResult.content).toBe(`${SAVE_JSON}\n${NEARLY_LINE}`);
+    // The stale call's line still lands on the result that asked for it; it just says nothing
+    // about the conversation that replaced the one it was taken in.
+    expect(staleResult.content).toBe(`${SAVE_JSON}\n${NEARLY_LINE}`);
+    // And the new conversation has now had its one notice: nothing is owed twice.
+    const afterwards = await h.run("save", SAVE_INPUT);
+    expect(afterwards.content).toBe(SAVE_JSON);
+  });
+
+  // The same rule for the other reset: an applied compaction starts the count again, so a claim
+  // taken before it must not mark the fresh conversation announced.
+  test("a claim taken before an applied compaction cannot swallow the next notice", async () => {
+    const h = harness();
+    h.holdNotes();
+
+    const stale = h.run("save", SAVE_INPUT);
+    await waitForAsyncCondition(
+      async () => h.notesReads(),
+      (read) => read >= 1,
+    );
+    const report = await h.factory.compactMemory({ approval: "given" });
+    h.releaseNotes();
+    await stale;
+    const afterwards = await h.run("save", SAVE_INPUT);
+
+    expect(report.kind).toBe("applied");
+    expect(afterwards.content).toBe(`${SAVE_JSON}\n${NEARLY_LINE}`);
   });
 
   // AC-4
