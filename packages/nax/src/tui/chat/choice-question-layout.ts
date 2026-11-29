@@ -22,10 +22,11 @@
  *
  * The measurement is built from the same drawing code, which is what keeps a state-free
  * measurement honest — `measureFrameSurfaces` has no card state — by reporting the largest
- * draw the card can produce over every tab, answered and unanswered, and the review step.
- * Answering is measured too because an answered tab carries the check glyph and so wraps into
- * rows the unanswered strip does not: a card measured on the unanswered strip alone reserved
- * fewer rows than it drew, and the strip took them out of the option window.
+ * draw the card can produce over every tab and the review step. The tab strip's own height is
+ * the one part answering changes, and it is not monotone: an answered tab carries the check
+ * glyph, and where those two columns land decides where the strip's wrap breaks — so a partly
+ * answered strip can be a row taller than the all-answered one. `tallestStripDrawing` weighs
+ * every answered combination for that reason (see `choice-question-rows.ts`).
  *
  * Long option lists are windowed rather than truncated: the rows that fit keep the cursor
  * visible and `(n more above)` / `(n more below)` name the options the window refused, and
@@ -50,6 +51,8 @@ import {
   optionListItems,
   reviewGroups,
   tabStripRows,
+  tallestStripDrawing,
+  tallestTabStripRows,
   textRows,
 } from "./choice-question-rows";
 import { groupRows, reviewWindow, windowRows } from "./choice-question-window";
@@ -469,36 +472,15 @@ function clipToBudget(
 }
 
 /**
- * The state with every question answered, on `tab`. An answered tab is drawn with the theme's
- * check glyph and a space in front of its header — two columns wider than the same tab
- * unanswered — so a strip of answered tabs can wrap into rows an unanswered strip does not.
- * That makes these states the widest strip, and every tab a drawing the card can produce.
- */
-function answeredState(model: AskCardChoiceQuestion, tab: number): ChoiceState {
-  const base = initialChoiceState(model.questions);
-  return { ...base, tab, selected: model.questions.map(() => [0]) };
-}
-
-/**
- * Every state the card can be measured in: each tab and the review step it ends on, each with
- * nothing answered and with every question answered. Both answers matter, because answering
- * makes the strip taller: measuring only the unanswered strip reserved fewer rows than the card
- * draws once a question is answered, and the strip took them out of the option window.
+ * Every state the card's body can be drawn in: each tab, and the review step it ends on.
+ * Answering a question changes the tab strip and nothing else — the question shown, its prompt,
+ * its options and its hint are the same — so the body is measured once per tab and the strip's
+ * height is measured over every answered combination by `tallestStripDrawing`.
  */
 function measuredStates(model: AskCardChoiceQuestion): readonly ChoiceState[] {
   const base = initialChoiceState(model.questions);
   const tabs = model.questions.map((_question, tab) => ({ ...base, tab }));
-  const answered = model.questions.map((_question, tab) => answeredState(model, tab));
-  return [...tabs, ...answered, { ...base, review: true }];
-}
-
-/** The most rows the tab strip occupies in any state the card can be drawn in. */
-function tallestTabStripRows(
-  model: AskCardChoiceQuestion,
-  states: readonly ChoiceState[],
-  context: LayoutContext,
-): number {
-  return Math.max(...states.map((state) => tabStripRows(model, state, context).length));
+  return [...tabs, { ...base, review: true }];
 }
 
 /**
@@ -527,16 +509,31 @@ function stateBlankRows(model: AskCardChoiceQuestion, state: ChoiceState, contex
  * The card's largest draw — `desired` — and the blank rows that draw holds. The blanks are the
  * ones the drawing that sets `desired` contains, because that is the drawing the minimum is
  * measured against: no row is asked for twice.
+ *
+ * The drawing is the tab strip plus the body drawn under it, and answering a question redraws
+ * the strip and nothing else — so each tab's body is drawn once, and the strip is measured over
+ * every answered combination by `tallestStripDrawing`, which weighs the body of the tab it shows
+ * with it. A settled `measuredStates` list cannot do that: the strip's height is not monotone in
+ * how many questions are answered, so the tallest strip need not be the all-answered one.
  */
 function largestDraw(model: AskCardChoiceQuestion, options: ChoiceQuestionContentOptions): MeasuredDraw {
   const context = contextFor(options);
-  let largest: MeasuredDraw = { rows: 0, blanks: 0 };
-  for (const state of measuredStates(model)) {
+  const base = initialChoiceState(model.questions);
+  const bodies = model.questions.map((_question, tab) => {
+    const state: ChoiceState = { ...base, tab };
     const rows = choiceQuestionLayout(model, state, { ...options, budget: CHOICE_UNLIMITED_BUDGET }).rows;
-    if (rows <= largest.rows) continue;
-    largest = { rows, blanks: stateBlankRows(model, state, context) };
-  }
-  return largest;
+    // The body is everything but the strip, which is the part the answered combination decides.
+    return rows - tabStripRows(model, state, context).length;
+  });
+  const strip = tallestStripDrawing(model, context, (tab) => bodies[tab] ?? 0);
+  const drawn: MeasuredDraw = {
+    rows: strip.rows,
+    blanks: stateBlankRows(model, { ...base, tab: strip.tab }, context),
+  };
+  const review: ChoiceState = { ...base, review: true };
+  const reviewRows = choiceQuestionLayout(model, review, { ...options, budget: CHOICE_UNLIMITED_BUDGET }).rows;
+  if (reviewRows <= drawn.rows) return drawn;
+  return { rows: reviewRows, blanks: stateBlankRows(model, review, context) };
 }
 
 /**
@@ -557,7 +554,7 @@ export function choiceQuestionMeasurement(
 ): ChoiceQuestionMeasurement {
   const context = contextFor(options);
   const states = measuredStates(model);
-  const tabRows = tallestTabStripRows(model, states, context);
+  const tabRows = tallestTabStripRows(model, context);
   const hint = Math.max(
     0,
     ...states.map((each) => {

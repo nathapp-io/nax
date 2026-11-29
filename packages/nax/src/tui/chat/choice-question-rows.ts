@@ -17,7 +17,7 @@ import type { AskCardChoiceQuestion } from "./ask-card";
 import type { ChoiceState } from "./choice-question";
 import { type LayoutContext, oneLine, SPACE, type SpanStyle, styled, textLines } from "./layout-lines";
 import { displayWidth, type Span, type StyledLine } from "./styled-line";
-import { elideSpansEnd, wrapSpans } from "./wrap";
+import { elideSpansEnd, spansWidth, wrapSpans } from "./wrap";
 
 /** The multi-select option's chosen and unchosen marks. */
 const MULTI_ON = "[x] ";
@@ -52,6 +52,11 @@ const ACTIVE_TAB_CLOSE = "]";
 const REVIEW_ANSWER_INDENT = SPACE.repeat(2);
 /** What `formatChoiceAnswers` puts between a question and its answer. */
 const ANSWER_ARROW = " -> ";
+/**
+ * The stand-in for the columns a strip row already holds when a tab is fitted to it: one word of
+ * that width, because the tab's own separator has to land where the drawing puts it.
+ */
+const ROW_FILLER = "x";
 
 /**
  * The text an option's description row draws, flattened, or `undefined` when the option draws
@@ -131,6 +136,41 @@ function tabLabel(question: ChoiceQuestion, answered: boolean, active: boolean, 
 }
 
 /**
+ * The style a tab is drawn in: the one being shown bold, an answered one in the success colour,
+ * the rest muted.
+ */
+function tabStyle(active: boolean, answered: boolean): SpanStyle {
+  return active ? { bold: true } : answered ? { color: "success" } : { color: "muted" };
+}
+
+/**
+ * One tab's columns in the strip: the two spaces that separate it from the tab before it (none
+ * for the first) and then its label.
+ */
+function tabBlock(
+  question: ChoiceQuestion,
+  index: number,
+  answered: boolean,
+  active: boolean,
+  context: LayoutContext,
+): Span[] {
+  return [
+    ...(index > 0 ? [styled(TAB_SEPARATOR)] : []),
+    styled(tabLabel(question, answered, active, context), tabStyle(active, answered)),
+  ];
+}
+
+/** The strip's last tab: always offered, never bracketed, and two columns from the tab before it. */
+function submitBlock(): Span[] {
+  return [styled(TAB_SEPARATOR), styled(SUBMIT_LABEL, { color: "muted" })];
+}
+
+/** Whether a question's tab is drawn with the check glyph: it has an option or a text answer. */
+function isAnswered(state: ChoiceState, index: number): boolean {
+  return (state.selected[index]?.length ?? 0) > 0 || state.other[index] !== undefined;
+}
+
+/**
  * The tab strip `[✓ Header]  Header  Submit`: the active tab bold and in brackets, an answered
  * one in the success colour behind its check glyph, the rest muted, and `Submit` last and
  * unbracketed. Two spaces separate the tabs.
@@ -143,14 +183,200 @@ export function tabStripRows(model: AskCardChoiceQuestion, state: ChoiceState, c
   if (model.questions.length < 2 || state.review) return [];
   const spans: Span[] = [];
   for (const [index, question] of model.questions.entries()) {
-    if (index > 0) spans.push(styled(TAB_SEPARATOR));
-    const answered = (state.selected[index]?.length ?? 0) > 0 || state.other[index] !== undefined;
-    const style: SpanStyle =
-      index === state.tab ? { bold: true } : answered ? { color: "success" } : { color: "muted" };
-    spans.push(styled(tabLabel(question, answered, index === state.tab, context), style));
+    spans.push(...tabBlock(question, index, isAnswered(state, index), index === state.tab, context));
   }
-  spans.push(styled(TAB_SEPARATOR), styled(SUBMIT_LABEL, { color: "muted" }));
+  spans.push(...submitBlock());
   return [...wrapSpans(spans, { width: context.width })];
+}
+
+/** The rows one tab adds to a strip, and the columns its row holds once the tab is drawn. */
+interface StripStep {
+  readonly rows: number;
+  readonly fill: number;
+}
+
+/** The columns the last of a wrap's rows holds. */
+function lastFill(lines: readonly StyledLine[]): number {
+  return spansWidth(lines.at(-1) ?? []);
+}
+
+/**
+ * What one tab adds to a strip whose last row already holds `fill` columns. The columns already
+ * taken are stood in for by a single filler word of that width, so the tab's own separator falls
+ * where the drawing puts it and the wrap is the wrap the tab would take; that stand-in *is* the
+ * row already drawn, so the first line of the result is not counted as a row of this tab's.
+ */
+function stripStep(spans: readonly Span[], fill: number, context: LayoutContext): StripStep {
+  if (fill <= 0) {
+    const lines = wrapSpans(spans, { width: context.width });
+    return { rows: lines.length, fill: lastFill(lines) };
+  }
+  const lines = wrapSpans([styled(ROW_FILLER.repeat(fill)), ...spans], { width: context.width });
+  return { rows: Math.max(lines.length - 1, 0), fill: lastFill(lines) };
+}
+
+/** A strip part-way through its tabs: what it has drawn, and whether the shown tab is behind it. */
+interface StripRun {
+  readonly fill: number;
+  /** The rows drawn so far, plus what the caller adds for the tab shown once it is drawn. */
+  readonly score: number;
+  /** Whether the tab the card shows is one of the tabs counted so far. */
+  readonly shown: boolean;
+  /** The tab the card shows, when it is behind this run. */
+  readonly tab: number;
+}
+
+/** One way a single tab can be drawn: answered or not, and shown or not. */
+interface TabVariant {
+  readonly spans: readonly Span[];
+  readonly shown: boolean;
+  /** What the caller adds to the drawing when this is the tab the card shows. */
+  readonly score: number;
+}
+
+/**
+ * The draw the strip can be part of: its rows plus what the caller adds for the tab shown, and
+ * the tab that draws it.
+ */
+export interface TallestStrip {
+  /** The rows of the tallest drawing: the strip's, and what `rest` adds for the tab shown. */
+  readonly rows: number;
+  /** The tab the card shows in that drawing. */
+  readonly tab: number;
+}
+
+/** The columns a tab takes at its widest: the two spaces before it, a check glyph, brackets, header. */
+function widestTabColumns(question: ChoiceQuestion, context: LayoutContext): number {
+  const check = displayWidth(context.theme.glyphs.check) + SPACE.length;
+  const brackets = displayWidth(ACTIVE_TAB_OPEN) + displayWidth(ACTIVE_TAB_CLOSE);
+  return displayWidth(TAB_SEPARATOR) + check + displayWidth(oneLine(question.header)) + brackets;
+}
+
+/**
+ * Whether the strip fits one row in every state the card can be drawn in. Every tab is counted
+ * at its widest — answered, and carrying the brackets of the tab being shown — so the test holds
+ * for every answered combination and every tab: a strip no wider than the card cannot wrap.
+ */
+function stripsFitOneRow(model: AskCardChoiceQuestion, context: LayoutContext): boolean {
+  const widest = model.questions.reduce(
+    (total, question) => total + widestTabColumns(question, context),
+    displayWidth(TAB_SEPARATOR) + displayWidth(SUBMIT_LABEL),
+  );
+  return widest <= context.width;
+}
+
+/**
+ * Every way the tab at `index` can be drawn: answered or not, and — while the tab the card shows
+ * is still ahead — carrying the brackets that say this is the one being shown.
+ */
+function tabVariants(
+  model: AskCardChoiceQuestion,
+  index: number,
+  shownAlready: boolean,
+  context: LayoutContext,
+  rest: (tab: number) => number,
+): TabVariant[] {
+  const question = model.questions[index];
+  if (question === undefined) return [];
+  const variants: TabVariant[] = [];
+  for (const answered of [false, true]) {
+    variants.push({ spans: tabBlock(question, index, answered, false, context), shown: false, score: 0 });
+    if (shownAlready) continue;
+    variants.push({ spans: tabBlock(question, index, answered, true, context), shown: true, score: rest(index) });
+  }
+  return variants;
+}
+
+/** The runs a strip starts with: the first tab's variants, each having drawn itself from scratch. */
+function openingRuns(model: AskCardChoiceQuestion, context: LayoutContext, rest: (tab: number) => number): StripRun[] {
+  return tabVariants(model, 0, false, context, rest).map((variant) => {
+    const step = stripStep(variant.spans, 0, context);
+    // The first tab is the whole run so far: it is the tab the card shows, or no tab is yet.
+    return { fill: step.fill, score: step.rows + variant.score, shown: variant.shown, tab: 0 };
+  });
+}
+
+/**
+ * The runs after the tab at `index` is drawn. Two runs whose last row holds the same columns and
+ * that agree on whether the shown tab is behind them are the same run from there on — the tabs
+ * after them are the same — so only the taller one is carried, and the count of runs stays
+ * bounded by the width instead of doubling with every tab.
+ */
+function nextRuns(
+  runs: readonly StripRun[],
+  model: AskCardChoiceQuestion,
+  index: number,
+  context: LayoutContext,
+  rest: (tab: number) => number,
+): StripRun[] {
+  const next = new Map<string, StripRun>();
+  for (const run of runs) {
+    for (const variant of tabVariants(model, index, run.shown, context, rest)) {
+      const step = stripStep(variant.spans, run.fill, context);
+      const candidate: StripRun = {
+        fill: step.fill,
+        score: run.score + step.rows + variant.score,
+        shown: run.shown || variant.shown,
+        tab: variant.shown ? index : run.tab,
+      };
+      const key = `${candidate.fill}:${candidate.shown}`;
+      const seen = next.get(key);
+      if (seen === undefined || seen.score < candidate.score) next.set(key, candidate);
+    }
+  }
+  return [...next.values()];
+}
+
+/** The tallest of the finished runs, once each draws the strip's last tab. */
+function finishedStrip(runs: readonly StripRun[], context: LayoutContext): TallestStrip {
+  let tallest: TallestStrip = { rows: 0, tab: 0 };
+  for (const run of runs) {
+    // The tab the card shows is always one of them, so a run that never drew it is no drawing.
+    if (!run.shown) continue;
+    const rows = run.score + stripStep(submitBlock(), run.fill, context).rows;
+    if (rows > tallest.rows) tallest = { rows, tab: run.tab };
+  }
+  return tallest;
+}
+
+/**
+ * The tallest drawing the strip can be part of, over every combination of answered questions and
+ * every tab the card can show.
+ *
+ * Answering a question inserts the theme's check glyph and a space in front of its header, and
+ * *where* those two columns land decides where the strip's wrap breaks — so the tallest strip is
+ * not simply the all-answered one, nor the untouched one: a partly answered strip can be a whole
+ * row taller than either. Every combination therefore has to be weighed, and they are weighed
+ * here rather than enumerated: the tabs are drawn left to right and runs that end in the same
+ * shape are merged, so there are at most a width's worth of them to carry and no combination is
+ * drawn twice.
+ *
+ * `rest` is the rows the card draws for the tab shown besides the strip: given one, the result is
+ * the tallest whole drawing over those combinations and not just the tallest strip, which is what
+ * the card's measurement needs — the per-tab parts are counted once each, for their own tab.
+ */
+export function tallestStripDrawing(
+  model: AskCardChoiceQuestion,
+  context: LayoutContext,
+  rest: (tab: number) => number,
+): TallestStrip {
+  const total = model.questions.length;
+  // One question draws no strip at all, so its drawing is the body the caller adds for it.
+  if (total < 2) return { rows: rest(0), tab: 0 };
+  if (stripsFitOneRow(model, context)) {
+    const best = model.questions.reduce((at, _question, tab) => (rest(tab) > rest(at) ? tab : at), 0);
+    return { rows: 1 + rest(best), tab: best };
+  }
+  let runs = openingRuns(model, context, rest);
+  for (let index = 1; index < total; index += 1) {
+    runs = nextRuns(runs, model, index, context, rest);
+  }
+  return finishedStrip(runs, context);
+}
+
+/** The most rows the tab strip occupies, over every answered combination and tab shown. */
+export function tallestTabStripRows(model: AskCardChoiceQuestion, context: LayoutContext): number {
+  return tallestStripDrawing(model, context, () => 0).rows;
 }
 
 /**

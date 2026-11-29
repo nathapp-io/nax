@@ -313,6 +313,88 @@ describe("choiceQuestionMeasurement with an answered tab strip", () => {
   });
 });
 
+describe("choiceQuestionMeasurement with a partly answered tab strip", () => {
+  /**
+   * Four headers of different widths over three described options each. The check glyph an
+   * answered tab carries is two columns wide, and where those two columns land decides where the
+   * strip's wrap breaks: once the strip wraps, a partly answered strip can be a row taller than
+   * the all-answered one, so answering every question is not the tallest the strip can be drawn.
+   */
+  function unevenQuestions(): readonly ChoiceQuestion[] {
+    return ["A", "BBBBBBBBBB", "CC", "D"].map((header, index) =>
+      question({
+        header,
+        question: `Which option ${index + 1}?`,
+        allowOther: false,
+        options: [
+          { label: "bun", description: "fast" },
+          { label: "vet", description: "slow" },
+          { label: "nod", description: "slack" },
+        ],
+      }),
+    );
+  }
+
+  /** The card drawn with the questions `mask` names answered, showing the tab at `tab`. */
+  function answeredState(card: AskCardChoiceQuestion, mask: number, tab: number): ChoiceState {
+    return {
+      ...initialChoiceState(card.questions),
+      tab,
+      selected: card.questions.map((_question, index) => (((mask >> index) & 1) === 1 ? [0] : [])),
+    };
+  }
+
+  /** The tallest unlimited drawing of every answered combination and tab the card can be in. */
+  function tallestDrawing(card: AskCardChoiceQuestion, width: number): number {
+    let tallest = 0;
+    for (let mask = 0; mask < 1 << card.questions.length; mask += 1) {
+      for (let tab = 0; tab < card.questions.length; tab += 1) {
+        tallest = Math.max(tallest, draw(card, answeredState(card, mask, tab), UNLIMITED, width).rows);
+      }
+    }
+    return tallest;
+  }
+
+  test("AC-10: desired is the tallest drawing over every combination of answered questions", () => {
+    const card = model(unevenQuestions());
+    const width = 10;
+    // Five strip rows exist at width 10 — the two last questions answered, the second tab
+    // shown — against four for both the untouched strip and the all-answered one.
+    const mixed = draw(card, answeredState(card, 0b1100, 1), UNLIMITED, width).rows;
+    const untouched = Math.max(
+      ...card.questions.map((_unused, tab) => draw(card, answeredState(card, 0, tab), UNLIMITED, width).rows),
+    );
+    const all = Math.max(
+      ...card.questions.map((_unused, tab) => draw(card, answeredState(card, 0b1111, tab), UNLIMITED, width).rows),
+    );
+    expect(mixed).toBeGreaterThan(Math.max(untouched, all));
+    expect(measure(card, width).desired).toBe(tallestDrawing(card, width));
+  });
+
+  test("AC-10: at the measured minimum the mixed strip still leaves the cursor's option drawn", () => {
+    const card = model(unevenQuestions());
+    const width = 10;
+    // The state the finding names: the last two questions answered, the second tab shown.
+    const state = answeredState(card, 0b1100, 1);
+    const full = draw(card, state, UNLIMITED, width);
+    const { minimum, desired } = measure(card, width);
+    expect(desired).toBeGreaterThanOrEqual(full.rows);
+    const fitted = draw(card, state, minimum, width);
+    const drawn = rows(fitted);
+    // Nothing is drawn into a row nobody reserved.
+    expect(fitted.rows).toBeLessThanOrEqual(minimum);
+    // The strip took the rows it drew from the body only if they were not reserved: the cursor's
+    // option row and the description row under it are both still on screen.
+    const label = drawn.findIndex((row) => row.includes("1. bun"));
+    expect(label).toBeGreaterThan(-1);
+    expect(drawn[label + 1]).toContain("fast");
+    expect(drawn[label + 1]).not.toMatch(/^\s*\d\. /);
+    // The hint and the countdown are still there, on rows of their own.
+    expect(drawn.some((row) => row.includes("enter"))).toBe(true);
+    expect(drawn.some((row) => row.includes("expires"))).toBe(true);
+  });
+});
+
 describe("choiceQuestionLayout blank row before the hint", () => {
   test("AC-17: a blank row separates the Other... row from the first hint row", () => {
     const card = model([question({ allowOther: true })]);
