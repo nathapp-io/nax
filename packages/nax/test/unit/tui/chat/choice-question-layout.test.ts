@@ -203,14 +203,20 @@ function isMarker(row: StyledLine): boolean {
 }
 
 describe("choiceQuestionLayout minimum", () => {
-  test("AC-8: the minimum is never more than the card draws, and it is drawn whole there", () => {
+  test("AC-8: the minimum is the card drawn with its blank rows withheld, never more", () => {
     const card = model([question({ allowOther: false })]);
     const measurement = measure(card);
     expect(measurement.minimum).toBeLessThanOrEqual(measurement.desired);
     const fitted = draw(card, stateFor(card), measurement.minimum);
     expect(fitted.rows).toBeLessThanOrEqual(measurement.minimum);
-    expect(fitted.rows).toBe(measurement.desired);
     expect(fitted.elided).toBe(0);
+    // The minimum is `desired` less the blank rows: at it the card gives up its spacing and
+    // keeps every row it needs, rather than the whole drawing it no longer has room for.
+    const full = rows(draw(card, stateFor(card)));
+    const blank = (row: string): boolean => row.trim() === "";
+    expect(full.filter(blank).length).toBeGreaterThan(0);
+    expect(measurement.minimum).toBe(measurement.desired - full.filter(blank).length);
+    expect(rows(fitted)).toEqual(full.filter((row) => !blank(row)));
   });
 
   test("AC-8: at the measured minimum the question, one option, the hint and the countdown survive", () => {
@@ -276,6 +282,27 @@ describe("choiceQuestionLayout minimum", () => {
     expect(starved.head).toEqual([]);
     expect(starved.middle).toEqual([]);
     expect(starved.tail).toEqual([]);
+  });
+
+  test("AC-8: no state draws more rows than the budget, at any budget and width", () => {
+    // A tabbed card with a prompt and an option description: every blank row the card can draw
+    // is applicable, so a budget swept past all of them exercises each withholding step.
+    const card = model(
+      [
+        question({ options: [{ label: "bun", description: "the fast runtime" }, { label: "vitest" }] }),
+        question({ header: "Scope", question: "Which scope?", options: [{ label: "unit" }, { label: "e2e" }] }),
+      ],
+      "context ".repeat(6).trim(),
+    );
+    const { desired } = measure(card, 40);
+    const states = [stateFor(card), stateFor(card, { tab: 1 }), stateFor(card, { review: true })];
+    for (let budget = 0; budget <= desired + 2; budget += 1) {
+      for (const state of states) {
+        const fitted = draw(card, state, budget, 40);
+        expect(fitted.rows).toBeLessThanOrEqual(budget);
+        expect(fitted.head.length + fitted.middle.length + fitted.tail.length).toBe(fitted.rows);
+      }
+    }
   });
 
   test("AC-8: a multi-row prompt never withholds the question, an option or the bottom rule", () => {

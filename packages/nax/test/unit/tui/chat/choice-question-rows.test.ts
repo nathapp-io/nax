@@ -17,7 +17,7 @@ import {
   choiceQuestionLayout,
   choiceQuestionMeasurement,
 } from "@/tui/chat/choice-question-layout";
-import { displayWidth, plainText } from "@/tui/chat/styled-line";
+import { displayWidth, plainText, type StyledLine } from "@/tui/chat/styled-line";
 import { type ChatTheme, resolveChatTheme } from "@/tui/chat/theme";
 
 /** Colour off: every row is the plain characters, so a row can be compared whole. */
@@ -279,10 +279,11 @@ describe("choice card option window", () => {
   test("F1: a budget too small for one whole item draws none of it, never half", () => {
     const card = model([question({ allowOther: false, options: DESCRIBED_OPTIONS })]);
     const full = draw(card, stateFor(card));
-    // The rows the option window's budget does not share: the head, and the tail without the
-    // blank row US-002 draws above the hint — the blank is only drawn when the window left a
-    // row spare, so counting it here would be counting a row the window already had.
-    const fixed = full.head.length + full.tail.filter((row) => plainText(row).trim() !== "").length;
+    // The rows the option window's budget does not share: the head and the tail without their
+    // blank rows — a blank is optional, given up whenever the window needs the row, so counting
+    // one here would be counting a row the window already has.
+    const blank = (row: StyledLine): boolean => plainText(row).trim() === "";
+    const fixed = full.head.filter((row) => !blank(row)).length + full.tail.filter((row) => !blank(row)).length;
     // `head` already carries the question row, so one more row is all the list is given: a
     // two-row option item cannot fit in it at all.
     const oneRow = draw(card, stateFor(card, { cursor: 1 }), fixed + 1);
