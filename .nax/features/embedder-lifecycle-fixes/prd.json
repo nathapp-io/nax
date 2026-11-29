@@ -3,7 +3,7 @@
   "feature": "embedder-lifecycle-fixes",
   "branchName": "feat/embedder-lifecycle-fixes",
   "createdAt": "2026-11-29T08:23:39.287Z",
-  "updatedAt": "2026-11-29T08:55:23.515Z",
+  "updatedAt": "2026-11-29T09:14:37.718Z",
   "userStories": [
     {
       "id": "US-001",
@@ -110,14 +110,17 @@
         "cancellation"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Four local pre-effect signal guards follow existing tool result patterns; no new abstraction, session contract or permission-decision change is required."
+        "reasoning": "Four local pre-effect signal guards follow existing tool result patterns; no new abstraction, session contract or permission-decision change is required.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax-agent/src/tools/write.ts",
@@ -133,7 +136,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "db1fc5bbf0f64aef38cef9fec2525924ac404b82"
     },
     {
       "id": "US-003",
