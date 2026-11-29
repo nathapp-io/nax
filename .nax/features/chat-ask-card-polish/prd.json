@@ -3,7 +3,7 @@
   "feature": "chat-ask-card-polish",
   "branchName": "feat/chat-ask-card-polish",
   "createdAt": "2026-11-29T03:41:39.453Z",
-  "updatedAt": "2026-11-29T04:41:00.384Z",
+  "updatedAt": "2026-11-29T04:57:53.933Z",
   "userStories": [
     {
       "id": "US-001",
@@ -107,14 +107,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Uses the extracted row/window modules and existing reducer semantics to change visual tab/review states and a small Ink key mapping; no new state contract or permission behavior."
+        "reasoning": "Uses the extracted row/window modules and existing reducer semantics to change visual tab/review states and a small Ink key mapping; no new state contract or permission behavior.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/ChoiceQuestionCard.tsx",
@@ -143,7 +146,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "18324ad5d352c0a177166a581ddedd5a26d9b4bc"
     },
     {
       "id": "US-003",
