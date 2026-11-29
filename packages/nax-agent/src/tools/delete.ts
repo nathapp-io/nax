@@ -151,6 +151,14 @@ export const deleteTool: CodingTool = {
       }
     }
 
+    // US-002: the effect boundary, after the three git questions above. Those
+    // answer "may this path be deleted at all?", which stays true whether or
+    // not the turn is over, and a refusal among them is information the model
+    // can act on; only the unlink is conditional on the turn still running.
+    if (ctx.signal?.aborted === true) {
+      return { content: "Delete cancelled: the turn ended before the change was made", isError: true };
+    }
+
     try {
       await unlink(target);
       return { content: `deleted ${shown} -- stage the removal by passing the same path to GitCommit` };
