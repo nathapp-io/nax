@@ -1,11 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mountChatPicker as mount } from "@test/helpers";
-import { cleanup } from "ink-testing-library";
+import { assertDefined, mountChatPicker as mount } from "@test/helpers";
+import { cleanup, render } from "ink-testing-library";
 import { act } from "react";
+import { useChatKeys } from "@/tui/chat/useChatKeys";
 
 const CTRL_T = "\x14";
 const SHIFT_TAB = "\x1b[Z";
 const LEVELS = ["default", "low", "high", "max"] as const;
+/** What a queued switch to `full` reads as in the footer while the turn runs. */
+const FULL_CUE = "guarded -> ⏵⏵ full after turn";
+/** The cue's own last words: what no frame carries once the switch has landed. */
+const CUE_TAIL = "after turn";
 afterEach(cleanup);
 
 /** Switches really advance current(), including across consecutive idle presses. */
@@ -18,6 +23,11 @@ function fixture(model = "p/m") {
     },
   });
   return ui;
+}
+
+/** The whole drawn frame as one string, so a case can ask what it carries anywhere. */
+function frameText(rows: readonly string[]): string {
+  return rows.join("\n");
 }
 
 describe("effort keys", () => {
@@ -61,5 +71,136 @@ describe("effort keys", () => {
     expect(ui.switchTo).toHaveBeenCalledTimes(1);
     expect(ui.switchTo).toHaveBeenCalledWith(expected);
     if (!("model" in expected)) expect(Object.keys(ui.switchTo.mock.calls[0]?.[0] ?? {})).toEqual(["mode"]);
+  });
+});
+
+/** A fixture mid-turn: one submitted turn still running, and `keys` already pressed. */
+async function busyAfter(...keys: readonly string[]) {
+  const ui = fixture();
+  await ui.submit("work");
+  for (const key of keys) ui.press(key);
+  return ui;
+}
+
+/** The same fixture once its turn has ended and the frame after it has been drawn. */
+async function settledAfter(...keys: readonly string[]) {
+  const ui = await busyAfter(...keys);
+  await ui.finish();
+  await ui.settle();
+  return ui;
+}
+
+describe("queued mode cue", () => {
+  test("AC-7 a busy shift+tab draws the pending switch before the turn ends", async () => {
+    const ui = await busyAfter(SHIFT_TAB);
+    expect(frameText(ui.rows())).toContain(FULL_CUE);
+    expect(ui.switchTo).not.toHaveBeenCalled();
+  });
+
+  test("AC-8 the cue is gone once the running turn ends and the screen settles", async () => {
+    const ui = await busyAfter(SHIFT_TAB);
+    expect(frameText(ui.rows())).toContain(FULL_CUE);
+    await ui.finish();
+    await ui.settle();
+    expect(frameText(ui.rows())).not.toContain(CUE_TAIL);
+  });
+
+  test("AC-9 the settled footer carries the mode the switch applied", async () => {
+    const ui = await settledAfter(SHIFT_TAB);
+    expect(frameText(ui.rows())).toContain("⏵⏵ full");
+  });
+
+  test("AC-10 the settled switch is the one queued mode, applied to the host", async () => {
+    const ui = await settledAfter(SHIFT_TAB);
+    expect(ui.switchTo.mock.calls).toEqual([[{ mode: "full" }]]);
+    expect(ui.host.current().mode).toBe("full");
+  });
+
+  test("AC-11 two busy shift+tabs queue the session's own mode and draw no cue", async () => {
+    const ui = await busyAfter(SHIFT_TAB);
+    expect(frameText(ui.rows())).toContain(FULL_CUE);
+    ui.press(SHIFT_TAB);
+    expect(frameText(ui.rows())).not.toContain(CUE_TAIL);
+    expect(ui.switchTo).not.toHaveBeenCalled();
+  });
+
+  test("AC-12 an idle shift+tab switches at once instead of queueing", async () => {
+    const ui = fixture();
+    ui.press(SHIFT_TAB);
+    await ui.settle();
+    expect(ui.switchTo).toHaveBeenCalledTimes(1);
+    expect(ui.switchTo).toHaveBeenCalledWith({ mode: "full" });
+    expect(ui.host.current().mode).toBe("full");
+  });
+
+  test("AC-13 an idle switch draws no cue", async () => {
+    const ui = fixture();
+    ui.press(SHIFT_TAB);
+    await ui.settle();
+    expect(frameText(ui.rows())).not.toContain(CUE_TAIL);
+  });
+});
+
+/**
+ * The hook's own accessor, read from a component ink mounts: `useChatKeys` may only be called
+ * inside a render, so the probe is the smallest screen that returns it. The host comes from
+ * the shared fixture, whose `switchTo` copies the switch onto `current()`.
+ */
+function probe(running: boolean) {
+  const mounted = fixture();
+  mounted.ui.unmount();
+  const runningRef = { current: running };
+  let keys: ReturnType<typeof useChatKeys> | undefined;
+  function Probe() {
+    keys = useChatKeys({ host: mounted.host, running: runningRef, refresh: () => {}, onError: () => {} });
+    return null;
+  }
+  const ui = render(<Probe />);
+  const press = (sequence: string): void =>
+    act(() => {
+      ui.stdin.write(sequence);
+    });
+  /** The hook's return value: `render` has drawn the probe before this is ever called. */
+  const session = (): ReturnType<typeof useChatKeys> => {
+    assertDefined(keys, "the probe's useChatKeys result");
+    return keys;
+  };
+  return { press, session, switchTo: mounted.switchTo, host: mounted.host };
+}
+
+/** End the probe's turn, inside the act that draws the frame the end produces. */
+function finishTurn(keys: ReturnType<typeof useChatKeys>): Promise<void> {
+  return Promise.resolve(
+    act(async () => {
+      await keys.finishTurn();
+    }),
+  );
+}
+
+describe("queuedMode accessor", () => {
+  test("AC-14 two busy shift+tabs queue the session's own mode, so the accessor reads none", async () => {
+    const ui = probe(true);
+    ui.press(SHIFT_TAB);
+    expect(ui.session().queuedMode()).toBe("full");
+    ui.press(SHIFT_TAB);
+    expect(ui.session().queuedMode()).toBeUndefined();
+  });
+
+  test("AC-15 the same-mode queue still applies its one switch when the turn ends", async () => {
+    const ui = probe(true);
+    ui.press(SHIFT_TAB);
+    ui.press(SHIFT_TAB);
+    await finishTurn(ui.session());
+    expect(ui.switchTo).toHaveBeenCalledTimes(1);
+    expect(ui.switchTo).toHaveBeenCalledWith({ mode: "guarded" });
+  });
+
+  test("AC-16 the accessor reads none once finishTurn has cleared the pending switch", async () => {
+    const ui = probe(true);
+    ui.press(SHIFT_TAB);
+    expect(ui.session().queuedMode()).toBe("full");
+    await finishTurn(ui.session());
+    expect(ui.session().queuedMode()).toBeUndefined();
+    expect(ui.host.current().mode).toBe("full");
   });
 });

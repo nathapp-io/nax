@@ -197,27 +197,27 @@ describe("/image reads the clipboard when it is given no path", () => {
     const ui = mount();
     ui.readClipboard.mockResolvedValue({ kind: "image", bytes: png(2, 3) } satisfies ClipboardImage);
     await ui.submit("/image");
-    expect(ui.readClipboard).toHaveBeenCalledTimes(1);
-    expect(ui.readFile).not.toHaveBeenCalled();
-    expect(ui.promptRow()).toBe("> [Image #1]");
-    expect(ui.send).not.toHaveBeenCalled();
+    expect(ui.readClipboard, "a bare /image reads the clipboard").toHaveBeenCalledTimes(1);
+    expect(ui.readFile, "a bare /image reads no file").not.toHaveBeenCalled();
+    expect(ui.promptRow(), "the clipboard picture's placeholder lands in the prompt").toBe("> [Image #1]");
+    expect(ui.send, "attaching a picture sends nothing").not.toHaveBeenCalled();
   });
 
   test("AC-8 an empty clipboard notices and leaves the image draft as it was", async () => {
     const ui = mount();
     ui.readFile.mockResolvedValue(png(2, 3));
     await ui.submit("/image shots/a.png");
-    expect(ui.promptRow()).toBe("> [Image #1]");
+    expect(ui.promptRow(), "the first picture's placeholder lands in the prompt").toBe("> [Image #1]");
     // Empty the prompt without touching the draft: the placeholder goes, the image it names does not.
     ui.press(CTRL_U);
-    expect(ui.promptRow()).not.toContain("[Image #");
+    expect(ui.promptRow(), "ctrl+u clears the placeholder from the prompt").not.toContain("[Image #");
     ui.readClipboard.mockResolvedValue({ kind: "none" } satisfies ClipboardImage);
     await ui.submit("/image");
-    expect(ui.frame()).toContain(NO_IMAGE_ON_THE_CLIPBOARD);
-    expect(ui.frame()).not.toContain("[Image #2]");
+    expect(ui.frame(), "an empty clipboard is named in a notice").toContain(NO_IMAGE_ON_THE_CLIPBOARD);
+    expect(ui.frame(), "an empty clipboard attaches nothing").not.toContain("[Image #2]");
     // The draft survived: the next attach is numbered on from the one already held.
     await ui.submit("/image shots/b.png");
-    expect(ui.promptRow()).toBe("> [Image #2]");
+    expect(ui.promptRow(), "the next attach is numbered on from the draft the notice kept").toBe("> [Image #2]");
   });
 });
 
@@ -226,31 +226,35 @@ describe("/image reads the file it is given", () => {
     const ui = mount({ cwd: SCREEN_CWD });
     ui.readFile.mockResolvedValue(png(2, 3));
     await ui.submit("/image shots/a.png");
-    expect(ui.readFile).toHaveBeenCalledTimes(1);
-    expect(ui.readFile).toHaveBeenCalledWith(resolve(SCREEN_CWD, "shots/a.png"));
-    expect(ui.readClipboard).not.toHaveBeenCalled();
-    expect(ui.promptRow()).toBe("> [Image #1]");
-    expect(ui.send).not.toHaveBeenCalled();
+    expect(ui.readFile, "the named file is read once").toHaveBeenCalledTimes(1);
+    expect(ui.readFile, "a relative path resolves against the screen's cwd").toHaveBeenCalledWith(
+      resolve(SCREEN_CWD, "shots/a.png"),
+    );
+    expect(ui.readClipboard, "a named path never falls back to the clipboard").not.toHaveBeenCalled();
+    expect(ui.promptRow(), "the file's placeholder lands in the prompt").toBe("> [Image #1]");
+    expect(ui.send, "attaching a picture sends nothing").not.toHaveBeenCalled();
   });
 
   test("AC-5 a file that is not there is named in a notice and inserts nothing", async () => {
     const ui = mount();
     ui.readFile.mockResolvedValue(undefined);
     await ui.submit("/image missing.png");
-    expect(ui.frame()).toContain("image not found: missing.png");
-    expect(ui.frame()).not.toContain("[Image #");
+    expect(ui.frame(), "a missing file is named in a notice").toContain("image not found: missing.png");
+    expect(ui.frame(), "a missing file attaches nothing").not.toContain("[Image #");
     // A path the user typed on purpose is never put back as text, unlike a lost paste.
-    expect(ui.promptRow()).not.toContain("missing.png");
+    expect(ui.promptRow(), "a missing file is not typed back into the prompt").not.toContain("missing.png");
   });
 
   test("AC-6 a file that holds no image is refused, not typed back", async () => {
     const ui = mount();
     ui.readFile.mockResolvedValue(NOT_AN_IMAGE);
     await ui.submit("/image notes.png");
-    expect(ui.frame()).toContain("image not attached: not a PNG, JPEG, GIF or WebP image");
-    expect(ui.frame()).not.toContain("image not found");
-    expect(ui.frame()).not.toContain("[Image #");
-    expect(ui.promptRow()).not.toContain("notes.png");
+    expect(ui.frame(), "a file that holds no image is refused by name").toContain(
+      "image not attached: not a PNG, JPEG, GIF or WebP image",
+    );
+    expect(ui.frame(), "a refused file is not reported as missing").not.toContain("image not found");
+    expect(ui.frame(), "a refused file attaches nothing").not.toContain("[Image #");
+    expect(ui.promptRow(), "a refused file is not typed back into the prompt").not.toContain("notes.png");
   });
 });
 
@@ -259,7 +263,7 @@ describe("/image in the command surfaces", () => {
     const ui = mount();
     await ui.submit("/help");
     ui.press("\u001b[5~");
-    expect(ui.frame()).toContain(
+    expect(ui.frame(), "/help lists /image directly after /plugins").toContain(
       "/plugins  List plugins and what they provide\n/image  Attach an image to the next message",
     );
   });
@@ -267,17 +271,19 @@ describe("/image in the command surfaces", () => {
   test("AC-9 a running turn keeps /image away from the clipboard and the disk", async () => {
     const ui = mount();
     await ui.submit("hello");
-    expect(ui.send).toHaveBeenCalledTimes(1);
+    expect(ui.send, "the turn's own line is sent").toHaveBeenCalledTimes(1);
     await ui.submit("/image shots/a.png");
-    expect(ui.frame()).toContain("wait for the turn to finish (Ctrl-C to interrupt)");
-    expect(ui.readClipboard).not.toHaveBeenCalled();
-    expect(ui.readFile).not.toHaveBeenCalled();
-    expect(ui.send).toHaveBeenCalledTimes(1);
+    expect(ui.frame(), "a running turn refuses /image with the wait notice").toContain(
+      "wait for the turn to finish (Ctrl-C to interrupt)",
+    );
+    expect(ui.readClipboard, "a refused /image reads no clipboard").not.toHaveBeenCalled();
+    expect(ui.readFile, "a refused /image reads no file").not.toHaveBeenCalled();
+    expect(ui.send, "a refused /image sends nothing").toHaveBeenCalledTimes(1);
     // The guard waits, it does not reject: the same line reads the clipboard once the turn ends.
     ui.readClipboard.mockResolvedValue({ kind: "image", bytes: png(2, 3) } satisfies ClipboardImage);
     await ui.finish();
     await ui.submit("/image");
-    expect(ui.readClipboard).toHaveBeenCalledTimes(1);
-    expect(ui.promptRow()).toBe("> [Image #1]");
+    expect(ui.readClipboard, "the same /image reads the clipboard once the turn ends").toHaveBeenCalledTimes(1);
+    expect(ui.promptRow(), "the picture attached after the turn reaches the prompt").toBe("> [Image #1]");
   });
 });

@@ -280,7 +280,7 @@ describe("reduceChoiceKey declining", () => {
 });
 
 describe("reduceChoiceKey tabs", () => {
-  test("AC-12 right and left move between tabs and right on the last tab stays", () => {
+  test("AC-12 right moves between tabs and opens review from the last tab", () => {
     const questions = pair();
     const start = initialChoiceState(questions);
     const second = reduceChoiceKey(start, questions, RIGHT);
@@ -288,10 +288,49 @@ describe("reduceChoiceKey tabs", () => {
     expect(second.state.review).toBe(false);
     const moved = press(second.state, questions, DOWN);
     expect(moved.state.cursor).toBe(1);
-    const stayed = reduceChoiceKey(moved.state, questions, RIGHT);
-    expect(stayed.state.tab).toBe(1);
-    expect(stayed.state.cursor).toBe(1);
+    const reviewed = reduceChoiceKey(moved.state, questions, RIGHT);
+    expect(reviewed.state.review).toBe(true);
+    expect(reviewed.state.cursor).toBe(0);
+    expect(reviewed.state.selected).toEqual(moved.state.selected);
+    expect(reviewed.state.other).toEqual(moved.state.other);
+    expect(reviewed.outcome).toBeUndefined();
     expect(reduceChoiceKey(second.state, questions, LEFT).state.tab).toBe(0);
+  });
+
+  test("right opens review from a required unanswered last question and Return reopens it", () => {
+    const questions = pair();
+    const answered = press(initialChoiceState(questions), questions, SPACE, RIGHT).state;
+    const reviewing = reduceChoiceKey(answered, questions, RIGHT);
+    expect(reviewing.state.review).toBe(true);
+    const reopened = reduceChoiceKey(reviewing.state, questions, RETURN);
+    expect(reopened.state).toMatchObject({ review: false, tab: 1 });
+    expect(reopened.outcome).toBeUndefined();
+  });
+
+  test("right between three questions advances, while a single-question ask stays put", () => {
+    const three = [question(), question({ header: "Q2" }), question({ header: "Q3" })];
+    expect(reduceChoiceKey(initialChoiceState(three), three, RIGHT).state).toMatchObject({ tab: 1, review: false });
+    const one = [question()];
+    const result = reduceChoiceKey(initialChoiceState(one), one, RIGHT);
+    expect(result.state).toMatchObject({ tab: 0, review: false });
+    expect(result.outcome).toBeUndefined();
+  });
+
+  test("right is ignored while editing and in review; left leaves review at the last tab", () => {
+    const questions = pair({ allowOther: true });
+    const lastTab = press(initialChoiceState(questions), questions, RIGHT).state;
+    const editing = press(lastTab, questions, DOWN, DOWN, DOWN, RETURN, char("d"), char("e"), char("n"));
+    const ignored = reduceChoiceKey(editing.state, questions, RIGHT);
+    expect(ignored.state).toMatchObject({ editing: true, draft: "den", review: false });
+    const reviewing = reduceChoiceKey(lastTab, questions, RIGHT).state;
+    expect(reduceChoiceKey(reviewing, questions, RIGHT).state).toMatchObject({
+      review: true,
+      cursor: reviewing.cursor,
+    });
+    expect(reduceChoiceKey(reviewing, questions, LEFT).state).toMatchObject({
+      review: false,
+      tab: questions.length - 1,
+    });
   });
 
   test("changing tab puts the cursor on the first selected option, else on row 0", () => {

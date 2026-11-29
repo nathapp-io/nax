@@ -138,6 +138,23 @@ describe("footerSegments left", () => {
     });
     expect(left[1]?.span.text).toBe("esc to close jobs");
   });
+
+  test("AC-5 draws the queued transition in the mode segment, tagged mode", () => {
+    const { left } = footerSegments({
+      state: chatState({ mode: "guarded" }),
+      status: IDLE_STATUS,
+      hint: "busy",
+      queuedMode: "full",
+    });
+    const mode = roleSegment(left, "mode");
+    expect(mode?.span.text).toBe("⏵ guarded -> ⏵⏵ full after turn");
+    expect(mode?.span.color).toBe("danger");
+  });
+
+  test("omitting queuedMode leaves the mode segment exactly as it is today", () => {
+    const { left } = segmentsOf({ hint: "busy" });
+    expect(roleSegment(left, "mode")?.span).toEqual({ text: "⏵ guarded", color: "muted" });
+  });
 });
 
 describe("footerSegments right", () => {

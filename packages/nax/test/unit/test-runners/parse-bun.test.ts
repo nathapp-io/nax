@@ -111,13 +111,16 @@ describe("parseBunOutput — interleaved stderr is not a failure message", () =>
 });
 
 describe("parseBunOutput — no message available", () => {
-  test("a (fail) line with no preceding message block reports the explicit placeholder", () => {
+  test("a (fail) line with no preceding message block names the test it could not explain", () => {
     const output = ["test/foo.test.ts:", "(fail) bare failure [1ms]", "", " 0 pass", " 1 fail"].join("\n");
 
     const r = parseBunOutput(output);
 
     expect(r.failures).toHaveLength(1);
-    expect(r.failures[0].error).toBe("no assertion message captured");
+    expect(r.failures[0].error).toBe('no assertion message captured for "bare failure"');
+    // The placeholder is what a gate finding prints, so it must say which test failed even when
+    // the block above the `(fail)` line was lost to an interleaved or truncated capture.
+    expect(r.failures[0].file).toBe("test/foo.test.ts");
   });
 
   test("a message block is never borrowed across a file header", () => {
@@ -135,6 +138,8 @@ describe("parseBunOutput — no message available", () => {
     const r = parseBunOutput(output);
 
     expect(r.failures.find((f) => f.testName === "failure in a")?.error).toBe("this belongs to a.test.ts");
-    expect(r.failures.find((f) => f.testName === "failure in b")?.error).toBe("no assertion message captured");
+    expect(r.failures.find((f) => f.testName === "failure in b")?.error).toBe(
+      'no assertion message captured for "failure in b"',
+    );
   });
 });

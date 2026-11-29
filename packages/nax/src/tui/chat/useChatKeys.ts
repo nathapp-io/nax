@@ -52,6 +52,13 @@ export function useChatKeys({ host, running, refresh, onError, onNotice, active,
    */
   quitArmed(): boolean;
   /**
+   * The mode a shift+tab pressed during the running turn will apply when it ends, or undefined
+   * when no mode switch waits — including when the one waiting is the mode the session already
+   * has, which the footer must draw exactly as it draws the mode today. Read from the queue
+   * rather than from state of its own, so the queue stays the one record of a pending switch.
+   */
+  queuedMode(): ChatMode | undefined;
+  /**
    * The synchronous control guard `runControl` applies: false once close has begun and while
    * confirming a close or a control action is in flight. It reads refs, not state, so a key
    * handler can ask before acting — a `locked` render can lag a keypress by one, and a teardown must never be handed
@@ -95,6 +102,12 @@ export function useChatKeys({ host, running, refresh, onError, onNotice, active,
     return armedAt !== undefined && _chatKeyDeps.now() - armedAt < DOUBLE_INTERRUPT_MS;
   }
 
+  /** The queued mode, unless none waits or the one waiting is the mode the session already has. */
+  function queuedMode(): ChatMode | undefined {
+    const mode = queued.current?.mode;
+    return mode === undefined || mode === host.current().mode ? undefined : mode;
+  }
+
   /** The guard every control path shares; see the interface note on `canControl`. */
   function canControl(): boolean {
     return !closing.current && !confirming.current && switching.current === undefined;
@@ -105,8 +118,12 @@ export function useChatKeys({ host, running, refresh, onError, onNotice, active,
   }
   function cycleMode(): void {
     const mode = nextChatMode(queued.current?.mode ?? host.current().mode);
-    if (running.current) queued.current = { ...queued.current, mode };
-    else void switchMode(mode);
+    if (running.current) {
+      queued.current = { ...queued.current, mode };
+      // The footer names the waiting switch as soon as the key is pressed, not at the next
+      // redraw: a queue write alone changes no state, so nothing would repaint until the turn ends.
+      refresh();
+    } else void switchMode(mode);
   }
   function cycleModelEffort(): void {
     const model = queued.current?.model ?? host.current().model;
@@ -196,6 +213,7 @@ export function useChatKeys({ host, running, refresh, onError, onNotice, active,
     locked,
     close,
     quitArmed,
+    queuedMode,
     canControl,
     runControl,
     async finishTurn() {

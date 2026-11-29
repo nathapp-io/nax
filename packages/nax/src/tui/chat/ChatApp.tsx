@@ -1350,6 +1350,9 @@ export function ChatApp({
     layerHint: escHint,
     copiedChars,
     glyphs: theme.glyphs,
+    // The mode a shift+tab pressed during this turn will apply when it ends: the footer names
+    // the waiting switch, and draws today's mode segment when nothing is queued.
+    queuedMode: keys.queuedMode(),
   });
   useJobsOpener({
     host,

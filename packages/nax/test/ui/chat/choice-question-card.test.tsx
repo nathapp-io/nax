@@ -380,6 +380,37 @@ describe("choice question card drawing", () => {
     expect(frame).toContain("expires in");
   });
 
+  test("AC-10/11: two right arrows open Submit without showing the last question options", () => {
+    const two = [
+      question({ header: "Runner" }),
+      question({ header: "Scope", question: "Which scope?", options: [{ label: "unit" }, { label: "e2e" }] }),
+    ];
+    const card = mount(askEvent(two));
+    card.type("\x1b[C");
+    card.type("\x1b[C");
+    expect(card.frame()).toContain("enter submits");
+    expect(card.frame()).not.toContain("1. unit");
+  });
+
+  test("AC-12: two plain Tabs open the Submit review step", () => {
+    const two = [question({ header: "Runner" }), question({ header: "Scope" })];
+    const card = mount(askEvent(two));
+    card.type(TAB);
+    card.type(TAB);
+    expect(card.frame()).toContain("enter submits");
+  });
+
+  test("AC-13/14: Tab reaches Submit and submits one optional answer per question", () => {
+    const two = [question({ required: false }), question({ header: "Scope", required: false })];
+    const card = mount(askEvent(two));
+    card.type(TAB);
+    card.type(TAB);
+    card.type(RETURN);
+    const answers = [{ selected: [] }, { selected: [] }];
+    expect(card.answer).toHaveBeenCalledTimes(1);
+    expect(card.answer.mock.calls).toEqual([["q1", { text: formatChoiceAnswers(two, answers), answers }]]);
+  });
+
   test("the right arrow shows the second question's tab", () => {
     const two = [
       question({ header: "Runner" }),

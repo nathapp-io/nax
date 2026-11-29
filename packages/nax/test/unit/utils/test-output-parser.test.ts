@@ -202,7 +202,7 @@ Error: JS test error
       "bun test v1.0.0\n\ntest/minimal.test.ts:\n✗ minimal fail [0.5ms]\n\n(fail) minimal fail [0.5ms]\n\n0 passed, 1 failed [0.5ms]",
     );
     expect(noMsg.failures).toHaveLength(1);
-    expect(noMsg.failures[0].error).toBe("no assertion message captured");
+    expect(noMsg.failures[0].error).toBe('no assertion message captured for "minimal fail"');
     expect(noMsg.failures[0].stackTrace).toHaveLength(0);
   });
 

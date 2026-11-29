@@ -25,8 +25,16 @@ import type { TestFailure, TestSummary } from "./types";
 
 /** Emitted when a `(fail)` line has no recoverable message block above it.
  *  An explicit admission beats a borrowed line: a stray line sends the agent
- *  chasing an unrelated file, which is the failure mode this parser caused. */
-const NO_MESSAGE = "no assertion message captured";
+ *  chasing an unrelated file, which is the failure mode this parser caused.
+ *  It names the test, because the block above a `(fail)` line is lost for reasons
+ *  the parser cannot see: a timed-out test prints `(fail) <name>` BEFORE its detail
+ *  (see `test/unit/hooks/agent/run-hook.test.ts`), an interleaved `--no-isolate`
+ *  worker's output can sit between them, and a capture can start mid-block. The
+ *  bare admission said nothing about which test failed, only which file last
+ *  printed a header (chat-submit-tab-and-mode-cue US-002, fix round 1). */
+function noMessage(testName: string): string {
+  return `no assertion message captured for "${testName}"`;
+}
 
 const MAX_STACK_LINES = 5;
 /** A Bun code-frame line: "  12 | const x = 1;" */
@@ -63,7 +71,11 @@ function isBlockBoundary(trimmed: string): boolean {
  * lands in the NEXT failure's code frame, and on the last failure lands in
  * the summary. Hence the backward walk.
  */
-function extractBunFailureDetail(lines: string[], failIndex: number): { error: string; stackTrace: string[] } {
+function extractBunFailureDetail(
+  lines: string[],
+  failIndex: number,
+  testName: string,
+): { error: string; stackTrace: string[] } {
   const reversed: string[] = [];
   for (let j = failIndex - 1; j >= 0; j--) {
     if (isBlockBoundary(lines[j].trim())) break;
@@ -96,7 +108,7 @@ function extractBunFailureDetail(lines: string[], failIndex: number): { error: s
   }
 
   const parts = [errorLine, ...expectation].filter(Boolean);
-  return { error: parts.length > 0 ? parts.join(" ") : NO_MESSAGE, stackTrace };
+  return { error: parts.length > 0 ? parts.join(" ") : noMessage(testName), stackTrace };
 }
 
 export function parseBunOutput(output: string): TestSummary {
@@ -141,7 +153,7 @@ export function parseBunOutput(output: string): TestSummary {
     const failMatch = line.match(/^\(fail\)\s+(.+)\s+\[[\d.]+m?s\]\s*$/);
     if (failMatch) {
       const testName = failMatch[1].trim();
-      const detail = extractBunFailureDetail(lines, i);
+      const detail = extractBunFailureDetail(lines, i, testName);
       failures.push({
         file: currentFile || "unknown",
         testName,
