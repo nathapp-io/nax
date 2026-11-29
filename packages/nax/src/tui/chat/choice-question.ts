@@ -108,6 +108,9 @@ function moveCursor(state: ChoiceState, questions: readonly ChoiceQuestion[], de
 /** Left and right change tab, which only a multi-question ask has. */
 function changeTab(state: ChoiceState, questions: readonly ChoiceQuestion[], delta: number): ChoiceState {
   if (questions.length < 2) return { ...state };
+  if (delta > 0 && state.tab === questions.length - 1) {
+    return { ...state, review: true, cursor: 0 };
+  }
   const tab = Math.min(Math.max(state.tab + delta, 0), questions.length - 1);
   return tab === state.tab ? { ...state } : onTab(state, tab);
 }
