@@ -6,7 +6,15 @@ release may change the public API.
 
 ## [0.94.4] - 2026-11-29
 
-- No changes in this package. Released in lockstep with the other nax packages.
+### Fixed
+
+- Closing a native session now waits for the tool calls it already admitted (#3082). Before, `close`
+  resolved straight away and a Write or Edit could land after the session closed. The wait is
+  capped at `MAX_CANCEL_GRACE_MS`; tools still running at the cap are logged as a warning with
+  `sessionId` and `tools`.
+- Write, Edit, Delete and ScratchpadWrite check the turn's abort signal right before they touch
+  the disk. A cancelled turn returns an error result and changes nothing, and leaves no empty
+  directory behind.
 
 ## [0.94.3] - 2026-11-28
 
