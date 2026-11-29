@@ -147,11 +147,24 @@ interface Harness {
   /** Hold every index read until {@link Harness.releaseIndex}, so two calls meet inside one read. */
   holdIndex(): void;
   releaseIndex(): void;
+  /**
+   * Hold only the next index read until {@link Harness.releaseIndexOnce}, so one call can be
+   * paused inside its read while another call's read proceeds.
+   */
+  holdIndexOnce(): void;
+  releaseIndexOnce(): void;
   /** Fail the next `notes("project")` read, as a count that could not be read once would. */
   failNotesOnce(): void;
   /** Hold every note-count read until {@link Harness.releaseNotes}, so a claim can be paused. */
   holdNotes(): void;
   releaseNotes(): void;
+  /**
+   * Hold only the next note-count read until {@link Harness.releaseNotesOnce}: the call that
+   * claimed a level is paused there, and a second call — or a compaction being declined — reads
+   * its count without waiting behind it.
+   */
+  holdNotesOnce(): void;
+  releaseNotesOnce(): void;
   /** How many times a tool call asked the host for its project note count. */
   notesReads(): number;
   /** Run one tool of the wrapped provider, as the parent model would. */
@@ -169,6 +182,11 @@ function harness(options: HarnessOptions = {}): Harness {
   let gate: { readonly promise: Promise<void>; release(): void } | undefined;
   // The same idea for the note count, which is the read a claim is held across.
   let notesGate: { readonly promise: Promise<void>; release(): void } | undefined;
+  // A one-read hold: only the next read waits, so a second call is not caught behind the first.
+  let gateOnce: { readonly promise: Promise<void>; release(): void } | undefined;
+  let gateOnceArmed = false;
+  let notesGateOnce: { readonly promise: Promise<void>; release(): void } | undefined;
+  let notesGateOnceArmed = false;
   let notesRequests = 0;
   let notesFailing = false;
   const notes = options.notes ?? NOTES_115;
@@ -183,12 +201,20 @@ function harness(options: HarnessOptions = {}): Harness {
     applyCompaction: never,
     renderIndex: async () => {
       reads += 1;
+      if (gateOnceArmed) {
+        gateOnceArmed = false;
+        await gateOnce?.promise;
+      }
       if (gate !== undefined) await gate.promise;
       if (renderIndexError !== undefined) throw renderIndexError;
       return index;
     },
     notes: async () => {
       notesRequests += 1;
+      if (notesGateOnceArmed) {
+        notesGateOnceArmed = false;
+        await notesGateOnce?.promise;
+      }
       if (notesGate !== undefined) await notesGate.promise;
       if (notesFailing) {
         notesFailing = false;
@@ -242,6 +268,17 @@ function harness(options: HarnessOptions = {}): Harness {
       gate = undefined;
       held?.release();
     },
+    holdIndexOnce: () => {
+      const held = Promise.withResolvers<void>();
+      gateOnce = { promise: held.promise, release: held.resolve };
+      gateOnceArmed = true;
+    },
+    releaseIndexOnce: () => {
+      gateOnceArmed = false;
+      const held = gateOnce;
+      gateOnce = undefined;
+      held?.release();
+    },
     failNotesOnce: () => {
       notesFailing = true;
     },
@@ -252,6 +289,17 @@ function harness(options: HarnessOptions = {}): Harness {
     releaseNotes: () => {
       const held = notesGate;
       notesGate = undefined;
+      held?.release();
+    },
+    holdNotesOnce: () => {
+      const held = Promise.withResolvers<void>();
+      notesGateOnce = { promise: held.promise, release: held.resolve };
+      notesGateOnceArmed = true;
+    },
+    releaseNotesOnce: () => {
+      notesGateOnceArmed = false;
+      const held = notesGateOnce;
+      notesGateOnce = undefined;
       held?.release();
     },
     notesReads: () => notesRequests,
@@ -338,7 +386,8 @@ describe("the nax-memory provider's full-memory notice", () => {
 
   // A claim belongs to the conversation that took it. Here one call is paused inside its note
   // count — the claim is taken, nothing is recorded — when the conversation is replaced: the new
-  // conversation's own call must announce, and the paused call's completion must not count for it.
+  // conversation's own call must announce, and the paused call must neither record against the
+  // new conversation nor speak its line into a result nobody will read any more.
   test("a claim taken before a session change cannot cost the new conversation its notice", async () => {
     const h = harness();
     h.holdNotes();
@@ -355,12 +404,78 @@ describe("the nax-memory provider's full-memory notice", () => {
     const [staleResult, currentResult] = await Promise.all([stale, current]);
 
     expect(currentResult.content).toBe(`${SAVE_JSON}\n${NEARLY_LINE}`);
-    // The stale call's line still lands on the result that asked for it; it just says nothing
-    // about the conversation that replaced the one it was taken in.
-    expect(staleResult.content).toBe(`${SAVE_JSON}\n${NEARLY_LINE}`);
+    // The stale call belonged to the conversation that was replaced, so it says nothing: the
+    // result it would have annotated is no longer part of the conversation either.
+    expect(staleResult.content).toBe(SAVE_JSON);
     // And the new conversation has now had its one notice: nothing is owed twice.
     const afterwards = await h.run("save", SAVE_INPUT);
     expect(afterwards.content).toBe(SAVE_JSON);
+  });
+
+  // The ordering the note count cannot reach: a call can also be paused *inside its index read*,
+  // before there is a level to claim. It must take its generation when it starts, not when the
+  // read answers — otherwise s1's call claims in s2 and spends the notice s2 is owed, while the
+  // line lands on s1's result.
+  test("a call paused inside its index read cannot spend the new conversation's notice", async () => {
+    const h = harness();
+    h.holdIndexOnce();
+
+    const stale = h.run("save", SAVE_INPUT);
+    await waitForAsyncCondition(
+      async () => h.reads(),
+      (reads) => reads >= 1,
+    );
+    h.setSession("s2");
+    h.factory.sessionChanged("s2");
+    h.releaseIndexOnce();
+    const staleResult = await stale;
+
+    expect(staleResult.content).toBe(SAVE_JSON);
+    // s2's first eligible call still carries s2's notice.
+    const current = await h.run("save", SAVE_INPUT);
+    expect(current.content).toBe(`${SAVE_JSON}\n${NEARLY_LINE}`);
+    // And it is one notice, not two.
+    const afterwards = await h.run("save", SAVE_INPUT);
+    expect(afterwards.content).toBe(SAVE_JSON);
+  });
+
+  // The note count is a second window: the claim is taken, and the person declines a compaction
+  // while the count is read. The line is an instruction to offer a compaction, so it must not
+  // reach a conversation that has just said no.
+  test("a decline while the note count is read withholds the line", async () => {
+    const h = harness();
+    h.holdNotesOnce();
+
+    const paused = h.run("save", SAVE_INPUT);
+    await waitForAsyncCondition(
+      async () => h.notesReads(),
+      (read) => read >= 1,
+    );
+    await h.decline();
+    expect(h.factory.declined()).toBe(true);
+    h.releaseNotesOnce();
+
+    expect((await paused).content).toBe(SAVE_JSON);
+  });
+
+  // The same window across two calls: a nearly-full notice is built slowly, and another call
+  // finds the index past its cap first. Announcing past-cap settles nearly, so the older, weaker
+  // line must not arrive after the stronger one has already been spoken.
+  test("a slow nearly line does not land after another call announced past-cap", async () => {
+    const h = harness();
+    h.holdNotesOnce();
+
+    const nearly = h.run("save", SAVE_INPUT);
+    await waitForAsyncCondition(
+      async () => h.notesReads(),
+      (read) => read >= 1,
+    );
+    h.setIndex(INDEX_PAST_CAP);
+    const pastCap = await h.run("save", SAVE_INPUT);
+    h.releaseNotesOnce();
+
+    expect(pastCap.content).toBe(`${SAVE_JSON}\n${PAST_CAP_LINE}`);
+    expect((await nearly).content).toBe(SAVE_JSON);
   });
 
   // The same rule for the other reset: an applied compaction starts the count again, so a claim

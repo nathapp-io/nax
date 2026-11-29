@@ -24,10 +24,14 @@
  *
  * `restart` is what the chat calls when the conversation changes — a new session id, or a
  * compaction that was applied. Because a tool result is settled by an `await`, a call can still be
- * inside its reads when that happens, so two things are kept apart by generation: a claim taken in
- * the old conversation neither blocks the new one's notice nor records itself against it. A host
- * that cannot read its index costs the tool result nothing: the result is returned unchanged and
- * one `warn` says the notice did not land, and the level stays owed.
+ * inside its reads when that happens, so each call reads the generation it began in before its
+ * tool runs and decides everything against that: a call whose conversation has been replaced
+ * claims nothing, records nothing and speaks nothing, so it can neither block the new
+ * conversation's notice nor spend it. A host that cannot read its index costs the tool result
+ * nothing: the result is returned unchanged and one `warn` says the notice did not land, and the
+ * level stays owed. Every decision to append is also taken twice, the second time after the last
+ * `await` and with no `await` between it and the append: a person can decline a compaction, and a
+ * later call can announce `past-cap`, while this one is still reading its note count.
  */
 import type { RenderedMemoryIndex, ToolProvider, ToolResult, ToolRunContext } from "@nathapp/nax-agent";
 import { errorMessage } from "@nathapp/nax-agent/internal";
@@ -151,12 +155,23 @@ export function createHostMemoryNotice(input: HostMemoryNoticeInput): HostMemory
    * Only a result the tool itself succeeded at carries a notice: an `isError` answer is the
    * session's own problem to act on, and a line about the index beside it would be noise about
    * something else.
+   *
+   * `startedIn` is the generation the call began in, read before its tool ran. Every decision
+   * below is taken against it rather than against the live generation: a call that outlives its
+   * conversation may neither claim, record nor speak a notice into the one that replaced it.
+   *
+   * @param result - What the wrapped tool answered
+   * @param startedIn - The generation this call began in
    */
-  async function noticed(result: ToolResult): Promise<ToolResult> {
-    if (result.isError === true || settled()) return result;
+  async function noticed(result: ToolResult, startedIn: number): Promise<ToolResult> {
+    if (result.isError === true || settled() || startedIn !== generation) return result;
     let claimed: { readonly level: NoticeLevel; readonly generation: number } | undefined;
     try {
       const index = await input.host.renderIndex();
+      // The conversation can be replaced while the index is read, so the claim is taken only by a
+      // call that still belongs to the conversation it started in: taking it here would record
+      // the notice against the new conversation and spend the level the new one is owed.
+      if (startedIn !== generation) return result;
       const level = noticeLevel(index, input.memory);
       if (level === undefined) return result;
       const claimedIn = take(level);
@@ -170,10 +185,13 @@ export function createHostMemoryNotice(input: HostMemoryNoticeInput): HostMemory
         notes,
         omitted: index.omitted,
       });
-      // Recorded only against the conversation that asked: a restart while the reads were in
-      // flight means this line belongs to a conversation that has been replaced, and recording it
-      // here would swallow the notice the new one is still owed.
-      if (claimedIn === generation) announced(level);
+      // Decided again with no `await` between the decision and the append, because the count
+      // above is a second window: the person can decline a compaction while it is read, and
+      // another call can announce `past-cap` first — which settles `nearly` — while this one
+      // still means to say its older, weaker line. A claim taken in a conversation that has
+      // since been replaced says nothing at all.
+      if (startedIn !== generation || settled() || !due(level)) return result;
+      announced(level);
       return { ...result, content: `${result.content}\n${line}` };
     } catch (error) {
       input.logger.warn(STAGE, "memory full notice not added", { error: errorMessage(error) });
@@ -194,8 +212,13 @@ export function createHostMemoryNotice(input: HostMemoryNoticeInput): HostMemory
         tools: async (workdir: string) =>
           (await provider.tools(workdir)).map((tool) => ({
             ...tool,
-            run: async (toolInput: Record<string, unknown>, ctx: ToolRunContext) =>
-              noticed(await tool.run(toolInput, ctx)),
+            run: async (toolInput: Record<string, unknown>, ctx: ToolRunContext) => {
+              // Read before the tool runs, never after it answers: a conversation that changes
+              // while this call is in flight must not have this call's notice recorded against
+              // it, nor its own notice spent on a result nobody will read any more.
+              const startedIn = generation;
+              return noticed(await tool.run(toolInput, ctx), startedIn);
+            },
           })),
       };
     },

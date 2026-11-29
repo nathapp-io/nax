@@ -21,19 +21,21 @@
 import { describe, expect, mock, test } from "bun:test";
 import { dirname } from "node:path";
 import type {
+  AgentSession,
   MemoryNote,
   MemoryNoteWrite,
   MemorySaveResult,
   ProviderTool,
   RenderedMemoryIndex,
+  SessionMeta,
   ToolProvider,
 } from "@nathapp/nax-agent";
 import type { LoopHandlerSet } from "@nathapp/nax-agent/internal";
 import { assertDefined, makeFakeMemoryHost, makeLogger, makeNaxConfig } from "@test/helpers";
-import { type AcpCatalog, type ChatAskController, type ChatMcp, createChatHost, createChatStorage } from "@/chat";
+import { type AcpCatalog, type ChatHost, type ChatMcp, createChatHost, createChatStorage } from "@/chat";
 import type { ChatResources } from "@/chat/resources";
 import type { AuthListReport } from "@/cli/auth-list";
-import { _chatCommandDeps, chatCommand } from "@/cli/chat";
+import { _chatCommandDeps, type ChatCommandDeps, chatCommand } from "@/cli/chat";
 import type { CreateMemoryHostInput, MemoryHost } from "@/memory";
 import { PluginRegistry } from "@/plugins";
 import { buildResourceCatalog, type loadResourceCatalog } from "@/resources";
@@ -78,6 +80,34 @@ const EMPTY_MCP: ChatMcp = {
 /** A provider like the one `createChatMcp` builds for a locked MCP server. */
 function docsProvider(): ChatMcp["providers"][number] {
   return { id: "docs", kind: "discovered", stages: ["*"], tools: async () => [] };
+}
+
+/**
+ * The handle the stub session opener answers with: what a host reads from an open session and
+ * nothing more, so a real `ChatHost` can open without a terminal, a backend or a transcript.
+ */
+function stubHandle(): { session: AgentSession; meta: SessionMeta; release: () => Promise<void> } {
+  const session: AgentSession = {
+    id: "startup-card-session",
+    backend: { kind: "native", capabilities: {} },
+    lastTurn: undefined,
+    send: () => (async function* () {})(),
+    answer: () => "accepted",
+    cancel() {},
+    close: async () => {},
+  };
+  const meta: SessionMeta = {
+    schemaVersion: 1,
+    sessionId: session.id,
+    cwd: REPO_ROOT,
+    mode: "ask",
+    model: "test/model",
+    bashApproval: "gated",
+    title: null,
+    createdAt: "now",
+    updatedAt: null,
+  };
+  return { session, meta, release: async () => {} };
 }
 
 /** The catalog stub: nothing installed, so only the composition's order is under test. */
@@ -276,26 +306,59 @@ describe("chatResources memory provider (US-007)", () => {
  * drawn, and without the agent having decided anything. The card now belongs to the
  * agent's own `compact` tool, so a session that starts on a nearly full index is asked
  * nothing at all.
+ *
+ * The host here is the **real** `ChatHost`, built from the composition the command itself
+ * produced and opened through a stub session opener. A stub host would leave the test green
+ * for a card raised anywhere inside `start` — inside its memory preparation, its session
+ * replace, or the job attach — which is exactly where a start-up card would come back.
  */
 describe("chatCommand start-up cards (US-007)", () => {
   test("US-007 AC-2: a nearly full index raises no compaction card before the shell runs", async () => {
-    const { deps, createChatHostMock, createMemoryHostMock, host } = fixture();
+    const { deps, createChatHostMock, createMemoryHostMock } = fixture();
     const nearlyFull: MemoryHost = {
       ...makeFakeMemoryHost(NOT_READ),
       renderIndex: async () => NEARLY_FULL_INDEX,
       notes: async (): Promise<readonly MemoryNote[]> => [],
     };
     createMemoryHostMock.mockResolvedValue(nearlyFull);
-    // The host's own controller, as the session has it: every card the chat asks for lands here.
-    const requestHostChoice = mock(
-      (card: Parameters<ChatAskController["requestHostChoice"]>[0]): Promise<string> => Promise.resolve(card.fallback),
-    );
-    host.asks.requestHostChoice = requestHostChoice;
-    await chatCommand({ dir: REPO_ROOT }, deps);
-    const asked = requestHostChoice.mock.calls.map(([card]) => card.tool);
+    // Every card the real host asks for, in order, and what that list held when the shell drew.
+    const asked: string[] = [];
+    let askedAtShellEntry: readonly string[] | undefined;
+    let composed: ChatHost | undefined;
+    const renderChat = mock(() => {
+      askedAtShellEntry = [...asked];
+      return { unmount() {}, waitUntilExit: async () => {} };
+    });
+    // The composition the command itself builds, with only the host factory replaced — so the
+    // host that starts is a real `ChatHost` over the command's own resources.
+    const composedDeps: ChatCommandDeps = {
+      ...deps,
+      createChatHost: (input) => {
+        const host = createChatHost({ ...input, open: async () => stubHandle() });
+        // Installed on the host's own controller before `start()`, which the command calls next.
+        host.asks.requestHostChoice = (card) => {
+          asked.push(card.tool);
+          return Promise.resolve(card.fallback);
+        };
+        composed = host;
+        return host;
+      },
+      // The recent models are a file this case has no use for.
+      createRecentModelStore: () => ({ load: async () => [], save: async () => {} }),
+      renderChat,
+    };
+
+    await chatCommand({ dir: REPO_ROOT }, composedDeps);
+
+    // The real host ran: it holds the nearly full host the command composed …
+    assertDefined(composed, "the host the command built");
+    expect(composed.memory).toBe(nearlyFull);
+    expect(createChatHostMock).not.toHaveBeenCalled();
+    // … and nothing had asked it for a card by the time the shell drew.
+    assertDefined(askedAtShellEntry, "the shell's render");
+    expect(askedAtShellEntry).not.toContain(MEMORY_COMPACT_TOOL);
+    // Nor later: the whole start-up asked for no compaction card at all.
     expect(asked).not.toContain(MEMORY_COMPACT_TOOL);
-    // Nothing was skipped: the nearly full host was composed, and the shell ran.
-    expect(composedResources(createChatHostMock).memory).toBe(nearlyFull);
-    expect(deps.renderChat).toHaveBeenCalledTimes(1);
+    expect(renderChat).toHaveBeenCalledTimes(1);
   });
 });
