@@ -3,7 +3,7 @@
   "feature": "chat-ask-card-polish",
   "branchName": "feat/chat-ask-card-polish",
   "createdAt": "2026-11-29T03:41:39.453Z",
-  "updatedAt": "2026-11-29T05:15:22.556Z",
+  "updatedAt": "2026-11-29T05:35:53.604Z",
   "userStories": [
     {
       "id": "US-001",
@@ -239,14 +239,17 @@
       "dependencies": [
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd-lite",
-        "reasoning": "Introduces shared span-aware title composition across four card types and changes protected-content ordering and frame measurement under narrow widths, within a no-growth component budget; approval policy is untouched."
+        "reasoning": "Introduces shared span-aware title composition across four card types and changes protected-content ordering and frame measurement under narrow widths, within a no-growth component budget; approval policy is untouched.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/AskCard.tsx",
@@ -286,7 +289,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "144c3949d84ff12d1fd6b2f8bb3f0c45992767c5"
     },
     {
       "id": "US-005",
