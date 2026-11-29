@@ -40,6 +40,16 @@ const BLANK_POINTER = " ".repeat(displayWidth(THEME.glyphs.pointer) + 1);
 const BLANK = " ";
 /** The card's title row, as the plain theme draws it. */
 const TITLE = "nax asks";
+/** The countdown's label at this expiry. */
+const COUNTDOWN = "expires in 0:00";
+
+/**
+ * The title row at `width` columns: the card's title, the blank columns that reach across it and
+ * the countdown at its right end, where it rides whenever the two fit one row together.
+ */
+function titleRow(width: number): string {
+  return `${TITLE}${" ".repeat(width - TITLE.length - COUNTDOWN.length)}${COUNTDOWN}`;
+}
 
 type ChatQuestion = Extract<ChatPendingAsk, { type: "question" }>;
 
@@ -136,7 +146,7 @@ describe("choiceQuestionLayout blank rows", () => {
     const card = model([question()], "pick one");
     const head = draw(card, stateFor(card)).head.map(plainText);
     expect(head[0]).toBe(THEME.glyphs.rule.repeat(WIDTH));
-    expect(head[1]).toBe(TITLE);
+    expect(head[1]).toBe(titleRow(WIDTH));
     expect(head[2]).toBe(BLANK);
     expect(head[3]).toBe("pick one");
   });
@@ -144,7 +154,7 @@ describe("choiceQuestionLayout blank rows", () => {
   test("AC-2: two questions draw the blank row after the tab strip, none between title and strip", () => {
     const card = model(TWO_QUESTIONS, "pick one");
     const head = draw(card, stateFor(card)).head.map(plainText);
-    expect(head[1]).toBe(TITLE);
+    expect(head[1]).toBe(titleRow(WIDTH));
     // The strip is the very next row: the title is not separated from it by a blank.
     expect(head[2]).toContain("[Runner]");
     expect(head[2]).toContain("Submit");
@@ -164,7 +174,7 @@ describe("choiceQuestionLayout blank rows", () => {
   test("AC-4: an empty prompt draws the question row directly after the title's blank row", () => {
     const card = model([question()]);
     const head = draw(card, stateFor(card)).head.map(plainText);
-    expect(head[1]).toBe(TITLE);
+    expect(head[1]).toBe(titleRow(WIDTH));
     expect(head[2]).toBe(BLANK);
     expect(head[3]).toBe("Which runner?");
   });
@@ -257,7 +267,7 @@ describe("choiceQuestionMeasurement blank rows", () => {
     const fitted = draw(card, state);
     const drawn = drawnRows(fitted);
     // No tab strip in the review step, so the blank follows the title row directly.
-    expect(drawn[1]).toBe(TITLE);
+    expect(drawn[1]).toBe(titleRow(WIDTH));
     expect(drawn[2]).toBe(BLANK);
     // The hint is preceded by a blank row.
     expect(plainText(fitted.tail[0] ?? [])).toBe(BLANK);
@@ -331,7 +341,8 @@ describe("AskCard blank rows", () => {
 
   test("AC-11: a mounted choice ask with a prompt draws an empty row under the title row", () => {
     const frame = mount(ask([question()], "pick one"));
-    const title = frame.findIndex((row) => row.trim() === TITLE);
+    // The title row carries the countdown at its right end, so it is found by its first word.
+    const title = frame.findIndex((row) => row.startsWith(TITLE));
     expect(title).toBeGreaterThanOrEqual(0);
     // The row between the title and the first prompt row is empty once trimmed.
     expect(frame[title + 1]?.trim()).toBe("");

@@ -376,9 +376,9 @@ describe("AskCard countdown", () => {
     const clock = fakeClock();
     const expiresAt = new Date(clock.now() + 48_000).toISOString();
     const card = mountCard(approval({ expiresAt }), { theme: FULL_COLOR });
-    // The raw frame, not `rows()`: the colour is the SGR around the row, not the row's text.
-    const countdown = (card.lastFrame() ?? "").split("\n").find((row) => row.includes("expires in"));
-    expect(countdown).toBe(`${sgr(FULL_COLOR.colors.warning)}expires in 0:48${COLOR_OFF}`);
+    // The raw frame, not `rows()`: the colour is the SGR around the label, not the row's text.
+    const title = (card.lastFrame() ?? "").split("\n").find((row) => row.includes("expires in"));
+    expect(title?.endsWith(`${sgr(FULL_COLOR.colors.warning)}expires in 0:48${COLOR_OFF}`)).toBe(true);
   });
 
   test("a countdown over a minute is drawn in the muted colour", () => {
@@ -386,8 +386,8 @@ describe("AskCard countdown", () => {
     const clock = fakeClock();
     const expiresAt = new Date(clock.now() + 581_000).toISOString();
     const card = mountCard(approval({ expiresAt }), { theme: FULL_COLOR });
-    const countdown = (card.lastFrame() ?? "").split("\n").find((row) => row.includes("expires in"));
-    expect(countdown).toBe(`${sgr(FULL_COLOR.colors.muted)}expires in 9:41${COLOR_OFF}`);
+    const title = (card.lastFrame() ?? "").split("\n").find((row) => row.includes("expires in"));
+    expect(title?.endsWith(`${sgr(FULL_COLOR.colors.muted)}expires in 9:41${COLOR_OFF}`)).toBe(true);
   });
 
   test("AC-11 a second later the card has counted down", async () => {
@@ -725,12 +725,15 @@ describe("AskCard safe minimum", () => {
     return { model, measurement, layout };
   }
 
-  /** The rows of a laid-out card's head that are the elision marker. */
+  /**
+   * The rows of a laid-out card's head that are the elision marker. The head may end with the
+   * countdown rows a question kept above its answer box, so the marker is found by its own
+   * glyph rather than by counting back from the end.
+   */
   function markerText(layout: ReturnType<typeof atMinimum>["layout"], marker: number): string {
-    return layout.head
-      .slice(layout.head.length - marker)
-      .map((line) => plainText(line))
-      .join(" ");
+    const rows = layout.head.map((line) => plainText(line));
+    const at = rows.findIndex((row) => row.startsWith(THEME.glyphs.ellipsis));
+    return rows.slice(at, at + marker).join(" ");
   }
 
   /** The card's layout in `budget` rows — what a screen with less room than the minimum gets. */
@@ -845,8 +848,9 @@ describe("AskCard safe minimum", () => {
     const ask = question({ text: "" });
     const { measurement } = atMinimum(ask);
     expect(measurement.elided).toBe(0);
-    // The top rule, the title, the question's own empty row, the three-row box and the tail.
-    expect(measurement.minimum).toBe(2 + 1 + 3 + 2);
+    // The top rule, the title with its countdown, the question's own empty row and the
+    // three-row answer box. The card draws no bottom rule of its own: the box closes it.
+    expect(measurement.minimum).toBe(2 + 1 + 3);
     const rows = mountCard(ask, { budget: measurement.minimum }).rows();
     expect(rows).toHaveLength(measurement.minimum);
     const title = rows.findIndex((row) => row.includes("nax asks"));
@@ -927,8 +931,9 @@ describe("AskCard in a constrained frame", () => {
       expiresAt: card.expiresAt,
       nowMs: card.clock.now(),
     });
-    // The tail's countdown is two physical rows here, the frame's bottom rule the third.
-    expect(layout.tail.map(plainText)).toEqual(["expires in", "10:00", rule(WRAPS_AT)]);
+    // The countdown's two physical rows sit above the answer box, which closes the card.
+    expect(layout.head.map(plainText).slice(-2)).toEqual(["expires in", "10:00"]);
+    expect(layout.tail).toEqual([]);
     expect(layout.rows).toBe(card.measurement.minimum);
     const mounted = mountCard(card.ask, {
       width: WRAPS_AT,
@@ -938,7 +943,11 @@ describe("AskCard in a constrained frame", () => {
     });
     // Not one row more than the budget it was measured with: the wrap is reserved, not lost.
     expect(mounted.rows()).toHaveLength(card.measurement.minimum);
-    expect(mounted.rows().slice(-3)).toEqual(["expires in", "10:00", rule(WRAPS_AT)]);
+    const rows = mounted.rows();
+    const at = rows.indexOf("expires in");
+    expect(rows.slice(at, at + 2)).toEqual(["expires in", "10:00"]);
+    expect(rows[at + 2]).toBe(rule(WRAPS_AT));
+    expect(rows.at(-1)).toBe(rule(WRAPS_AT));
   });
 
   test("a wrapped countdown is the only extra row the minimum carries at a narrow width", () => {

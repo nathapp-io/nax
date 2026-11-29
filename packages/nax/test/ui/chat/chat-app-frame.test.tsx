@@ -100,15 +100,17 @@ describe("ChatApp allocated physical frame", () => {
     const ui = frameHarness();
     await ui.resize(24, 10);
     ui.ask(QUESTION);
-    // Nine rows of card plus the footer is ten: a nine-row frame cannot hold it, so the screen
-    // says so instead of drawing an actionable card with a row missing.
-    await ui.resize(10, 10);
+    // Eight rows of card plus the footer is nine: the free-text card draws no bottom rule of its
+    // own, so its countdown rows sit above the answer box and the box closes it. A nine-row
+    // frame holds it, and an eight-row one says so rather than draw an actionable card with a
+    // row missing.
+    await ui.resize(9, 10);
     // Clipped to the supported width: ten columns, which is what this frame has.
     expect(ui.rows()).toEqual([TERMINAL_TOO_SMALL.slice(0, 10)]);
     // One row more and the same card is drawn whole again, so the boundary is the row it needs.
-    await ui.resize(11, 10);
+    await ui.resize(10, 10);
     expect(ui.rows().join("\n")).toContain("Proceed?");
-    expect(ui.rows().length).toBeLessThanOrEqual(10);
+    expect(ui.rows()).toHaveLength(9);
   });
   test.each([undefined, 0])("AC-3 fallback dimensions for %s", async (dimension) => {
     const ui = frameHarness();

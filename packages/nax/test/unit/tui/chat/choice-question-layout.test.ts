@@ -13,10 +13,22 @@ import { type ChatTheme, resolveChatTheme } from "@/tui/chat/theme";
 const THEME: ChatTheme = resolveChatTheme({ env: {}, colorLevel: 0 });
 /** Wide enough that no row in these cases wraps. */
 const WIDTH = 80;
-/** An expiry that does not parse, so the countdown is the one row `expires in 0:00`. */
+/** An expiry that does not parse, so the countdown is the label `expires in 0:00`. */
 const EXPIRES_AT = "later";
 /** The instant the card's clock is read at; the model reads none. */
 const NOW_MS = Date.parse("2026-01-01T00:00:00.000Z");
+/** The countdown's label at this expiry, and the title row that carries it. */
+const COUNTDOWN = "expires in 0:00";
+/** The title the choice card draws above every question. */
+const TITLE = "nax asks";
+/**
+ * The title row at `width` columns: the card's title, the blank columns that reach across it and
+ * the countdown at its right end — where it rides whenever the two fit one row together.
+ */
+function titleRow(width: number): string {
+  return `${TITLE}${" ".repeat(width - TITLE.length - COUNTDOWN.length)}${COUNTDOWN}`;
+}
+
 /** "Unlimited": a budget no card can reach, so nothing is withheld. */
 const UNLIMITED = Number.POSITIVE_INFINITY;
 /** The pointer row's prefix, and the blank columns that keep an option's boxes in column. */
@@ -270,7 +282,7 @@ describe("choiceQuestionLayout minimum", () => {
     }
     // What a starved card keeps is the top of the card: its frame and its title.
     const tiny = draw(card, stateFor(card), 2);
-    expect(tiny.head.map(plainText)).toEqual([THEME.glyphs.rule.repeat(WIDTH), "nax asks"]);
+    expect(tiny.head.map(plainText)).toEqual([THEME.glyphs.rule.repeat(WIDTH), titleRow(WIDTH)]);
     expect(tiny.middle).toEqual([]);
     expect(tiny.tail).toEqual([]);
   });
@@ -510,11 +522,12 @@ describe("measureAskCard choice-question", () => {
     expect(layout.rows).toBe(layout.head.length + layout.middle.length + layout.tail.length);
     expect(layout.rows).toBeLessThanOrEqual(12);
     expect(layout.elided).toBeGreaterThan(0);
-    // The rules frame the card, the options live between them and the countdown closes it.
+    // The rules frame the card, the options live between them and the countdown rides the title.
     const rule = THEME.glyphs.rule.repeat(WIDTH);
     expect(layout.head.map(plainText)[0]).toBe(rule);
+    expect(layout.head.map(plainText)[1]).toBe(titleRow(WIDTH));
     expect(layout.middle.map(plainText).some((row) => row.includes("1. option 1"))).toBe(true);
-    expect(layout.tail.map(plainText)).toContain("expires in 0:00");
+    expect(layout.tail.map(plainText).some((row) => row.includes(COUNTDOWN))).toBe(false);
     expect(layout.tail.map(plainText).at(-1)).toBe(rule);
   });
 });

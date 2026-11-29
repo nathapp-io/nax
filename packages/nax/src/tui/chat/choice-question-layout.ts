@@ -36,6 +36,7 @@
  */
 import type { ChoiceQuestion } from "@nathapp/nax-agent";
 import type { AskBorder, AskCardChoiceQuestion } from "./ask-card";
+import { type AskCardTitle, askCardTitle } from "./ask-card-title";
 import { type ChoiceState, initialChoiceState } from "./choice-question";
 import {
   blankRow,
@@ -49,7 +50,7 @@ import {
   textRows,
 } from "./choice-question-rows";
 import { groupRows, reviewWindow, windowRows } from "./choice-question-window";
-import { _askCardDeps, countdownRows } from "./countdown";
+import { _askCardDeps } from "./countdown";
 import { type LayoutContext, resolveWidth, type SpanStyle, styled } from "./layout-lines";
 import type { StyledLine } from "./styled-line";
 import type { ChatTheme } from "./theme";
@@ -138,6 +139,23 @@ function contextFor(options: ChoiceQuestionContentOptions): LayoutContext {
 /** The frame's rule: the theme's rule glyph across the card, in the ask's border tone. */
 function frameRule(context: LayoutContext, border: AskBorder): StyledLine {
   return [styled(context.theme.glyphs.rule.repeat(context.width), { color: border })];
+}
+
+/**
+ * The card's title row, with the countdown on its right end when it fits there — `nax asks` is
+ * short enough to carry it at every width a card is drawn at, so what comes back is the title
+ * row and, only at a width that cannot hold both, the countdown's own rows.
+ */
+function titleRows(
+  model: AskCardChoiceQuestion,
+  options: ChoiceQuestionContentOptions,
+  context: LayoutContext,
+): AskCardTitle {
+  return askCardTitle([styled(model.title, { bold: true })], {
+    expiresAt: options.expiresAt,
+    nowMs: options.nowMs ?? _askCardDeps.now(),
+    context,
+  });
 }
 
 /** The question whose tab is shown. */
@@ -393,14 +411,15 @@ export function choiceQuestionLayout(
   const context = contextFor(options);
   const budget = rowBudget(options.budget);
   const question = currentQuestion(model, state);
+  const titled = titleRows(model, options, context);
   const frame: StyledLine[] = [
     frameRule(context, model.border),
-    ...textRows(model.title, { bold: true }, context),
+    ...titled.title,
     ...tabStripRows(model, state, context),
   ];
   const tail: StyledLine[] = [
     ...(question === undefined ? [] : hintRows(question, state, model.questions.length >= 2, context)),
-    ...countdownRows(options.expiresAt, options.nowMs ?? _askCardDeps.now(), context),
+    ...titled.countdown,
     frameRule(context, model.border),
   ];
   // What the body may have: whatever the frame and the tail left, its blank rows included.
@@ -518,17 +537,19 @@ export function choiceQuestionMeasurement(
       return question === undefined ? 0 : hintRows(question, each, model.questions.length >= 2, context).length;
     }),
   );
-  const countdown = countdownRows(options.expiresAt, options.nowMs ?? _askCardDeps.now(), context).length;
+  // The countdown costs the floor nothing while it rides the title row: only the rows it could
+  // not join are rows the card has to reserve.
+  const titled = titleRows(model, options, context);
   const floor =
     FRAME_RULE_ROWS * 2 +
-    textRows(model.title, { bold: true }, context).length +
+    titled.title.length +
     tabRows +
     (model.prompt === "" ? 0 : ONE_TEXT_ROW) +
     ONE_QUESTION_ROW +
     tallestOptionItemRows(model) +
     ONE_MARKER_ROW * 2 +
     hint +
-    countdown;
+    titled.countdown.length;
   const desired = largestDraw(model, options);
   return { minimum: Math.min(floor, desired.rows - desired.blanks), desired: desired.rows };
 }

@@ -640,7 +640,8 @@ describe("ChatApp pending ask layout", () => {
     ui.ask({ ...longAsk, command: "npm test\nbun test --watch", reason: "Run the tests" });
     const rows = ui.rows();
     expect(rows).toHaveLength(23);
-    expect(rows).toContain("Bash command");
+    // The title row carries the countdown at its right end, so it is not the bare title.
+    expect(rowMatching(rows, /^Bash command +expires in 0:00$/)).toBeDefined();
     expect(rows).toContain("   npm test");
     expect(rows).toContain("   bun test --watch");
     expect(rows).toContain("❯ 1. Yes");
@@ -658,8 +659,8 @@ describe("ChatApp pending ask layout", () => {
     expect(rows).toContain("> one");
     expect(rows).toContain("  two");
     expect(rows).toContain("  three");
-    // The header's rule, the card's own two, and the two the answer's input is framed by.
-    expect(rows.filter((row) => /^─+$/.test(row))).toHaveLength(5);
+    // The header's rule, the card's own top rule, and the two the answer's input is framed by.
+    expect(rows.filter((row) => /^─+$/.test(row))).toHaveLength(4);
     expect(rows.at(-1)).toContain("⏵ guarded");
   });
 
@@ -692,7 +693,7 @@ describe("ChatApp pending ask layout", () => {
     expect(rows).toHaveLength(29);
     // The card's head is kept from the top — its title and the question's first lines — and
     // the elision row names what did not fit above the answer box.
-    expect(rows).toContain("nax asks");
+    expect(rowMatching(rows, /^nax asks +expires in 0:00$/)).toBeDefined();
     expect(rows).toContain("line 0");
     expect(rowMatching(rows, /^… \d+ more lines$/)).toBeDefined();
     // The answer box is the one thing a short screen must never drop.
