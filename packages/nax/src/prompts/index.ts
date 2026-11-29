@@ -57,10 +57,12 @@ export { buildForgeReadInstructions } from "./builders/forge-read-builder";
 // the parent chat's own compaction protocol (US-004).
 export {
   buildMemoryCompactToolInstructions,
+  buildMemoryFullNotice,
   buildMemoryReferenceSection,
   buildMemorySection,
   buildMemoryToolInstructions,
   MEMORY_COMPACT_TOOL_DESCRIPTION,
+  type MemoryFullNoticeInput,
   memoryReferenceSectionOf,
   memorySectionOf,
 } from "./builders/memory-builder";

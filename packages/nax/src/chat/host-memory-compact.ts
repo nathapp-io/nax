@@ -36,18 +36,30 @@
  * could carry out would be a lie. The model is resolved before the card for the same reason:
  * a model that cannot be read must not cost the person a question.
  *
+ * ## The notice on the parent chat's memory results
+ *
+ * `wrap` is the other half: the `nax-memory` provider the *parent* chat holds, with one extra
+ * line on a tool result when this conversation still has something to hear about the index.
+ * Two levels, announced once each — `nearly` when the fill passes the threshold, `past-cap`
+ * when the index has already started leaving notes out — and both settle for good once the
+ * person has declined a compaction or once a compaction has been applied. A conversation is
+ * one session id, so `sessionChanged` is what starts the counting again.
+ *
  * An abort is honoured while the card is up, and not after: `compactProjectMemory` takes no
  * signal, so a compaction the person approved runs to its end.
- *
- * The notice state a nearly-full index announces is US-005's; an applied compaction clears it
- * there.
  */
-import type { ProviderTool, ToolProvider, ToolResult } from "@nathapp/nax-agent";
+import type { ProviderTool, RenderedMemoryIndex, ToolProvider, ToolResult, ToolRunContext } from "@nathapp/nax-agent";
 import { errorMessage } from "@nathapp/nax-agent/internal";
-import { type ConfiguredModel, getProjectKey, memoryConfigOf, type NaxConfig } from "@/config";
+import { type ConfiguredModel, getProjectKey, type MemoryConfig, memoryConfigOf, type NaxConfig } from "@/config";
 import type { Logger } from "@/logger";
-import { compactProjectMemory, type MemoryCompactOutcome, type MemoryHost, memoryIndexFill } from "@/memory";
-import { buildMemoryCompactToolInstructions, MEMORY_COMPACT_TOOL_DESCRIPTION } from "@/prompts";
+import {
+  compactProjectMemory,
+  type MemoryCompactOutcome,
+  type MemoryHost,
+  memoryIndexFill,
+  memoryNearlyFull,
+} from "@/memory";
+import { buildMemoryCompactToolInstructions, buildMemoryFullNotice, MEMORY_COMPACT_TOOL_DESCRIPTION } from "@/prompts";
 import type { ChatAskController } from "./ask-controller";
 import type { ChatCompactInput, ChatCompactReport, ChatHostDeps } from "./chat-host-types";
 import { compactModelOf } from "./compact-model";
@@ -157,7 +169,17 @@ export interface HostMemoryCompact {
    * that list and must not be able to compact at all.
    */
   readonly provider: ToolProvider;
+  /**
+   * The `nax-memory` provider with the full-memory notice on its results (US-005). The parent
+   * chat's own provider list applies it; `resources.toolProviders` — what a subagent session is
+   * handed — stays unwrapped, so a subagent is never told how full its parent's index is and
+   * never offered a tool it cannot call.
+   */
+  wrap(provider: ToolProvider): ToolProvider;
 }
+
+/** The two things a full index can have to say, once each, in the order they are reached. */
+type NoticeLevel = "nearly" | "past-cap";
 
 /** An applied outcome, as the one arm of the union that carries counts. */
 type AppliedOutcome = Extract<MemoryCompactOutcome, { kind: "applied" }>;
@@ -165,6 +187,17 @@ type AppliedOutcome = Extract<MemoryCompactOutcome, { kind: "applied" }>;
 /** The index as the whole percent every memory surface speaks in. */
 function percent(fill: number): number {
   return Math.round(fill * 100);
+}
+
+/**
+ * What a rendered index announces, or nothing when it is well under its cap.
+ *
+ * Entries the caps left out are the stronger fact and are read first: an index already dropping
+ * notes is past its cap whatever its ratios say, and `memoryNearlyFull` answers true for it too.
+ */
+function noticeLevel(index: RenderedMemoryIndex, memory: MemoryConfig): NoticeLevel | undefined {
+  if (index.omitted > 0) return "past-cap";
+  return memoryNearlyFull(index, memory) ? "nearly" : undefined;
 }
 
 /** A configured model as the card and the archive name it: a tier as written, an object as `<agent>/<model>`. */
@@ -327,8 +360,82 @@ export function createHostMemoryCompact(input: HostMemoryCompactInput): HostMemo
   let running = false;
   /** True once the user declined in the conversation that is open now. */
   let declinedHere = false;
+  /** True once this conversation has been told its index is nearly full. */
+  let announcedNearly = false;
+  /** True once this conversation has been told its index is past its cap. */
+  let announcedPastCap = false;
   /** The last session id this factory saw, which is what makes `sessionChanged` a change. */
   let lastSession = input.sessionId();
+
+  /** Whether this conversation still has to hear about `level`. */
+  function due(level: NoticeLevel): boolean {
+    return level === "past-cap" ? !announcedPastCap : !announcedNearly;
+  }
+
+  /** Record that the conversation has now been told `level`; past-cap settles `nearly` too. */
+  function announced(level: NoticeLevel): void {
+    announcedNearly = true;
+    if (level === "past-cap") announcedPastCap = true;
+  }
+
+  /**
+   * Whether there is nothing more to say in this conversation: both levels announced, or the
+   * person declined. Read before the index is, so a settled conversation costs no host read.
+   */
+  function settled(): boolean {
+    return declinedHere || (announcedNearly && announcedPastCap);
+  }
+
+  /**
+   * One tool result with the one notice this conversation still owes, when one is due.
+   *
+   * Only a result the tool itself succeeded at carries a notice: an `isError` answer is the
+   * session's own problem to act on, and a line about the index beside it would be noise about
+   * something else. A host that cannot read its index costs the result nothing — the tool
+   * answered, and one `warn` says the notice did not.
+   */
+  async function noticed(result: ToolResult): Promise<ToolResult> {
+    if (result.isError === true || settled()) return result;
+    try {
+      const index = await input.memory.renderIndex();
+      const level = noticeLevel(index, memory);
+      if (level === undefined || !due(level)) return result;
+      // Read only now: a conversation that has already heard everything pays for no count.
+      const notes = (await input.memory.notes("project")).length;
+      announced(level);
+      const line = buildMemoryFullNotice({
+        project,
+        fill: percent(memoryIndexFill(index, memory.indexBytes)),
+        notes,
+        omitted: index.omitted,
+      });
+      return { ...result, content: `${result.content}\n${line}` };
+    } catch (error) {
+      input.logger.warn(STAGE, "memory full notice not added", { error: errorMessage(error) });
+      return result;
+    }
+  }
+
+  /**
+   * The `nax-memory` provider with the notice on its results, and nothing else changed: the same
+   * id, the same tools under the same names, the same schemas, descriptions, `summaryFields`,
+   * `readOnly` and `cancelGraceMs`, and the provider's own instructions. Only `run` is wrapped,
+   * so an adapter that reads any of those — an approval line, a read-only hint, a cancel grace —
+   * reads exactly what it read before.
+   *
+   * @param provider - The parent chat's `nax-memory` provider, as the resources built it
+   */
+  function wrap(provider: ToolProvider): ToolProvider {
+    return {
+      ...provider,
+      tools: async (workdir: string) =>
+        (await provider.tools(workdir)).map((tool) => ({
+          ...tool,
+          run: async (toolInput: Record<string, unknown>, ctx: ToolRunContext) =>
+            noticed(await tool.run(toolInput, ctx)),
+        })),
+    };
+  }
 
   /**
    * Show the card and read the answer.
@@ -378,7 +485,13 @@ export function createHostMemoryCompact(input: HostMemoryCompactInput): HostMemo
       confirm: async () => true,
       model,
     });
-    if (outcome.kind === "applied") return { kind: "applied", line: appliedLine(outcome) };
+    if (outcome.kind === "applied") {
+      // The compaction this conversation was told about: it starts its count again, so a later
+      // index that fills up is announced afresh.
+      announcedNearly = false;
+      announcedPastCap = false;
+      return { kind: "applied", line: appliedLine(outcome) };
+    }
     return { kind: "not-applied", line: `[memory] compaction did not apply: ${outcome.kind}` };
   }
 
@@ -422,7 +535,10 @@ export function createHostMemoryCompact(input: HostMemoryCompactInput): HostMemo
       if (id === lastSession) return;
       lastSession = id;
       declinedHere = false;
+      announcedNearly = false;
+      announcedPastCap = false;
     },
     provider: createMemoryCompactProvider(compactMemory),
+    wrap,
   };
 }

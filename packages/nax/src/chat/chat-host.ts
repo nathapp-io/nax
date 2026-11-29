@@ -217,8 +217,7 @@ class NativeChatHost implements ChatHost {
       this.hostMemoryCompact = compact;
       this.compactMemory = compact?.compactMemory;
       const providers = [...resources.toolProviders, ...(hostJobs?.providers ?? []), hostTasks.provider];
-      if (compact !== undefined) providers.push(compact.provider);
-      this.toolProviders = chatToolProviders({ catalog: resources.catalog, providers, runs: this.runs });
+      this.toolProviders = chatToolProviders({ catalog: resources.catalog, providers, runs: this.runs, compact });
     }
     if (hostJobs || this.tasks) {
       const closeOptions = { hostJobs, tasks: this.tasks, asks: this.asks, logger: deps.logger };

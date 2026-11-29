@@ -17,11 +17,21 @@
  * a real agent.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import type { AgentSession, RenderedMemoryIndex, SessionMeta, SessionStorage, ToolProvider } from "@nathapp/nax-agent";
+import type {
+  AgentSession,
+  MemoryNote,
+  MemorySaveResult,
+  RenderedMemoryIndex,
+  SessionMeta,
+  SessionStorage,
+  ToolProvider,
+  ToolResult,
+} from "@nathapp/nax-agent";
 import { createMemoryTranscriptStore } from "@nathapp/nax-agent";
 import {
   assertDefined,
   CHAT_MODEL,
+  compactNote,
   makeFakeMemoryHost,
   makeLogger,
   makeNaxConfig,
@@ -35,7 +45,12 @@ import type { HostChoiceAsk } from "@/chat/ask-controller";
 import { _hostMemoryCompactDeps, createHostMemoryCompact, type HostMemoryCompact } from "@/chat/host-memory-compact";
 import type { OpenChatSessionRequest } from "@/chat/open-chat-session";
 import { _subagentSessionDeps } from "@/chat/subagent-session";
-import type { CompactProjectMemoryInput, MemoryCompactOutcome, MemoryHost } from "@/memory";
+import {
+  type CompactProjectMemoryInput,
+  createMemoryToolProvider,
+  type MemoryCompactOutcome,
+  type MemoryHost,
+} from "@/memory";
 import { buildResourceCatalog } from "@/resources";
 
 const NOW = new Date("2026-12-01T00:00:00.000Z");
@@ -68,16 +83,46 @@ const APPLIED: MemoryCompactOutcome = {
 /** The one report a `nothing-to-compact` outcome produces. */
 const NOTHING_LINE = "[memory] compaction did not apply: nothing-to-compact";
 
-/** A memory host whose three reads the chat actually makes are answered, and nothing else runs. */
-function memoryHost(): MemoryHost {
+/** A nearly-full index at the fixture's 1000-byte cap: 846 bytes, so the notice names 85% full. */
+const NEARLY_INDEX: RenderedMemoryIndex = { text: "x".repeat(846), omitted: 0 };
+
+/** The 115 project notes the nearly notice counts. */
+const NOTES_115: readonly MemoryNote[] = Array.from({ length: 115 }, (_, index) => compactNote(`note-${index}`));
+
+/** What the memory host answers a save with; the tool answers `JSON.stringify` of it. */
+const SAVE_RESULT: MemorySaveResult = { slug: "a-note", status: "active", delivered: true };
+
+/** The save's own content, which a notice is appended to rather than replacing. */
+const SAVE_JSON = JSON.stringify(SAVE_RESULT);
+
+/** The notice a save carries in this fixture: its project key, its 0.846 fill and its 115 notes. */
+const NOTICE_LINE = `[memory] project memory for nax-chat-host is 85% full (115 notes). Offer the user a compaction (nax-memory-compact__compact) at a natural pause; never compact without their explicit approval.`;
+
+/** The tool context a memory tool call carries; no case below reads it. */
+const TOOL_CONTEXT = { root: "/r", resolvedPaths: [], maxBytes: 1_000_000, maxFileBytes: 1_000_000 };
+
+/** The input a save needs: one note, correctly shaped. */
+const SAVE_INPUT = { slug: "a-note", type: "project", description: "about a-note", body: "body of a-note" };
+
+interface MemoryHostOptions {
+  /** The index the host renders; a nearly empty one by default, so no case notices by accident. */
+  readonly index?: RenderedMemoryIndex;
+  /** The project notes the host lists; none by default. */
+  readonly notes?: readonly MemoryNote[];
+}
+
+/** A memory host whose reads the chat actually makes are answered, and nothing else runs. */
+function memoryHost(options: MemoryHostOptions = {}): MemoryHost {
   const never = async (): Promise<never> => {
     throw new Error("the host reads the index, the project notes and its capabilities only");
   };
   return {
     ...makeFakeMemoryHost("the host reads the index, the project notes and its capabilities only"),
     sync: async () => ({ outcome: "synced", pushed: 0, rejected: 0, pulled: 0, skipped: 0 }),
-    renderIndex: async (): Promise<RenderedMemoryIndex> => ({ text: "# Memory\n- [project] a note", omitted: 0 }),
-    notes: async () => [],
+    renderIndex: async (): Promise<RenderedMemoryIndex> =>
+      options.index ?? { text: "# Memory\n- [project] a note", omitted: 0 },
+    notes: async () => options.notes ?? [],
+    save: async () => SAVE_RESULT,
     compactionCandidates: never,
     applyCompaction: never,
   };
@@ -88,6 +133,12 @@ interface FixtureOptions {
   readonly memory?: boolean;
   /** What a compaction comes to; `applied` by default. */
   readonly outcome?: MemoryCompactOutcome;
+  /** `true` puts the real `nax-memory` provider in the resources' list, as a chat's resources do. */
+  readonly memoryProvider?: boolean;
+  /** The index the memory host renders; nearly empty by default. */
+  readonly memoryIndex?: RenderedMemoryIndex;
+  /** The project notes the memory host lists. */
+  readonly memoryNotes?: readonly MemoryNote[];
 }
 
 interface Fixture {
@@ -149,13 +200,19 @@ function fixture(options: FixtureOptions = {}): Fixture {
       release: async () => {},
     };
   };
+  // Built before the resources so the same host answers both the chat and its provider.
+  const memory =
+    options.memory === false ? undefined : memoryHost({ index: options.memoryIndex, notes: options.memoryNotes });
   const resources: ChatResources = {
     catalog: buildResourceCatalog([]),
-    toolProviders: [BASE_PROVIDER],
+    toolProviders:
+      memory !== undefined && options.memoryProvider === true
+        ? [BASE_PROVIDER, createMemoryToolProvider(memory)]
+        : [BASE_PROVIDER],
     pluginHandlers: [],
     naxPlugins: [],
     teardown: async () => {},
-    ...(options.memory === false ? {} : { memory: memoryHost() }),
+    ...(memory === undefined ? {} : { memory }),
   };
   const storage: SessionStorage = Object.assign(createChatStorage({ pid: process.pid, now: () => NOW, logger }), {
     acquireLock: async () => async () => {},
@@ -163,7 +220,7 @@ function fixture(options: FixtureOptions = {}): Fixture {
     readMeta: async () => META,
   });
   const host = createChatHost({
-    config: makeNaxConfig({ outputDir: "/r/output" }),
+    config: makeNaxConfig({ name: "nax-chat-host", outputDir: "/r/output", memory: { indexBytes: 1000 } }),
     cwd: "/r",
     repoRoot: "/r",
     chain: null,
@@ -183,10 +240,10 @@ function openProviderIds(f: Fixture, index = 0): readonly string[] {
 }
 
 /**
- * Run the host's `nax-agents` tool once, as the parent model would, and report the provider ids
- * the nested run was started with — the list `createSubagentRuns` hands `runSubagent` unchanged.
+ * Run the host's `nax-agents` tool once, as the parent model would, and report the providers the
+ * nested run was started with — the list `createSubagentRuns` hands `runSubagent` unchanged.
  */
-async function subagentProviderIds(f: Fixture): Promise<readonly string[]> {
+async function subagentProviders(f: Fixture): Promise<readonly ToolProvider[]> {
   const captured: Parameters<typeof _subagentSessionDeps.nativeBackend>[0][] = [];
   _subagentSessionDeps.nativeBackend = (backendOptions) => {
     captured.push(backendOptions);
@@ -217,7 +274,36 @@ async function subagentProviderIds(f: Fixture): Promise<readonly string[]> {
     { task: "check it", runInBackground: false },
     { root: "/r", resolvedPaths: [], maxBytes: 1_000_000, maxFileBytes: 1_000_000 },
   );
-  return (captured[0]?.toolProviders ?? []).map((entry) => entry.id);
+  return captured[0]?.toolProviders ?? [];
+}
+
+/** The same run's provider ids, which is all a provider-list assertion needs. */
+async function subagentProviderIds(f: Fixture): Promise<readonly string[]> {
+  return (await subagentProviders(f)).map((entry) => entry.id);
+}
+
+/** The `nax-memory` provider a list of providers carries, for one save to be driven through. */
+function memoryProvider(providers: readonly ToolProvider[] | undefined, label: string): ToolProvider {
+  const provider = providers?.find((entry) => entry.id === "nax-memory");
+  assertDefined(provider, label);
+  return provider;
+}
+
+/**
+ * Run one `save` through a `nax-memory` provider, as the parent model (or a subagent) would,
+ * and report what the tool answered.
+ *
+ * @param provider - The provider whose save tool runs
+ */
+async function memorySave(provider: ToolProvider): Promise<ToolResult> {
+  const tool = (await provider.tools("/r")).find((entry) => entry.localName === "save");
+  assertDefined(tool, "the memory save tool");
+  return await tool.run(SAVE_INPUT, TOOL_CONTEXT);
+}
+
+/** The parent session's own `nax-memory` provider, from the most recent open. */
+function parentMemoryProvider(f: Fixture): ToolProvider {
+  return memoryProvider(f.opens.at(-1)?.toolProviders, "the parent session's nax-memory provider");
 }
 
 /** The one open host-choice card, once the factory has shown it. */
@@ -338,5 +424,57 @@ describe("ChatHost memory compaction", () => {
     await f.host.switchTo({ model: OTHER_MODEL });
 
     expect(f.factory.declined()).toBe(true);
+  });
+
+  // AC-24
+  test("AC-24 the parent session's nax-memory save on a nearly-full index carries the notice", async () => {
+    const f = fixture({ memoryProvider: true, memoryIndex: NEARLY_INDEX, memoryNotes: NOTES_115 });
+    await f.host.start({ mode: "guarded", model: CHAT_MODEL });
+
+    const result = await memorySave(parentMemoryProvider(f));
+
+    expect(result.content).toBe(`${SAVE_JSON}\n${NOTICE_LINE}`);
+  });
+
+  // AC-25
+  test("AC-25 the nax-memory provider a subagent run receives answers the same save without the notice", async () => {
+    const f = fixture({ memoryProvider: true, memoryIndex: NEARLY_INDEX, memoryNotes: NOTES_115 });
+    await f.host.start({ mode: "guarded", model: CHAT_MODEL });
+    const parent = parentMemoryProvider(f);
+
+    const nested = memoryProvider(await subagentProviders(f), "the subagent's nax-memory provider");
+    const result = await memorySave(nested);
+
+    // The control: the subagent is handed the resources' provider, not the parent's wrapper.
+    expect(nested).not.toBe(parent);
+    expect(result.content).toBe(SAVE_JSON);
+  });
+
+  // AC-26
+  test("AC-26 clear() opens a new conversation, so the next nearly-full save carries the notice again", async () => {
+    const f = fixture({ memoryProvider: true, memoryIndex: NEARLY_INDEX, memoryNotes: NOTES_115 });
+    await f.host.start({ mode: "guarded", model: CHAT_MODEL });
+    const first = await memorySave(parentMemoryProvider(f));
+
+    await f.host.clear();
+    const second = await memorySave(parentMemoryProvider(f));
+
+    expect(first.content).toBe(`${SAVE_JSON}\n${NOTICE_LINE}`);
+    expect(second.content).toBe(`${SAVE_JSON}\n${NOTICE_LINE}`);
+  });
+
+  // AC-27
+  test("AC-27 a mode switch on the same conversation appends no second notice", async () => {
+    const f = fixture({ memoryProvider: true, memoryIndex: NEARLY_INDEX, memoryNotes: NOTES_115 });
+    await f.host.start({ mode: "guarded", model: CHAT_MODEL });
+    const first = await memorySave(parentMemoryProvider(f));
+    const before = f.host.current().sessionId;
+
+    await f.host.switchTo({ mode: "full" });
+    const second = await memorySave(parentMemoryProvider(f));
+
+    expect(f.host.current().sessionId).toBe(before);
+    expect(first.content).toBe(`${SAVE_JSON}\n${NOTICE_LINE}`);
+    expect(second.content).toBe(SAVE_JSON);
   });
 });

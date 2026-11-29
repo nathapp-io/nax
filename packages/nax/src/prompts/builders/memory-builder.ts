@@ -60,6 +60,53 @@ export function buildMemoryCompactToolInstructions(): string {
   return lines.join("\n");
 }
 
+/**
+ * What the full-memory notice names: the project, how full its index is, and how much of it
+ * the index had to leave out.
+ */
+export interface MemoryFullNoticeInput {
+  /** The project key the index belongs to, as `getProjectKey` resolves it. */
+  readonly project: string;
+  /** The whole percent the index is full — `Math.round(fill * 100)`, the number a person reads. */
+  readonly fill: number;
+  /** How many notes the project holds, which is what a compaction would work through. */
+  readonly notes: number;
+  /** The entries the index left out; above zero means the index is past its cap, not merely full. */
+  readonly omitted: number;
+}
+
+/**
+ * The compact offer both levels close with: the one tool that can act on this, and the one rule
+ * the agent owes the person before it does.
+ */
+const MEMORY_COMPACT_INVITATION =
+  "Offer the user a compaction (nax-memory-compact__compact) at a natural pause; never compact without their explicit approval.";
+
+/**
+ * The one line a memory tool result carries when the project's index is full (US-005).
+ *
+ * Two levels, because they are two different facts. `nearly` says the index is close to the cap
+ * and a compaction is worth offering at a natural pause. `past-cap` says it has already started
+ * leaving notes out of the index — the notes are still stored and still searchable, but a session
+ * that only reads the index no longer sees them — so the line says how many are out.
+ *
+ * It is the agent that reads this, never the person directly: the notice is appended to a tool
+ * result, so it is written as an instruction to the agent, and it says the decision is the
+ * person's. Pure fixed text: no config, no file reads, no model calls.
+ */
+export function buildMemoryFullNotice(input: MemoryFullNoticeInput): string {
+  if (input.omitted > 0) {
+    return (
+      `[memory] project memory for ${input.project} is past its cap: ` +
+      `${input.omitted} notes are no longer listed in the index. ${MEMORY_COMPACT_INVITATION}`
+    );
+  }
+  return (
+    `[memory] project memory for ${input.project} is ${input.fill}% full ` +
+    `(${input.notes} notes). ${MEMORY_COMPACT_INVITATION}`
+  );
+}
+
 const MEMORY_HEADING = "## Memory";
 /** How to get past the one-line-per-note index; the note itself is one tool call away. */
 const MEMORY_INDEX_NOTE = "Read a note with nax-memory__get and find more with nax-memory__search.";
