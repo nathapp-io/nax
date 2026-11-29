@@ -43,9 +43,10 @@ export function windowStart(total: number, count: number, cursor: number): numbe
  * markers fit wins, so a card with room for one option and one marker draws exactly that
  * rather than a lone row.
  *
- * A budget too small for one whole item and its markers falls back to as much of the cursor's
- * own item as fits: nothing is invented for a render nobody reserved, and the rest of the list
- * is still counted as withheld.
+ * A budget too small for one whole item and its markers is the narrowest case there is: the
+ * cursor's item is drawn whole when it fits on its own — the marker rows are the only thing
+ * given up — and withheld with the rest of the list when it does not. No edge ever shows half
+ * an item, because a label without its description is a row the card never means to draw.
  */
 export function windowRows(
   items: readonly StyledLine[][],
@@ -73,7 +74,8 @@ export function windowRows(
     };
   }
   const own = items[Math.min(Math.max(cursor, 0), total - 1)] ?? [];
-  return { rows: own.slice(0, Math.max(budget, 0)), elided: total - 1 };
+  if (own.length > budget) return { rows: [], elided: total };
+  return { rows: [...own], elided: total - 1 };
 }
 
 /** A run of review groups, with a marker row naming the questions it withholds either side. */

@@ -117,23 +117,25 @@ export function tabStripRows(model: AskCardChoiceQuestion, state: ChoiceState, c
  * and, on a single-select question, the check glyph that marks the option already chosen. The
  * label is flattened first: an option is one row by definition, so a line break inside it must
  * not become a row the frame never reserved.
+ *
+ * A chosen single-select row is cut for its check rather than with it: the check is what says
+ * the question is answered, so the label gives up the columns it needs. Cutting the whole row
+ * in one go would let a long label take the mark away with the text past the width.
  */
 function optionRow(question: ChoiceQuestion, index: number, state: ChoiceState, context: LayoutContext): StyledLine {
   const cursor = state.cursor === index;
   const chosen = state.selected[state.tab]?.includes(index) === true;
   const option = question.options[index];
   const mark = question.multiSelect ? (chosen ? MULTI_ON : MULTI_OFF) : "";
-  return cutRow(
-    [
-      pointer(context, cursor),
-      styled(mark),
-      styled(`${index + 1}. ${oneLine(option?.label ?? "")}`, cursor ? { bold: true } : {}),
-      ...(question.multiSelect || !chosen
-        ? []
-        : [styled(`${SPACE}${context.theme.glyphs.check}`, { color: "success" })]),
-    ],
-    context,
-  );
+  const label = [
+    pointer(context, cursor),
+    styled(mark),
+    styled(`${index + 1}. ${oneLine(option?.label ?? "")}`, cursor ? { bold: true } : {}),
+  ];
+  if (question.multiSelect || !chosen) return cutRow(label, context);
+  const check = styled(`${SPACE}${context.theme.glyphs.check}`, { color: "success" });
+  const checkColumns = SPACE.length + displayWidth(context.theme.glyphs.check);
+  return [...elideSpansEnd(label, Math.max(context.width - checkColumns, 0), ellipsis(context)), check];
 }
 
 /** The blank columns an option's description row starts at: up to where its number starts. */

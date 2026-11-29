@@ -107,6 +107,10 @@ const MANY_DESCRIBED: readonly ChoiceQuestion[] = [
   }),
 ];
 
+/** Three options with no description, and the same three with one. */
+const PLAIN_OPTIONS = [{ label: "one" }, { label: "two" }, { label: "three" }];
+const DESCRIBED_OPTIONS = PLAIN_OPTIONS.map((option) => ({ ...option, description: `the ${option.label}` }));
+
 /** Whether a drawn row is one of the window's markers rather than an option's row. */
 function isMarker(row: string): boolean {
   return row.includes("more above") || row.includes("more below");
@@ -130,6 +134,17 @@ describe("choice card option rows", () => {
     expect(chosen?.endsWith(` ${THEME.glyphs.check}`)).toBe(true);
     // The row the pointer is on is unchanged: choosing is not the cursor.
     expect(drawn).toContain(`${POINTER}1. bun`);
+  });
+
+  test("F2: a chosen option keeps its check glyph when its label is cut to the width", () => {
+    const card = model([question({ allowOther: false, options: [{ label: "y".repeat(60) }, { label: "vitest" }] })]);
+    const drawn = draw(card, stateFor(card, { selected: [[0]], cursor: 0 }), UNLIMITED, 20);
+    const row = drawn.middle.map(plainText)[0] ?? "";
+    // The row is cut to the card and marked: the check is bought out of the label's columns,
+    // not dropped with the text past them.
+    expect(displayWidth(row)).toBeLessThanOrEqual(20);
+    expect(row).toContain(THEME.glyphs.ellipsis);
+    expect(row.endsWith(` ${THEME.glyphs.check}`)).toBe(true);
   });
 
   test("AC-3: a multi-select draws [x] on a chosen option and [ ] on the other", () => {
@@ -206,12 +221,18 @@ describe("choice card option window", () => {
     const full = draw(card, stateFor(card));
     const { minimum } = measure(card);
     expect(minimum).toBeLessThan(full.rows);
-    for (let budget = minimum; budget <= full.rows; budget += 1) {
+    // From one row of list budget — below the minimum, where the card is starved — upwards.
+    const starved = full.head.length + full.tail.length + 1;
+    expect(starved).toBeLessThan(minimum);
+    let drawn = 0;
+    for (let budget = starved; budget <= full.rows; budget += 1) {
       for (const cursor of [0, 4, 11]) {
         const middle = draw(card, stateFor(card, { cursor }), budget).middle.map(plainText);
         // The options the window kept, with its `(n more ...)` rows taken off: its own edges.
         const kept = middle.filter((row) => !isMarker(row));
-        expect(kept.length).toBeGreaterThan(0);
+        // A budget too small for one whole item draws no option at all.
+        if (kept.length === 0) continue;
+        drawn += 1;
         // The window never opens on a description: its first option row is a label row.
         expect(kept[0]).not.toContain(DESCRIPTION_MARK);
         expect(kept[0]).toMatch(LABEL_ROW);
@@ -223,6 +244,8 @@ describe("choice card option window", () => {
         }
       }
     }
+    // The rule was exercised, not skipped through.
+    expect(drawn).toBeGreaterThan(0);
   });
 
   test("AC-8: no window edge ends on a label row whose description is withheld", () => {
@@ -230,14 +253,20 @@ describe("choice card option window", () => {
     const full = draw(card, stateFor(card));
     const { minimum } = measure(card);
     const options = MANY_DESCRIBED[0].options.length;
+    // From one row of list budget — below the minimum, where the card is starved — upwards.
+    const starved = full.head.length + full.tail.length + 1;
+    expect(starved).toBeLessThan(minimum);
     let windowed = 0;
-    for (let budget = minimum; budget <= full.rows; budget += 1) {
+    for (let budget = starved; budget <= full.rows; budget += 1) {
       for (const cursor of [0, 4, 11]) {
         const middle = draw(card, stateFor(card, { cursor }), budget).middle.map(plainText);
         // The options the window kept, with its `(n more ...)` rows taken off: its own edges.
         const kept = middle.filter((row) => !isMarker(row));
+        // A budget too small for one whole item draws no option at all — never half of one.
+        expect(kept.length % 2).toBe(0);
+        if (kept.length === 0) continue;
         const last = kept.at(-1) ?? "";
-        if (kept.length < options) windowed += 1;
+        if (kept.length < options * 2) windowed += 1;
         // The last option it drew is whole: its description row, never a bare label.
         expect(last).toContain(DESCRIPTION_MARK);
         expect(last).not.toMatch(LABEL_ROW);
@@ -245,6 +274,24 @@ describe("choice card option window", () => {
     }
     // The window really did withhold options, so the rule above is not vacuous.
     expect(windowed).toBeGreaterThan(0);
+  });
+
+  test("F1: a budget too small for one whole item draws none of it, never half", () => {
+    const card = model([question({ allowOther: false, options: DESCRIBED_OPTIONS })]);
+    const full = draw(card, stateFor(card));
+    // `head` already carries the question row, so one more row is all the list is given: a
+    // two-row option item cannot fit in it at all.
+    const oneRow = draw(card, stateFor(card, { cursor: 1 }), full.head.length + full.tail.length + 1);
+    expect(oneRow.middle).toEqual([]);
+    expect(oneRow.elided).toBe(DESCRIBED_OPTIONS.length);
+    // One row more fits the item itself — its marker rows are what is given up — and it is
+    // drawn whole, label row and description row together.
+    const itemOnly = draw(card, stateFor(card, { cursor: 1 }), full.head.length + full.tail.length + 2);
+    expect(itemOnly.middle.map(plainText)).toEqual([`${POINTER}2. two`, `${BLANK_POINTER}the two`]);
+    // The floor is what those budgets are below: at `minimum` the item keeps its markers too.
+    expect(draw(card, stateFor(card, { cursor: 1 }), measure(card).minimum).middle.map(plainText)).toContain(
+      `${POINTER}2. two`,
+    );
   });
 
   test("AC-9: the more-below marker counts withheld options, not withheld rows", () => {
@@ -263,10 +310,6 @@ describe("choice card option window", () => {
 });
 
 describe("choice card measurement of described options", () => {
-  /** Three options with no description, and the same three with one. */
-  const PLAIN_OPTIONS = [{ label: "one" }, { label: "two" }, { label: "three" }];
-  const DESCRIBED_OPTIONS = PLAIN_OPTIONS.map((option) => ({ ...option, description: `the ${option.label}` }));
-
   test("AC-11: each description row counts towards the rows the card wants", () => {
     const plain = model([question({ allowOther: false, options: PLAIN_OPTIONS })]);
     const described = model([question({ allowOther: false, options: DESCRIBED_OPTIONS })]);
