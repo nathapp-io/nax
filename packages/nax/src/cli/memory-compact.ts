@@ -30,9 +30,15 @@
  * that is not there (`MEMORY_COMPACT_NOT_FOUND`), arrive already worded, so this file only puts
  * `Error: ` in front of them. Both commands take the same flags (`-d`, `--json`) and answer on the
  * same channels.
+ *
+ * `--model` is the one way to compact with a model other than `memory.compact.model` (US-002). Its
+ * grammar is `compactModelOf`'s (`@/chat`), the same parser the chat's own compaction uses, and it
+ * is read before anything is loaded: a malformed value is a usage error on the group's error
+ * contract, costing no config read and no model call.
  */
 import type { MemoryUndoResult } from "@nathapp/nax-agent/internal";
 import type { Command } from "commander";
+import { compactModelOf } from "@/chat";
 import { getProjectKey, memoryConfigOf } from "@/config";
 import { NaxError } from "@/errors";
 import { compactProjectMemory, type MemoryCompactOutcome, type MemoryCompactPreview } from "@/memory";
@@ -71,6 +77,11 @@ export interface MemoryCompactOptions extends MemoryCliOptions {
   readonly yes?: boolean;
   /** Preview the plan and write nothing. */
   readonly dryRun?: boolean;
+  /**
+   * Compact with this model rather than `memory.compact.model`: a tier, a `<provider>/<model>`
+   * id, or an `acp:<agent>[/<model>]` brain. Read by `compactModelOf`, which owns the grammar.
+   */
+  readonly model?: string;
 }
 
 /**
@@ -259,6 +270,9 @@ export async function memoryCompactCommand(
   deps: MemoryCompactCliDeps = COMPACT_DEPS,
 ): Promise<number> {
   return withMemoryErrors(async () => {
+    // Read before anything is loaded or opened: a malformed `--model` is a usage error, so it
+    // must cost no config read, no mirror lock and no model call.
+    const model = opts.model === undefined ? undefined : compactModelOf(opts.model);
     if (opts.dryRun !== true && opts.yes !== true && !deps.isTTY()) {
       deps.logErr(ABORTED);
       return ABORTED_CODE;
@@ -278,6 +292,7 @@ export async function memoryCompactCommand(
         repoRoot: context.repoRoot,
         host,
         dryRun: opts.dryRun === true,
+        ...(model === undefined ? {} : { model }),
         confirm: async (preview) => confirmWith(surface, preview),
       });
       return reportOutcome(outcome, surface);
@@ -377,6 +392,7 @@ export function registerMemoryCompactCommands(memory: Command, deps: MemoryCompa
     .description("Retire stale memory notes and merge overlapping ones, after showing the plan")
     .option("--yes", "Apply the plan without asking", false)
     .option("--dry-run", "Show the plan and write nothing", false)
+    .option("--model <model>", "Compact with this model (a tier, <provider>/<model>, or acp:<agent>[/<model>])")
     .option("-d, --dir <path>", "Project directory", memoryDefaultDir())
     .option("--json", "Emit one machine-readable document", false)
     .action(async (opts: MemoryCompactOptions) => {

@@ -19,7 +19,7 @@
  */
 import type { MemoryNote, RenderedMemoryIndex } from "@nathapp/nax-agent";
 import type { MemoryCompactionPlan, MemoryCompactionResult } from "@nathapp/nax-agent/internal";
-import type { NaxConfig } from "@/config";
+import type { ConfiguredModel, NaxConfig } from "@/config";
 import {
   _compactProjectDeps,
   type CompactProjectMemoryInput,
@@ -160,6 +160,11 @@ export interface CompactProjectOptions {
   readonly dryRun?: boolean;
   /** What the person answers; `true` by default. */
   readonly confirmAnswer?: boolean;
+  /**
+   * A model override for this one compaction (US-002). Absent leaves the `model` field off the
+   * input entirely, which is what a `nax memory compact` run without `--model` hands over.
+   */
+  readonly model?: ConfiguredModel;
 }
 
 /** Every counter at zero, so a case reads only what its own call did. */
@@ -258,6 +263,7 @@ export function makeCompactProjectHarness(options: CompactProjectOptions = {}): 
       repoRoot: COMPACT_REPO_ROOT,
       host,
       dryRun: options.dryRun ?? false,
+      ...(options.model === undefined ? {} : { model: options.model }),
       confirm: async (preview) => {
         calls.confirm.push(preview);
         return options.confirmAnswer ?? true;

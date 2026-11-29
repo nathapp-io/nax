@@ -29,6 +29,7 @@ import {
   withDepsRestore,
   withTempDir,
 } from "@test/helpers";
+import type { NaxConfig } from "@/config";
 import { _compactProjectDeps, compactProjectMemory } from "@/memory";
 
 /** A plan whose only merge targets an existing note that is not one of its sources. */
@@ -227,5 +228,62 @@ describe("compactProjectMemory", () => {
         await close();
       }
     });
+  });
+});
+
+// ─── US-002: the model override ──────────────────────────────────────────────
+
+/** The config every override case starts from: a compaction model the override must displace. */
+function configuredModelConfig(): NaxConfig {
+  return makeNaxConfig({ memory: { indexBytes: 1000, compact: { threshold: 0.65, model: "powerful" } } });
+}
+
+/** The model one dispatch was given, or `undefined` when the case dispatched nothing. */
+function dispatchedModel(h: ReturnType<typeof makeCompactProjectHarness>): unknown {
+  const [{ input } = { input: undefined }] = h.calls.dispatch;
+  return (input as { model?: unknown } | undefined)?.model;
+}
+
+describe("compactProjectMemory — the model override (US-002)", () => {
+  withDepsRestore(_compactProjectDeps);
+
+  // AC-8
+  test("AC-8: hands the op the override, not memory.compact.model", async () => {
+    const h = makeCompactProjectHarness({ config: configuredModelConfig(), model: { agent: "claude", model: "opus" } });
+
+    await compactProjectMemory(h.input);
+
+    expect(dispatchedModel(h)).toEqual({ agent: "claude", model: "opus" });
+  });
+
+  // AC-9
+  test("AC-9: records the override in the archive as <agent>/<model>", async () => {
+    const h = makeCompactProjectHarness({ config: configuredModelConfig(), model: { agent: "claude", model: "opus" } });
+
+    await compactProjectMemory(h.input);
+
+    expect(h.calls.apply).toEqual([
+      { expectedCandidates: COMPACT_CANDIDATES, plan: COMPACT_PLAN, model: "claude/opus", fillBefore: 0.5 },
+    ]);
+  });
+
+  // AC-10
+  test("AC-10: without an override the op is handed memory.compact.model", async () => {
+    const h = makeCompactProjectHarness({ config: configuredModelConfig() });
+
+    await compactProjectMemory(h.input);
+
+    expect(dispatchedModel(h)).toBe("powerful");
+  });
+
+  // AC-11
+  test("AC-11: without an override the archive records modelString(memory.compact.model)", async () => {
+    const h = makeCompactProjectHarness({ config: configuredModelConfig() });
+
+    await compactProjectMemory(h.input);
+
+    expect(h.calls.apply).toEqual([
+      { expectedCandidates: COMPACT_CANDIDATES, plan: COMPACT_PLAN, model: "powerful", fillBefore: 0.5 },
+    ]);
   });
 });

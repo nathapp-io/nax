@@ -596,3 +596,95 @@ describe("registerMemoryCommand — compact", () => {
     expect(_memoryCompactCliDeps.compactProjectMemory).toBe(compactProjectMemory);
   });
 });
+
+// ─── US-002: the model override ──────────────────────────────────────────────
+
+describe("nax memory compact --model (US-002)", () => {
+  /** The two cases a malformed model is measured on: the outcome and the side effect it must not have. */
+  async function runMalformed(model: string): Promise<Harness & { code: number }> {
+    const h = harness();
+    return { ...h, code: await run(h, { yes: true, model }) };
+  }
+
+  describe("through the program's own option", () => {
+    let saved: Omit<MemoryCompactCliDeps, keyof MemoryCliDeps>;
+
+    beforeEach(() => {
+      saved = { ..._memoryCompactCliDeps };
+    });
+
+    afterEach(() => {
+      Object.assign(_memoryCompactCliDeps, saved);
+    });
+
+    /** Run the registered command with `args` through the group's own deps. */
+    async function parse(args: readonly string[]): Promise<Harness> {
+      const h = harness();
+      Object.assign(_memoryCompactCliDeps, {
+        isTTY: h.deps.isTTY,
+        confirm: h.deps.confirm,
+        compactProjectMemory: h.deps.compactProjectMemory,
+      });
+      const program = new Command();
+      registerMemoryCommand(program, groupDeps(h));
+      await program.parseAsync(["node", "nax", "memory", "compact", ...args]);
+      return h;
+    }
+
+    test("AC-12: --model acp:claude/opus hands compaction that agent and model", async () => {
+      const h = await parse(["--model", "acp:claude/opus", "--yes", "--json"]);
+
+      expect(h.codes).toEqual([0]);
+      expect(h.compactCalls[0]?.model).toEqual({ agent: "claude", model: "opus" });
+    });
+
+    test("AC-13: without --model the input carries no model field at all", async () => {
+      const h = await parse(["--yes", "--json"]);
+
+      expect(h.codes).toEqual([0]);
+      assertDefined(h.compactCalls[0], "the one compaction call");
+      expect("model" in h.compactCalls[0]).toBe(false);
+    });
+  });
+
+  test("AC-14: a malformed acp: model exits 1", async () => {
+    const h = await runMalformed("acp:nosuch");
+
+    expect(h.code).toBe(1);
+  });
+
+  test("AC-15: a malformed acp: model writes one Error: line to stderr", async () => {
+    const h = await runMalformed("acp:nosuch");
+
+    expect(h.err).toHaveLength(1);
+    expect(h.err[0]?.startsWith("Error: ")).toBe(true);
+    expect(h.out).toEqual([]);
+  });
+
+  test("AC-16: a malformed acp: model never calls compactProjectMemory", async () => {
+    const h = await runMalformed("acp:nosuch");
+
+    expect(h.compactCalls).toEqual([]);
+    expect(h.events).not.toContain("compact");
+  });
+
+  test("AC-17: an empty --model exits 1", async () => {
+    const h = await runMalformed("");
+
+    expect(h.code).toBe(1);
+  });
+
+  test("AC-18: an empty --model says the model must be a non-empty string", async () => {
+    const h = await runMalformed("");
+
+    expect(h.err).toEqual(["Error: model must be a non-empty string"]);
+    expect(h.out).toEqual([]);
+  });
+
+  test("AC-19: an empty --model never calls compactProjectMemory", async () => {
+    const h = await runMalformed("");
+
+    expect(h.compactCalls).toEqual([]);
+    expect(h.events).not.toContain("compact");
+  });
+});
