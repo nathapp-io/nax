@@ -145,9 +145,16 @@ function createAdmittedWork(sessionId: string, timers: SessionTimers): AdmittedW
 
   function atBound(): void {
     bound = undefined;
-    const tools = [...new Set(pending.values())];
-    getLogger().warn("session", "Session closed with tool calls still running", { sessionId, tools });
-    finishWait();
+    try {
+      const tools = [...new Set(pending.values())];
+      getLogger().warn("session", "Session closed with tool calls still running", { sessionId, tools });
+    } catch {
+      // The logger is an embedder-installed slot and may throw. The bound's job
+      // is to finish the wait either way: nothing may escape the timer, because
+      // an escaping throw would leave close pending for good.
+    } finally {
+      finishWait();
+    }
   }
 
   function wait(): Promise<void> {

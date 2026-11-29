@@ -15,7 +15,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { EmbedderTool, EmbedderToolContext, EmbedderToolResult, SessionEventBody } from "@nathapp/nax-agent";
-import { setAgentLogger } from "#src/infra/index";
+import { type AgentLogger, setAgentLogger } from "#src/infra/index";
 import { NaxError } from "#src/infra/nax-error";
 import type { AdapterInteraction } from "#src/session/interaction-handler";
 import { createPendingAskTable } from "#src/session/pending-asks";
@@ -268,6 +268,32 @@ describe("createSessionInteractionHandler close (US-001)", () => {
     await h.clock.advance(1);
     expect(settled.done()).toBe(true);
     await closing;
+  });
+
+  test("AC-3: a throwing embedder logger still finishes the bound and resolves close", async () => {
+    const throwing: AgentLogger = {
+      error: () => {},
+      warn: () => {
+        throw new Error("logger on fire");
+      },
+      info: () => {},
+      debug: () => {},
+    };
+    setAgentLogger(throwing);
+    try {
+      const h = makeHandler();
+      start(h.handler, codingTool("Write"));
+
+      const closing = h.handler.close();
+      // The warn runs inside the bound's timer callback, so a throw there would
+      // both leave close pending forever and escape the timer — which makes
+      // this advance reject instead of the promise below resolving.
+      await h.clock.advance(MAX_CANCEL_GRACE_MS);
+      await expect(closing).resolves.toBeUndefined();
+      expect(h.clock.pending()).toBe(0);
+    } finally {
+      setAgentLogger(null);
+    }
   });
 
   test("AC-4: the bound logs one warn with the session id and the tool still running", async () => {
