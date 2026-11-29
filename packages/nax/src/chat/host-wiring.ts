@@ -48,6 +48,31 @@ export function createChatLoopHandlers(input: ChatLoopHandlerInput): LoopHandler
   ]);
 }
 
+/**
+ * Run one session operation with its completion promise registered before it starts.
+ *
+ * The registration comes first — before the operation is invoked, and therefore before its
+ * first asynchronous read or open — so a close that arrives while it runs waits for work that
+ * had not begun yet. The promise is removed and resolved however the operation ends, a throw
+ * included: a failed open must not leave the drain waiting on it forever.
+ *
+ * @param operations - The host's live session operations, which its close drains
+ * @param operation - One `start`, `resume` or `switchTo`, as the open it performs
+ */
+export async function withChatSessionOperation(
+  operations: Set<Promise<void>>,
+  operation: () => Promise<void>,
+): Promise<void> {
+  const completed = Promise.withResolvers<void>();
+  operations.add(completed.promise);
+  try {
+    await operation();
+  } finally {
+    operations.delete(completed.promise);
+    completed.resolve();
+  }
+}
+
 /** What `closeChatResources` already needs, plus the memory side to flush after it. */
 export type CloseChatHostInput = Parameters<typeof closeChatResources>[0] & {
   /** The host's memory side: one last sync, after every resource teardown has run. */

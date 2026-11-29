@@ -16,7 +16,14 @@ import {
 import { toEmbedderTools } from "@/agents/acp";
 
 /** Provider ids delivered to an ACP chat brain. */
-export const ACP_CHAT_PROVIDER_IDS: readonly string[] = ["nax-workflow", "nax-jobs", "nax-flow", "nax-memory"];
+export const ACP_CHAT_PROVIDER_IDS: readonly string[] = [
+  "nax-workflow",
+  "nax-jobs",
+  "nax-flow",
+  "nax-memory",
+  // US-004: the parent chat's own compaction, which no subagent brain is ever handed.
+  "nax-memory-compact",
+];
 
 const CHAT_STAGE = "chat";
 

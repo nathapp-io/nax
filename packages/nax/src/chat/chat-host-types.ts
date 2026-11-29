@@ -142,6 +142,18 @@ export interface ChatHost {
    */
   compact?(): Promise<CompactResult>;
   /**
+   * Compact this project's *memory*, and report the line a surface shows for it (US-004).
+   * Optional so a hand-built host typechecks: one without it — a chat with no memory host, or
+   * a memory provider that cannot compact — makes `/memory compact` answer that compaction is
+   * not available here.
+   *
+   * `approval: "card"` asks the user first with the host's own card, which is what the agent's
+   * `nax-memory-compact__compact` tool does; `"given"` is an answer the user already gave by
+   * typing the command. Never throws: a compaction that failed comes back as a `not-applied`
+   * line, so the conversation carries on.
+   */
+  compactMemory?(input: ChatCompactInput): Promise<ChatCompactReport>;
+  /**
    * The models used most recently, newest first, with the effort each was used at (US-006).
    * Optional so a hand-built host typechecks: one without it makes `/model` list the catalogue
    * alone, as it did before the list existed.

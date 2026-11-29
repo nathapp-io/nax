@@ -52,12 +52,15 @@ export { buildDecomposePromptSync } from "./builders/decompose-builder";
 export { buildFlowInstructions } from "./builders/flow-builder";
 export { buildForgeReadInstructions } from "./builders/forge-read-builder";
 // Memory prompt builder — the protocol a session follows for the nax-memory tools,
-// the ## Memory index section the chat, ACP and subagent builders carry last, and the
-// read-only index section a session without those tools (the workflow) carries.
+// the ## Memory index section the chat, ACP and subagent builders carry last, the
+// read-only index section a session without those tools (the workflow) carries, and
+// the parent chat's own compaction protocol (US-004).
 export {
+  buildMemoryCompactToolInstructions,
   buildMemoryReferenceSection,
   buildMemorySection,
   buildMemoryToolInstructions,
+  MEMORY_COMPACT_TOOL_DESCRIPTION,
   memoryReferenceSectionOf,
   memorySectionOf,
 } from "./builders/memory-builder";

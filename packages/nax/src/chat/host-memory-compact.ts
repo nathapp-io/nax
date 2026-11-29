@@ -42,23 +42,59 @@
  * The notice state a nearly-full index announces is US-005's; an applied compaction clears it
  * there.
  */
+import type { ProviderTool, ToolProvider, ToolResult } from "@nathapp/nax-agent";
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import { type ConfiguredModel, getProjectKey, memoryConfigOf, type NaxConfig } from "@/config";
 import type { Logger } from "@/logger";
 import { compactProjectMemory, type MemoryCompactOutcome, type MemoryHost, memoryIndexFill } from "@/memory";
+import { buildMemoryCompactToolInstructions, MEMORY_COMPACT_TOOL_DESCRIPTION } from "@/prompts";
 import type { ChatAskController } from "./ask-controller";
-import type { ChatCompactInput, ChatCompactReport } from "./chat-host-types";
+import type { ChatCompactInput, ChatCompactReport, ChatHostDeps } from "./chat-host-types";
 import { compactModelOf } from "./compact-model";
+import type { ChatSessionHandle } from "./open-chat-session";
 
 /** The stage every line this factory logs is attributed to. */
 const STAGE = "chat";
 
-/** The tool name the card carries, in the chat's own namespace beside the tool asks. */
-const TOOL = "nax-memory-compact";
+/**
+ * The provider id, and the tool name the card carries: `nax-memory-compact__compact` on the
+ * wire. A separate provider from `nax-memory` because that one is shared with `nax run` and
+ * with every subagent, and neither may compact.
+ */
+const PROVIDER_ID = "nax-memory-compact";
+
+/**
+ * The stages a chat session resolves its providers at, and no others.
+ *
+ * A chat runs on either transport, and each resolves at its own stage: an ACP brain through
+ * `chatAcpTools`, which resolves at `chat` (`acp-tools.ts`), and the native backend at
+ * `session` (`session-tool-support.ts`). Both are listed because a tool that attached at only
+ * one stage would be silently absent on the other half of the chats nax opens.
+ *
+ * `run` is deliberately absent: `nax run` never compacts, and this list keeps the tool inert
+ * there even if the provider ever reached a run's list.
+ */
+const CHAT_STAGES: readonly string[] = ["chat", "session"];
 
 /** The card's two answers. `cancel` is also its fallback: an unanswered card compacts nothing. */
 const COMPACT_CHOICE = "compact";
 const CANCEL_CHOICE = "cancel";
+
+/** What the tool answers when the model names a model it cannot use. */
+const MODEL_REFUSAL = "[memory] compact: model must be a non-empty string";
+
+/**
+ * The one report line that means the compaction *threw* rather than decided. A refusal the
+ * factory reached on purpose — busy, declined, nothing to compact — is a normal answer.
+ */
+const FAILED_PREFIX = "[memory] compaction failed";
+
+/** The `compact` tool's input: one optional model, and nothing else. */
+const COMPACT_SCHEMA = {
+  type: "object",
+  properties: { model: { type: "string", minLength: 1 } },
+  additionalProperties: false,
+};
 
 /** Why the question is being asked, in the card's own words. */
 const ASK_REASON =
@@ -78,9 +114,17 @@ const CANCELLED_LINE = "[memory] compaction cancelled";
 const DECLINED_LINE =
   "[memory] the user declined the compaction; do not offer it again in this conversation unless the user asks";
 
-/** The one compaction orchestration this factory runs. Stubbed by tests. */
-export const _hostMemoryCompactDeps: { compactProjectMemory: typeof compactProjectMemory } = {
+/**
+ * The seams this factory's chat wiring reads. `compactProjectMemory` is stubbed to drive one
+ * compaction; `createHostMemoryCompact` is wrapped to watch the factory the host composed —
+ * above all the `sessionChanged` calls its swap sites make — while it still runs the real one.
+ */
+export const _hostMemoryCompactDeps: {
+  compactProjectMemory: typeof compactProjectMemory;
+  createHostMemoryCompact: typeof createHostMemoryCompact;
+} = {
   compactProjectMemory,
+  createHostMemoryCompact,
 };
 
 /** What `createHostMemoryCompact` is given by the chat that owns the conversation. */
@@ -106,6 +150,13 @@ export interface HostMemoryCompact {
   declined(): boolean;
   /** The chat moved to another conversation: a different session id forgets the decline. */
   sessionChanged(id: string): void;
+  /**
+   * The `nax-memory-compact` provider the parent chat opens with (US-004). Its one tool calls
+   * `compactMemory` with the card approval, so a compaction the agent asks for is always the
+   * person's decision. Built here, never in `resources.toolProviders`: subagents are handed
+   * that list and must not be able to compact at all.
+   */
+  readonly provider: ToolProvider;
 }
 
 /** An applied outcome, as the one arm of the union that carries counts. */
@@ -159,6 +210,110 @@ function canCompact(memory: MemoryHost): boolean {
 }
 
 /**
+ * The model the tool call named: absent when it named none, and a refusal when it named
+ * something that is not a usable model id. A whitespace-only value is blank, not a model.
+ */
+type NamedModel = { readonly ok: true; readonly model?: string } | { readonly ok: false };
+
+function modelOf(input: Record<string, unknown>): NamedModel {
+  const value = input.model;
+  if (value === undefined) return { ok: true };
+  if (typeof value !== "string" || value.trim() === "") return { ok: false };
+  return { ok: true, model: value };
+}
+
+/** Whether a report is the one failure worth an `isError`: the compaction threw, nothing decided it. */
+function failed(report: ChatCompactReport): boolean {
+  return report.kind === "not-applied" && report.line.startsWith(FAILED_PREFIX);
+}
+
+/**
+ * The `compact` tool: ask for a compaction, and answer with the line it reports.
+ *
+ * The approval is always the card, never `"given"`: this tool *is* the agent raising a
+ * compaction in a conversation nobody asked it for, so the person still has to say yes. A
+ * compaction that threw is the only answer marked `isError` — a decline, a busy or a "nothing
+ * to compact" is an outcome the model should read, say out loud if it helps, and carry on from.
+ *
+ * The model is checked before the compaction for the same reason the schema states it: a
+ * number or a blank string is a value the model can correct, and answering it costs nothing.
+ *
+ * @param compact - The factory's own `compactMemory`: one compaction, guarded and reported
+ */
+export function createMemoryCompactTool(
+  compact: (input: ChatCompactInput) => Promise<ChatCompactReport>,
+): ProviderTool {
+  return {
+    localName: "compact",
+    description: MEMORY_COMPACT_TOOL_DESCRIPTION,
+    inputSchema: COMPACT_SCHEMA,
+    async run(input, ctx): Promise<ToolResult> {
+      const model = modelOf(input);
+      if (!model.ok) return { isError: true, content: MODEL_REFUSAL };
+      const report = await compact({
+        ...(model.model === undefined ? {} : { model: model.model }),
+        approval: "card",
+        ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+      });
+      return { isError: failed(report), content: report.line };
+    },
+  };
+}
+
+/**
+ * The parent chat's compaction provider: one tool, and the instructions that say when it may
+ * be called. It attaches at the stages a chat session resolves providers at and nowhere else,
+ * so `nax run` never holds the tool.
+ *
+ * @param compact - The factory's own `compactMemory`
+ */
+export function createMemoryCompactProvider(
+  compact: (input: ChatCompactInput) => Promise<ChatCompactReport>,
+): ToolProvider {
+  return {
+    id: PROVIDER_ID,
+    kind: "static",
+    stages: CHAT_STAGES,
+    instructions: async () => buildMemoryCompactToolInstructions(),
+    tools: async () => [createMemoryCompactTool(compact)],
+  };
+}
+
+/** What the chat host's own composition needs to build its compaction (US-004). */
+export interface ChatHostCompactInput {
+  /** The host's composition input: its config, repository, logger and resources are all read. */
+  readonly deps: Pick<ChatHostDeps, "config" | "repoRoot" | "logger" | "resources">;
+  /** The host's ask controller: the card the tool shows is the chat's own card. */
+  readonly asks: Pick<ChatAskController, "requestHostChoice">;
+  /** The live handle, read at each call; `undefined` before the first session opens. */
+  readonly handle: () => ChatSessionHandle | undefined;
+}
+
+/**
+ * The chat host's own compaction, or nothing when the chat has no memory host.
+ *
+ * Built from the host's composition rather than from `resources`, which is the whole point:
+ * `resources.toolProviders` is what a subagent session is handed, so a provider living there
+ * would let a subagent compact its parent's memory. The two getters read the live handle
+ * instead of a snapshot, because every open, resume and switch replaces it.
+ *
+ * @param input.deps - The host's composition input, read for the memory host only
+ */
+export function chatHostCompact(input: ChatHostCompactInput): HostMemoryCompact | undefined {
+  const memory = input.deps.resources?.memory;
+  if (memory === undefined) return undefined;
+  return _hostMemoryCompactDeps.createHostMemoryCompact({
+    config: input.deps.config,
+    repoRoot: input.deps.repoRoot,
+    memory,
+    asks: input.asks,
+    currentModel: () => input.handle()?.meta.model ?? "",
+    sessionId: () => input.handle()?.meta.sessionId ?? "",
+    logger: input.deps.logger,
+  });
+}
+
+/**
  * Create the chat's compaction factory.
  *
  * @param input.config - The loaded config: its `name` names the project, its `memory` block the index cap
@@ -190,7 +345,7 @@ export function createHostMemoryCompact(input: HostMemoryCompactInput): HostMemo
     // answer is that conversation's answer.
     const openedIn = input.sessionId();
     const answer = await input.asks.requestHostChoice({
-      tool: TOOL,
+      tool: PROVIDER_ID,
       summary: summaryOf({
         project,
         fill: memoryIndexFill(index, memory.indexBytes),
@@ -245,21 +400,29 @@ export function createHostMemoryCompact(input: HostMemoryCompactInput): HostMemo
     }
   }
 
+  /**
+   * One compaction as a chat surface sees it: one at a time, and reported as one line. The
+   * provider's tool calls this same function, so a card answered by the person, a `/memory
+   * compact` the person typed and the agent's own request all run the one guarded path.
+   */
+  async function compactMemory(request: ChatCompactInput): Promise<ChatCompactReport> {
+    if (running) return { kind: "busy", line: BUSY_LINE };
+    running = true;
+    try {
+      return await run(request);
+    } finally {
+      running = false;
+    }
+  }
+
   return {
-    async compactMemory(request: ChatCompactInput): Promise<ChatCompactReport> {
-      if (running) return { kind: "busy", line: BUSY_LINE };
-      running = true;
-      try {
-        return await run(request);
-      } finally {
-        running = false;
-      }
-    },
+    compactMemory,
     declined: () => declinedHere,
     sessionChanged(id: string): void {
       if (id === lastSession) return;
       lastSession = id;
       declinedHere = false;
     },
+    provider: createMemoryCompactProvider(compactMemory),
   };
 }
