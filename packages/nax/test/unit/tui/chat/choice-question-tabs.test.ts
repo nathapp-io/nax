@@ -253,10 +253,12 @@ describe("choiceQuestionMeasurement with an answered tab strip", () => {
    * header — so answering is what makes the strip the tallest the card can draw. The labels and
    * descriptions are short enough to be drawn whole in the ten columns the card gets.
    */
-  function wrappingQuestions(): readonly ChoiceQuestion[] {
-    return [0, 1, 2, 3].map((index) =>
+  function wrappingQuestions(
+    headers = ["Question1", "Question2", "Question3", "Question4"],
+  ): readonly ChoiceQuestion[] {
+    return headers.map((header, index) =>
       question({
-        header: `Question${index + 1}`,
+        header,
         question: `Which option ${index + 1}?`,
         allowOther: false,
         options: [
@@ -301,6 +303,15 @@ describe("choiceQuestionMeasurement with an answered tab strip", () => {
     // The hint and the countdown are still there, on rows of their own.
     expect(drawn.some((row) => row.includes("enter"))).toBe(true);
     expect(drawn.some((row) => row.includes("expires"))).toBe(true);
+  });
+
+  test("desired covers an unanswered strip with a header truncated at a space", () => {
+    // `Use local cache only` is truncated to 16 characters by the question parser.
+    const headers = ["DDDDDDDDD", "Use local cache ", "FFFFFFFFFFFFFFFF"];
+    const card = model(wrappingQuestions(headers));
+    const width = 25;
+    const full = draw(card, stateFor(card, { tab: 2 }), UNLIMITED, width);
+    expect(measure(card, width).desired).toBeGreaterThanOrEqual(full.rows);
   });
 
   test("AC-20: desired is at least the drawing an answered tab strip produces", () => {

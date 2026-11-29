@@ -195,11 +195,6 @@ interface StripStep {
   readonly fill: number;
 }
 
-/** The columns the last of a wrap's rows holds. */
-function lastFill(lines: readonly StyledLine[]): number {
-  return spansWidth(lines.at(-1) ?? []);
-}
-
 /**
  * What one tab adds to a strip whose last row already holds `fill` columns. The columns already
  * taken are stood in for by a single filler word of that width, so the tab's own separator falls
@@ -207,12 +202,16 @@ function lastFill(lines: readonly StyledLine[]): number {
  * row already drawn, so the first line of the result is not counted as a row of this tab's.
  */
 function stripStep(spans: readonly Span[], fill: number, context: LayoutContext): StripStep {
-  if (fill <= 0) {
-    const lines = wrapSpans(spans, { width: context.width });
-    return { rows: lines.length, fill: lastFill(lines) };
-  }
-  const lines = wrapSpans([styled(ROW_FILLER.repeat(fill)), ...spans], { width: context.width });
-  return { rows: Math.max(lines.length - 1, 0), fill: lastFill(lines) };
+  const block = fill > 0 ? [styled(ROW_FILLER.repeat(fill)), ...spans] : spans;
+  const lines = wrapSpans(block, { width: context.width });
+  // Wrapping a tab alone drops its trailing spaces. In the full strip they join the next
+  // separator. Count them against the next word's room, but never wrap them on their own.
+  const pending = spans.at(-1)?.text.match(/ +$/)?.[0].length ?? 0;
+  const occupied = spansWidth(lines.at(-1) ?? []);
+  return {
+    rows: lines.length - (fill > 0 ? 1 : 0),
+    fill: lines.length === 0 ? 0 : Math.min(occupied + pending, context.width),
+  };
 }
 
 /** A strip part-way through its tabs: what it has drawn, and whether the shown tab is behind it. */
