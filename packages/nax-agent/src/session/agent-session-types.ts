@@ -111,7 +111,22 @@ export interface CreateAgentSessionOptions {
   readonly turnTimeoutSeconds?: TurnTimeoutSeconds;
   /** Copied onto every event. */
   readonly metadata?: Readonly<Record<string, string>>;
+  /**
+   * How a choice ask (`askChoices`) reaches this host. `"text"` is for a host
+   * whose answers are text only: the backend is opened with an ask port that has
+   * no `askChoices`, so a choice form is asked one field at a time through
+   * `askQuestion`, with the options rendered as text. Default `"structured"`,
+   * the combined choice ask.
+   */
+  readonly choiceAnswers?: ChoiceAnswerMode;
 }
+
+/**
+ * A host's choice-answer surface: `"structured"` takes the combined choice ask
+ * (`askChoices`, an answer per question), `"text"` takes one `askQuestion` per
+ * field. Unrelated to the `ChoiceAnswer` answer object in `choice-questions.ts`.
+ */
+export type ChoiceAnswerMode = "structured" | "text";
 
 /** A turn's wall-clock budget in seconds, or `"none"` for a turn with no deadline. */
 export type TurnTimeoutSeconds = number | "none";

@@ -261,6 +261,7 @@ export function sessionOptions(extra: SessionTestOptions = {}): CreateAgentSessi
     approvalTimeoutMs: shared.approvalTimeoutMs,
     turnTimeoutSeconds: shared.turnTimeoutSeconds,
     metadata: shared.metadata,
+    choiceAnswers: shared.choiceAnswers,
   };
 }
 

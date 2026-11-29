@@ -10,7 +10,12 @@ import { z } from "zod";
 import { ASK_HUMAN_TOOL_NAME } from "#src/native/session/ask-human";
 import { RESERVED_TOOL_NAMES } from "#src/tools/registry";
 import { AgentSessionError } from "./agent-session-errors.ts";
-import type { CreateAgentSessionOptions, EmbedderTool, TurnTimeoutSeconds } from "./agent-session-types.ts";
+import type {
+  ChoiceAnswerMode,
+  CreateAgentSessionOptions,
+  EmbedderTool,
+  TurnTimeoutSeconds,
+} from "./agent-session-types.ts";
 import type { SessionBackend } from "./session-backend.ts";
 
 export const DEFAULT_APPROVAL_TIMEOUT_MS = 600_000;
@@ -27,6 +32,7 @@ export interface ResolvedAgentSessionOptions {
   readonly turnTimeoutSeconds: TurnTimeoutSeconds;
   readonly metadata: Readonly<Record<string, string>>;
   readonly tools: readonly EmbedderTool[];
+  readonly choiceAnswers: ChoiceAnswerMode;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -70,6 +76,7 @@ const OptionsSchema = z.strictObject({
   approvalTimeoutMs: z.number().int().min(30_000).max(3_600_000).optional(),
   metadata: z.record(z.string(), z.string()).optional(),
   turnTimeoutSeconds: z.union([z.number().int().min(1).max(86_400), z.literal("none")]).optional(),
+  choiceAnswers: z.enum(["structured", "text"]).optional(),
 });
 
 function invalid(message: string, context: Record<string, unknown> = {}): AgentSessionError {
@@ -122,5 +129,6 @@ export function resolveAgentSessionOptions(input: unknown): ResolvedAgentSession
     turnTimeoutSeconds: options.turnTimeoutSeconds ?? DEFAULT_TURN_TIMEOUT_SECONDS,
     metadata: options.metadata ?? {},
     tools,
+    choiceAnswers: options.choiceAnswers ?? "structured",
   };
 }
