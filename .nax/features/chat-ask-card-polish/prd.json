@@ -3,7 +3,7 @@
   "feature": "chat-ask-card-polish",
   "branchName": "feat/chat-ask-card-polish",
   "createdAt": "2026-11-29T03:41:39.453Z",
-  "updatedAt": "2026-11-29T05:35:53.604Z",
+  "updatedAt": "2026-11-29T05:44:40.981Z",
   "userStories": [
     {
       "id": "US-001",
@@ -317,14 +317,17 @@
         "presentation"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Localized pure-model mappings and summary suppression with mounted rendering verification; no changes to permissions, access control, controller decisions or command execution."
+        "reasoning": "Localized pure-model mappings and summary suppression with mounted rendering verification; no changes to permissions, access control, controller decisions or command execution.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/ask-card.ts",
@@ -356,7 +359,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "a071dd952ae7b1097758ed00c8e1ee0c1c05b0e6"
     },
     {
       "id": "US-006",
