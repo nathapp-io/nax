@@ -16,7 +16,7 @@
  * the parent provider list and the session ids readable without a real session, a real mirror or
  * a real agent.
  */
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import type { AgentSession, RenderedMemoryIndex, SessionMeta, SessionStorage, ToolProvider } from "@nathapp/nax-agent";
 import { createMemoryTranscriptStore } from "@nathapp/nax-agent";
 import {
@@ -234,6 +234,10 @@ async function pendingChoice(host: ChatHost): Promise<HostChoiceAsk> {
 describe("ChatHost memory compaction", () => {
   withDepsRestore(_hostMemoryCompactDeps);
   withDepsRestore(_subagentSessionDeps);
+
+  afterEach(async () => {
+    await Promise.all(hosts.splice(0).map((host) => host.close()));
+  });
 
   // AC-12
   test("AC-12 a chat with a memory host opens its parent session with nax-memory-compact", async () => {
