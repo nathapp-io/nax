@@ -65,7 +65,7 @@ function leftSegments(input: FooterInput, glyphs: ChatGlyphs): readonly FooterSe
   const hint = hintSegments(input.hint, input.copiedChars ?? 0, input.layerHint ?? "");
   if (input.hint === "quit") return hint;
   return [
-    { role: "mode", span: modeSpan(input.state, glyphs) },
+    { role: "mode", span: modeSpan(input.state, glyphs, input.queuedMode) },
     ...hint,
     ...segmentOf("sandbox", sandboxSpan(input.state.sandbox)),
   ];

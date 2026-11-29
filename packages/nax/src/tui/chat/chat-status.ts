@@ -11,7 +11,7 @@
  * Everything here is pure: a status the event does not change is returned as the same object.
  */
 import { parseModelSpec, type SessionEvent } from "@nathapp/nax-agent";
-import { acpModelLabel, type ChatHostState, isChatAcpModel, sessionTitleText } from "@/chat";
+import { acpModelLabel, type ChatHostState, type ChatMode, isChatAcpModel, sessionTitleText } from "@/chat";
 import { contextSpan, formatTokens } from "./context-span";
 import { formatDuration } from "./duration";
 import { type FooterJob, type FooterTask, formatJobStrip, stripSpan } from "./job-strip";
@@ -236,16 +236,33 @@ const COST_PREFIX = "$";
 export const GLYPHS = resolveChatTheme({ env: {}, colorLevel: 0 }).glyphs;
 
 /** The mode's label without its glyph: the footer draws it, the header states it. */
-function modeLabel(mode: ChatHostState["mode"]): string {
+function modeLabel(mode: ChatMode): string {
   return mode === "full" ? "full" : "guarded";
 }
 
-export function modeSpan(state: ChatHostState, glyphs: ChatGlyphs): Span {
-  const full = state.mode === "full";
-  return {
-    text: `${full ? glyphs.modeFull : glyphs.modeGuarded} ${modeLabel(state.mode)}`,
-    color: full ? "danger" : "muted",
-  };
+/** One mode as the segment draws it: its glyph and its label. */
+function modeText(mode: ChatMode, glyphs: ChatGlyphs): string {
+  return `${mode === "full" ? glyphs.modeFull : glyphs.modeGuarded} ${modeLabel(mode)}`;
+}
+
+/** How a mode still waiting for the turn to end reads after the mode the session has now. */
+const QUEUED_ARROW = " -> ";
+const QUEUED_SUFFIX = " after turn";
+
+/**
+ * The mode segment: the session's mode, then — while a mode switch waits for the running turn
+ * to end — the mode it will switch to. A queued switch that queues the mode the session already
+ * has draws nothing extra, so the segment stays today's own. `danger` marks either side of the
+ * transition being `full`, since that is the mode a reader most needs to see before it lands.
+ */
+export function modeSpan(state: ChatHostState, glyphs: ChatGlyphs, queuedMode?: ChatMode): Span {
+  const current = modeText(state.mode, glyphs);
+  if (queuedMode === undefined || queuedMode === state.mode) {
+    return { text: current, color: state.mode === "full" ? "danger" : "muted" };
+  }
+  const transition = `${current}${QUEUED_ARROW}${modeText(queuedMode, glyphs)}${QUEUED_SUFFIX}`;
+  const full = state.mode === "full" || queuedMode === "full";
+  return { text: transition, color: full ? "danger" : "muted" };
 }
 
 /** A sandbox nobody can rely on is a warning; one that is off is only a muted fact. */
@@ -263,12 +280,13 @@ function leftLine(input: {
   glyphs: ChatGlyphs;
   copiedChars?: number;
   layerHint?: string;
+  queuedMode?: ChatMode;
 }): StyledLine {
-  const { state, hint, glyphs, copiedChars, layerHint } = input;
+  const { state, hint, glyphs, copiedChars, layerHint, queuedMode } = input;
   if (hint === "quit") return [hintSpan(hint)];
   const sandbox = sandboxSpan(state.sandbox);
   const gesture = hintSpan(hint, copiedChars, layerHint);
-  const spans: Span[] = [modeSpan(state, glyphs), { text: SEPARATOR, color: "muted" }, gesture];
+  const spans: Span[] = [modeSpan(state, glyphs, queuedMode), { text: SEPARATOR, color: "muted" }, gesture];
   return sandbox === undefined ? spans : [...spans, sandbox];
 }
 
@@ -309,6 +327,12 @@ export function footerModel(input: {
   glyphs?: ChatGlyphs;
   jobs?: readonly FooterJob[];
   tasks?: readonly FooterTask[];
+  /**
+   * The mode a switch pressed during the running turn will apply when it ends, so the mode
+   * segment can name the transition before it lands. Absent — or the mode the session already
+   * has — draws today's mode segment and nothing more.
+   */
+  queuedMode?: ChatMode;
 }): {
   left: StyledLine;
   right: StyledLine;
