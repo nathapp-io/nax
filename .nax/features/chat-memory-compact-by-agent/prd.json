@@ -3,7 +3,7 @@
   "feature": "chat-memory-compact-by-agent",
   "branchName": "feat/chat-memory-compact-by-agent",
   "createdAt": "2026-11-29T13:17:42.804Z",
-  "updatedAt": "2026-11-29T14:37:59.025Z",
+  "updatedAt": "2026-11-29T15:09:34.167Z",
   "userStories": [
     {
       "id": "US-001",
@@ -263,14 +263,17 @@
       "dependencies": [
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Integrates a safety-sensitive parent-only capability and session lifecycle across native and ACP transports while preserving the subagent access boundary and host line cap."
+        "reasoning": "Integrates a safety-sensitive parent-only capability and session lifecycle across native and ACP transports while preserving the subagent access boundary and host line cap.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/chat/chat-host.ts",
@@ -293,7 +296,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "d3cf346bffea7a0bb5c826238c0bf10ac115e490"
     },
     {
       "id": "US-005",
