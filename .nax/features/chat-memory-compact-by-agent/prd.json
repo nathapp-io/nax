@@ -3,7 +3,7 @@
   "feature": "chat-memory-compact-by-agent",
   "branchName": "feat/chat-memory-compact-by-agent",
   "createdAt": "2026-11-29T13:17:42.804Z",
-  "updatedAt": "2026-11-29T14:03:17.667Z",
+  "updatedAt": "2026-11-29T14:15:57.368Z",
   "userStories": [
     {
       "id": "US-001",
@@ -109,14 +109,17 @@
         "cli"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "A small ordered parser and optional field forwarding across existing dispatch, archive and CLI paths, using existing test seams."
+        "reasoning": "A small ordered parser and optional field forwarding across existing dispatch, archive and CLI paths, using existing test seams.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/memory/compact-project.ts",
@@ -133,7 +136,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "3843c4e66b760301a9a06fc79676fa0c412a15ec"
     },
     {
       "id": "US-003",
