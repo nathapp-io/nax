@@ -16,7 +16,7 @@ import { nativeBackend } from "#src/session/native-backend";
 import { createPendingAskTable } from "#src/session/pending-asks";
 import { createSessionAskPort } from "#src/session/session-ask-port";
 import type { OpenedBackend } from "#src/session/session-backend";
-import { MODEL } from "#test/helpers/agent-session";
+import { MODEL, makeReleaseGate } from "#test/helpers/agent-session";
 import {
   assertDefined,
   assertNaxError,
@@ -30,6 +30,8 @@ import {
 
 const dirs: string[] = [];
 const openedBackends: OpenedBackend[] = [];
+/** US-001: gates for fixtures whose tool work never settles on its own. */
+const releases: (() => void)[] = [];
 const openSession = spyOn(NativeSessionAdapter.prototype, "openSession");
 const IDLE = new AbortController().signal;
 
@@ -84,6 +86,10 @@ function names(opened: OpenedBackend): readonly string[] {
 
 afterEach(async () => {
   try {
+    // US-001: `opened.close()` now waits for the tool work the session
+    // admitted, so a fixture whose work never settles on its own is released
+    // here, before that close.
+    for (const release of releases.splice(0)) release();
     for (const opened of openedBackends.splice(0)) {
       await opened.adapter.closeSession(opened.handle);
       await opened.close();
@@ -434,8 +440,16 @@ describe("nativeBackend provider tool cancel grace (US-003)", () => {
       else ctx.signal?.addEventListener("abort", finish, { once: true });
     });
 
-  /** A tool that ignores its signal entirely. */
-  const neverSettles: ProviderTool["run"] = () => new Promise<ToolResult>(() => {});
+  /**
+   * A tool that ignores its signal entirely. US-001 made `opened.close()` wait
+   * for the work a call admitted, so its run is releasable: the fixture
+   * registers its gate, and `afterEach` opens every gate before closing.
+   */
+  function neverSettlingTool(): ProviderTool["run"] {
+    const gate = makeReleaseGate();
+    releases.push(() => gate.open());
+    return () => gate.settled.then(() => ({ content: "released by the test" }));
+  }
 
   async function interact(
     providers: readonly ToolProvider[],
@@ -461,7 +475,7 @@ describe("nativeBackend provider tool cancel grace (US-003)", () => {
   });
 
   test("AC-16: a tool without a grace is abandoned the moment the signal aborts", async () => {
-    const { pending, controller } = await interact([acme(undefined, neverSettles)]);
+    const { pending, controller } = await interact([acme(undefined, neverSettlingTool())]);
     controller.abort();
     expect((await thrown(pending)).message).toBe(ABANDONED_PUT);
   });

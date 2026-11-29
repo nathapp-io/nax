@@ -14,6 +14,7 @@ import {
   eventsOf,
   installManualTimers,
   installScriptedProvider,
+  makeReleaseGate,
   reader,
   resetScriptedProvider,
   sessionOptions,
@@ -55,12 +56,23 @@ async function createTestSession(...args: Parameters<typeof createAgentSession>)
 
 const APPROVAL_MS = 600_000;
 
+/**
+ * US-001: the gate that settles `stuckTool`'s runs. The fixture still ignores
+ * its signal; the test releases it before closing, so the close drains instead
+ * of waiting out `MAX_CANCEL_GRACE_MS`.
+ */
+let runGate = makeReleaseGate();
+
 afterEach(async () => {
+  // US-001: a case that failed before its own release must not leave the
+  // cleanup close waiting out the bound.
+  runGate.open();
   try {
     await closeTestSessions();
   } finally {
     for (const dir of tempDirs.splice(0)) cleanupTempDir(dir);
     resetScriptedProvider();
+    runGate = makeReleaseGate();
   }
 });
 
@@ -88,7 +100,7 @@ function lookupTool(approval: "never" | "always", runs: unknown[]): EmbedderTool
   };
 }
 
-/** An embedder tool that ignores its signal and never settles: the facade must abandon it. */
+/** An embedder tool that ignores its signal and never settles on its own: the facade must abandon it. */
 function stuckTool(seen: EmbedderToolContext[]): EmbedderTool {
   return {
     name: "wait",
@@ -97,7 +109,7 @@ function stuckTool(seen: EmbedderToolContext[]): EmbedderTool {
     approval: "never",
     run(_input, ctx) {
       seen.push(ctx);
-      return new Promise(() => {});
+      return runGate.settled.then(() => ({ content: "released by the test" }));
     },
   };
 }
@@ -246,6 +258,7 @@ describe("agent session: cancellation and teardown", () => {
     expect(seen[0]?.signal.aborted).toBe(true);
     provider.push(textRound("next"));
     expect(turnEndOf(await collect(session.send("again"))).status).toBe("completed");
+    runGate.open();
     await session.close();
   });
 
@@ -279,6 +292,7 @@ describe("agent session: cancellation and teardown", () => {
     provider.push(textRound("ok"));
     expect(turnEndOf(await collect(session.send("second"))).status).toBe("completed");
     expect((await store.load(session.id))?.messages[0]).toEqual({ role: "user", content: "first" });
+    runGate.open();
     await session.close();
   });
 
@@ -290,6 +304,9 @@ describe("agent session: cancellation and teardown", () => {
     const session = await createTestSession(sessionOptions({ transcriptStore: store, tools: [stuckTool([])] }));
     const events = reader(session.send("go"));
     await events.until("tool_call");
+    // US-001: released before close, so close drains at once instead of waiting
+    // out the bound for a run the test controls.
+    runGate.open();
     const closing = session.close();
     expect(turnEndOf(await events.rest()).status).toBe("cancelled");
     await closing;
