@@ -172,7 +172,9 @@ describe("askCardLayout countdown on the title row", () => {
   test("AC-3: a host choice ask draws the countdown at the right end of its title row", () => {
     const layout = layoutOf(choiceAsk(), WIDTH);
     const title = plainText(titleRow(layout));
-    expect(title).toBe(`nax-close${blanks(WIDTH - "nax-close".length - LABEL.length)}${LABEL}`);
+    // US-005 titles the host's own choice: the row carries that title, not the tool id.
+    const drawn = "Quit nax chat";
+    expect(title).toBe(`${drawn}${blanks(WIDTH - drawn.length - LABEL.length)}${LABEL}`);
     expect(displayWidth(title)).toBe(WIDTH);
     expect(rowsWithLabel(layout)).toEqual([title]);
   });

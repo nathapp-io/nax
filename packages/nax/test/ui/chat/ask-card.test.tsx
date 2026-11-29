@@ -777,7 +777,9 @@ describe("AskCard safe minimum", () => {
     expect(rows.at(-1)).toBe(rule(NARROW));
     expect(card.frame()).toContain("expires in");
     const frame = rows.join("\n");
-    expect(frame).toContain("nax-close");
+    // US-005: the host's own choice is titled in the user's words, not by its tool id.
+    expect(frame).toContain("Quit nax chat");
+    expect(frame).not.toContain("nax-close");
     if (model.kind !== "choice") throw new Error("the host choice is not a question card");
     for (const option of model.options) {
       expect(optionRowStarts(rows, option.index)).toBe(true);

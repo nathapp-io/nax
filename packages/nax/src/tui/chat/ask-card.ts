@@ -52,6 +52,35 @@ const TITLES: ReadonlyMap<string, string> = new Map([
 ]);
 /** The provider-qualified prefix of the `nax-agents` provider's tools: an agent run. */
 const AGENT_TOOL_PREFIX = "nax-agents__";
+/** The prefix of `nax-jobs`' tools: nax's own job launcher, not an MCP server. */
+const JOB_TOOL_PREFIX = "nax-jobs__";
+/** What a job tool's card is called, per kind. */
+const JOB_CARD_TITLES: ReadonlyMap<string, string> = new Map([
+  ["plan", "nax plan"],
+  ["run", "nax run"],
+  ["bot_review", "nax bot review"],
+  ["bot_fix", "nax bot fix"],
+  ["publish", "nax publish"],
+  ["cancel", "Cancel nax job"],
+  ["chain", "nax chain"],
+]);
+/** What an unknown job kind's title starts with, before the kind's own words. */
+const JOB_TITLE = "nax";
+/** What a `_` reads as inside an unknown job kind's title. */
+const KIND_WORD_SEPARATOR = "_";
+/**
+ * The job kinds whose card draws one launch: a command that states exactly what will run, so
+ * the summary the host built (`nax bot fix #3078`) is a near-duplicate of it. A `chain` keeps
+ * its summary — `full run of N steps: …` says what the argv list does not — and a `cancel`
+ * carries no command at all.
+ */
+const SINGLE_LAUNCH_KINDS: ReadonlySet<string> = new Set(["plan", "run", "bot_review", "bot_fix", "publish"]);
+/** The host's own choices, named the way the user reads them rather than by their tool id. */
+const HOST_CHOICE_TITLES: ReadonlyMap<string, string> = new Map([
+  ["nax-close", "Quit nax chat"],
+  ["nax-memory-compact", "Compact memory"],
+  ["nax-run__ask", "nax run asks"],
+]);
 /** What separates an MCP server's name from its tool's name. */
 const PROVIDER_SEPARATOR = "__";
 const AGENT_TITLE = "Agent";
@@ -118,8 +147,23 @@ export type AskCardModel = AskCardApproval | AskCardQuestion | AskCardChoice | A
 /** The card's title: what the tool does, plus the sandbox note when it wants out. */
 function askTitle(ask: ChatApproval, tool: string): string {
   const named = TITLES.get(tool);
-  const base = named ?? (tool.startsWith(AGENT_TOOL_PREFIX) ? AGENT_TITLE : mcpTitle(tool));
+  const base = named ?? jobTitle(tool) ?? (tool.startsWith(AGENT_TOOL_PREFIX) ? AGENT_TITLE : mcpTitle(tool));
   return ask.unsandboxed === true ? `${base}${TITLE_SEPARATOR}${UNSANDBOXED_NOTE}` : base;
+}
+
+/** The kind a `nax-jobs` tool names, or undefined when the tool belongs to another provider. */
+function jobKind(tool: string): string | undefined {
+  return tool.startsWith(JOB_TOOL_PREFIX) ? tool.slice(JOB_TOOL_PREFIX.length) : undefined;
+}
+
+/**
+ * A `nax-jobs` approval's title: nax's own job launcher, named the way the person asked for it.
+ * A kind the card has no words for yet reads as its own name (`new_kind` -> `nax new kind`).
+ */
+function jobTitle(tool: string): string | undefined {
+  const kind = jobKind(tool);
+  if (kind === undefined) return undefined;
+  return JOB_CARD_TITLES.get(kind) ?? `${JOB_TITLE} ${kind.split(KIND_WORD_SEPARATOR).join(" ")}`.trim();
 }
 
 /** A provider-qualified name reads as the MCP tool it is; any other keeps its own name. */
@@ -184,15 +228,19 @@ function attribution(reason: string): Attribution {
 }
 
 /**
- * The summary the card draws under the command: nothing when it only restates it. The host
- * builds a Bash summary as `Bash command=<command>`, cut to a length limit, so a summary that
- * is that text (or a cut prefix of it) adds nothing to the bold command line. Any other
- * summary (more fields, another tool, no command, the withheld-secret form) stays. A blank
- * command keeps it too: the card draws no command line then, and the summary is all that names
- * the call.
+ * The summary the card draws under the command: nothing when it only restates it. A nax job's
+ * single-launch card draws the exact argv, which states what will run, so its summary adds
+ * nothing beside it. The host builds a Bash summary as `Bash command=<command>`, cut to a length
+ * limit, so a summary that is that text (or a cut prefix of it) adds nothing to the bold command
+ * line either. Any other summary (more fields, another tool, no command, the withheld-secret
+ * form) stays. A blank command keeps it too: the card draws no command line then, and the
+ * summary is all that names the call.
  */
 function askSummaryText(tool: string, command: string | undefined, summary: string): string {
-  if (command === undefined || command.trim() === "" || tool !== COMMAND_TOOL) return summary;
+  if (command === undefined || command.trim() === "") return summary;
+  const kind = jobKind(tool);
+  if (kind !== undefined && SINGLE_LAUNCH_KINDS.has(kind)) return "";
+  if (tool !== COMMAND_TOOL) return summary;
   return `${tool} command=${command}`.startsWith(summary) && summary.startsWith(`${tool} command=`) ? "" : summary;
 }
 
@@ -239,9 +287,10 @@ export function askCardModel(ask: ChatPendingAsk, options: AskCardOptions): AskC
     return { kind: "question", title: ASK_QUESTION_TITLE, text: sanitizeText(ask.text), border: "warning" };
   }
   if (ask.type === "host_choice") {
+    const tool = sanitizeText(ask.tool);
     return {
       kind: "choice",
-      title: sanitizeText(ask.tool),
+      title: HOST_CHOICE_TITLES.get(tool) ?? tool,
       summary: sanitizeText(ask.summary),
       reason: sanitizeText(ask.reason),
       fallback: ask.fallback,
