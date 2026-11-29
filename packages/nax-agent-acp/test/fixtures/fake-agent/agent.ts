@@ -297,6 +297,7 @@ export function buildFakeAgent(script: FakeScript, hooks: FakeHooks): AgentApp {
       .onRequest(methods.agent.initialize, async (ctx) => {
         hooks.record("initialize", ctx.params);
         if (script.hangInitialize === true) return never();
+        if (script.initializeGate !== undefined) await script.initializeGate;
         if (script.initializeFailure !== undefined) throw rpcError(script.initializeFailure);
         return {
           protocolVersion: script.protocolVersion ?? PROTOCOL_VERSION,
