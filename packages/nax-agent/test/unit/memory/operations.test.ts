@@ -371,3 +371,97 @@ describe("saveMemoryNote", () => {
     });
   });
 });
+
+/**
+ * US-008: the save carries no host index projection any more.
+ *
+ * `MemorySaveInput` once offered `indexOverflows?: (note: MemoryNote) => Promise<boolean>` — the
+ * host's own projection of the index it publishes — and a `true` answer refused a *new* slug with
+ * `MEMORY_FULL` before anything was staged. No host passes it since nax stopped sending the hook,
+ * so the field, the helper that asked it and the refusal it threw are gone: the save stages and
+ * delivers a note whatever the index would list, and the only refusal left on this path is the
+ * validator's.
+ *
+ * These two tests are the anchors for that deletion. AC-1 is the ordinary save of a new slug into
+ * a store that already holds notes, end to end. AC-2 is the invalid-slug refusal that has to
+ * survive it — removing the capacity guard must not remove input validation.
+ */
+describe("saveMemoryNote after the host index projection was removed", () => {
+  /**
+   * Compile-time pin: the save input no longer declares the projection, so no caller can make a
+   * save refuse a note on the index's capacity. It resolves to `"still declared"` while
+   * `MemorySaveInput` carries the field, and the assignment below then fails the typecheck — which
+   * is how the removal is proved before the test runs. The runtime assertion only restates it.
+   */
+  type IndexProjection = "indexOverflows" extends keyof MemorySaveInput ? "still declared" : "removed";
+
+  test("US-008 AC-1: a new slug into a store that already holds notes is saved and staged for delivery", async () => {
+    await withTempDir(async (dir) => {
+      const indexProjection: IndexProjection = "removed";
+      expect(indexProjection).toBe("removed");
+      const h = harness(dir);
+      const held = note();
+      await h.store.writeNote(held);
+      const added = write({
+        slug: "deploy-window",
+        description: "deploys land on tuesday",
+        body: "Deploys land Tuesday.",
+      });
+      const { provider, sighting } = observingProvider(
+        () => h.store.readNote("project", "deploy-window"),
+        ANSWER_ACTIVE,
+      );
+
+      const result = await h.save({ provider, write: added });
+
+      expect(result).toEqual({ slug: "deploy-window", status: "active", delivered: true });
+      // Staged for delivery: the mirror already held the note the push was asked about, under the
+      // id that keyed the request — nothing refused it on the way in.
+      const { request } = sighting;
+      assertDefined(request, "recorded push request");
+      const stagedAtPush = sighting.mirrored;
+      assertDefined(stagedAtPush, "mirror at push time");
+      expect(stagedAtPush).toMatchObject({ slug: "deploy-window", source: SOURCE, updatedAt: STAMP });
+      expect(request.clientId).toBe(stagedAtPush.id);
+      expect(request.note).toEqual(stagedAtPush);
+      // Delivered: the provider's id and status land in the mirror, and the note the save did not
+      // name is exactly as it was.
+      expect(await h.store.readNote("project", "deploy-window")).toMatchObject({
+        id: ANSWER_ACTIVE.id,
+        status: "active",
+      });
+      expect(await h.store.readNote("project", "replay-budget")).toEqual(held);
+      expect(await h.outbox.list()).toEqual([]);
+      const index = await readFile(h.store.paths.index, "utf8");
+      expect(index).toContain("- [project] deploy-window");
+      expect(index).toContain("- [project] replay-budget");
+    });
+  });
+
+  test("US-008 AC-2: an otherwise valid write with slug Replay_Budget is refused with MEMORY_WRITE_REFUSED", async () => {
+    await withTempDir(async (dir) => {
+      const h = harness(dir, { push: ANSWER_ACTIVE });
+      const held = note();
+      await h.store.writeNote(held);
+      const attempt = { write: write({ slug: "Replay_Budget" }), source: SOURCE };
+      const refusal = validateMemoryNoteWrite(attempt.write, attempt.source);
+      assertDefined(refusal, "validator refusal");
+
+      const caught = await h.save(attempt).catch((error: unknown) => error);
+
+      assertNaxError(caught, "refused save");
+      expect(caught.code).toBe("MEMORY_WRITE_REFUSED");
+      // The operation adds no second opinion: the message is the validator's own reason.
+      expect(caught.message).toBe(refusal.reason);
+      expect(caught.context).toMatchObject({ stage: "memory", field: refusal.field });
+      // Validation is still ahead of every seam: no note, no queue entry, no probe, no index.
+      expect(existsSync(join(h.store.paths.notesDir, "Replay_Budget.md"))).toBe(false);
+      expect(await h.store.listNotes("project")).toEqual([held]);
+      expect(await h.store.readNote("project", "replay-budget")).toEqual(held);
+      expect(await h.outbox.list()).toEqual([]);
+      expect(h.provider.reachable).not.toHaveBeenCalled();
+      expect(h.provider.push).not.toHaveBeenCalled();
+      expect(existsSync(h.store.paths.index)).toBe(false);
+    });
+  });
+});
