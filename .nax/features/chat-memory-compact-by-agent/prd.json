@@ -1,0 +1,492 @@
+{
+  "project": "nax-monorepo",
+  "feature": "chat-memory-compact-by-agent",
+  "branchName": "feat/chat-memory-compact-by-agent",
+  "createdAt": "2026-11-29T13:17:42.804Z",
+  "updatedAt": "2026-11-29T13:17:42.804Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Accept memory saves past the index cap on the nax side",
+      "description": "**Goal** — Remove nax-owned full-index save refusals and refusal accounting while preserving bounded rendering.\n\n**Motivation** — The user also ruled that memory must keep accepting saves when full.\n\n**Approach** — The memory host stops handing `saveMemoryNote` the `indexOverflows` hook. `createIndexOverflows`, its helper `projectedScopes` (`host-index.ts:66`, which has no other caller) and `HostWritesInput.indexOverflows` are removed. The tool provider's `MEMORY_FULL` branch and `FULL_HINT` are removed. The run memory's `refusedFull` count and its `saves refused (index full)` line are removed. A save of a new slug that pushes the index past its cap now succeeds, and the index shows the omitted line.\n\n`FULL_HINT` and the `MEMORY_FULL` branch of `failure()` in `packages/nax/src/memory/tool-provider.ts:73` and `:244`.\n- Baseline: a `MEMORY_FULL` save answers `[memory] save refused: ...; run nax memory compact, or overwrite an existing note`.\n- Target: both are gone. No save reaches that branch.\n\n`createIndexOverflows` (`packages/nax/src/memory/host-index.ts:86`), `HostWritesInput.indexOverflows` (`host-writes.ts:82`) and the `indexOverflows:` argument at `host.ts:563`.\n- Baseline: the host hands `saveMemoryNote` a projection hook.\n- Target: the hook is gone and the host passes nothing.\n\n`RunMemorySummary` in `packages/nax/src/memory/run-memory.ts:64-72` (exported from `memory/index.ts`; `SaveCounts` at `:108` is an alias of it).\n- Baseline: `{ saved, pending, refusedFull }`, with a `Memory: N saves refused (index full)` log line.\n- Target: `{ saved, pending }`, with no refused line. The nearly-full line `Memory for <project> is N% full; run nax memory compact.` (`run-memory.ts:155`) is unchanged.\n\nUpdate packages/nax/test/integration/memory/host-full.test.ts to test accepted saves, stored slugs and omitted entries instead of hook capture/refusal. In tool-provider-writes.test.ts retain the artificial MEMORY_FULL error as a generic `[memory] save failed: <message>` regression. Update run-memory-close.test.ts, run-memory.test.ts and test/helpers/fake-run-memory.ts to the two-field summary. Remove projection-only imports/types and obsolete refusal prose.\n\nVerification note: the removals (`createIndexOverflows`, `projectedScopes`, `HostWritesInput.indexOverflows`, `FULL_HINT`, the `MEMORY_FULL` branch, `RunMemorySummary.refusedFull`, `refusedLine`) are verified by `bun run typecheck` and `bun run lint` in `packages/nax`; the ACs pin the behaviour that remains.\n\n**Scope** — In: nax host projection removal, generic tool error behavior and run counters/fixtures. Out: agent-side input/guard removal belongs to US-008; model overrides belong to US-002; chat notice/approval/offer replacement belongs to US-003 through US-007. A refusal the koda server itself returns for a save (`koda-refusals.ts`) is unchanged; this feature removes only nax's own `MEMORY_FULL` guard.\n\n**Interface** — `RunMemorySummary` target: `{ saved, pending }`; keep the existing readonly numeric fields `saved` and `pending`, and the export from `memory/index.ts`.",
+      "acceptanceCriteria": [
+        "[integration] With a local memory host whose index is already at its byte cap, host.save of a new slug resolves without rejecting.",
+        "[integration] After that past-cap save, host.notes(\"project\") contains a note with that slug.",
+        "[integration] After that save, host.renderIndex() returns an index whose omitted is greater than 0.",
+        "[integration] After that save, host.renderIndex().text ends with the line `- <omitted> more entries not shown; use the memory tool to search.`.",
+        "[integration] The nax-memory__save tool on that host answers with isError false for the same past-cap save.",
+        "[unit] A nax-memory__save call whose host save throws a NaxError with code MEMORY_FULL (a code no failure() branch maps any more) answers isError true.",
+        "[unit] A nax-memory__save call whose host save throws a NaxError with code MEMORY_FULL answers with content exactly `[memory] save failed: <message>`.",
+        "[unit] The run memory's summary() after one landed save equals { saved: 1, pending: 0 }, with no refusedFull key.",
+        "[unit] Closing a run memory logs `Memory: <saved> saved (<pending> pending)`.",
+        "[unit] Closing a run memory never logs a line containing `saves refused`.",
+        "[unit] Closing a run memory whose index is nearly full still logs `Memory for <project> is <N>% full; run nax memory compact.`."
+      ],
+      "tags": [
+        "memory",
+        "save",
+        "run",
+        "refactor"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Clear deletion-oriented changes across the existing host, error mapping and counting paths; rewrite behavioral regressions first without introducing new abstractions."
+      },
+      "contextFiles": [
+        "packages/nax/src/memory/host.ts",
+        "packages/nax/src/memory/host-writes.ts",
+        "packages/nax/src/memory/host-index.ts",
+        "packages/nax/src/memory/tool-provider.ts",
+        "packages/nax/src/memory/run-memory.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/integration/memory/host-full.test.ts",
+          "reason": "it asserts that `host.save` of a new slug past the cap rejects with code `MEMORY_FULL` and that the hook is passed. The new invariant: that save resolves without rejecting, the slug is then in `host.notes(\"project\")`, and the rendered index's `omitted` is greater than 0. Drop or rewrite the hook-capture cases."
+        },
+        {
+          "path": "packages/nax/test/unit/memory/tool-provider-writes.test.ts",
+          "reason": "the case at line 200 asserts the `save refused: ... run nax memory compact` hint for a `MEMORY_FULL` throw. The new invariant: a host save that throws a `NaxError` with code `MEMORY_FULL` answers with the generic `[memory] save failed: <message>` line; the `MEMORY_NOTE_READ_ONLY`, `MEMORY_WRITE_REFUSED` and `MEMORY_NOTE_NOT_FOUND` cases at lines 188-196 are unchanged."
+        },
+        {
+          "path": "packages/nax/test/unit/memory/run-memory-close.test.ts",
+          "reason": "it asserts `refusedFull` counts and the `saves refused (index full)` log line. The new invariant: `summary()` is `{ saved, pending }` and no refused line is ever logged."
+        },
+        {
+          "path": "packages/nax/test/unit/memory/run-memory.test.ts",
+          "reason": "its `summary()` expectations include `refusedFull: 0`. The new shape is `{ saved, pending }`."
+        },
+        {
+          "path": "packages/nax/test/helpers/fake-run-memory.ts",
+          "reason": "its fake `summary()` returns `refusedFull: 0`. The new shape is `{ saved, pending }`."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-002",
+      "title": "Support compaction model overrides and CLI --model",
+      "description": "**Goal** — Add one shared compaction model parser and propagate an optional model override through the engine and CLI.\n\n**Motivation** — It also offers no way to compact with a different model: the only path is `memory.compact.model` from config.\n\n**Approach** — Add one exported parser in a new file, `packages/nax/src/chat/compact-model.ts`: `compactModelOf(model: string): ConfiguredModel`. The chat (session model and a named model) and the CLI's `--model` both use it. It takes these steps in order, and the first that matches wins:\n\n0. An empty or whitespace-only string throws `NaxError` with message `model must be a non-empty string` and code `MEMORY_COMPACT_MODEL_INVALID`.\n1. `parseChatAcpModel(model)` returns a value: the result is `{ agent: <its agent>, model: <its model> }`, or `{ agent: <its agent>, model: \"balanced\" }` when the ACP string names no model. Its `effort` is dropped. A malformed `acp:` string propagates the `NaxError` that `parseChatAcpModel` throws.\n2. The string, after `parseModelSpec` strips any `[<effort>]`, contains `/`: the result is `{ agent: \"native\", model: <the stripped string> }`.\n3. Otherwise the stripped string is returned as a tier string (for example `\"powerful\"`). It resolves against the default agent, as a tier in config does.\n\nThe effort suffix is always dropped, because compaction is a one-shot plan call. Display and archive strings use the existing `modelString` (`compact-project.ts:132`): `<agent>/<model>` for the object form, and the tier as written for a string.\n\n`CompactProjectMemoryInput` (`compact-project.ts:88`).\n- Baseline: `{ config, repoRoot, host, dryRun, confirm }`.\n- Target: the same fields plus `readonly model?: ConfiguredModel`. When it is present, it replaces `memory.compact.model` in the plan call (`planInput.model`) and in the `model` string the archive records (`applyCompaction({ model })`).\n\n`registerMemoryCompactCommands` in `packages/nax/src/cli/memory-compact.ts:374`.\n- Baseline: options `--yes`, `--dry-run`, `-d`, `--json`.\n- Target: the same plus `--model <model>`.\n\n`resolveConfiguredModel(models, preferredAgent, selection, defaultAgent)`, in `packages/nax/src/config/schema-types.ts:297`. It honours a `{ agent, model }` selection's agent, so a pinned model dispatches on the agent it names. There is no need to override `buildCallContext`'s `agentName`.\n\nWithout the flag the CLI keeps `memory.compact.model` and passes no `model` field to compactProjectMemory. Malformed CLI models exit 1 through the existing error contract with `Error: <message>` on stderr and no compaction call. Extend existing compact-project and CLI unit harnesses for override/default/archive/error behavior; create the parser tests.\n\n**Scope** — In: parser, optional engine selector, CLI options/forwarding/error handling. Out: approval factory belongs to US-003, provider/host wiring to US-004, and slash command to US-006. The compaction algorithm, the plan prompt, validation, archive, retention (`keepArchives`) and `nax memory undo` are unchanged. No pre-validation of a native model id against the model catalog: an unknown `<provider>/<model>` fails at dispatch and surfaces as `compaction failed: <message>`. The `memory.compact` config block (`threshold`, `model`, `keepArchives`) keeps its keys and defaults; no new config key is added.\n\n**Interface** — `compactModelOf(model: string): ConfiguredModel`; `compactProjectMemory(input: CompactProjectMemoryInput): Promise<MemoryCompactOutcome>`; extend `CompactProjectMemoryInput` with `readonly model?: ConfiguredModel` and the existing CLI options with `--model <model>`.",
+      "acceptanceCriteria": [
+        "[unit] compactModelOf(\"acp:claude/opus\") returns { agent: \"claude\", model: \"opus\" }.",
+        "[unit] compactModelOf(\"acp:codex\") returns { agent: \"codex\", model: \"balanced\" }.",
+        "[unit] compactModelOf(\"acp:claude/opus[high]\") returns { agent: \"claude\", model: \"opus\" }; the effort is dropped.",
+        "[unit] compactModelOf(\"acp:nosuch/x\") throws the NaxError that parseChatAcpModel throws for an unknown ACP agent.",
+        "[unit] compactModelOf(\"openrouter/deepseek-v4[low]\") returns { agent: \"native\", model: \"openrouter/deepseek-v4\" }.",
+        "[unit] compactModelOf(\"powerful\") returns the string \"powerful\".",
+        "[unit] compactModelOf(\"  \") throws a NaxError with code MEMORY_COMPACT_MODEL_INVALID.",
+        "[unit] compactProjectMemory with model: { agent: \"claude\", model: \"opus\" }, and a stubbed _compactProjectDeps.callOp, calls callOp with an input whose model is { agent: \"claude\", model: \"opus\" }, not memory.compact.model.",
+        "[unit] compactProjectMemory with that model passes model: \"claude/opus\" to host.applyCompaction.",
+        "[unit] compactProjectMemory with no model calls callOp with memory.compact.model, as today.",
+        "[unit] compactProjectMemory with no model passes modelString(memory.compact.model) to applyCompaction, as today.",
+        "[cli] nax memory compact --model acp:claude/opus --yes, with a stubbed compactProjectMemory, calls it with model { agent: \"claude\", model: \"opus\" }.",
+        "[cli] nax memory compact --yes without --model calls compactProjectMemory with no model field.",
+        "[cli] nax memory compact --model acp:nosuch --yes exits with code 1.",
+        "[cli] nax memory compact --model acp:nosuch --yes writes a line starting `Error: ` to stderr.",
+        "[cli] In that same malformed ACP model case, compactProjectMemory is never called.",
+        "[cli] nax memory compact --model \"\" --yes exits with code 1.",
+        "[cli] nax memory compact --model \"\" --yes writes `Error: model must be a non-empty string` to stderr.",
+        "[cli] nax memory compact --model \"\" --yes never calls compactProjectMemory."
+      ],
+      "tags": [
+        "memory",
+        "compaction",
+        "models",
+        "cli"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "A small ordered parser and optional field forwarding across existing dispatch, archive and CLI paths, using existing test seams."
+      },
+      "contextFiles": [
+        "packages/nax/src/memory/compact-project.ts",
+        "packages/nax/src/chat/acp/acp-model.ts",
+        "packages/nax/src/cli/memory-compact.ts",
+        "packages/nax/src/config/schema-types.ts",
+        "packages/nax/test/unit/cli/memory-compact.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/chat/compact-model.ts",
+        "packages/nax/test/unit/chat/compact-model.test.ts"
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-003",
+      "title": "Implement explicitly approved host memory compaction",
+      "description": "**Goal** — Implement the standalone host compaction factory with mandatory card approval, model resolution, concurrency control and structured reports.\n\n**Motivation** — The user (2026-11-29) found the nax-owned card unfriendly.\n\n**Approach** — `ChatCompactInput` and `ChatCompactReport` are exported from `packages/nax/src/chat/chat-host-types.ts`. The method is implemented in a new file `packages/nax/src/chat/host-memory-compact.ts`, by `createHostMemoryCompact(...)`. The `ChatHost` constructor builds it next to `createHostJobs` when the chat has a memory host. The same factory returns the `nax-memory-compact` provider, the notice wrapper (below), `sessionChanged()` and `declined(): boolean` (true once the user declined in the current conversation). The factory reaches the compaction through an injectable seam, `export const _hostMemoryCompactDeps = { compactProjectMemory }`, which tests replace (never `mock.module()`). `chat-host.ts` is at 599 of 600 lines. The constructor wiring must keep it at or under 600, by moving an existing block into `host-wiring.ts` or a new helper file. Provider/wrapper/constructor portions are completed by US-004 and US-005, not this factory-only story.\n\nSteps, in order:\n\n1. If a compaction is already running in this host, return `busy` with `[memory] a compaction is already running`. Otherwise mark one as running; the mark is cleared in a `finally` on every exit below (`unsupported`, `not-applied`, `declined`, `cancelled`, `applied`, and a throw).\n2. If the memory host cannot compact (`compactionCandidates` or `applyCompaction` undefined, or `writeMode === \"proposal\"`), return `unsupported` with `[memory] this memory provider cannot compact`. No card is shown.\n3. Resolve the model: `compactModelOf(input.model ?? current().model)`. A throw returns `not-applied` with `[memory] compaction failed: <message>`.\n4. When `approval` is `\"card\"`, read the index and the project note count (`fill` is `Math.round(memoryIndexFill(index, memory.indexBytes) * 100)`), then call `asks.requestHostChoice`:\n   - `tool: \"nax-memory-compact\"`\n   - `summary: \"Compact memory for <project> (<fill>% full, <notes> notes) with <modelString>?\"`\n   - `reason: \"Memory is close to its size cap; a compaction retires stale notes and merges overlapping ones. Every note it archives can be restored with nax memory undo.\"`\n   - choices `compact` labelled `Compact` and `cancel` labelled `Cancel`, `fallback: \"cancel\"`, and `signal`.\n\n   This is asked in both `guarded` and `full` mode. When the answer is not `compact`: if `signal?.aborted`, return `cancelled` with `[memory] compaction cancelled`. Otherwise return `declined` with `[memory] the user declined the compaction; do not offer it again in this conversation unless the user asks`, and set the declined flag **only if** the factory's `sessionId()` getter still returns the id it returned when the card opened. `asks.reset()` on a session swap resolves an open card with its fallback, and that answer must not mark the new conversation as declined.\n5. Call `compactProjectMemory({ config, repoRoot, host, dryRun: false, confirm: async () => true, model })`. `applied` returns `applied` with `Compacted memory: retired <R>, merged <M> into <K> (<before>% -> <after>%). Undo: nax memory undo <id>`, the wording the old offer's `appliedSummary` used; when the outcome's `fillAfter` is null the bracket reads `(<before>% -> unavailable)`. It also clears the announced notice levels. Any other outcome kind returns `not-applied` with `[memory] compaction did not apply: <kind>`. A throw returns `not-applied` with `[memory] compaction failed: <message>` and logs one `warn` line.\n\nUse the factory's `currentModel()` getter for the `current().model` value above. New `chat/host-memory-compact.ts` with `createHostMemoryCompact({ config, repoRoot, memory, asks, currentModel, sessionId, logger })` and the seam `_hostMemoryCompactDeps`. It returns `compactMemory` (steps 1-5 above), `declined()` and `sessionChanged(id)`. `ChatCompactInput` and `ChatCompactReport` are added to `chat-host-types.ts`. This story tests the factory alone; the chat host wiring is US-004. A conversation is one session id: sessionChanged resets the declined flag only when the id differs from the last one seen; notice state is added by US-005.\n\n**Scope** — In: standalone factory, report/input types, busy/decline state, approval card and exception handling. Out: parent provider/host/ACP wiring belongs to US-004; notice builder/wrapper/announcement state belongs to US-005; slash parsing belongs to US-006; old-offer deletion belongs to US-007. No cost estimate on the approval card. An abort after the user approved does not stop the compaction's model call: `compactProjectMemory` takes no signal.\n\n**Interface**\n```ts\ninterface ChatCompactInput {\n  /** A model as `/model` or the CLI accepts it; absent means the session's current model. */\n  readonly model?: string;\n  /** \"card\": ask the user first with the host card. \"given\": the user already approved (typed the command). */\n  readonly approval: \"card\" | \"given\";\n  readonly signal?: AbortSignal;\n}\n\ntype ChatCompactReport =\n  | { readonly kind: \"applied\"; readonly line: string }\n  | { readonly kind: \"declined\" | \"cancelled\" | \"busy\" | \"unsupported\" | \"not-applied\"; readonly line: string };\n```\n`createHostMemoryCompact({ config, repoRoot, memory, asks, currentModel, sessionId, logger })`; `export const _hostMemoryCompactDeps = { compactProjectMemory }`; `compactMemory(input: ChatCompactInput): Promise<ChatCompactReport>`; `declined(): boolean`; `sessionChanged(id)`.",
+      "acceptanceCriteria": [
+        "[unit] compactMemory({ approval: \"card\" }) on a factory whose currentModel() is acp:claude/opus[high] calls _hostMemoryCompactDeps.compactProjectMemory with model { agent: \"claude\", model: \"opus\" }.",
+        "[unit] compactMemory({ model: \"openrouter/x\", approval: \"card\" }) calls compactProjectMemory with model { agent: \"native\", model: \"openrouter/x\" }, whatever the current model is.",
+        "[unit] compactMemory({ approval: \"card\" }) calls requestHostChoice exactly once before compactProjectMemory is called.",
+        "[unit] That card has tool nax-memory-compact.",
+        "[unit] That card has fallback cancel.",
+        "[unit] That card's choice ids are compact and cancel, in that order.",
+        "[unit] For a factory on acp:claude/opus, whose index fill is 0.846 with 115 project notes, the card's summary is `Compact memory for <project> (85% full, 115 notes) with claude/opus?`.",
+        "[unit] With the controller's mode set to full, compactMemory({ approval: \"card\" }) still calls requestHostChoice before any compaction.",
+        "[unit] When the card answers cancel, compactProjectMemory is never called.",
+        "[unit] When the card answers cancel, the report kind is declined.",
+        "[unit] When the card answers cancel, its report line contains `do not offer it again in this conversation`.",
+        "[unit] When the card answers cancel in the current conversation, declined() is true.",
+        "[unit] When the card times out to its cancel fallback in the current conversation, compactMemory returns a declined report.",
+        "[unit] When the card times out to its cancel fallback in the current conversation, declined() is true.",
+        "[unit] When the card resolves cancel because signal was aborted, the report kind is cancelled with line `[memory] compaction cancelled`.",
+        "[unit] When the card resolves cancel because signal was aborted, declined() stays false.",
+        "[unit] When the card resolves cancel after sessionId() changed while it was open (as asks.reset() on a session swap does), declined() stays false.",
+        "[unit] When the card answers compact, compactProjectMemory is called once with dryRun false.",
+        "[unit] The confirm that compactProjectMemory receives resolves true.",
+        "[unit] An applied outcome returns kind applied.",
+        "[unit] An applied outcome returns the line `Compacted memory: retired <R>, merged <M> into <K> (<before>% -> <after>%). Undo: nax memory undo <id>`.",
+        "[unit] An applied outcome whose fillAfter is null returns a line whose bracket is `(<before>% -> unavailable)`.",
+        "[unit] A nothing-to-compact outcome returns kind not-applied with line `[memory] compaction did not apply: nothing-to-compact`.",
+        "[unit] When compactProjectMemory rejects with boom, compactMemory resolves with kind not-applied and line `[memory] compaction failed: boom`.",
+        "[unit] When compactProjectMemory rejects with boom, the logger receives exactly one warn call while compactMemory resolves rather than rejecting, allowing the chat to carry on.",
+        "[unit] On a memory host with writeMode proposal, compactMemory({ approval: \"card\" }) returns kind unsupported with line `[memory] this memory provider cannot compact`.",
+        "[unit] On a memory host with writeMode proposal, compactMemory({ approval: \"card\" }) never calls requestHostChoice.",
+        "[unit] On a memory host with writeMode proposal, compactMemory({ approval: \"card\" }) never calls compactProjectMemory.",
+        "[unit] On a memory host missing compactionCandidates or applyCompaction, compactMemory returns unsupported without showing a card or calling compactProjectMemory.",
+        "[unit] A second compactMemory call while the first is still waiting on its card returns kind busy with line `[memory] a compaction is already running`.",
+        "[unit] When a second compactMemory call arrives while the first waits on its card, requestHostChoice has been called only once.",
+        "[unit] When a second compactMemory call arrives while the first waits on its card, no compaction model call runs for the second call.",
+        "[unit] After a first call ended declined, a second compactMemory call is not busy: it reaches requestHostChoice again.",
+        "[unit] compactMemory({ model: \"acp:nosuch\", approval: \"card\" }) returns kind not-applied with a line starting `[memory] compaction failed:`.",
+        "[unit] compactMemory({ model: \"acp:nosuch\", approval: \"card\" }) never calls requestHostChoice.",
+        "[unit] compactMemory({ approval: \"given\" }) calls compactProjectMemory without calling requestHostChoice.",
+        "[unit] When compactProjectMemory returns any outcome other than applied, compactMemory returns kind not-applied with line `[memory] compaction did not apply: <kind>`."
+      ],
+      "tags": [
+        "memory",
+        "chat",
+        "approval",
+        "sessions",
+        "security"
+      ],
+      "dependencies": [
+        "US-002"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Mandatory explicit approval, cancellation/session-race handling and a host-wide concurrency guard are safety-critical control paths requiring strict isolated TDD."
+      },
+      "contextFiles": [
+        "packages/nax/src/memory/compact-project.ts",
+        "packages/nax/src/chat/ask-controller.ts",
+        "packages/nax/src/chat/chat-host-types.ts",
+        "packages/nax/src/chat/memory-compact-offer.ts",
+        "packages/nax/src/memory/fill.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/chat/host-memory-compact.ts",
+        "packages/nax/test/unit/chat/host-memory-compact.test.ts"
+      ],
+      "suggestedCriteria": [
+        "After a compactProjectMemory rejection, a subsequent compactMemory call reaches its approval card instead of returning busy.",
+        "When input.signal is already aborted before a card request, compactProjectMemory is never called."
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-004",
+      "title": "Expose the compact tool only to the parent chat",
+      "description": "**Goal** — Add the parent-only compaction provider and wire the factory into native/ACP ChatHost lifecycle without exposing it to subagents.\n\n**Motivation** — It interrupts the conversation from outside, and the agent cannot reason about it.\n\n**Approach** — A **parent-chat-only** tool provider, id `nax-memory-compact`, with one tool `compact` (wire name `nax-memory-compact__compact`). It is built inside the chat host next to the jobs providers, so it is never in `resources.toolProviders`, which subagents also receive. The design doc's working name was `nax-memory__compact`. A separate provider id is used because the `nax-memory` provider is shared with `nax run` (`run-memory.ts`) and with subagents, and must not gain the tool.\n\nThere is one tool, `compact`, with input schema `{ model?: string (minLength 1) }`. It is enabled at the `chat` stage only. A `model` that is present but is not a string, or is empty or whitespace-only, answers `isError` with `[memory] compact: model must be a non-empty string`. Otherwise the tool calls `compactMemory({ model, approval: \"card\", signal })` and answers with the report's `line`. `isError` is true only for `not-applied` reports whose line starts with `[memory] compaction failed`.\n\nThe tool description and the provider's instructions are written in `packages/nax/src/prompts/builders/memory-builder.ts` as a new exported builder, `buildMemoryCompactToolInstructions()`. They state:\n- call this tool only after the user agreed to a compaction in this conversation;\n- tell the user why first;\n- the call shows the user an approval card;\n- name a model only if the user named one.\n\n`ACP_CHAT_PROVIDER_IDS` gains `nax-memory-compact`, so ACP chat brains get the tool as they get `nax-jobs`. `ACP_SUBAGENT_PROVIDER_IDS` is unchanged.\n\nThe factory also returns the `nax-memory-compact` provider (tool `compact`, instructions from the new `buildMemoryCompactToolInstructions`). The `ChatHost` constructor builds the factory when the chat has a memory host, appends the provider to the parent provider list (never to the subagent list), exposes `ChatHost.compactMemory`, and calls `sessionChanged` at both handle-swap sites. `ACP_CHAT_PROVIDER_IDS` gains `nax-memory-compact`. `chat-host.ts` stays at or under 600 lines.\n\nA conversation is one session id. The host calls `sessionChanged(<new handle's sessionId>)` at **both** handle-swap sites: in `replace()` next to `this.hostJobs?.sessionChanged()` at `chat-host.ts:325` (start, clear, resume), called on every swap including the first open; and in the switch path after `this.handle = outcome.handle` (`chat-host.ts:433-438`), called unconditionally with `outcome.handle.meta.sessionId` (the factory itself ignores an unchanged id). The factory resets the announced levels and the declined flag only when the id differs from the last one it saw. So `/clear`, resume and session switch reset them, and a mode or model switch on the same conversation does not.\n\nUse US-003's existing declined state; announced levels/wrapper arrive in US-005. Preserve the original resources.toolProviders list for createSubagentRuns. Move an existing constructor block to existing host-wiring.ts as needed to maintain chat-host.ts's <=600-line cap rather than adding an unspecified new output. Add the optional method to the ChatHost contract so hand-built hosts remain compatible. Extend acp-tools.test.ts to pin exactly `[\"nax-workflow\", \"nax-jobs\", \"nax-flow\", \"nax-memory\", \"nax-memory-compact\"]`. Test delegation with a real ChatHost and the existing _hostMemoryCompactDeps seam, not just provider presence in a fixture.\n\n**Scope** — In: provider, prompt builder, optional host method, parent-only composition and both session notifications. Out: notice wrapping/announcement implementation belongs to US-005; slash invocation to US-006; old offer cleanup to US-007. Subagents, native or ACP, never get the `nax-memory-compact` provider or the notice wrapper; `ACP_SUBAGENT_PROVIDER_IDS` stays `[\"nax-workflow\", \"nax-memory\"]`. `nax run` never compacts and gets neither the compact tool nor the notice; its nearly-full summary line (`Memory for <project> is N% full; run nax memory compact.`) is unchanged.\n\n**Interface** — `compactMemory?(input: ChatCompactInput): Promise<ChatCompactReport>` on `ChatHost`; provider id `nax-memory-compact`, tool `compact`, wire name `nax-memory-compact__compact`; `buildMemoryCompactToolInstructions()`; input schema `{ model?: string (minLength 1) }`; `sessionChanged(id)` on the factory.",
+      "acceptanceCriteria": [
+        "[unit] The nax-memory-compact provider's compact tool called with {} calls compactMemory with approval: \"card\" and the tool call's signal.",
+        "[unit] The nax-memory-compact provider's compact tool answers with the report's line as content.",
+        "[unit] The tool answers isError true for a not-applied report whose line starts `[memory] compaction failed`.",
+        "[unit] The tool answers isError false for a declined report.",
+        "[unit] The tool called with { model: 7 } answers isError true with content `[memory] compact: model must be a non-empty string`.",
+        "[unit] The tool called with { model: 7 } never calls compactMemory.",
+        "[unit] The tool called with { model: \"  \" } answers isError true with content `[memory] compact: model must be a non-empty string`.",
+        "[unit] The tool called with { model: \"  \" } never calls compactMemory.",
+        "[unit] The provider's instructions() returns the text of buildMemoryCompactToolInstructions().",
+        "[unit] buildMemoryCompactToolInstructions() returns text naming nax-memory-compact__compact and stating that the tool must not be called unless the user agreed in this conversation.",
+        "[unit] ACP_CHAT_PROVIDER_IDS contains nax-memory-compact.",
+        "[integration] A ChatHost built with a memory host passes a provider list containing nax-memory-compact to the parent session it opens.",
+        "[integration] The list that ChatHost hands createSubagentRuns as toolProviders has no provider with id nax-memory-compact.",
+        "[integration] A ChatHost built without a memory host has no nax-memory-compact provider.",
+        "[integration] A ChatHost built without a memory host has compactMemory undefined.",
+        "[integration] On a real ChatHost with a memory host and _hostMemoryCompactDeps.compactProjectMemory replaced, host.compactMemory({ approval: \"given\" }) calls the replacement once.",
+        "[integration] On that real ChatHost, when the _hostMemoryCompactDeps.compactProjectMemory replacement returns { kind: \"nothing-to-compact\", fill: 0.85 }, host.compactMemory({ approval: \"given\" }) returns { kind: \"not-applied\", line: \"[memory] compaction did not apply: nothing-to-compact\" }.",
+        "[integration] On that ChatHost, after clear() opens a new session id, the factory's sessionChanged was called with that new id.",
+        "[integration] On that ChatHost, after switchTo({ model }) keeps the same session id, sessionChanged was called with the unchanged id.",
+        "[integration] On that ChatHost, after switchTo({ model }) keeps the same session id, declined() keeps its value."
+      ],
+      "tags": [
+        "memory",
+        "chat",
+        "tools",
+        "acp",
+        "sessions",
+        "security"
+      ],
+      "dependencies": [
+        "US-003"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Integrates a safety-sensitive parent-only capability and session lifecycle across native and ACP transports while preserving the subagent access boundary and host line cap."
+      },
+      "contextFiles": [
+        "packages/nax/src/chat/chat-host.ts",
+        "packages/nax/src/chat/jobs/jobs-host.ts",
+        "packages/nax/src/chat/host-wiring.ts",
+        "packages/nax/src/chat/acp/acp-tools.ts",
+        "packages/nax/src/prompts/builders/memory-builder.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/chat/host-memory-compact-provider.test.ts",
+        "packages/nax/test/integration/chat/chat-host-memory-compact.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/chat/acp/acp-tools.test.ts",
+          "reason": "line 60 pins `ACP_CHAT_PROVIDER_IDS` to four ids. The new invariant: `[\"nax-workflow\", \"nax-jobs\", \"nax-flow\", \"nax-memory\", \"nax-memory-compact\"]`."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-005",
+      "title": "Notify the parent agent when memory nears or exceeds its cap",
+      "description": "**Goal** — Wrap only parent-chat memory tool results with conversation-scoped nearly-full and past-cap notices for the agent.\n\n**Motivation** — It interrupts the conversation from outside, and the agent cannot reason about it.\n\n**Approach** — `createHostMemoryCompact` returns `wrap(provider: ToolProvider): ToolProvider`. The `ChatHost` constructor applies it to the provider whose id is `nax-memory` when it builds the parent `providers` list. `resources.toolProviders`, which subagents receive, is untouched. The wrapped provider has the same id, tools and instructions, and each wrapped tool keeps every field of the original (`summaryFields`, `readOnly`, `cancelGraceMs`, schema, description); only `run` is wrapped. The notice applies to every `nax-memory` tool (`get`, `search`, `save`, `forget`), appended after its JSON content. After any of its tools answers with `isError` false, it reads `host.renderIndex()` and, when a notice is due, appends one line to the result content after a newline.\n\nThe two levels are:\n- `nearly`: `memoryNearlyFull(index, memory)` is true and `index.omitted === 0`.\n- `past-cap`: `index.omitted > 0`.\n\nA notice is due when the current level is announced for the first time in this conversation and the declined flag is unset. `past-cap` counts as announced only by its own notice: a conversation that announced `nearly` still gets one `past-cap` notice later. Announcing `past-cap` also marks `nearly` as announced, so a later drop below the cap never produces a `nearly` notice in the same conversation. After both levels are announced, or the flag is set, the wrapper reads no index. A `renderIndex` that throws leaves the result unchanged and logs one `warn` line.\n\nThe lines are built by a new builder, `buildMemoryFullNotice({ project, fill, notes, omitted })`, in `memory-builder.ts`. Its inputs come from: `project` = `getProjectKey(config, repoRoot)`; `fill` = `Math.round(memoryIndexFill(index, memory.indexBytes) * 100)`, the whole percent `run-memory.ts` also prints; `notes` = `(await host.notes(\"project\")).length`, read only when a notice is due; `omitted` = `index.omitted`.\n- `nearly`: `[memory] project memory for <project> is <fill>% full (<notes> notes). Offer the user a compaction (nax-memory-compact__compact) at a natural pause; never compact without their explicit approval.`\n- `past-cap`: `[memory] project memory for <project> is past its cap: <omitted> notes are no longer listed in the index. Offer the user a compaction (nax-memory-compact__compact) at a natural pause; never compact without their explicit approval.`\n\nA conversation is one session id. The host calls `sessionChanged(<new handle's sessionId>)` at **both** handle-swap sites: in `replace()` next to `this.hostJobs?.sessionChanged()` at `chat-host.ts:325` (start, clear, resume), called on every swap including the first open; and in the switch path after `this.handle = outcome.handle` (`chat-host.ts:433-438`), called unconditionally with `outcome.handle.meta.sessionId` (the factory itself ignores an unchanged id). The factory resets the announced levels and the declined flag only when the id differs from the last one it saw. So `/clear`, resume and session switch reset them, and a mode or model switch on the same conversation does not.\n\nAdd `wrap` to `createHostMemoryCompact`. The `ChatHost` constructor applies it to the parent list's `nax-memory` provider. Add `buildMemoryFullNotice`, the two levels, the once-per-level rule, the declined check and the reset keyed on session id. An applied compaction clears the announced notice levels. Success includes the existing tools' results where isError is absent, not only an explicit false. Preserve all original run arguments and result metadata. Extend the real-host integration file created by US-004 for parent/subagent distinction and clear/same-id-switch state transitions.\n\n**Scope** — In: notice builder, nonmutating provider wrapper, announcement state and applied/session resets. Out: tool/approval implementation belongs to US-003/US-004; slash command to US-006; old automatic offer removal to US-007. Subagents, native or ACP, never get the `nax-memory-compact` provider or the notice wrapper; `ACP_SUBAGENT_PROVIDER_IDS` stays `[\"nax-workflow\", \"nax-memory\"]`. `nax run` never compacts and gets neither the compact tool nor the notice; its nearly-full summary line (`Memory for <project> is N% full; run nax memory compact.`) is unchanged.\n\n**Interface** — `wrap(provider: ToolProvider): ToolProvider`; `buildMemoryFullNotice({ project, fill, notes, omitted })`; existing `memoryNearlyFull(index: RenderedMemoryIndex, memory: MemoryConfig): boolean` and `memoryIndexFill(index, indexBytes): number`; shared factory `declined(): boolean` and `sessionChanged(id)`.",
+      "acceptanceCriteria": [
+        "[unit] The wrapped nax-memory provider answering a save with isError false, on a host whose index is nearly full with omitted 0, appends the line built by buildMemoryFullNotice for the nearly level after a newline.",
+        "[unit] The same notice is appended to a successful search result, after its JSON content.",
+        "[unit] A second successful memory tool call in the same conversation, at the same nearly level, appends no notice.",
+        "[unit] A later successful call that finds omitted greater than 0 appends the past-cap line once, even though nearly was already announced.",
+        "[unit] A conversation whose first notice is past-cap never gets a nearly notice later, even after the index drops below the cap.",
+        "[unit] A successful call on a host whose index is below the threshold appends nothing.",
+        "[unit] A call whose result has isError true appends nothing.",
+        "[unit] A call whose result has isError true does not call renderIndex.",
+        "[unit] When declined() is true, a successful call at a nearly-full index appends nothing.",
+        "[unit] When declined() is true, a successful call does not call renderIndex.",
+        "[unit] After both levels are announced, a successful call does not call renderIndex.",
+        "[unit] sessionChanged(\"s2\") after the conversation s1 announced nearly makes the next nearly-full call append the nearly line again.",
+        "[unit] sessionChanged(\"s2\") also clears the declined flag.",
+        "[unit] sessionChanged(\"s1\") with the same id as the last one seen keeps the announced levels.",
+        "[unit] An applied compaction clears the announced levels, so a later nearly-full call appends the nearly line again.",
+        "[unit] When renderIndex rejects inside the wrapper, the tool result is returned unchanged.",
+        "[unit] When renderIndex rejects inside the wrapper, the logger receives one warn call.",
+        "[unit] On an index whose memoryIndexFill is 0.846, the nearly line names `85% full`.",
+        "[unit] The nearly line's note count equals the length of host.notes(\"project\").",
+        "[unit] The wrapped provider has the same id (nax-memory) and tool names as the provider it wraps.",
+        "[unit] Each wrapped tool keeps the original's summaryFields, readOnly and cancelGraceMs.",
+        "[unit] buildMemoryFullNotice({ project: \"demo\", fill: 85, notes: 115, omitted: 0 }) returns `[memory] project memory for demo is 85% full (115 notes). Offer the user a compaction (nax-memory-compact__compact) at a natural pause; never compact without their explicit approval.`.",
+        "[unit] buildMemoryFullNotice({ project: \"demo\", fill: 104, notes: 130, omitted: 7 }) returns the past-cap line naming `7 notes are no longer listed in the index`.",
+        "[integration] A ChatHost built with a memory host hands its parent session a nax-memory provider whose successful save on a nearly-full index carries the notice.",
+        "[integration] The nax-memory provider in the list handed to createSubagentRuns answers the same save without the notice.",
+        "[integration] A ChatHost whose conversation announced nearly, then clear() opens a new session id: the next successful nearly-full save through the parent nax-memory provider carries the nearly notice again.",
+        "[integration] A ChatHost whose conversation announced nearly, then switchTo({ mode }) keeps the same session id: the next successful nearly-full save carries no notice."
+      ],
+      "tags": [
+        "memory",
+        "chat",
+        "tools",
+        "prompts",
+        "sessions"
+      ],
+      "dependencies": [
+        "US-004"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Stateful asynchronous wrapping must preserve tool metadata and the parent/subagent session boundary while handling per-session suppression, declines and resets; session-sensitive code triggers strict TDD."
+      },
+      "contextFiles": [
+        "packages/nax/src/chat/host-memory-compact.ts",
+        "packages/nax/src/chat/chat-host.ts",
+        "packages/nax/src/memory/fill.ts",
+        "packages/nax/src/memory/tool-provider.ts",
+        "packages/nax/src/prompts/builders/memory-builder.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/chat/host-memory-compact-notice.test.ts"
+      ],
+      "suggestedCriteria": [
+        "When two successful memory tool results finish concurrently at the same level in one conversation, only one result carries that level's notice.",
+        "When a session changes while a notice index read is pending, that old call does not consume the new conversation's first notice.",
+        "When no notice is due at the current level, host.notes(\"project\") is not called."
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-006",
+      "title": "Add /memory compact with an optional model",
+      "description": "**Goal** — Let the user invoke approved project-memory compaction directly with `/memory compact [model]`.\n\n**Motivation** — It also offers no way to compact with a different model: the only path is `memory.compact.model` from config.\n\n**Approach** — `memoryCommand` accepts `compact` with an optional model and calls `host.compactMemory({ model, approval: \"given\" })`, then shows the report's line. The usage line becomes `usage: /memory [sync | compact [model]]`. When `host.compactMemory` is absent, the command shows `memory compaction is not available in this session`.\n\nOne host method, `ChatHost.compactMemory`, that both the tool and the `/memory compact` slash command call. The tool asks for the card; the slash command does not, because typing it is the approval.\n\n`memoryCommand` in `packages/nax/src/tui/chat/slash-commands.ts:237`.\n- Baseline: usage `usage: /memory [sync]`.\n- Target: usage `usage: /memory [sync | compact [model]]`.\n\nPreserve the existing memory-disabled check before parsing/optional-capability checks, `/memory` listing, and `/memory sync` dispatch/formatting. Accept at most one model argument after compact; extra tokens or unknown subcommands show the new usage without invoking compaction. When no model was typed, pass `{ approval: \"given\" }` with no model property; the host resolves the live session model. Update test/unit/tui/chat/slash-memory.test.ts including its old usage assertion.\n\n**Scope** — In: slash argument dispatch, optional capability fallback and report display. Out: factory/card/host wiring belongs to US-003/US-004 and notices to US-005; CLI --model belongs to US-002. `/memory undo` in chat is not added; `nax memory undo` on the CLI is the undo path. The `/memory` row of `/help` keeps its text \"Show memory notes and sync status\"; only the usage line changes.\n\n**Interface** — `compactMemory?(input: ChatCompactInput): Promise<ChatCompactReport>`; `/memory compact [model]` calls `host.compactMemory({ model, approval: \"given\" })`, omitting model when absent.",
+      "acceptanceCriteria": [
+        "[unit] /memory compact calls host.compactMemory once with { approval: \"given\" } and no model.",
+        "[unit] /memory compact shows the report's line through show.",
+        "[unit] /memory compact acp:claude/opus calls host.compactMemory with { model: \"acp:claude/opus\", approval: \"given\" }.",
+        "[unit] /memory compact a b shows `usage: /memory [sync | compact [model]]`.",
+        "[unit] /memory compact a b does not call compactMemory.",
+        "[unit] /memory bogus shows `usage: /memory [sync | compact [model]]`.",
+        "[unit] /memory compact on a host without compactMemory shows `memory compaction is not available in this session`.",
+        "[unit] /memory compact on a host whose memory is undefined shows `memory is disabled in this session`.",
+        "[unit] /memory sync still calls memory.sync().",
+        "[unit] /memory sync still shows its formatted result."
+      ],
+      "tags": [
+        "memory",
+        "chat",
+        "tui",
+        "approval"
+      ],
+      "dependencies": [
+        "US-004"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Small command-dispatch extension, but it is the explicit-user-approval entry point that bypasses a host card; preserve the approval/access boundary with strict TDD."
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/slash-commands.ts",
+        "packages/nax/src/chat/chat-host-types.ts",
+        "packages/nax/test/unit/tui/chat/slash-memory.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/tui/chat/slash-memory.test.ts",
+          "reason": "line 201 pins the usage line \"usage: /memory [sync]\". The new usage line is \"usage: /memory [sync | compact [model]]\"."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-007",
+      "title": "Retire the automatic chat compaction offer",
+      "description": "**Goal** — Delete the old automatic offer so startup and saves never prompt for compaction independently of the agent.\n\n**Motivation** — The user (2026-11-29) found the nax-owned card unfriendly.\n\n**Approach** — Terminal cleanup, deletion only:\n- delete `packages/nax/src/chat/memory-compact-offer.ts` and its exports from `packages/nax/src/chat/index.ts`;\n- remove `createMemoryCompactOffer`, the `offer` input to `chatResources`, `offer.observe`, `offer.attach` and `void offer.check()` from `packages/nax/src/cli/chat.ts`;\n- `chatResources` builds the `nax-memory` provider over the bare memory host;\n- delete `packages/nax/test/unit/chat/memory-compact-offer.test.ts`.\n\nVerification: `bun run typecheck` and `bun run lint` in `packages/nax` (the compiler rejects any remaining reference).\n\nVerification note: the deletions (`memory-compact-offer.ts`, its `chat/index.ts` exports, the `offer` wiring in `cli/chat.ts`, `memory-compact-offer.test.ts`) are verified by `bun run typecheck` and `bun run lint` in `packages/nax`, not by ACs.\n\nUpdate packages/nax/test/unit/cli/chat-resources-memory.test.ts: it injects `createMemoryCompactOffer` and asserts the offer observes the memory host. The new invariant: `chatResources` hands `createMemoryToolProvider` the memory host itself, and no offer dependency exists. Remove obsolete mocks/offer-only expectations; use the existing command harness and a real createChatHost to assert no startup compaction card. Preserve bare memory identity in both resources.memory and the provider; the parent-only result wrapper belongs inside ChatHost and must not be moved into chatResources. No replacement startup check, background save observer or automatic result card is introduced.\n\n**Scope** — In: deletion of the old offer implementation/export/dependency/wiring/tests and direct bare-host resource composition. Out: approval, provider and notice behavior is already supplied by US-003 through US-005; slash behavior belongs to US-006; save-guard deletion belongs to US-001/US-008.\n\n**Interface** — `chatResources` no longer receives an `offer` input; its memory provider is built with `createMemoryToolProvider(memory)` over the same host object.",
+      "acceptanceCriteria": [
+        "[unit] chatResources with a memory host hands createMemoryToolProvider that same memory host object (identity), so a save through the tool reaches the host unwrapped.",
+        "[unit] The chat command, with a real createChatHost and a memory host whose index is nearly full, makes no requestHostChoice call with tool nax-memory-compact between start-up and the shell running."
+      ],
+      "tags": [
+        "memory",
+        "chat",
+        "cli",
+        "cleanup",
+        "sessions"
+      ],
+      "dependencies": [
+        "US-005"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Terminal deletion changes session startup and approval presentation; regression assertions protect the real-host session/approval boundary while removing obsolete plumbing."
+      },
+      "contextFiles": [
+        "packages/nax/src/cli/chat.ts",
+        "packages/nax/src/chat/index.ts",
+        "packages/nax/src/chat/memory-compact-offer.ts",
+        "packages/nax/test/unit/cli/chat-resources-memory.test.ts",
+        "packages/nax/test/unit/chat/memory-compact-offer.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/cli/chat-resources-memory.test.ts",
+          "reason": "it injects `createMemoryCompactOffer` and asserts the offer observes the memory host. The new invariant: `chatResources` hands `createMemoryToolProvider` the memory host itself, and no offer dependency exists."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-008",
+      "title": "Delete the nax-agent overflow save guard",
+      "description": "**Goal** — Remove the unused agent-side full-index input and refusal check without changing ordinary save delivery semantics.\n\n**Motivation** — So the `MEMORY_FULL` refusal that #3044 added only blocks the agent from saving.\n\n**Approach** — Terminal cleanup, deletion only:\n- remove the `indexOverflows?` field from the save operation input (`operations-support.ts:64`), `indexFull()` and the check in `saveMemoryNote` (`operations.ts:181`, `:203-204`), and the header prose describing it;\n- delete `packages/nax-agent/test/unit/memory/operations-full.test.ts`.\n\nVerification: `bun run typecheck`, `bun run lint` and `bun run check:all` in `packages/nax-agent`. The api snapshot `packages/nax-agent/api/nax-agent.api.txt` does not list `indexOverflows` today, so it is expected to be unchanged.\n\nVerification note: the removals (`indexOverflows` input field, `indexFull`, the overflow check, `operations-full.test.ts`) are verified by `bun run typecheck`, `bun run lint` and `bun run check:all` in `packages/nax-agent`, not by ACs.\n\nCurrent code location clarification: operations.ts implements the check in `refuseOverflowing(input, note, previous)` and calls it from `deliverLocked`; remove that helper and invocation along with indexFull. Retain the previous-note read and the rollback/outbox/index-refresh logic used by ordinary provider delivery. Use existing ordinary-save tests as the behavioral anchor, including operations.test.ts's invalid-slug MEMORY_WRITE_REFUSED regression; source changes are deletion only, with no replacement guard. Removing the capacity guard must not remove input validation. nax no longer sends the hook after US-001. Follow package Node-compatibility, import and public-entry rules; no new public seam or snapshot entry is needed.\n\n**Scope** — In: delete optional save input, overflow-only helper/check/prose and obsolete guard test file; retain ordinary-save staging and invalid-slug validation regressions. Out: nax host/tool/run cleanup belongs to US-001; all chat compaction/model/notice changes belong to US-002 through US-007. A refusal the koda server itself returns for a save (`koda-refusals.ts`) is unchanged; this feature removes only nax's own `MEMORY_FULL` guard.\n\n**Interface** — Existing `MemorySaveInput extends MemoryOperationInput` loses `readonly indexOverflows?: (note: MemoryNote) => Promise<boolean>`; ordinary `saveMemoryNote` save/stage/delivery results remain unchanged.",
+      "acceptanceCriteria": [
+        "[unit] saveMemoryNote of a new slug into a store that already holds notes resolves with the note saved and staged for delivery, as an ordinary save.",
+        "[unit] When saveMemoryNote receives an otherwise valid write with slug Replay_Budget, it rejects with a NaxError whose code is MEMORY_WRITE_REFUSED, preserving the existing invalid-slug validation behavior."
+      ],
+      "tags": [
+        "memory",
+        "save",
+        "nax-agent",
+        "cleanup"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Two-module deletion of a now-unused optional capacity guard; ordinary save/staging behavior is verified with existing tests and guard removal reviewed through package gates."
+      },
+      "contextFiles": [
+        "packages/nax-agent/src/memory/operations.ts",
+        "packages/nax-agent/src/memory/operations-support.ts",
+        "packages/nax-agent/test/unit/memory/operations-full.test.ts",
+        "packages/nax-agent/test/unit/memory/operations.test.ts",
+        "packages/nax-agent/test/unit/memory/operations-undelivered.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/test/unit/memory/operations-full.test.ts",
+          "reason": "the whole file tests the removed guard. Delete it."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated"
+    }
+  ],
+  "analysis": "This is an enhancement of existing memory compaction, not a new compaction engine. Repository exploration used direct reads and targeted text searches because codebase-memory MCP is unavailable in this session. Paths and citations below are repository-root relative; specification line numbers are baseline locators, not interfaces to reproduce.\n\nGoal and completion: parent-chat memory tool results notify the agent once per notice level per conversation; the agent discusses compaction with the user and can request a mandatory host approval card through nax-memory-compact__compact. A typed /memory compact [model] is already approval. No automatic startup/save compaction cards remain. Saves continue past the bounded index while all notes remain stored and searchable. Chat compaction uses the live session model unless explicitly overridden; CLI compaction retains its configured default unless --model is present. The eight binding stories and dependency edges are preserved exactly.\n\nExisting memory write path (US-001, US-008): packages/nax/src/memory/host.ts:78 imports createIndexOverflows/readIndex and :563 passes the projection to host writes. packages/nax/src/memory/host-writes.ts:82 requires indexOverflows and :178-186 forwards it to saveMemoryNote. packages/nax/src/memory/host-index.ts:37 implements readIndex over project/user notes, decisions and pending forgets; :66 projectedScopes and :86 createIndexOverflows exist only to refuse projected omissions. Remove projection-only helpers/types/imports and stale explanatory prose, not readIndex or renderer truncation. packages/nax/src/memory/tool-provider.ts:238-250 maps known errors; :244-245 specially maps MEMORY_FULL and must fall back to the existing generic failure instead. Keep read-only, write-refused and note-not-found mapping unchanged. packages/nax/src/memory/run-memory.ts:65-72 exposes RunMemorySummary, :108 derives mutable SaveCounts, :124-141 countingHost specially counts full refusals, :149 refusedLine formats them, :251-255 logs them and :351 initializes them. Remove refusedFull and its imports/prose while preserving successful/pending accounting and :155-156 nearlyFullLine. The summary is re-exported at packages/nax/src/memory/index.ts:51. Search found summary consumers in packages/nax/test/helpers/fake-run-memory.ts:97 and unit/memory/run-memory.test.ts:423-484 and run-memory-close.test.ts:209-293; update fixtures and expectations together. packages/nax/test/integration/memory/host-full.test.ts:1-18 currently describes the rejection/projection contract and :160-175 captures the hook; rewrite these cases around successful past-cap saves and omissions, retaining relevant renderer regression assertions. packages/nax/test/unit/memory/tool-provider-writes.test.ts:200 currently fabricates MEMORY_FULL; keep it as a generic-error regression anchor, not a refusal hint.\n\nThe agent guard differs slightly from the spec's historical symbol layout: packages/nax-agent/src/memory/operations-support.ts:51-65 declares MemorySaveInput.indexOverflows. packages/nax-agent/src/memory/operations.ts:180-186 creates indexFull, :202-205 implements refuseOverflowing, and :303-308 deliverLocked reads the previous note, invokes the guard, then stages the write. Remove the helper and its call as well as the input field/header prose; preserve the previous-note read because :342-354 handOver uses it to restore a permanent provider refusal. Save staging, outbox ordering, locks, provider rollback and uncertain delivery are not being redesigned. packages/nax-agent/test/unit/memory/operations-full.test.ts is entirely obsolete guard coverage and is deleted; existing operations.test.ts and operations-undelivered.test.ts remain ordinary-save/staging anchors. US-001 stops sending the optional hook first, so it can pass against the current agent package; US-008 subsequently deletes the now-unused input/guard. No database, note or archive migration is necessary. The nax-agent API snapshot is expected unchanged: the removed property is not listed today; do not fabricate a snapshot or release bump.\n\nCompaction/model path (US-002): packages/nax/src/memory/compact-project.ts:88-96 declares CompactProjectMemoryInput; :132-134 modelString serializes a tier or agent/model; :211-221 planCompaction currently uses memory.compact.model, and :266-271 archives the same config model. The optional ConfiguredModel override must consistently replace both sites, while omitted CLI overrides remain omitted, not an explicit undefined field. :244-248 refuses absent capabilities/proposal mode before reads; :176-179 reads mirror inputs together; :187-195 dispatchPlan closes its runtime in finally; :274-278 deliberately tolerates a post-apply fill measurement failure. Preserve all these engine semantics. packages/nax/src/config/schema-types.ts:297-309 resolves tier strings using the default/preferred agent and :327-330 honors the agent in object selectors, so buildCallContext.agentName must not be forcibly changed. packages/nax/src/chat/acp/acp-model.ts:54-69 already validates ACP strings, including supported agents, optional model and effort. Reuse it before parseModelSpec from @nathapp/nax-agent; do not invent provider/catalog validation. packages/nax/src/cli/memory-compact.ts:256-284 uses withMemoryErrors and injectable CLI deps for command execution; :374-388 registers compact options. Add the shared parser in chat/compact-model.ts, --model registration/options and optional forwarding through that existing error boundary. packages/nax/test/unit/memory/compact-project.test.ts:17-33 uses makeCompactProjectHarness/withDepsRestore; its header :1-13 points to integration/memory/compact-project.test.ts for dispatch/fill assertions. packages/nax/test/unit/cli/memory-compact.test.ts:1-13 drives both memoryCompactCommand and Commander registration with a stubbed compactor. Extend these existing harnesses for model dispatch/archive/default/error cases, plus the new parser unit file.\n\nApproval orchestration (US-003): packages/nax/src/chat/memory-compact-offer.ts:106-114 supplies exact appliedSummary count/fill/undo wording to move into the replacement; :152-158 shows the already-approved confirm: async () => true pattern. packages/nax/src/chat/ask-controller.ts:162-196 requestHostChoice already implements fallback-on-abort, timeouts and host choice registration. It does not bypass host choice in full mode: call it directly, never use a mode-dependent jobs approval wrapper. The new factory owns a host-wide busy flag (including the card wait), a conversation-scoped decline flag, and later notice levels; finally must release busy on every exit. A cancelled/reset old card must not decline a new session. Current model and session id are getters, not constructor snapshots. compactProjectMemory itself has no signal; approval cancellation must not be misrepresented as cancellation of an already-approved model call. Catch malformed models before cards; catch compactor failures into reports and exactly one warn. Use _hostMemoryCompactDeps, not mock.module(), and ordinary injected Logger.warn with chat stage.\n\nParent/subagent integration and lifecycle (US-004, US-005): packages/nax/src/chat/chat-host-types.ts:38-46 declares the live model/session id and :69-129 ChatHost is an optional-capability contract used by hand-built test hosts. Add separate compactMemory, not a change to existing history compact(), which is a different operation. packages/nax/src/chat/chat-host.ts has 599 lines and must remain <=600. Its constructor :157-187 creates asks/jobs; :198-213 sends resources.toolProviders directly to createSubagentRuns; :216-217 creates the separate parent provider list. Compose the new factory beside jobs only when resources.memory exists, expose its function only in that case, and transform only the parent list. Never mutate resources.toolProviders or the shared nax-memory provider in place. packages/nax/src/chat/jobs/jobs-host.ts:49-60 is the parent-only factory precedent; :102-105 shows sessionChanged. packages/nax/src/chat/host-wiring.ts:36-47 already extracts constructor-related loop handler wiring and can absorb an existing block to maintain the cap without unrelated behavior changes. packages/nax/src/chat/chat-host.ts:318-338 replace handles start/clear/resume and resets asks; call the new sessionChanged for every swap including first open, with next.meta.sessionId after adopting the new handle and before a stale fallback can contaminate state. :433-445 switchSession assigns outcome.handle; call sessionChanged unconditionally there even for unchanged ids, with factory reset only on differing ids. packages/nax/src/chat/acp/acp-tools.ts:19 currently permits four parent provider ids; add nax-memory-compact. packages/nax/src/chat/acp/acp-subagent-session.ts:41 keeps the subagent allow-list [nax-workflow, nax-memory] unchanged. Existing chat host tests include unit/chat/chat-host-memory.test.ts, chat-host-memory-close.test.ts, chat-host-resources.test.ts, chat-host-jobs.test.ts, chat-host-acp-switch.test.ts and integration/chat/chat-host-session-moves.test.ts; add the specified factory/provider/notice units and real-host integration file rather than testing only fixtures.\n\nNotice protocol (US-005): packages/nax/src/memory/fill.ts:33-37 measures max(byte ratio, line ratio), not just bytes, and :47-50 treats any omission as full. Always use these helpers and rounded whole percentages; past-cap classification depends on omitted, not a guessed fill percentage. packages/nax/src/memory/tool-provider.ts:348-383 declares get/search/save/forget tool objects and :391-402 returns the static provider. Successful results normally omit isError rather than explicitly setting false (:212-213), so the wrapper must treat a non-error/undefined isError as success. Spread provider and every tool, override only run, preserve all arguments and result metadata and append after the existing JSON content. Save/forget summaryFields at :338-341 must survive, as must readOnly, cancelGraceMs, schema and description from any wrapped tool. packages/nax/src/prompts/builders/memory-builder.ts:14-32 owns existing provider instructions; put both new exported builders there to respect prompt ownership. Announced-level and declined state must never leak to subagents, run memory or another conversation. past-cap also consumes nearly; nearly does not consume past-cap. Short-circuit before index reads once suppressed, and read project notes only when a notice is due. Applied compaction resets announcement levels, not the conversation identity. Notice read errors must leave the original successful tool result intact. Concurrent tool completion and session swaps can race notice bookkeeping; preserve once-per-level semantics and avoid an old conversation's asynchronous result consuming the new conversation's notice.\n\nSlash command (US-006): packages/nax/src/tui/chat/slash-commands.ts:237-267 first checks memory availability, accepts only sync today, and formats the no-argument listing with concurrent reads. Extend argument dispatch without disrupting that precedence, listing or sync. A typed command uses approval: given and optional model; it does not display a second approval card. packages/nax/test/unit/tui/chat/slash-memory.test.ts:169-216 covers listing, disabled state, read failures, sync, usage and ACP listing; :225 onwards pins help, which must remain unchanged.\n\nOld offer retirement (US-007): packages/nax/src/cli/chat.ts:19,25,82 imports/types/injects the old offer; :245-254 requires it in chatResources, :277-282 wraps the memory host, :295 and :307 distribute the observed host/provider, :374-375 constructs/passes the offer, :413 attaches asks and :425 runs the startup check. Remove these references and use bare memory identity. packages/nax/src/chat/index.ts:114-116 re-exports the deleted feature. Search found no other production callers. packages/nax/test/unit/cli/chat-resources-memory.test.ts:23-27 imports MemoryCompactOffer, :116-122 stubs it, and :240-368 has offer-specific cases; replace them with identity and no-unprompted-card regressions while retaining composition/profile/teardown coverage where relevant. Delete unit/chat/memory-compact-offer.test.ts with the obsolete source. Keep this terminal cleanup after notice wiring rather than prematurely deleting it in an upstream story.\n\nRisks and verification: mandatory explicit approval and the parent/subagent boundary are safety-critical; use three-session-tdd for approval/session-sensitive stories. The most important negative tests are no model calls before approval, full mode still asks, unsupported hosts do not ask, malformed selectors do not spend, busy releases after all paths, and session resets do not mark the new conversation declined. The failure table is represented in story ACs including timeout cancellation, absent capabilities, exceptions and malformed CLI models. Nonfunctional removals/line budget are review and package quality-gate checks, never behavioral ACs. All implementation uses existing dependency seams and shared test helpers; extend helpers if needed, never global module mocks. Before nax source implementation read docs/architecture/ARCHITECTURE.md (index inspected) and applicable .nax/rules; nax is Bun-native while nax-agent shipped code stays Node-compatible with #src aliases or explicit .ts relative imports. Tests use bun:test with targeted paths, never bare bun test. Pipeline runs package lint/typecheck/tests automatically; terminal cleanups are additionally checked with the specified package gates. Do not run nax coverage inside NAX_SANDBOXED=1; coverage is a separate CI concern. No feature-level configuration, compaction plan/validation/archive/undo change, package-boundary crossing, release or catalog dependency is required. Migration order is US-001 and US-002 independently; US-003 follows US-002; US-004 follows US-003; US-005 and US-006 follow US-004 independently; US-007 follows US-005; US-008 follows US-001. The final feature is complete only with both old-offer removal and agent-guard removal landed.\n\nRefine audit: all 88 explicitly listed spec ACs (US-001 through US-008: 7, 15, 22, 13, 21, 7, 2, 1) were enumerated and matched to their original stories, including the split assertions and their regression qualifiers (as today, still, same save/session, after a prior notice, current-model independence and ordinary save behavior). All nine failure-table rows and all ten verbatim feature exclusions remain represented. Binding ids, workdirs and dependencies are unchanged. Corrected US-003 context to include the specified fill.ts and US-004 context to include jobs/jobs-host.ts, replacing less critical context within the five-file cap. Clarified that the compactor seam returns MemoryCompactOutcome and the real host converts it to an exact ChatCompactReport; do not return the raw engine outcome as a report. Made exception recovery observable as a resolved report plus one warn rather than an untestable assertion that chat carries on. Added US-008's missing negative-path regression using existing invalid-slug behavior: operations.test.ts:298-328 already pins Replay_Budget rejection with MEMORY_WRITE_REFUSED and unchanged store/outbox state, and operations.ts:390-393 validates before staging. This is a regression assertion, not a new save policy or new source work; source cleanup remains deletion only. Every story now has a negative-path assertion and a backward-compatibility or obsolete-behavior-removal anchor. Existing three-session strategies are retained only for approval/session-sensitive stories under the mandatory security override; ordinary parser/capacity cleanup stays medium with tdd-simple.",
+  "outOfScope": [
+    "`nax run` never compacts and gets neither the compact tool nor the notice; its nearly-full summary line (`Memory for <project> is N% full; run nax memory compact.`) is unchanged.",
+    "Subagents, native or ACP, never get the `nax-memory-compact` provider or the notice wrapper; `ACP_SUBAGENT_PROVIDER_IDS` stays `[\"nax-workflow\", \"nax-memory\"]`.",
+    "`/memory undo` in chat is not added; `nax memory undo` on the CLI is the undo path.",
+    "The compaction algorithm, the plan prompt, validation, archive, retention (`keepArchives`) and `nax memory undo` are unchanged.",
+    "A refusal the koda server itself returns for a save (`koda-refusals.ts`) is unchanged; this feature removes only nax's own `MEMORY_FULL` guard.",
+    "No pre-validation of a native model id against the model catalog: an unknown `<provider>/<model>` fails at dispatch and surfaces as `compaction failed: <message>`.",
+    "No cost estimate on the approval card.",
+    "An abort after the user approved does not stop the compaction's model call: `compactProjectMemory` takes no signal.",
+    "The `/memory` row of `/help` keeps its text \"Show memory notes and sync status\"; only the usage line changes.",
+    "The `memory.compact` config block (`threshold`, `model`, `keepArchives`) keeps its keys and defaults; no new config key is added."
+  ],
+  "routingProfile": "native-codex-ds"
+}
