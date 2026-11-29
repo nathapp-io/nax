@@ -3,6 +3,24 @@
 All notable changes to `@nathapp/nax-agent-acp` are recorded here. Versions move in
 step with `@nathapp/nax-agent`.
 
+## [0.94.4] - 2026-11-29
+
+### Fixed
+
+- A close that lands while the launch env is being prepared no longer starts an agent process
+  (#3082). A failed open waits for the killed process to exit before it rejects.
+- Reconnect is single-flight. Callers that need a new process at the same moment share one
+  reconnect, and it waits for the old process to exit first. Close waits for a reconnect that is
+  still running, so the new process is shut down too.
+- A choice form with more than one field, answered in plain text with no `answers`, falls back
+  to asking one field at a time instead of being declined.
+
+### Added
+
+- Error code `ACP_FINAL_TRANSCRIPT_FAILED`. Close rejects with it when the final transcript cannot
+  be saved, with the store's error in `context.cause`. Before, this failure was indistinguishable
+  from a process failure.
+
 ## [0.94.3] - 2026-11-28
 
 - No changes in this package. Released in lockstep with the other nax packages.
