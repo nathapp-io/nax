@@ -37,6 +37,7 @@ import {
   makeFakeMemoryHost,
   makeLogger,
   makeNaxConfig,
+  waitForAsyncCondition,
   withDepsRestore,
 } from "@test/helpers";
 import { _hostMemoryCompactDeps, createHostMemoryCompact, type HostMemoryCompact } from "@/chat/host-memory-compact";
@@ -143,6 +144,11 @@ interface Harness {
   setSession(id: string): void;
   /** Answer a compaction card with "cancel", which is what marks this conversation declined. */
   decline(): Promise<void>;
+  /** Hold every index read until {@link Harness.releaseIndex}, so two calls meet inside one read. */
+  holdIndex(): void;
+  releaseIndex(): void;
+  /** Fail the next `notes("project")` read, as a count that could not be read once would. */
+  failNotesOnce(): void;
   /** Run one tool of the wrapped provider, as the parent model would. */
   run(name: string, input?: Record<string, unknown>): Promise<ToolResult>;
 }
@@ -153,6 +159,10 @@ function harness(options: HarnessOptions = {}): Harness {
   let renderIndexError = options.renderIndexError;
   let reads = 0;
   let session = "s1";
+  // When held, every index read waits here: two calls can then be inside one read at once, which
+  // is the only way to reach the announcement race deterministically.
+  let gate: { readonly promise: Promise<void>; release(): void } | undefined;
+  let notesFailing = false;
   const notes = options.notes ?? NOTES_115;
   const logger = makeLogger();
   const never = async (): Promise<never> => {
@@ -165,10 +175,17 @@ function harness(options: HarnessOptions = {}): Harness {
     applyCompaction: never,
     renderIndex: async () => {
       reads += 1;
+      if (gate !== undefined) await gate.promise;
       if (renderIndexError !== undefined) throw renderIndexError;
       return index;
     },
-    notes: async () => notes,
+    notes: async () => {
+      if (notesFailing) {
+        notesFailing = false;
+        throw new Error("the notes could not be read once");
+      }
+      return notes;
+    },
     save: async () => SAVE_RESULT,
     search: async () => HITS,
     getNote: async () => null,
@@ -205,6 +222,18 @@ function harness(options: HarnessOptions = {}): Harness {
     },
     decline: async () => {
       await factory.compactMemory({ approval: "card" });
+    },
+    holdIndex: () => {
+      const held = Promise.withResolvers<void>();
+      gate = { promise: held.promise, release: held.resolve };
+    },
+    releaseIndex: () => {
+      const held = gate;
+      gate = undefined;
+      held?.release();
+    },
+    failNotesOnce: () => {
+      notesFailing = true;
     },
     run: async (name, input = {}) => {
       const tool = (await wrapped.tools("/repo")).find((entry) => entry.localName === name);
@@ -248,6 +277,43 @@ describe("the nax-memory provider's full-memory notice", () => {
     const second = await h.run("save", SAVE_INPUT);
 
     expect(second.content).toBe(SAVE_JSON);
+  });
+
+  // AC-3's other half: "once per conversation" has to hold when two calls are in flight at once,
+  // not only when they are made one after another. Both are held inside the same index read, so
+  // both have read the index and neither has recorded anything when the read is released.
+  test("AC-3 two overlapping calls at the same nearly level carry one notice", async () => {
+    const h = harness();
+    h.holdIndex();
+
+    const first = h.run("save", SAVE_INPUT);
+    const second = h.run("save", SAVE_INPUT);
+    await waitForAsyncCondition(
+      async () => h.reads(),
+      (reads) => reads >= 2,
+    );
+    h.releaseIndex();
+    const contents = (await Promise.all([first, second])).map((result) => result.content);
+
+    expect(contents.filter((content) => content.endsWith(`\n${NEARLY_LINE}`))).toEqual([
+      `${SAVE_JSON}\n${NEARLY_LINE}`,
+    ]);
+    expect(contents).toContain(SAVE_JSON);
+  });
+
+  // The other half of the claim: a notice that could not be built consumes nothing, so the level
+  // is still owed. The claim is taken before the note count is read, which is what makes this the
+  // case that proves the release.
+  test("a notice that could not be built leaves its level owed", async () => {
+    const h = harness();
+    h.failNotesOnce();
+
+    const first = await h.run("save", SAVE_INPUT);
+    const second = await h.run("save", SAVE_INPUT);
+
+    expect(first.content).toBe(SAVE_JSON);
+    expect(h.logger.warn).toHaveBeenCalledTimes(1);
+    expect(second.content).toBe(`${SAVE_JSON}\n${NEARLY_LINE}`);
   });
 
   // AC-4

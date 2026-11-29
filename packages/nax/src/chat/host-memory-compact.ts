@@ -364,6 +364,14 @@ export function createHostMemoryCompact(input: HostMemoryCompactInput): HostMemo
   let announcedNearly = false;
   /** True once this conversation has been told its index is past its cap. */
   let announcedPastCap = false;
+  /**
+   * The levels a call in this factory is announcing right now.
+   *
+   * A tool's result is settled by an `await` in the wrapper, so two calls can both find a level
+   * due before either records it. The claim is what closes that window, and it is released again
+   * when a notice could not be built — a level nobody was told about is still owed.
+   */
+  const announcing = new Set<NoticeLevel>();
   /** The last session id this factory saw, which is what makes `sessionChanged` a change. */
   let lastSession = input.sessionId();
 
@@ -387,32 +395,53 @@ export function createHostMemoryCompact(input: HostMemoryCompactInput): HostMemo
   }
 
   /**
+   * Take the right to announce `level`, or answer that someone already has it.
+   *
+   * Synchronous on purpose, and re-checking `settled()`: a wrapped tool awaits its own reads, so
+   * two overlapping calls can both find a level due, and a compaction can be declined between one
+   * of them reading the index and appending the line. Deciding and taking the claim in one turn
+   * with no `await` in between is what makes "once per conversation" hold for calls that overlap,
+   * not only for calls made one after another.
+   */
+  function claim(level: NoticeLevel): boolean {
+    if (settled() || !due(level) || announcing.has(level)) return false;
+    announcing.add(level);
+    return true;
+  }
+
+  /**
    * One tool result with the one notice this conversation still owes, when one is due.
    *
    * Only a result the tool itself succeeded at carries a notice: an `isError` answer is the
    * session's own problem to act on, and a line about the index beside it would be noise about
    * something else. A host that cannot read its index costs the result nothing — the tool
-   * answered, and one `warn` says the notice did not.
+   * answered, and one `warn` says the notice did not, and the level stays owed.
    */
   async function noticed(result: ToolResult): Promise<ToolResult> {
     if (result.isError === true || settled()) return result;
+    let claimed: NoticeLevel | undefined;
     try {
       const index = await input.memory.renderIndex();
       const level = noticeLevel(index, memory);
-      if (level === undefined || !due(level)) return result;
+      if (level === undefined || !claim(level)) return result;
+      claimed = level;
       // Read only now: a conversation that has already heard everything pays for no count.
       const notes = (await input.memory.notes("project")).length;
-      announced(level);
       const line = buildMemoryFullNotice({
         project,
         fill: percent(memoryIndexFill(index, memory.indexBytes)),
         notes,
         omitted: index.omitted,
       });
+      announced(level);
       return { ...result, content: `${result.content}\n${line}` };
     } catch (error) {
       input.logger.warn(STAGE, "memory full notice not added", { error: errorMessage(error) });
       return result;
+    } finally {
+      // Once announced the level is no longer due; when the notice threw, releasing the claim is
+      // what hands the level back to the next call.
+      if (claimed !== undefined) announcing.delete(claimed);
     }
   }
 
