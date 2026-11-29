@@ -125,8 +125,6 @@ interface Fixture {
   /** Every compaction the seam was handed, in order. */
   readonly compacted: CompactProjectMemoryInput[];
   readonly logger: MockLogger;
-  /** The host the factory was given. */
-  readonly memory: MemoryHost;
   setModel(model: string): void;
   setSession(id: string): void;
 }
@@ -192,7 +190,6 @@ function fixture(options: FixtureOptions = {}): Fixture {
     order,
     compacted,
     logger,
-    memory,
     setModel: (next) => {
       model = next;
     },
