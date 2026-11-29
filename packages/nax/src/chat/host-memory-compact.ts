@@ -184,8 +184,11 @@ export function createHostMemoryCompact(input: HostMemoryCompactInput): HostMemo
    * turn is not a decision about memory at all.
    */
   async function ask(model: ConfiguredModel, signal: AbortSignal | undefined): Promise<ChatCompactReport | undefined> {
-    const openedIn = input.sessionId();
     const [index, notes] = await Promise.all([input.memory.renderIndex(), input.memory.notes("project")]);
+    // Read here, immediately before the card goes up, never before the reads above: a session
+    // the host moved to while they were in flight is the session the card is shown in, so its
+    // answer is that conversation's answer.
+    const openedIn = input.sessionId();
     const answer = await input.asks.requestHostChoice({
       tool: TOOL,
       summary: summaryOf({

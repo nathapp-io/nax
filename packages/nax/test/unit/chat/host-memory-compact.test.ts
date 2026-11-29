@@ -112,6 +112,11 @@ interface FixtureOptions {
   readonly outcome?: MemoryCompactOutcome;
   /** When set, `compactProjectMemory` rejects with it. */
   readonly compactThrows?: Error;
+  /**
+   * A session the host moves to while the card's own reads are still in flight — the swap the
+   * card must still be judged against, since the card is opened in the session it lands on.
+   */
+  readonly swapSessionDuringReads?: string;
 }
 
 interface Fixture {
@@ -164,7 +169,15 @@ function fixture(options: FixtureOptions = {}): Fixture {
     ...makeFakeMemoryHost("this host reads only the index, the project notes and its capabilities"),
     ...(options.writeMode === undefined ? {} : { writeMode: options.writeMode }),
     ...((options.capabilities ?? true) ? { compactionCandidates: neverReached, applyCompaction: neverReached } : {}),
-    renderIndex: async () => options.index ?? INDEX_846,
+    renderIndex: async () => {
+      // The swap lands between the call and its card: the host moved session, told the factory,
+      // and only then does the card go up — in the session that is now open.
+      if (options.swapSessionDuringReads !== undefined) {
+        session = options.swapSessionDuringReads;
+        factory.sessionChanged(options.swapSessionDuringReads);
+      }
+      return options.index ?? INDEX_846;
+    },
     notes: async () => options.notes ?? NOTES_115,
   };
   const factory = createHostMemoryCompact({
@@ -425,6 +438,18 @@ describe("createHostMemoryCompact", () => {
 
     expect(report.kind).toBe("declined");
     expect(f.factory.declined()).toBe(false);
+  });
+
+  // F1: the card is opened in whatever session is current when it goes up, so a swap that lands
+  // while its own index and note reads are in flight must not be read as "a different
+  // conversation answered" — the cancel belongs to the session the card was shown in.
+  test("F1 a session swap during the card's reads still marks the open conversation declined", async () => {
+    const f = fixture({ swapSessionDuringReads: "session-2" });
+
+    const report = await answerWith(f, "cancel");
+
+    expect(report.kind).toBe("declined");
+    expect(f.factory.declined()).toBe(true);
   });
 
   // AC-18
