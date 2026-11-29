@@ -6,10 +6,11 @@
  * or session/load with the same entry and _meta (resume.ts), then the profile's
  * mode and the model. A new session writes its initial transcript document; a
  * restored one leaves the document as it is (D6-f). Every failure after the spawn
- * kills the agent's process group before it propagates, so a failed open leaves
- * no process behind; the caller stops the tool host. Each agent request is
- * bounded by initializeTimeoutMs (D-c) and by openSignal: close() during open
- * rejects AGENT_SESSION_CLOSED.
+ * kills the agent's process group and waits for it to be gone before it
+ * propagates, so a failed open leaves no process behind; the caller stops the tool
+ * host. Each agent request is bounded by initializeTimeoutMs (D-c) and by
+ * openSignal: close() during open rejects AGENT_SESSION_CLOSED, and a close that
+ * lands while the profile's launch env is being prepared launches nothing.
  */
 import { type ClientCapabilities, PROTOCOL_VERSION, type SessionConfigOption } from "@agentclientprotocol/sdk";
 import {
@@ -129,6 +130,9 @@ export async function openAcpSession(
   // OPENCODE_CONFIG_CONTENT cannot weaken a read-only session. A rejection here refuses the
   // open before anything is launched (rule-policy.ts, US-004).
   const env = { ...options.env, ...(await policyLaunchEnv(ctx.profile, options)) };
+  // US-004: the policy is prepared asynchronously, so close() can land in that window;
+  // a launch after the close would leave a process the caller no longer owns.
+  if (ctx.openSignal.aborted) throw closedDuringOpen(ctx.sessionId);
   const launched = launch({ command: candidate.command, args: candidate.args, cwd: ctx.workdir, env });
   watchProcess(options.onProcess, launched);
   const link = openConnection(launched.target, handlers);
@@ -140,6 +144,10 @@ export async function openAcpSession(
   } catch (err) {
     launched.kill();
     link.close();
+    // US-004: the caller may remove the workdir as soon as this rejects, so the killed
+    // process has to be gone first. kill() SIGKILLs the group and exited never rejects,
+    // so this wait has no time bound.
+    await launched.exited;
     throw err;
   }
 }
