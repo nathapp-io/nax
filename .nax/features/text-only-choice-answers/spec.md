@@ -80,7 +80,6 @@ Prove through a real ACP session (the in-memory fake agent in `test/unit/client/
 - `packages/nax-agent/src/session/agent-session.ts` — `assemble` builds the port at about line 444
 - `packages/nax-agent/src/session/agent-session-options.ts` — `OptionsSchema` and `resolveAgentSessionOptions`
 - `packages/nax-agent/src/session/agent-session-types.ts` — `CreateAgentSessionOptions`
-- `packages/nax-agent/src/session/session-backend.ts` — `SessionAskPort` contract
 - `packages/nax-agent/test/unit/session/agent-session-backend.test.ts` — capturing-backend pattern for `BackendOpenContext`
 - `packages/nax-agent/test/unit/session/agent-session-asks.test.ts` — facade-level `ask_human` question tests with the scripted provider
 
@@ -91,7 +90,13 @@ Prove through a real ACP session (the in-memory fake agent in `test/unit/client/
 
 ### Modifies
 
-None. No existing test asserts the resolved options or the ask port's members as a closed set, `choiceAnswers` is a new optional key with today's behaviour as its default, and US-002's tests are added beside the existing elicitation tests without changing any existing assertion.
+**US-001**
+- `packages/nax-agent/test/helpers/agent-session.ts` — `sessionOptions` lists the shared fields it forwards one by one and drops any other key, so it must also forward `choiceAnswers`; otherwise a scripted native session built with `createTestSession(sessionOptions({ choiceAnswers: "text" }))` runs with the option off. Every existing default is preserved.
+- `packages/nax-agent/api/nax-agent.api.txt` — the public API snapshot lists `CreateAgentSessionOptions` and the root exports; regenerate it for the new `ChoiceAnswerMode` export and the new `choiceAnswers` field.
+- `packages/nax-agent/README.md` — the "Approvals and questions" bullet gains the `choiceAnswers: "text"` sentence described in Design.
+
+**US-002**
+- `packages/nax-agent-acp/test/unit/client/backend-events.test.ts` — the `open()` helper's `OpenOptions` gains `choiceAnswers`, forwarded to `createAgentSession`; additive, no existing assertion changes.
 
 ### Seams
 
@@ -121,6 +126,7 @@ None. No existing test asserts the resolved options or the ask port's members as
 - [integration] An ACP session created through `createAgentSession` with `choiceAnswers: "text"`, whose fake agent elicits a form with two select fields (`env` with choices `staging`, `production`; `region` with choices `eu`, `us`), emits exactly two `question` events in that turn, one per field in field order.
 - [integration] In that session, neither of the two `question` events has a `questions` property.
 - [integration] In that session, answering the first `question` with `{ text: "1" }` and the second with `{ text: "us" }` makes the fake agent receive the elicitation answer `{ action: "accept", content: { env: "staging", region: "us" } }`.
+- [integration] An ACP session created with `choiceAnswers: "text"`, whose fake agent elicits the two-select form, sends the fake agent the elicitation answer `{ action: "cancel" }` when the turn is cancelled with `session.cancel()` while the first field's `question` is pending.
 - [integration] An ACP session created with `choiceAnswers: "text"`, whose fake agent elicits a form with one select field (`env` with choices `staging`, `production`), emits exactly one `question` event with no `questions` property, and answering it with `{ text: "2" }` makes the fake agent receive `{ action: "accept", content: { env: "production" } }`.
 - [integration] An ACP session created without `choiceAnswers`, whose fake agent elicits the same two-select form, emits exactly one `question` event whose `questions` array has two entries.
 - [integration] In that default session, answering the single `question` with `{ text: "", answers: [{ selected: [1] }, { selected: [0] }] }` makes the fake agent receive the elicitation answer `{ action: "accept", content: { env: "production", region: "eu" } }`.
