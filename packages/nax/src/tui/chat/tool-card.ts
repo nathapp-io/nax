@@ -10,6 +10,7 @@ import { TOOL_RESULT_PREVIEW_BYTES } from "@nathapp/nax-agent";
 import { GENERAL_AGENT_NAME } from "@/chat";
 import { describeImageParts } from "@/chat/images";
 import { formatDuration } from "./duration";
+import { resultFieldLines } from "./tool-result-fields";
 import { isProviderTool, providerToolTitle } from "./tool-titles";
 import type { ToolChild, TranscriptEntry } from "./transcript-model";
 
@@ -25,7 +26,9 @@ export interface CardLine {
   readonly tone: "plain" | "muted" | "danger";
   /**
    * The line is one row whatever its length: the layout clips it at the row's width with a
-   * trailing ellipsis instead of wrapping it. Only a running Bash call's live tail sets it.
+   * trailing ellipsis instead of wrapping it. A running Bash call's live tail sets it, and so
+   * does every line of a collapsed provider result, whose field preview shows one clipped row
+   * per line until the card is expanded.
    */
   readonly clip?: boolean;
 }
@@ -53,6 +56,8 @@ export const TOOL_ARG_LIMIT = 60;
 export const BASH_PREVIEW_LINES = 3;
 /** A collapsed ask_human result shows this many answer lines. */
 export const ASK_PREVIEW_LINES = 4;
+/** A collapsed provider tool result shows this many field (or raw result) lines. */
+export const PROVIDER_PREVIEW_LINES = 3;
 /** A collapsed Edit diff shows this many lines. */
 export const DIFF_PREVIEW_LINES = 12;
 /** A running agent card previews this many of its nested tool calls. */
@@ -304,6 +309,38 @@ function textSummary(entry: ToolEntry): Capped<CardLine> {
   return { shown: [muted(firstNonEmptyLine(entry.preview) ?? DONE)], hidden: 0 };
 }
 
+/**
+ * Whether a provider tool's result reads as fields: every provider tool except the two whose
+ * cards already summarise a result of their own — the Agent card and the Skill card.
+ */
+function showsResultFields(name: string): boolean {
+  return isProviderTool(name) && name !== AGENT_RUN_TOOL && name !== SKILL_LOAD_TOOL;
+}
+
+/** A provider result's lines: its fields when the text is JSON, otherwise the result's own lines. */
+function providerResultLines(entry: ToolEntry): readonly string[] {
+  return resultFieldLines(previewText(entry)) ?? previewLines(entry);
+}
+
+/** One row of a provider result: plain, and one row whatever its length while collapsed. */
+function providerRow(text: string, expanded: boolean): CardLine {
+  return expanded ? plain(text) : { text, tone: "plain", clip: true };
+}
+
+/**
+ * A provider tool's result: its fields (or, for a result that is not JSON, its own lines), the
+ * first `PROVIDER_PREVIEW_LINES` of them while collapsed. Every collapsed row is clipped, so a
+ * long minified line ends in an ellipsis instead of growing the card by a paragraph; expanded,
+ * every line is drawn whole and a wide one wraps. A result with no lines at all keeps the
+ * neutral summary every other tool reports.
+ */
+function providerSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
+  const lines = providerResultLines(entry);
+  if (lines.length === 0) return textSummary(entry);
+  const rows = capped(lines, PROVIDER_PREVIEW_LINES, expanded);
+  return { shown: rows.shown.map((text) => providerRow(text, expanded)), hidden: rows.hidden };
+}
+
 function editSummary(entry: ToolEntry): Capped<CardLine> {
   const path = stringField(entry.input, "path");
   const oldText = stringField(entry.input, "old_string");
@@ -397,7 +434,7 @@ function okSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
     case AGENT_RUN_TOOL:
       return agentSummary(entry, expanded);
     default:
-      return textSummary(entry);
+      return showsResultFields(entry.name) ? providerSummary(entry, expanded) : textSummary(entry);
   }
 }
 
