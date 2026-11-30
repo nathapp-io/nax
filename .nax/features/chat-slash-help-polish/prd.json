@@ -3,7 +3,7 @@
   "feature": "chat-slash-help-polish",
   "branchName": "feat/chat-slash-help-polish",
   "createdAt": "2026-11-30T09:16:37.927Z",
-  "updatedAt": "2026-11-30T10:05:30.262Z",
+  "updatedAt": "2026-11-30T10:16:28.795Z",
   "userStories": [
     {
       "id": "US-001",
@@ -97,14 +97,17 @@
         "layout"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Existing span elision and frame allocation support a bounded three-module change connecting terminal height to the menu model while preserving defaults."
+        "reasoning": "Existing span elision and frame allocation support a bounded three-module change connecting terminal height to the menu model while preserving defaults.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/slash-menu.ts",
@@ -142,7 +145,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "ad3f2f68850143af3706d4819b84464dfa95cf57"
     },
     {
       "id": "US-003",
