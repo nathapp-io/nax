@@ -39,7 +39,7 @@ interface ProviderParts {
 }
 
 /** A run of spaces: what reading the separators as spaces can leave behind. */
-const SPACE_RUN = / {2,}/;
+const SPACE_RUN = / {2,}/g;
 
 /** `-` in a provider's name: a word separator, not part of the word. */
 const PROVIDER_WORD_SEPARATOR = /-/g;

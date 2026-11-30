@@ -84,6 +84,7 @@ const PROVIDER_TITLES: Array<[string, string]> = [
   ["nax-workflow__state", "nax workflow · state"],
   ["github__create_issue", "github · create issue"],
   ["a__b__c", "a · b c"],
+  ["a__b__c__d", "a · b c d"],
 ];
 
 const NOT_PROVIDER_TOOLS = ["Bash", "__proto__", "acme__", "__get"];
