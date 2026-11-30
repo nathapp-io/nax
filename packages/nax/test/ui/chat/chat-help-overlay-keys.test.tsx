@@ -45,7 +45,10 @@ const LAST_KEYBOARD_ROW = "up  edit queued messages (empty prompt)";
 /** The overlay's rows in list order, so a case can say which row the pointer should be on. */
 const HELP_ENTRIES = helpPickerModel({}).entries;
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  mock.restore();
+});
 
 /** The index of the first overlay row `matches` names, or -1 when the list has none. */
 function indexOfEntry(matches: (entry: (typeof HELP_ENTRIES)[number]) => boolean): number {
