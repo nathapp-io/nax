@@ -43,6 +43,9 @@ const COLLIDING_PLAN: MemoryCompactionPlan = {
   ],
 };
 
+/** A plan that retires and merges nothing: the planner found no overlap or stale note. */
+const EMPTY_PLAN: MemoryCompactionPlan = { retire: [], merge: [] };
+
 /** The two reasons that plan is refused with, in the order the validator reports them. */
 const COLLISION_REASONS = [
   'merge into "delta": a merge needs at least 2 sources, it lists 1',
@@ -131,6 +134,15 @@ describe("compactProjectMemory", () => {
     });
 
     expect(await compactProjectMemory(h.input)).toEqual({ kind: "invalid", reasons: COLLISION_REASONS });
+    expect(h.calls.confirm).toEqual([]);
+    expect(h.calls.apply).toEqual([]);
+  });
+
+  // #3091: the planner's own answer that nothing overlaps or is stale is not a rejected plan.
+  test("answers nothing-to-compact with the fill, and does not confirm, when the plan retires and merges nothing", async () => {
+    const h = makeCompactProjectHarness({ plan: EMPTY_PLAN });
+
+    expect(await compactProjectMemory(h.input)).toEqual({ kind: "nothing-to-compact", fill: 0.5 });
     expect(h.calls.confirm).toEqual([]);
     expect(h.calls.apply).toEqual([]);
   });
