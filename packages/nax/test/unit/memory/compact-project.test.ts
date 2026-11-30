@@ -147,6 +147,14 @@ describe("compactProjectMemory", () => {
     expect(h.calls.apply).toEqual([]);
   });
 
+  test("answers nothing-to-compact, not dry-run, when a dry run's plan retires and merges nothing", async () => {
+    const h = makeCompactProjectHarness({ plan: EMPTY_PLAN, dryRun: true });
+
+    expect(await compactProjectMemory(h.input)).toEqual({ kind: "nothing-to-compact", fill: 0.5 });
+    expect(h.calls.confirm).toEqual([]);
+    expect(h.calls.apply).toEqual([]);
+  });
+
   // AC-13
   test("answers dry-run with the preview, and touches neither confirm nor the host", async () => {
     const h = makeCompactProjectHarness({ dryRun: true });
