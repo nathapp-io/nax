@@ -265,8 +265,12 @@ describe("toolCardModel arg", () => {
     expect(card({ name: "Read", input: { path: "src/a\r\nb.ts" } }).arg).toBe("src/a b.ts");
   });
 
-  test("has no arg for a tool it does not know", () => {
-    expect(card({ name: "acme__get", input: { path: "src/a.ts" } }).arg).toBeUndefined();
+  test("takes a provider tool's first field as its arg", () => {
+    expect(card({ name: "acme__get", input: { path: "src/a.ts" } }).arg).toBe("src/a.ts");
+  });
+
+  test("has no arg for a tool that is not a provider tool and that it does not know", () => {
+    expect(card({ name: "Frobnicate", input: { path: "src/a.ts" } }).arg).toBeUndefined();
   });
 
   test("has no arg when the field it needs is not a string", () => {
@@ -343,7 +347,7 @@ describe("toolCardModel running agent summary", () => {
       input: { agent: "reviewer", task: "scan" },
       children: [child("c1", "acme__ping", {})],
     });
-    expect(model.summary.map((line) => line.text)).toEqual(["acme__ping"]);
+    expect(model.summary.map((line) => line.text)).toEqual(["acme · ping"]);
   });
 
   test("tones every summary line muted", () => {

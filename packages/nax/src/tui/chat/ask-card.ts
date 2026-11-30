@@ -18,6 +18,7 @@ import type { ChoiceQuestion } from "@nathapp/nax-agent";
 import type { AskChoice, ChatApproval, ChatPendingAsk } from "@/chat";
 import { sanitizeText } from "./styled-line";
 import { type DiffLine, diffLines } from "./tool-card";
+import { JOB_TOOL_PREFIX, jobLaunchTitle } from "./tool-titles";
 import type { TranscriptEntry } from "./transcript-model";
 
 /** What the frame's border says about the ask: a caution, or a refusal waiting to happen. */
@@ -52,18 +53,6 @@ const TITLES: ReadonlyMap<string, string> = new Map([
 ]);
 /** The provider-qualified prefix of the `nax-agents` provider's tools: an agent run. */
 const AGENT_TOOL_PREFIX = "nax-agents__";
-/** The prefix of `nax-jobs`' tools: nax's own job launcher, not an MCP server. */
-const JOB_TOOL_PREFIX = "nax-jobs__";
-/** What a job tool's card is called, per kind. */
-const JOB_CARD_TITLES: ReadonlyMap<string, string> = new Map([
-  ["plan", "nax plan"],
-  ["run", "nax run"],
-  ["bot_review", "nax bot review"],
-  ["bot_fix", "nax bot fix"],
-  ["publish", "nax publish"],
-  ["cancel", "Cancel nax job"],
-  ["chain", "nax chain"],
-]);
 /** What an unknown job kind's title starts with, before the kind's own words. */
 const JOB_TITLE = "nax";
 /** What a `_` reads as inside an unknown job kind's title. */
@@ -158,12 +147,13 @@ function jobKind(tool: string): string | undefined {
 
 /**
  * A `nax-jobs` approval's title: nax's own job launcher, named the way the person asked for it.
- * A kind the card has no words for yet reads as its own name (`new_kind` -> `nax new kind`).
+ * The launch kinds read the words the transcript's card uses too; a kind the card has no words
+ * for yet reads as its own name (`new_kind` -> `nax new kind`).
  */
 function jobTitle(tool: string): string | undefined {
   const kind = jobKind(tool);
   if (kind === undefined) return undefined;
-  return JOB_CARD_TITLES.get(kind) ?? `${JOB_TITLE} ${kind.split(KIND_WORD_SEPARATOR).join(" ")}`.trim();
+  return jobLaunchTitle(tool) ?? `${JOB_TITLE} ${kind.split(KIND_WORD_SEPARATOR).join(" ")}`.trim();
 }
 
 /** A provider-qualified name reads as the MCP tool it is; any other keeps its own name. */

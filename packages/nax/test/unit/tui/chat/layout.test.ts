@@ -541,7 +541,7 @@ describe("layoutTranscript: tool cards", () => {
 
   test("draws the title alone when the call carries no argument", () => {
     const line = headerOf([okEntry({ name: "acme__get", input: {} })]);
-    expect(plainText(line)).toBe(`${theme.glyphs.bullet} acme__get`);
+    expect(plainText(line)).toBe(`${theme.glyphs.bullet} acme · get`);
     expect(plainText(line)).not.toContain("(");
   });
 
