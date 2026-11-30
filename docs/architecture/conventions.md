@@ -74,9 +74,7 @@ packages/nax/src/                       # @nathapp/nax: CLI orchestrator
 ├── session/          # Agent session lifecycle (SessionManager, naming, model selection, scratch dirs, sweep)
 ├── test-runners/     # Test framework detection and output parsing (SSOT for test parsing)
 ├── trust/            # Per-folder trust gate and trust store (§62)
-├── tui/              # React/Ink terminal UI
-│   ├── components/   # TUI React components
-│   └── hooks/        # TUI React hooks (useKeyboard, useLayout, usePipelineEvents, usePipelineBusEvents, useAgentStreamEvents)
+├── tui/              # React/Ink terminal UI — `nax chat` only (chat/, the live view of a run)
 ├── utils/            # Shared utilities (git, paths, path-frame, file locks, JSON/JSONL, queue writer)
 ├── verification/     # Test execution, smart/scoped runner, test baselines
 ├── worktree/         # Git worktree management (manager, WorktreeId)
