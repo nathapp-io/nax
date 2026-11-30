@@ -2,6 +2,7 @@
 import { type ChatHost, sessionTitleText } from "@/chat";
 import type { McpServerEvent } from "@/mcp";
 import { replayHistory } from "./history-replay";
+import { catalogMenuEntries } from "./slash-menu";
 import type { TranscriptEntry } from "./transcript-model";
 
 /** Teardown (`closed`) is not a connection status. */
@@ -9,14 +10,20 @@ function lastServerEvent(events: readonly McpServerEvent[], id: string): McpServ
   return events.findLast((event) => event.serverId === id);
 }
 
-function welcomeEntry(host: ChatHost): TranscriptEntry {
+/**
+ * The welcome row. Its command and skill counts come from `catalogMenuEntries`, one per name,
+ * so they match the rows `/` lists and the counts `/help` gives: a skill two packages both
+ * declare is one skill.
+ */
+export function welcomeEntry(host: Partial<Pick<ChatHost, "catalog" | "mcp">>): TranscriptEntry {
   const catalog = host.catalog;
+  const listed = catalogMenuEntries(catalog);
   const servers = host.mcp?.servers ?? [];
   const events = host.mcp?.events() ?? [];
   return {
     kind: "welcome",
-    skills: catalog?.skills.length ?? 0,
-    commands: catalog?.commands.length ?? 0,
+    skills: listed.skills.length,
+    commands: listed.commands.length,
     agents: catalog?.agents.length ?? 0,
     mcpServers: servers.length,
     mcpConnected: servers.filter((server) => lastServerEvent(events, server.id)?.kind === "connected").length,
