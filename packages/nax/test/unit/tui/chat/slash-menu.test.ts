@@ -13,6 +13,7 @@ import {
   SLASH_MENU_MAX_ROWS,
   type SlashMenuItem,
   slashMenuItems,
+  slashMenuMaxRows,
   slashMenuQueryState,
   slashMenuRows,
   slashMenuWindow,
@@ -278,6 +279,23 @@ describe("slashMenuRows and slashMenuWindow", () => {
   });
 });
 
+describe("slashMenuMaxRows", () => {
+  test.each([[undefined], [0], [-5], [Number.NaN]])(
+    "height AC-5 a terminal height of %p asks for the eight-row floor",
+    (terminalRows) => {
+      expect(slashMenuMaxRows(terminalRows)).toBe(SLASH_MENU_MAX_ROWS);
+    },
+  );
+
+  test.each([
+    [24, 8],
+    [50, 16],
+    [60, 20],
+  ])("height AC-6 a %i-row terminal asks for %i rows", (terminalRows, expected) => {
+    expect(slashMenuMaxRows(terminalRows)).toBe(expected);
+  });
+});
+
 describe("slashMenuQueryState", () => {
   const items = slashMenuItems({ catalog: makeCatalog() });
   const state = (input: { query: string; dismissed?: string; blocked?: boolean }) =>
@@ -305,5 +323,27 @@ describe("slashMenuQueryState", () => {
 
   test("another surface owning the bottom closes the menu", () => {
     expect(state({ query: "/re", blocked: true })).toMatchObject({ open: false, rows: 0, matches: null });
+  });
+});
+
+describe("slashMenuQueryState at a terminal height", () => {
+  /**
+   * Thirty matches: more than the eight-row floor and more than the sixteen rows a fifty-row
+   * terminal asks for, so the rows reported are the cap and not the match count.
+   */
+  const items: readonly SlashMenuItem[] = Array.from({ length: 30 }, (_unused, index) => ({
+    name: `cmd${index}`,
+    description: `description ${index}`,
+  }));
+
+  test("height AC-7 a 50-row terminal asks for sixteen rows", () => {
+    expect(slashMenuQueryState({ items, query: "/", blocked: false, terminalRows: 50 })).toMatchObject({
+      open: true,
+      rows: 16,
+    });
+  });
+
+  test("height AC-8 a caller that reports no terminal height keeps eight rows", () => {
+    expect(slashMenuQueryState({ items, query: "/", blocked: false })).toMatchObject({ open: true, rows: 8 });
   });
 });

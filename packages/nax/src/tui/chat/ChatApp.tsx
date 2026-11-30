@@ -435,6 +435,7 @@ export function ChatApp({
     query: draft.editor.text,
     dismissed: dismissedQuery,
     blocked: bottomBlocked(ask, picker.model),
+    terminalRows: size.rows,
   });
   const workingShown = status.running;
   function menuShown(): boolean {

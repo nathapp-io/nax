@@ -151,6 +151,20 @@ export function filterSlashMenu(items: readonly SlashMenuItem[], input: string):
 /** The most rows the menu draws at once; past this the window follows the pointer. */
 export const SLASH_MENU_MAX_ROWS = 8;
 
+/** The rows a terminal's height buys the menu: it claims a third of the screen at most. */
+const ROWS_PER_TERMINAL_ROW = 3;
+
+/**
+ * The most rows the menu asks for on a terminal `terminalRows` tall: a third of it, never
+ * under `SLASH_MENU_MAX_ROWS`. A tall terminal has the room for a longer menu, so it draws
+ * one; a short one, or a caller that cannot report a height, keeps the eight-row floor and
+ * lets the frame allocator cap it further by the rows it can spare.
+ */
+export function slashMenuMaxRows(terminalRows?: number): number {
+  if (terminalRows === undefined || !Number.isFinite(terminalRows) || terminalRows <= 0) return SLASH_MENU_MAX_ROWS;
+  return Math.max(SLASH_MENU_MAX_ROWS, Math.floor(terminalRows / ROWS_PER_TERMINAL_ROW));
+}
+
 /** The first match's index, and where the pointer starts for every query. */
 const FIRST_MATCH = 0;
 
@@ -198,9 +212,10 @@ export interface SlashMenuQueryState {
   /** True while the menu owns the keys and the rows under the input. */
   readonly open: boolean;
   /**
-   * The rows the menu would draw: at most `SLASH_MENU_MAX_ROWS`, none while it is closed. The
-   * screen caps this by the room the bottom region can spare (`menuRowsFor`), so a short
-   * terminal draws a shorter window rather than a frame taller than the screen.
+   * The rows the menu would draw: at most `slashMenuMaxRows` for the terminal's height — the
+   * eight-row floor, or a third of a taller screen — and none while it is closed. The screen
+   * caps this by the room the bottom region can spare (`menuRowsFor`), so a short terminal
+   * draws a shorter window rather than a frame taller than the screen.
    */
   readonly rows: number;
   /**
@@ -224,6 +239,11 @@ export function slashMenuQueryState(input: {
   readonly dismissed?: string;
   /** True while another surface — an ask card, a picker — owns the bottom region. */
   readonly blocked: boolean;
+  /**
+   * The terminal's height, when the screen knows it: a taller terminal asks for a longer
+   * menu (`slashMenuMaxRows`). Absent leaves the eight-row cap every other caller gets.
+   */
+  readonly terminalRows?: number;
 }): SlashMenuQueryState {
   const matches = input.blocked ? null : filterSlashMenu(input.items, input.query);
   const open = matches !== null && matches.length > 0 && input.dismissed !== input.query;
@@ -231,7 +251,7 @@ export function slashMenuQueryState(input: {
     query: input.query,
     matches,
     open,
-    rows: open ? slashMenuRows(matches.length) : 0,
+    rows: open ? slashMenuRows(matches.length, slashMenuMaxRows(input.terminalRows)) : 0,
     reopen: input.dismissed !== undefined && input.dismissed !== input.query,
   };
 }

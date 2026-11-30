@@ -4,12 +4,14 @@
  *
  * Which items a query keeps, how many rows are drawn and which of them the window shows is
  * the model's (`slash-menu.ts`); this component draws them. The window is at most
- * `SLASH_MENU_MAX_ROWS` rows and follows the pointer, so a long catalogue — every built-in
+ * `slashMenuMaxRows`' rows — a third of the terminal's height, never under
+ * `SLASH_MENU_MAX_ROWS` — and follows the pointer, so a long catalogue — every built-in
  * plus a repository's own commands and skills — never pushes the footer off the screen. The
  * screen caps it further with the `maxRows` the short terminal can spare, and `slashMenuRows`
  * is what it measures to reserve the rows the menu occupies, so the height it allocates is the
  * height drawn: every row is one physical row, and a description too wide for the terminal is
- * cut rather than wrapped into rows nobody reserved.
+ * elided with the theme's ellipsis (`…`, or `...` on the ASCII theme) rather than wrapped into
+ * rows nobody reserved.
  *
  * The menu owns five keys while it is open: up and down move the pointer (no wrap), tab
  * writes the selected name into the input with the space its arguments follow, return runs
@@ -39,7 +41,7 @@ import {
 } from "./slash-menu";
 import { displayWidth, type Span, type StyledLine, StyledLineView } from "./styled-line";
 import type { ChatTheme } from "./theme";
-import { cutSpans } from "./wrap";
+import { cutSpans, elideSpansEnd } from "./wrap";
 
 /** The columns between a command's name and its description — the gap `/help` uses. */
 const NAME_GAP = "  ";
@@ -54,7 +56,7 @@ function pointerPrefix(theme: ChatTheme, chosen: boolean): Span {
   return styled(`${pointer}${SPACE}`, { color: "accent" });
 }
 
-/** One row: the pointer or its blank, `/name`, and the description, cut at the terminal. */
+/** One row: the pointer or its blank, `/name`, and the description, elided at the terminal. */
 function menuRow(
   item: SlashMenuItem,
   options: { chosen: boolean; width: number; nameWidth: number; theme: ChatTheme },
@@ -64,7 +66,8 @@ function menuRow(
   const name = styled(text, chosen ? { bold: true } : {});
   const padding = SPACE.repeat(nameWidth - displayWidth(text));
   const description = styled(`${padding}${NAME_GAP}${item.description}`, { color: "muted" });
-  return cutSpans([pointerPrefix(theme, chosen), name, description], width);
+  const row = [pointerPrefix(theme, chosen), name, description];
+  return elideSpansEnd(row, width, styled(theme.glyphs.ellipsis, { color: "muted" }));
 }
 
 export interface SlashMenuLayoutOptions {

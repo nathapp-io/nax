@@ -16,8 +16,8 @@ import { buildResourceCatalog, type ResourcePackage } from "@/resources";
 import { ChatApp } from "@/tui/chat";
 import { slashMenuLayout } from "@/tui/chat/SlashMenu";
 import { SLASH_MENU_MAX_ROWS, type SlashMenuItem } from "@/tui/chat/slash-menu";
-import { displayWidth, plainText } from "@/tui/chat/styled-line";
-import { resolveChatTheme } from "@/tui/chat/theme";
+import { displayWidth, plainText, type StyledLine } from "@/tui/chat/styled-line";
+import { type ChatTheme, resolveChatTheme } from "@/tui/chat/theme";
 
 /** The keys the menu owns, as ink parses the sequences a terminal sends. */
 const ESCAPE = "\x1b";
@@ -305,6 +305,35 @@ describe("slashMenuLayout", () => {
     expect(layout.lines.map(plainText).filter((line) => line.includes("/s"))).toHaveLength(5);
     expect(layout.lines.map(plainText).join("\n")).not.toContain("more");
   });
+
+  /** Sixty columns of unbroken text: a cut of it never lands on a blank column. */
+  const WIDE_DESCRIPTION = "x".repeat(60);
+
+  /** One item whose description is wider than a narrow terminal, drawn at `width`. */
+  const wideRow = (width: number, drawn: ChatTheme): StyledLine => {
+    const line = slashMenuLayout([{ name: "help", description: WIDE_DESCRIPTION }], { width, theme: drawn }).lines[0];
+    if (line === undefined) throw new Error("the layout drew no row");
+    return line;
+  };
+
+  test("height AC-1 a row wider than a 30-column terminal is drawn exactly 30 columns wide", () => {
+    expect(displayWidth(plainText(wideRow(30, theme)))).toBe(30);
+  });
+
+  test("height AC-2 that cut row ends with the theme's ellipsis", () => {
+    expect(plainText(wideRow(30, theme)).endsWith("…")).toBe(true);
+  });
+
+  test("height AC-3 the ASCII theme ends the cut row with three dots", () => {
+    expect(plainText(wideRow(30, ascii)).endsWith("...")).toBe(true);
+    expect(displayWidth(plainText(wideRow(30, ascii)))).toBe(30);
+  });
+
+  test("height AC-4 a row that fits at 80 columns ends with its description's last character", () => {
+    const text = plainText(wideRow(80, theme));
+    expect(text).toBe(`❯ /help  ${WIDE_DESCRIPTION}`);
+    expect(text.endsWith(WIDE_DESCRIPTION.at(-1) ?? "")).toBe(true);
+  });
 });
 
 describe("SlashMenu opening and selection", () => {
@@ -392,14 +421,15 @@ describe("SlashMenu completion and dismissal", () => {
 });
 
 describe("SlashMenu window", () => {
-  test("AC-10 eighteen matches draw eight rows", async () => {
+  test("AC-10 eighteen matches draw ten rows on a 30-row terminal", async () => {
     const ui = await screen();
     ui.type("/");
     const rows = ui.rows();
     const menu = rows.slice(rows.indexOf("> /") + 2, -1);
-    // `/image` and `/memory` join the built-ins after `/plugins`, and `/compact` after
-    // `/agents`: all three fall past this window, so the seven rows shown are unchanged and
-    // only the count the overflow row discloses moved.
+    // A 30-row terminal asks for ten rows of menu (a third of its height), and the overflow
+    // row is one of them: nine commands are drawn, and `/plugins` onwards falls past the
+    // window. The rows themselves are unchanged — only the window, and the count it discloses,
+    // moved.
     expect(menu).toEqual([
       `❯ ${HELP_ROW}`,
       "  /mode      Switch permission mode",
@@ -408,7 +438,9 @@ describe("SlashMenu window", () => {
       "  /sessions  List saved sessions",
       "  /resume    Resume a saved session",
       "  /clear     Clear the conversation",
-      "  … 11 more",
+      "  /cost      Show session cost",
+      "  /feature   Load a feature spec into the conversation",
+      "  … 9 more",
     ]);
   });
 
