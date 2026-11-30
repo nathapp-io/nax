@@ -89,12 +89,14 @@ See [Permissions](permissions.md) for the rule syntax and
 
 ## Built-in commands
 
-Type `/` to open the command menu. Skills and commands from your resource catalog appear in the same
-menu (see [Skills, commands and subagents](#skills-commands-and-subagents)).
+Type `/` to open the command menu. It lists one row per name; the entry `/name` runs is the one
+shown. A shadowed plugin skill or command remains accessible by its qualified name,
+`/<plugin>:<name>`. Skills and commands from your resource catalog appear in the same menu (see
+[Skills, commands and subagents](#skills-commands-and-subagents)).
 
 | Command | What it does |
 |:--------|:-------------|
-| `/help` | Show commands, skills and keyboard controls |
+| `/help` | Open a help overlay listing commands and keyboard controls. Press Return to run a command or Esc to close it. |
 | `/mode` | Switch permission mode |
 | `/model` | Switch model |
 | `/effort` | Switch reasoning effort |
@@ -150,6 +152,9 @@ This works on native models only.
 Skills load on demand. Named agents run as **subagents**: the chat model hands a self-contained
 task to one, in the foreground or in the background, and gets its result back without filling the
 main conversation. `/agents` lists them; `/skills` and `/plugins` show what the catalog found.
+`/plugins` lists plugin packages that declare hooks. When Claude Code settings or plugins declare
+hooks, it adds a note: nax does not run those hooks, and runs agent hooks from `.nax/hooks.json`
+(project) and `~/.nax/hooks.json` (global).
 
 ---
 
