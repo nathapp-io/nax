@@ -181,15 +181,15 @@ function percent(fill: number): number {
   return Math.round(fill * 100);
 }
 
-/**
- * The one line a compaction that changed nothing reports. `nothing-to-compact` and `invalid`
- * say why, so the agent can tell the person (#3091); the other kinds name themselves.
- */
 /** A reason quoting a model-chosen slug as one line, so the tool result stays one line. */
 function oneLine(text: string): string {
   return text.replace(/\s+/g, " ");
 }
 
+/**
+ * The one line a compaction that changed nothing reports. `nothing-to-compact` and `invalid`
+ * say why, so the agent can tell the person (#3091); the other kinds name themselves.
+ */
 function notAppliedLine(outcome: Exclude<MemoryCompactOutcome, { kind: "applied" }>): string {
   if (outcome.kind === "nothing-to-compact") {
     return `[memory] nothing to compact (${percent(outcome.fill)}% full): no note can be retired or merged`;
