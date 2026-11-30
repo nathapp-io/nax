@@ -15,6 +15,7 @@
  * component carries no state the screen cannot see.
  */
 import type { ChatHost } from "@/chat";
+import type { CommandResource, ResourceCatalog, SkillResource } from "@/resources";
 import { oneLine } from "./layout-lines";
 import { acpBrainOf, acpBrainOfModel, COMMAND_DESCRIPTIONS, COMMANDS } from "./slash-commands";
 import { sanitizeText } from "./styled-line";
@@ -23,6 +24,54 @@ import { sanitizeText } from "./styled-line";
 export interface SlashMenuItem {
   readonly name: string;
   readonly description: string;
+}
+
+/** The catalog's commands and skills that `/name` runs: one per name, in catalog order. */
+export interface CatalogMenuEntries {
+  readonly commands: readonly CommandResource[];
+  readonly skills: readonly SkillResource[];
+}
+
+/** An empty listing, for a host whose catalog is absent. */
+const NO_ENTRIES: CatalogMenuEntries = { commands: [], skills: [] };
+
+/** The names a built-in answers before any catalog resource of the same name is looked at. */
+const BUILTIN_NAMES: ReadonlySet<string> = new Set(COMMANDS);
+
+/**
+ * True when `/name` runs this command: it is the winner for its name — a later package's copy
+ * of the name is shadowed — and no built-in answers the name first. The winner is the object
+ * `findCommand` returns, compared by identity because `buildResourceCatalog` indexes the very
+ * object it lists.
+ */
+function isListedCommand(catalog: ResourceCatalog, command: CommandResource): boolean {
+  return catalog.findCommand(command.name) === command && !BUILTIN_NAMES.has(command.name);
+}
+
+/**
+ * True when `/name` runs this skill: as for a command, it is the winner for its name and no
+ * built-in answers the name — and no catalog command wins it, because `runSlashCommand` looks a
+ * command up before it looks a skill up.
+ */
+function isListedSkill(catalog: ResourceCatalog, skill: SkillResource): boolean {
+  return (
+    catalog.findSkill(skill.name) === skill &&
+    !BUILTIN_NAMES.has(skill.name) &&
+    catalog.findCommand(skill.name) === undefined
+  );
+}
+
+/**
+ * The winners `slashMenuItems` lists; empty lists for an absent catalog. One per name: a
+ * shadowed resource keeps its qualified name (`/<plugin>:<name>`) reachable through
+ * `findCommand`/`findSkill`, but the menu does not draw a row `/name` would not run.
+ */
+export function catalogMenuEntries(catalog: ResourceCatalog | undefined): CatalogMenuEntries {
+  if (catalog === undefined) return NO_ENTRIES;
+  return {
+    commands: catalog.commands.filter((command) => isListedCommand(catalog, command)),
+    skills: catalog.skills.filter((skill) => isListedSkill(catalog, skill)),
+  };
 }
 
 /**
@@ -57,16 +106,24 @@ export function slashMenuItemsForModel(catalog: SlashMenuHost["catalog"], model:
 }
 
 function catalogItems(catalog: SlashMenuHost["catalog"]): readonly SlashMenuItem[] {
-  return [
-    ...(catalog?.commands ?? []).map((entry) => ({
-      name: displayText(entry.name),
-      description: displayText(`(command) ${entry.description ?? ""}`),
-    })),
-    ...(catalog?.skills ?? []).map((entry) => ({
-      name: displayText(entry.name),
-      description: displayText(`(skill) ${entry.description}`),
-    })),
-  ];
+  const entries = catalogMenuEntries(catalog);
+  return [...entries.commands.map(commandItem), ...entries.skills.map(skillItem)];
+}
+
+/**
+ * `(command) <description>`; a description that is absent, empty or only whitespace leaves the
+ * tag alone, with no trailing gap to draw. The description itself is kept as written, so the
+ * sanitisation below is what makes it display-safe.
+ */
+function commandItem(entry: CommandResource): SlashMenuItem {
+  const description = entry.description ?? "";
+  const text = description.trim() === "" ? "(command)" : `(command) ${description}`;
+  return { name: displayText(entry.name), description: displayText(text) };
+}
+
+/** `(skill) <description>`; a skill's description is required by its parser, so it always follows. */
+function skillItem(entry: SkillResource): SlashMenuItem {
+  return { name: displayText(entry.name), description: displayText(`(skill) ${entry.description}`) };
 }
 
 /**
