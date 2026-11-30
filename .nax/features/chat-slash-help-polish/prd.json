@@ -3,7 +3,7 @@
   "feature": "chat-slash-help-polish",
   "branchName": "feat/chat-slash-help-polish",
   "createdAt": "2026-11-30T09:16:37.927Z",
-  "updatedAt": "2026-11-30T10:36:29.517Z",
+  "updatedAt": "2026-11-30T10:52:03.434Z",
   "userStories": [
     {
       "id": "US-001",
@@ -304,14 +304,17 @@
       "dependencies": [
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Extends existing clamped movement and an optional hook callback across three source modules, reusing existing submit guards instead of changing permission or session behavior."
+        "reasoning": "Extends existing clamped movement and an optional hook callback across three source modules, reusing existing submit guards instead of changing permission or session behavior.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/Picker.tsx",
@@ -341,7 +344,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "5d7c8d1ba32b65e3864df992e7888c770e2ffefe"
     },
     {
       "id": "US-005",
