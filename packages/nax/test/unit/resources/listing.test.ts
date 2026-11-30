@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import * as resources from "@/resources";
-import { buildResourceCatalog, type ResourceOrigin, type ResourcePackage, type SkillResource } from "@/resources";
+import {
+  buildResourceCatalog,
+  type HookResource,
+  type ResourceOrigin,
+  type ResourcePackage,
+  type SkillResource,
+} from "@/resources";
 import { originLabel } from "@/resources/listing";
 
 const origins: ResourceOrigin[] = [
@@ -50,6 +56,14 @@ const pkg: ResourcePackage = {
   hooks: [{ kind: "hooks", events: ["Start", "Stop"], path: "/sp/hooks.json", origin }],
   diagnostics: [{ severity: "warn", path: "/sp/plugin.json", message: "plugin warning", origin }],
 };
+/** One hook declaration, for a package whose hook count a case pins. */
+function hookDeclaration(path: string): HookResource {
+  return { kind: "hooks", events: ["Start"], path, origin };
+}
+/** The package line `id` is listed with, or `undefined` when no line starts that way. */
+function packageLineOf(listing: string, id: string): string | undefined {
+  return listing.split("\n").find((line) => line.startsWith(`${id}  `));
+}
 
 describe("originLabel", () => {
   test("AC-10: labels the nax built-in origin", () => {
@@ -101,7 +115,7 @@ describe("formatPluginsListing", () => {
         { name: "kit", provides: ["resources", "loop-handlers"] },
       ]),
     ).toBe(
-      "Claude Code plugins\nsp@m  skills 1, commands 0, agents 2, mcp 1, hooks 1 (not executed)\nwarn  /sp/plugin.json  plugin warning\n\nnax plugins\nkit  resources, loop-handlers",
+      `Claude Code plugins\nsp@m  skills 1, commands 0, agents 2, mcp 1, hooks 1 (not run by nax)\nwarn  /sp/plugin.json  plugin warning\n${resources.CLAUDE_HOOKS_NOTE}\n\nnax plugins\nkit  resources, loop-handlers`,
     );
   });
   test("US-015 AC-6 non-Claude packages do not populate Claude section", () => {
@@ -120,7 +134,94 @@ describe("formatPluginsListing", () => {
     expect(line).toContain("agents 2,");
     expect(line).not.toContain("(not delivered yet)");
   });
-  test("US-002 AC-12 hooks stay listed as not executed", () => {
-    expect(resources.formatPluginsListing(buildResourceCatalog([pkg]), [])).toContain("hooks 1 (not executed)");
+  test("US-002 AC-12 hooks stay listed as not run by nax", () => {
+    expect(resources.formatPluginsListing(buildResourceCatalog([pkg]), [])).toContain("hooks 1 (not run by nax)");
+  });
+  test("US-005 AC-1 a hook-declaring package ends its line with the hook count", () => {
+    const declared = { ...pkg, hooks: [hookDeclaration("/sp/hooks.json"), hookDeclaration("/sp/more.json")] };
+    expect(packageLineOf(resources.formatPluginsListing(buildResourceCatalog([declared]), []), "sp@m")).toBe(
+      "sp@m  skills 1, commands 0, agents 2, mcp 1, hooks 2 (not run by nax)",
+    );
+  });
+  test("US-005 AC-2 a package with no hooks ends its line at the mcp count", () => {
+    const bare = { ...pkg, mcpServers: [], hooks: [], diagnostics: [] };
+    const line = packageLineOf(resources.formatPluginsListing(buildResourceCatalog([bare]), []), "sp@m");
+    expect(line).toBe("sp@m  skills 1, commands 0, agents 2, mcp 0");
+  });
+  test("US-005 AC-3 CLAUDE_HOOKS_NOTE names the files nax does run hooks from", () => {
+    expect(resources.CLAUDE_HOOKS_NOTE).toBe(
+      "hooks from Claude Code settings and plugins are not run by nax; nax runs agent hooks from .nax/hooks.json (project) and ~/.nax/hooks.json (global)",
+    );
+  });
+  test("US-005 AC-4 the note follows every package and diagnostic line", () => {
+    const other: ResourcePackage = {
+      ...pkg,
+      id: "other@m",
+      skills: [],
+      agents: [],
+      mcpServers: [],
+      hooks: [hookDeclaration("/other/hooks.json")],
+      diagnostics: [{ severity: "error", path: "/other/plugin.json", message: "other warning", origin }],
+    };
+    expect(resources.formatPluginsListing(buildResourceCatalog([pkg, other]), [])).toBe(
+      [
+        "Claude Code plugins",
+        "sp@m  skills 1, commands 0, agents 2, mcp 1, hooks 1 (not run by nax)",
+        "warn  /sp/plugin.json  plugin warning",
+        "other@m  skills 0, commands 0, agents 0, mcp 0, hooks 1 (not run by nax)",
+        "error  /other/plugin.json  other warning",
+        resources.CLAUDE_HOOKS_NOTE,
+        "",
+        "nax plugins",
+        "(none)",
+      ].join("\n"),
+    );
+  });
+  test("US-005 AC-5 a user settings package declaring hooks adds the note after (none)", () => {
+    const userSettings: ResourcePackage = {
+      ...pkg,
+      id: "user",
+      origin: { kind: "claude-user" },
+      skills: [],
+      agents: [],
+      mcpServers: [],
+      diagnostics: [],
+      hooks: [hookDeclaration("/home/.claude/hooks.json")],
+    };
+    expect(resources.formatPluginsListing(buildResourceCatalog([userSettings]), [])).toBe(
+      ["Claude Code plugins", "(none)", resources.CLAUDE_HOOKS_NOTE, "", "nax plugins", "(none)"].join("\n"),
+    );
+  });
+  test("US-005 AC-6 a project settings package declaring hooks puts the note after (none)", () => {
+    const projectSettings: ResourcePackage = {
+      ...pkg,
+      id: "project",
+      origin: { kind: "claude-project" },
+      skills: [],
+      agents: [],
+      mcpServers: [],
+      diagnostics: [],
+      hooks: [hookDeclaration("/repo/.claude/settings.json")],
+    };
+    expect(
+      resources
+        .formatPluginsListing(buildResourceCatalog([projectSettings]), [])
+        .split("\n")
+        .slice(0, 3),
+    ).toEqual(["Claude Code plugins", "(none)", resources.CLAUDE_HOOKS_NOTE]);
+  });
+  test("US-005 AC-7 a nax-plugin package's hooks add no note", () => {
+    expect(
+      resources.formatPluginsListing(
+        buildResourceCatalog([{ ...pkg, origin: { kind: "nax-plugin", plugin: "kit" } }]),
+        [],
+      ),
+    ).toBe("Claude Code plugins\n(none)\n\nnax plugins\n(none)");
+  });
+  test("US-005 AC-8 a catalog with no declared hooks has no note line", () => {
+    const lines = resources
+      .formatPluginsListing(buildResourceCatalog([{ ...pkg, hooks: [] }]), [{ name: "kit", provides: ["resources"] }])
+      .split("\n");
+    expect(lines).not.toContain(resources.CLAUDE_HOOKS_NOTE);
   });
 });

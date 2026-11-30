@@ -413,6 +413,12 @@ export function ChatApp({
     onError: showError,
     show: append,
     openAgent: agentView.open,
+    // A command chosen from the help overlay runs as the typed line does (US-004): its busy
+    // guard, its listing sink and its transcript rows are the same, and the row owns no draft —
+    // the prompt standing behind the overlay is the user's next message, not the command's.
+    runCommand: (name) => {
+      void submit(`/${name}`, false);
+    },
   });
   const ask = host.asks.pending()[0];
   /** A turn is in flight from the send until its stream settles — the footer's busy rule. */
@@ -435,6 +441,7 @@ export function ChatApp({
     query: draft.editor.text,
     dismissed: dismissedQuery,
     blocked: bottomBlocked(ask, picker.model),
+    terminalRows: size.rows,
   });
   const workingShown = status.running;
   function menuShown(): boolean {
@@ -598,10 +605,6 @@ export function ChatApp({
   }, [host, state.sessionId]);
   useSwitchNotices(state, append);
   useEffect(() => host.asks.onChange(update), [host, update]);
-  useEffect(() => {
-    const resourceNotice = host.resourceNotice?.();
-    if (resourceNotice) append({ kind: "notice", text: resourceNotice });
-  }, [host, append]);
 
   const notice = host.notice();
   const warn = state.mode === "full" && state.sandbox?.kind === "unavailable";

@@ -78,41 +78,6 @@ function fixture(packages: readonly ResourcePackage[] = []) {
 }
 
 describe("createChatHost resources", () => {
-  test("US-015 AC-11/12 counts hook packages rather than events and consumes notice once", () => {
-    const packages: ResourcePackage[] = ["one", "two", "empty"].map((id) => ({
-      id,
-      origin: { kind: "claude-project" },
-      root: `/${id}`,
-      skills: [],
-      commands: [],
-      agents: [],
-      mcpServers: [],
-      diagnostics: [],
-      hooks:
-        id === "empty"
-          ? []
-          : [
-              {
-                kind: "hooks",
-                origin: { kind: "claude-project" },
-                path: `/${id}/hooks.json`,
-                events: ["Start", "Stop"],
-              },
-            ],
-    }));
-    const host = fixture(packages).build();
-    expect(host.resourceNotice?.()).toBe("hooks declared by 2 package(s) are not executed by nax");
-    expect(host.resourceNotice?.()).toBeUndefined();
-    expect(host.resourceNotice?.()).toBeUndefined();
-  });
-  test("US-015 AC-15 returns no resource notice repeatedly without hooks or resources", () => {
-    const f = fixture();
-    for (const host of [f.build(), f.build(false)]) {
-      expect(typeof host.resourceNotice).toBe("function");
-      expect(host.resourceNotice?.()).toBeUndefined();
-      expect(host.resourceNotice?.()).toBeUndefined();
-    }
-  });
   test("AC-17/18/19 plugin-first frozen handlers persist across switch and resume", async () => {
     const f = fixture();
     const host = f.build();

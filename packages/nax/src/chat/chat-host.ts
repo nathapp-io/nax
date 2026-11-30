@@ -111,7 +111,6 @@ class NativeChatHost implements ChatHost {
   private activeMemoryIndex?: string;
   private ledger?: ChatLedger;
   private resumeNotice?: string;
-  private resourceNoticeRead = false;
   private closed = false;
   private closing?: Promise<void>;
   private readonly sessionOperations = new Set<Promise<void>>();
@@ -336,13 +335,6 @@ class NativeChatHost implements ChatHost {
 
   notice(): string | undefined {
     return this.resumeNotice ?? this.handle?.notice;
-  }
-
-  resourceNotice(): string | undefined {
-    if (this.resourceNoticeRead) return undefined;
-    this.resourceNoticeRead = true;
-    const count = this.catalog?.packages.filter((pkg) => pkg.hooks.length > 0).length ?? 0;
-    return count > 0 ? `hooks declared by ${count} package(s) are not executed by nax` : undefined;
   }
 
   async resume(input: { id?: string }): Promise<void> {

@@ -8,10 +8,12 @@ import {
 } from "@/resources";
 import { COMMAND_DESCRIPTIONS, COMMANDS } from "@/tui/chat/slash-commands";
 import {
+  catalogMenuEntries,
   filterSlashMenu,
   SLASH_MENU_MAX_ROWS,
   type SlashMenuItem,
   slashMenuItems,
+  slashMenuMaxRows,
   slashMenuQueryState,
   slashMenuRows,
   slashMenuWindow,
@@ -19,12 +21,13 @@ import {
 
 const ORIGIN = { kind: "claude-project" } as const;
 
-function makeCommand(name: string, description: string): CommandResource {
+/** A catalog command; an absent `description` keeps the field off the resource entirely. */
+function makeCommand(name: string, description?: string): CommandResource {
   return {
     kind: "command",
     name,
     qualifiedName: name,
-    description,
+    ...(description === undefined ? {} : { description }),
     template: `${name} $ARGUMENTS`,
     path: `/kit/${name}.md`,
     origin: ORIGIN,
@@ -45,22 +48,44 @@ function makeSkill(name: string, description: string): SkillResource {
   };
 }
 
-function makeCatalog(
-  commands: readonly CommandResource[] = [],
-  skills: readonly SkillResource[] = [],
-): ResourceCatalog {
-  const pkg: ResourcePackage = {
-    id: "claude-project",
+function makePackage(
+  id: string,
+  resources: { readonly commands?: readonly CommandResource[]; readonly skills?: readonly SkillResource[] } = {},
+): ResourcePackage {
+  return {
+    id,
     origin: ORIGIN,
-    root: "/kit",
-    commands,
-    skills,
+    root: `/${id}`,
+    commands: resources.commands ?? [],
+    skills: resources.skills ?? [],
     agents: [],
     mcpServers: [],
     hooks: [],
     diagnostics: [],
   };
-  return buildResourceCatalog([pkg]);
+}
+
+function makeCatalog(
+  commands: readonly CommandResource[] = [],
+  skills: readonly SkillResource[] = [],
+): ResourceCatalog {
+  return buildResourceCatalog([makePackage("claude-project", { commands, skills })]);
+}
+
+/** `deploy`, declared by both packages: the first wins the name, the second is shadowed. */
+const DEPLOY_A = makeCommand("deploy", "A");
+const DEPLOY_B = makeCommand("deploy", "B");
+
+/** `review`, declared by both packages: the first wins the name, the second is shadowed. */
+const REVIEW_FIRST = makeSkill("review", "First");
+const REVIEW_SECOND = makeSkill("review", "Second");
+
+/** The two-package catalog a repository with one shadowed command and one shadowed skill loads. */
+function shadowedCatalog(): ResourceCatalog {
+  return buildResourceCatalog([
+    makePackage("first", { commands: [DEPLOY_A], skills: [REVIEW_FIRST] }),
+    makePackage("second", { commands: [DEPLOY_B], skills: [REVIEW_SECOND] }),
+  ]);
 }
 
 const BUILTIN_COUNT = COMMANDS.length;
@@ -104,6 +129,71 @@ describe("slashMenuItems", () => {
       catalog: makeCatalog([makeCommand(`bad${esc}[31m`, `Ship${esc}[?1049lit\nnow`)], []),
     });
     expect(items.at(BUILTIN_COUNT)).toEqual({ name: "bad", description: "(command) Shipit now" });
+  });
+});
+
+describe("catalogMenuEntries", () => {
+  test("winners AC-1 keeps only the first package's command when two declare the same name", () => {
+    expect(catalogMenuEntries(shadowedCatalog()).commands).toEqual([DEPLOY_A]);
+  });
+
+  test("winners AC-2 keeps only the first package's skill when two declare the same name", () => {
+    expect(catalogMenuEntries(shadowedCatalog()).skills).toEqual([REVIEW_FIRST]);
+  });
+
+  test("winners AC-3 lists no skill whose name a catalog command of the same name runs", () => {
+    const catalog = makeCatalog([makeCommand("deploy", "Ship it")], [makeSkill("deploy", "Deploy it")]);
+    expect(catalogMenuEntries(catalog).skills).toEqual([]);
+  });
+
+  test("winners AC-4 lists no command whose name a built-in answers first", () => {
+    expect(catalogMenuEntries(makeCatalog([makeCommand("help", "Mine")], [])).commands).toEqual([]);
+  });
+
+  test("winners AC-5 lists no skill whose name a built-in answers first", () => {
+    expect(catalogMenuEntries(makeCatalog([], [makeSkill("mode", "Mine")])).skills).toEqual([]);
+  });
+
+  test("winners AC-6 an absent catalog has no entries", () => {
+    expect(catalogMenuEntries(undefined)).toEqual({ commands: [], skills: [] });
+  });
+});
+
+describe("slashMenuItems over a shadowed catalog", () => {
+  test("winners AC-7 offers one deploy item for a command two packages declare", () => {
+    const items = slashMenuItems({ catalog: shadowedCatalog() });
+    expect(items.filter((item) => item.name === "deploy")).toHaveLength(1);
+  });
+
+  test("winners AC-8 offers one review item for a skill two packages declare", () => {
+    const items = slashMenuItems({ catalog: shadowedCatalog() });
+    expect(items.filter((item) => item.name === "review")).toHaveLength(1);
+  });
+
+  test("winners AC-9 offers the built-in skills row alone for a skill named skills", () => {
+    const items = slashMenuItems({ catalog: makeCatalog([], [makeSkill("skills", "List skills")]) });
+    expect(items.filter((item) => item.name === "skills")).toEqual([{ name: "skills", description: "List skills" }]);
+  });
+
+  test("winners AC-10 reads an empty command description as (command) alone", () => {
+    const items = slashMenuItems({ catalog: makeCatalog([makeCommand("deploy", "")], []) });
+    expect(items.at(BUILTIN_COUNT)).toEqual({ name: "deploy", description: "(command)" });
+  });
+
+  test("winners AC-11 reads a whitespace-only command description as (command) alone", () => {
+    const items = slashMenuItems({ catalog: makeCatalog([makeCommand("deploy", "   ")], []) });
+    expect(items.at(BUILTIN_COUNT)).toEqual({ name: "deploy", description: "(command)" });
+  });
+
+  test("winners AC-12 reads a command with no description field as (command) alone", () => {
+    const items = slashMenuItems({ catalog: makeCatalog([makeCommand("deploy")], []) });
+    expect(items.at(BUILTIN_COUNT)).toEqual({ name: "deploy", description: "(command)" });
+  });
+
+  test("winners AC-15 a host without a catalog offers the built-ins only, in COMMANDS order", () => {
+    const items = slashMenuItems({});
+    expect(names(items)).toEqual([...COMMANDS]);
+    expect(items.map((item) => item.description)).toEqual(COMMANDS.map((name) => COMMAND_DESCRIPTIONS[name]));
   });
 });
 
@@ -189,6 +279,23 @@ describe("slashMenuRows and slashMenuWindow", () => {
   });
 });
 
+describe("slashMenuMaxRows", () => {
+  test.each([[undefined], [0], [-5], [Number.NaN]])(
+    "height AC-5 a terminal height of %p asks for the eight-row floor",
+    (terminalRows) => {
+      expect(slashMenuMaxRows(terminalRows)).toBe(SLASH_MENU_MAX_ROWS);
+    },
+  );
+
+  test.each([
+    [24, 8],
+    [50, 16],
+    [60, 20],
+  ])("height AC-6 a %i-row terminal asks for %i rows", (terminalRows, expected) => {
+    expect(slashMenuMaxRows(terminalRows)).toBe(expected);
+  });
+});
+
 describe("slashMenuQueryState", () => {
   const items = slashMenuItems({ catalog: makeCatalog() });
   const state = (input: { query: string; dismissed?: string; blocked?: boolean }) =>
@@ -216,5 +323,27 @@ describe("slashMenuQueryState", () => {
 
   test("another surface owning the bottom closes the menu", () => {
     expect(state({ query: "/re", blocked: true })).toMatchObject({ open: false, rows: 0, matches: null });
+  });
+});
+
+describe("slashMenuQueryState at a terminal height", () => {
+  /**
+   * Thirty matches: more than the eight-row floor and more than the sixteen rows a fifty-row
+   * terminal asks for, so the rows reported are the cap and not the match count.
+   */
+  const items: readonly SlashMenuItem[] = Array.from({ length: 30 }, (_unused, index) => ({
+    name: `cmd${index}`,
+    description: `description ${index}`,
+  }));
+
+  test("height AC-7 a 50-row terminal asks for sixteen rows", () => {
+    expect(slashMenuQueryState({ items, query: "/", blocked: false, terminalRows: 50 })).toMatchObject({
+      open: true,
+      rows: 16,
+    });
+  });
+
+  test("height AC-8 a caller that reports no terminal height keeps eight rows", () => {
+    expect(slashMenuQueryState({ items, query: "/", blocked: false })).toMatchObject({ open: true, rows: 8 });
   });
 });

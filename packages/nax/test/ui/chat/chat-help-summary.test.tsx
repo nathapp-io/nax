@@ -1,10 +1,10 @@
 /**
- * US-005 — `/help` on the mounted screen, with a catalog that holds one command.
+ * US-005 — the summary row under `/help`, over a catalog that holds one command.
  *
- * The summary row is the only place `/help` shows the catalog at all, and it used to read
+ * The summary is the only place `/help` shows the catalog at all, and it used to read
  * `1 commands`. This case mounts the real screen over a one-command, no-skill catalog, submits
- * `/help` the way a terminal does, and reads the frame: the row the transcript drew must be
- * singular and must still point at `/` search.
+ * `/help` the way a terminal does, and reads the frame: since US-003 that frame is the help
+ * overlay, and the summary is its note row. It must be singular and still point at `/` search.
  */
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { cleanup, render } from "ink-testing-library";

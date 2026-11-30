@@ -5,11 +5,15 @@
  * `/model`, `/resume`, `/mode` and `/effort` without arguments answer with a `picker` outcome
  * rather than sending anything (`slash-commands.ts`). The screen draws the host's models,
  * the two permission modes, the saved sessions, or the eight reasoning effort levels.
- * Model, mode and effort lists mark the session's own choice `(current)`.
+ * Model, mode and effort lists mark the session's own choice `(current)`. `/jobs` and `/help`
+ * are drawn by the same machinery: the jobs list, and the help overlay's block of built-ins
+ * and keys (US-003).
  *
  * The pure half is the list: `pickerModel` builds the rows a picker draws and `pickerLayout`
  * turns them into styled lines, windowed to `PICKER_MAX_ROWS` around the pointer and never
- * taller than the rows the screen can spare. `pickerRows` is the same arithmetic without a
+ * taller than the rows the screen can spare. The help overlay is the one kind not windowed to
+ * that cap — it is a block of text rather than a list to choose from, so only the rows the
+ * screen can spare bound it (`entryCap`). `pickerRows` is the same arithmetic without a
  * theme, because the screen measures the rows it reserves before it draws them — the entry
  * window is capped by that budget, so the footer stays on the screen's last row however many
  * models a catalogue holds. `measurePicker` reports that arithmetic as a measurement: the
@@ -24,14 +28,14 @@
  * picker closes on the choice — a list that has answered has nothing left to say — so the
  * input returns whether the host accepted the choice or not.
  *
- * Keys have one owner here: escape (cancel), return (choose) and the unmodified up / down
- * (move), plus left / right for model effort only. A shifted or chorded key belongs to another
- * surface — shift+tab cycles the mode,
- * ctrl+o toggles collapsed detail, ctrl-c quits — and pageUp / pageDown / home / end stay
- * with the transcript viewport, which the screen renders inactive while a picker is shown.
- * The pointer is kept in a ref as well as in the state because two keys delivered in one
- * batch both run before the re-render that would show the first one's move, and a return in
- * that batch would otherwise choose the row the picker no longer shows.
+ * Keys have one owner here: escape (cancel), return (choose), the unmodified up / down (move)
+ * and pageUp / pageDown (move by the entry rows the window draws, so a page is what the user
+ * can see), plus left / right for model effort only. A shifted or chorded key belongs to
+ * another surface — shift+tab cycles the mode, ctrl+o toggles collapsed detail, ctrl-c quits —
+ * and home / end stay with the transcript viewport, which the screen renders inactive while a
+ * picker is shown. The pointer is kept in a ref as well as in the state because two keys
+ * delivered in one batch both run before the re-render that would show the first one's move,
+ * and a return in that batch would otherwise choose the row the picker no longer shows.
  */
 import { Box, type Key, useInput } from "ink";
 import { type ReactElement, useRef, useState } from "react";
@@ -93,9 +97,27 @@ function fixedRows(model: PickerModel): number {
   return FRAME_ROWS + (model.kind === "model" ? 1 : 0) + (model.note === undefined ? 0 : 1);
 }
 
+/**
+ * The most entries a kind of picker draws at once. Every list is windowed to
+ * `PICKER_MAX_ROWS`; the help overlay is not a list to choose from but a block of text, so its
+ * window is bounded by the rows the screen can spare and nothing else (US-003).
+ */
+function entryCap(model: PickerModel): number {
+  return model.kind === "help" ? model.entries.length : PICKER_MAX_ROWS;
+}
+
 /** How many entries the picker draws: the window's rows, never past the rows it was given. */
 function visibleEntries(model: PickerModel, budget: number): number {
-  return Math.min(model.entries.length, PICKER_MAX_ROWS, Math.max(0, budget - fixedRows(model)));
+  return Math.min(model.entries.length, entryCap(model), Math.max(0, budget - fixedRows(model)));
+}
+
+/**
+ * How far pageUp and pageDown move the pointer: the entry rows the window draws, so a page is
+ * exactly what the user can see, and never zero — a window with no room for an entry still
+ * pages one row at a time rather than doing nothing.
+ */
+function pageRows(model: PickerModel, budget: number): number {
+  return Math.max(1, visibleEntries(model, Math.max(1, Math.floor(budget))));
 }
 
 /**
@@ -122,7 +144,7 @@ export function measurePicker(model: PickerModel): PickerMeasurement {
   return {
     fixed,
     minimum: fixed + (model.entries.length === 0 ? 0 : 1),
-    desired: fixed + Math.min(model.entries.length, PICKER_MAX_ROWS),
+    desired: fixed + Math.min(model.entries.length, entryCap(model)),
   };
 }
 
@@ -214,6 +236,8 @@ function ownsPickerKey(input: string, key: Key, kind: PickerKind): boolean {
       key.return ||
       key.upArrow ||
       key.downArrow ||
+      key.pageUp ||
+      key.pageDown ||
       (kind === "model" && (key.leftArrow || key.rightArrow)) ||
       isStopKey(input, key, kind),
   );
@@ -247,6 +271,8 @@ export interface PickerProps {
 
 interface PickerEntryActions extends Pick<PickerProps, "onChoose" | "onCycle"> {
   move(delta: number): void;
+  /** The entry rows the window draws: how far pageUp and pageDown move the pointer. */
+  readonly pageRows: number;
 }
 
 /** Dispatch an owned, unmodified key after resolving the latest highlighted entry. */
@@ -254,6 +280,8 @@ function applyEntryKey(key: Key, entry: PickerEntry, actions: PickerEntryActions
   if (key.return) actions.onChoose(entry);
   else if (key.upArrow) actions.move(-1);
   else if (key.downArrow) actions.move(1);
+  else if (key.pageUp) actions.move(-actions.pageRows);
+  else if (key.pageDown) actions.move(actions.pageRows);
   else if (key.leftArrow) actions.onCycle?.(entry, -1);
   else if (key.rightArrow) actions.onCycle?.(entry, 1);
 }
@@ -369,7 +397,7 @@ export function Picker({
       }
       if (key.shift || key.ctrl || key.meta) return;
       if (entry === undefined) return;
-      applyEntryKey(key, entry, { onChoose, onCycle, move });
+      applyEntryKey(key, entry, { onChoose, onCycle, move, pageRows: pageRows(model, budget) });
     },
     { isActive: active },
   );

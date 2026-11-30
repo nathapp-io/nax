@@ -12,6 +12,7 @@ import {
   isEffortLevel,
   withEffort,
 } from "@/chat";
+import { helpSummary } from "./help-picker";
 import { type PickerEntry, type PickerModel, pickerModel } from "./picker-model";
 import type { PickerKind } from "./slash-commands";
 import type { TranscriptEntry } from "./transcript-model";
@@ -43,6 +44,12 @@ export interface ChatPickerOptions {
   show(entry: TranscriptEntry): void;
   /** Open the full-screen view of a background agent task: what Enter on an agent row does. */
   openAgent?(id: string): void;
+  /**
+   * Run the command a help row names, by its unprefixed name (US-004). The screen submits the
+   * line as if it had been typed, so the choice meets the turn's busy guard and the listing
+   * sink exactly as a typed line does. Absent: every help row only closes the overlay.
+   */
+  runCommand?(name: string): void;
 }
 
 /** What the screen holds while a picker is open. */
@@ -113,6 +120,8 @@ function modelOf(state: PickerState, current: ChatHostState, host: ChatHost): Pi
     modelNote: (model) => host.modelNote?.(model),
     ...(state.kind === "jobs" && host.jobs ? { jobs: host.jobs.list() } : {}),
     ...(state.kind === "jobs" && host.tasks ? { tasks: host.tasks.list() } : {}),
+    // The help overlay counts what the slash menu lists, which only the host's catalog knows.
+    ...(state.kind === "help" ? { helpSummary: helpSummary(host) } : {}),
     ...(state.sessions === undefined ? {} : { sessions: state.sessions }),
     ...(state.warning === undefined ? {} : { warning: state.warning }),
   });
@@ -128,7 +137,14 @@ function modelOf(state: PickerState, current: ChatHostState, host: ChatHost): Pi
  * rejection after an escape — or after a second `/resume` — neither an error the user never
  * asked about nor a stale list over the wrong picker.
  */
-export function useChatPicker({ host, runControl, onError, show, openAgent }: ChatPickerOptions): ChatPicker {
+export function useChatPicker({
+  host,
+  runControl,
+  onError,
+  show,
+  openAgent,
+  runCommand,
+}: ChatPickerOptions): ChatPicker {
   const [state, setState] = useState<PickerState | undefined>(undefined);
   /** Counts openings, so a `listSessions()` that settles late is dropped rather than drawn. */
   const openings = useRef(0);
@@ -204,6 +220,18 @@ export function useChatPicker({ host, runControl, onError, show, openAgent }: Ch
         else void showOutput(entry);
         return;
       }
+      // The help overlay answers no host control of its own (US-003): its rows name no session
+      // action, so nothing is resumed and nothing is switched — which is what keeps a built-in's
+      // name from reaching `actionFor`. It closes first, so its lifecycle cleanup has already
+      // run when the command it names starts; a row with a command name then hands that name to
+      // the screen, which submits it as a typed line would be (US-004). The empty-valued rows —
+      // the `Keyboard` heading and the keys under it — only close.
+      if (kind === "help") {
+        openings.current += 1;
+        setState(undefined);
+        if (entry.value !== "") runCommand?.(entry.value);
+        return;
+      }
       // A session another process holds is not resumed from here: the row warns instead, and
       // the list stays open so the user can pick another one. The authoritative lock is the
       // host's (`host.resume`), which is why this is only what the storage layer reported.
@@ -222,7 +250,7 @@ export function useChatPicker({ host, runControl, onError, show, openAgent }: Ch
       pending.current = new Map();
       void runControl(() => actionFor(host, kind, chosen));
     },
-    [state, host, runControl, showOutput, openAgent],
+    [state, host, runControl, showOutput, openAgent, runCommand],
   );
 
   /** Draw `warning` (or clear it) on the picker that is open now; a picker closed since is left alone. */

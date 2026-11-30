@@ -53,13 +53,44 @@ export function formatSkillsListing(catalog: ResourceCatalog): string {
 }
 
 function packageLines(pkg: ResourcePackage): string[] {
-  return [
-    `${pkg.id}  skills ${pkg.skills.length}, commands ${pkg.commands.length}, agents ${pkg.agents.length}, mcp ${pkg.mcpServers.length}, hooks ${pkg.hooks.length} (not executed)`,
-    ...pkg.diagnostics.map(diagnosticLine),
-  ];
+  return [`${pkg.id}  ${packageCounts(pkg)}`, ...pkg.diagnostics.map(diagnosticLine)];
 }
 
-/** Deferred capabilities are visible, but are never delivered or executed here. */
+/**
+ * What nax does with hooks a Claude Code setting or plugin declares: it lists them and runs
+ * none of them. The hooks nax does run are the agent's own, from `.nax/hooks.json`.
+ */
+export const CLAUDE_HOOKS_NOTE =
+  "hooks from Claude Code settings and plugins are not run by nax; nax runs agent hooks from .nax/hooks.json (project) and ~/.nax/hooks.json (global)";
+
+/** The origins whose hooks are Claude Code's: listed, counted, and never run by nax. */
+const CLAUDE_HOOK_ORIGINS: ReadonlySet<ResourceOrigin["kind"]> = new Set([
+  "claude-plugin",
+  "claude-user",
+  "claude-project",
+]);
+
+/**
+ * A package's declared counts. A package that declares no hooks ends at its MCP count —
+ * `hooks 0` says nothing a reader of `/plugins` needs — and one that declares any names the
+ * count with what nax does not do with them.
+ */
+function packageCounts(pkg: ResourcePackage): string {
+  const counts = `skills ${pkg.skills.length}, commands ${pkg.commands.length}, agents ${pkg.agents.length}, mcp ${pkg.mcpServers.length}`;
+  return pkg.hooks.length === 0 ? counts : `${counts}, hooks ${pkg.hooks.length} (not run by nax)`;
+}
+
+/** The one line explaining the hooks a Claude Code setting or plugin declares, or nothing at all. */
+function claudeHooksNote(catalog: ResourceCatalog): readonly string[] {
+  const declared = catalog.packages.some((pkg) => CLAUDE_HOOK_ORIGINS.has(pkg.origin.kind) && pkg.hooks.length > 0);
+  return declared ? [CLAUDE_HOOKS_NOTE] : [];
+}
+
+/**
+ * Deferred capabilities are visible, but are never delivered or executed here. The Claude
+ * Code section keeps its package and discovery-diagnostic lines in catalog order, and ends
+ * with the one hooks note when a Claude Code setting or plugin declares hooks.
+ */
 export function formatPluginsListing(
   catalog: ResourceCatalog,
   naxPlugins: readonly Pick<NaxPlugin, "name" | "provides">[],
@@ -75,6 +106,7 @@ export function formatPluginsListing(
   return [
     "Claude Code plugins",
     ...(claude.length ? claude : ["(none)"]),
+    ...claudeHooksNote(catalog),
     "",
     "nax plugins",
     ...(nax.length ? nax : ["(none)"]),

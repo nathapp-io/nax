@@ -135,6 +135,16 @@ function mount(options: { cwd?: string } = {}) {
       .map((row) => row.trimEnd());
   /** The whole frame, for a case that only cares whether a line is on it. */
   const frame = (): string => rows().join("\n");
+  /** Give the screen a terminal size: ink's testing stream reports none until one is defined. */
+  const resize = async (columns: number, terminalRows: number): Promise<void> => {
+    await Promise.resolve(
+      act(async () => {
+        Object.defineProperty(ui.stdout, "columns", { value: columns, configurable: true });
+        Object.defineProperty(ui.stdout, "rows", { value: terminalRows, configurable: true });
+        ui.stdout.emit("resize");
+      }),
+    );
+  };
   /**
    * The prompt's own text row. It is the **last** `> ` row on the frame, because a submitted
    * line also draws a `> ` row — in the transcript, above the input.
@@ -182,6 +192,7 @@ function mount(options: { cwd?: string } = {}) {
     send,
     rows,
     frame,
+    resize,
     promptRow,
     press,
     type,
@@ -261,10 +272,12 @@ describe("/image reads the file it is given", () => {
 describe("/image in the command surfaces", () => {
   test("AC-7 /help lists the image command directly after /plugins", async () => {
     const ui = mount();
+    // The overlay draws every row at this size, so /image's own row is on the frame.
+    await ui.resize(80, 40);
     await ui.submit("/help");
-    ui.press("\u001b[5~");
     expect(ui.frame(), "/help lists /image directly after /plugins").toContain(
-      "/plugins  List plugins and what they provide\n/image  Attach an image to the next message",
+      // Each label is padded to nine columns and the description follows two spaces later.
+      "/plugins   List plugins and what they provide\n  /image     Attach an image to the next message",
     );
   });
 

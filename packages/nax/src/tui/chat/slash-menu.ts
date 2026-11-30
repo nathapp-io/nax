@@ -15,6 +15,7 @@
  * component carries no state the screen cannot see.
  */
 import type { ChatHost } from "@/chat";
+import type { CommandResource, ResourceCatalog, SkillResource } from "@/resources";
 import { oneLine } from "./layout-lines";
 import { acpBrainOf, acpBrainOfModel, COMMAND_DESCRIPTIONS, COMMANDS } from "./slash-commands";
 import { sanitizeText } from "./styled-line";
@@ -23,6 +24,54 @@ import { sanitizeText } from "./styled-line";
 export interface SlashMenuItem {
   readonly name: string;
   readonly description: string;
+}
+
+/** The catalog's commands and skills that `/name` runs: one per name, in catalog order. */
+export interface CatalogMenuEntries {
+  readonly commands: readonly CommandResource[];
+  readonly skills: readonly SkillResource[];
+}
+
+/** An empty listing, for a host whose catalog is absent. */
+const NO_ENTRIES: CatalogMenuEntries = { commands: [], skills: [] };
+
+/** The names a built-in answers before any catalog resource of the same name is looked at. */
+const BUILTIN_NAMES: ReadonlySet<string> = new Set(COMMANDS);
+
+/**
+ * True when `/name` runs this command: it is the winner for its name — a later package's copy
+ * of the name is shadowed — and no built-in answers the name first. The winner is the object
+ * `findCommand` returns, compared by identity because `buildResourceCatalog` indexes the very
+ * object it lists.
+ */
+function isListedCommand(catalog: ResourceCatalog, command: CommandResource): boolean {
+  return catalog.findCommand(command.name) === command && !BUILTIN_NAMES.has(command.name);
+}
+
+/**
+ * True when `/name` runs this skill: as for a command, it is the winner for its name and no
+ * built-in answers the name — and no catalog command wins it, because `runSlashCommand` looks a
+ * command up before it looks a skill up.
+ */
+function isListedSkill(catalog: ResourceCatalog, skill: SkillResource): boolean {
+  return (
+    catalog.findSkill(skill.name) === skill &&
+    !BUILTIN_NAMES.has(skill.name) &&
+    catalog.findCommand(skill.name) === undefined
+  );
+}
+
+/**
+ * The winners `slashMenuItems` lists; empty lists for an absent catalog. One per name: a
+ * shadowed resource keeps its qualified name (`/<plugin>:<name>`) reachable through
+ * `findCommand`/`findSkill`, but the menu does not draw a row `/name` would not run.
+ */
+export function catalogMenuEntries(catalog: ResourceCatalog | undefined): CatalogMenuEntries {
+  if (catalog === undefined) return NO_ENTRIES;
+  return {
+    commands: catalog.commands.filter((command) => isListedCommand(catalog, command)),
+    skills: catalog.skills.filter((skill) => isListedSkill(catalog, skill)),
+  };
 }
 
 /**
@@ -57,16 +106,24 @@ export function slashMenuItemsForModel(catalog: SlashMenuHost["catalog"], model:
 }
 
 function catalogItems(catalog: SlashMenuHost["catalog"]): readonly SlashMenuItem[] {
-  return [
-    ...(catalog?.commands ?? []).map((entry) => ({
-      name: displayText(entry.name),
-      description: displayText(`(command) ${entry.description ?? ""}`),
-    })),
-    ...(catalog?.skills ?? []).map((entry) => ({
-      name: displayText(entry.name),
-      description: displayText(`(skill) ${entry.description}`),
-    })),
-  ];
+  const entries = catalogMenuEntries(catalog);
+  return [...entries.commands.map(commandItem), ...entries.skills.map(skillItem)];
+}
+
+/**
+ * `(command) <description>`; a description that is absent, empty or only whitespace leaves the
+ * tag alone, with no trailing gap to draw. The description itself is kept as written, so the
+ * sanitisation below is what makes it display-safe.
+ */
+function commandItem(entry: CommandResource): SlashMenuItem {
+  const description = entry.description ?? "";
+  const text = description.trim() === "" ? "(command)" : `(command) ${description}`;
+  return { name: displayText(entry.name), description: displayText(text) };
+}
+
+/** `(skill) <description>`; a skill's description is required by its parser, so it always follows. */
+function skillItem(entry: SkillResource): SlashMenuItem {
+  return { name: displayText(entry.name), description: displayText(`(skill) ${entry.description}`) };
 }
 
 /**
@@ -93,6 +150,20 @@ export function filterSlashMenu(items: readonly SlashMenuItem[], input: string):
 
 /** The most rows the menu draws at once; past this the window follows the pointer. */
 export const SLASH_MENU_MAX_ROWS = 8;
+
+/** The rows a terminal's height buys the menu: it claims a third of the screen at most. */
+const ROWS_PER_TERMINAL_ROW = 3;
+
+/**
+ * The most rows the menu asks for on a terminal `terminalRows` tall: a third of it, never
+ * under `SLASH_MENU_MAX_ROWS`. A tall terminal has the room for a longer menu, so it draws
+ * one; a short one, or a caller that cannot report a height, keeps the eight-row floor and
+ * lets the frame allocator cap it further by the rows it can spare.
+ */
+export function slashMenuMaxRows(terminalRows?: number): number {
+  if (terminalRows === undefined || !Number.isFinite(terminalRows) || terminalRows <= 0) return SLASH_MENU_MAX_ROWS;
+  return Math.max(SLASH_MENU_MAX_ROWS, Math.floor(terminalRows / ROWS_PER_TERMINAL_ROW));
+}
 
 /** The first match's index, and where the pointer starts for every query. */
 const FIRST_MATCH = 0;
@@ -141,9 +212,10 @@ export interface SlashMenuQueryState {
   /** True while the menu owns the keys and the rows under the input. */
   readonly open: boolean;
   /**
-   * The rows the menu would draw: at most `SLASH_MENU_MAX_ROWS`, none while it is closed. The
-   * screen caps this by the room the bottom region can spare (`menuRowsFor`), so a short
-   * terminal draws a shorter window rather than a frame taller than the screen.
+   * The rows the menu would draw: at most `slashMenuMaxRows` for the terminal's height — the
+   * eight-row floor, or a third of a taller screen — and none while it is closed. The screen
+   * caps this by the room the bottom region can spare (`menuRowsFor`), so a short terminal
+   * draws a shorter window rather than a frame taller than the screen.
    */
   readonly rows: number;
   /**
@@ -167,6 +239,11 @@ export function slashMenuQueryState(input: {
   readonly dismissed?: string;
   /** True while another surface — an ask card, a picker — owns the bottom region. */
   readonly blocked: boolean;
+  /**
+   * The terminal's height, when the screen knows it: a taller terminal asks for a longer
+   * menu (`slashMenuMaxRows`). Absent leaves the eight-row cap every other caller gets.
+   */
+  readonly terminalRows?: number;
 }): SlashMenuQueryState {
   const matches = input.blocked ? null : filterSlashMenu(input.items, input.query);
   const open = matches !== null && matches.length > 0 && input.dismissed !== input.query;
@@ -174,7 +251,7 @@ export function slashMenuQueryState(input: {
     query: input.query,
     matches,
     open,
-    rows: open ? slashMenuRows(matches.length) : 0,
+    rows: open ? slashMenuRows(matches.length, slashMenuMaxRows(input.terminalRows)) : 0,
     reopen: input.dismissed !== undefined && input.dismissed !== input.query,
   };
 }

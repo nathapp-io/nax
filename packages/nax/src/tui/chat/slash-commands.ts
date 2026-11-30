@@ -17,15 +17,18 @@ import { NaxError } from "@/errors";
 import { formatMemoryStatus, formatMemorySyncResult } from "@/memory";
 import { buildChatFeatureMessage, buildSkillInvocationMessage } from "@/prompts";
 import { buildResourceCatalog, formatPluginsListing, formatSkillsListing } from "@/resources";
-import { CHAT_KEYBOARD_HELP, resourceHelp } from "./help-text";
 
 /** The no-argument commands whose argument is chosen in a picker rather than typed. */
-export type PickerKind = "model" | "resume" | "mode" | "effort" | "jobs";
+export type PickerKind = "model" | "resume" | "mode" | "effort" | "jobs" | "help";
 
 export type SlashOutcome =
   | { kind: "send"; message: string }
   | { kind: "command"; name: string; template: string; rest: string }
-  /** `/model`, `/resume`, `/mode` and `/effort` without arguments, and `/jobs`, open the named picker. */
+  /**
+   * `/model`, `/resume`, `/mode`, `/effort`, `/jobs` and `/help` without arguments open the
+   * named picker. The help overlay's rows are the built-ins, the chat's keys and the catalog's
+   * summary (US-003).
+   */
   | { kind: "picker"; picker: PickerKind }
   /**
    * `/compact` asks the screen to compact the conversation (US-005). The screen runs it
@@ -96,7 +99,7 @@ export const COMMAND_DESCRIPTIONS = {
   image: "Attach an image to the next message",
   mcp: "List MCP servers",
   agents: "List agents",
-  compact: "compact the conversation history",
+  compact: "Compact the conversation history",
   jobs: "Show nax jobs and background tasks",
   memory: "Show memory notes and sync status",
   quit: "Quit nax chat",
@@ -107,7 +110,6 @@ export const COMMAND_DESCRIPTIONS = {
  * listing entry per run; every other command's text becomes a notice entry instead.
  */
 export const LISTING_TITLES: ReadonlyMap<string, string> = new Map([
-  ["help", "Commands"],
   ["skills", "Skills"],
   ["plugins", "Plugins"],
   ["mcp", "MCP servers"],
@@ -208,15 +210,6 @@ function acpDispatch(
   if (own === undefined) return undefined;
   show(`/${command.name} is not available on ${acpAgentLabel(brain.agent)}: it uses its own ${own}`);
   return { outcome: undefined };
-}
-
-function formatHelp(host: ChatHost, brain: ChatAcpModel | undefined): string {
-  const builtins = COMMANDS.map((name) => `/${name}  ${COMMAND_DESCRIPTIONS[name]}`);
-  if (brain) return [...builtins, "", CHAT_KEYBOARD_HELP].join("\n");
-  // An empty catalog has no summary: joining an undefined line would leave a second blank row
-  // between the commands and the keys, so the absent line is dropped before the join.
-  const summary = resourceHelp(host.catalog?.commands.length ?? 0, host.catalog?.skills.length ?? 0);
-  return [...builtins, ...(summary === undefined ? [] : [summary]), "", CHAT_KEYBOARD_HELP].join("\n");
 }
 
 /** `/jobs` opens the jobs picker, ignoring any argument, when the host has jobs or tasks. */
@@ -377,8 +370,9 @@ export async function runSlashCommand(
   if (stepped) return stepped.outcome;
   switch (command.name) {
     case "help":
-      show(formatHelp(host, brain));
-      break;
+      // The screen draws the overlay: the rows, the alignment and the summary all belong to
+      // the picker, so `/help` prints nothing into the transcript (US-003).
+      return { kind: "picker", picker: "help" };
     case "skills":
       show(formatSkillsListing(host.catalog ?? buildResourceCatalog([])));
       break;

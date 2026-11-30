@@ -12,6 +12,7 @@ import {
 } from "@/chat";
 import type { BackgroundTask } from "@/chat/background/task-types";
 import type { ChatJob } from "@/chat/jobs/job-types";
+import { HELP_TITLE, helpPickerModel } from "./help-picker";
 import { oneLine } from "./layout-lines";
 import { relativeTime } from "./relative-time";
 import type { PickerKind } from "./slash-commands";
@@ -25,13 +26,18 @@ export const MAX_JOB_PICKER_ROWS = 20;
 /** Ended jobs and tasks the picker keeps after the running ones; older ended rows are counted, not drawn (#2817). */
 export const MAX_ENDED_JOB_PICKER_ROWS = 5;
 
-/** The title each kind of picker draws, in the words the design fixes. */
+/**
+ * The title each kind of picker draws, in the words the design fixes. The help overlay's title
+ * is `HELP_TITLE`, which `help-picker.ts` also draws its model with, so the entry here is what
+ * keeps this record exhaustive over `PickerKind` rather than a second copy of the words.
+ */
 const TITLES = {
   model: "Switch model",
   resume: "Resume a session",
   mode: "Permission mode",
   effort: "Reasoning effort",
   jobs: "Jobs and tasks · enter output · ctrl+x stop",
+  help: HELP_TITLE,
 } as const satisfies Record<PickerKind, string>;
 
 /** The permission modes in the order the picker offers them, with what each one means. */
@@ -104,6 +110,8 @@ export interface PickerModelInput {
   readonly tasks?: readonly BackgroundTask[];
   /** Why a model's row cannot be used right now (an ACP agent that is not installed), if it cannot. */
   readonly modelNote?: (model: string) => string | undefined;
+  /** The catalog summary the help overlay draws under its rows; absent on an empty catalog or an ACP brain. */
+  readonly helpSummary?: string;
 }
 
 /** Display-safe single-row text: a model string and a session's title are not the theme's. */
@@ -318,6 +326,8 @@ function jobsPickerModel(input: PickerModelInput): PickerModel {
 
 /** The rows one kind of picker offers. */
 export function pickerModel(input: PickerModelInput): PickerModel {
+  // The help overlay is its own list — built-ins, keys and a summary note (US-003).
+  if (input.kind === "help") return helpPickerModel({ summary: input.helpSummary });
   if (input.kind === "jobs") return jobsPickerModel(input);
   if (input.kind === "mode") return { kind: "mode", title: TITLES.mode, entries: modeEntries(input) };
   if (input.kind === "effort") {

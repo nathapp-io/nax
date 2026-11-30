@@ -42,7 +42,6 @@ function mount(
     resumeHistory?: ChatHistory;
     title?: string;
     missingHistory?: boolean;
-    resource?: string;
     interrupted?: boolean;
     unsafeSandbox?: boolean;
     model?: string;
@@ -62,7 +61,6 @@ function mount(
     current: () => state,
     history: () => history,
     notice: () => (options.interrupted ? INTERRUPTED : undefined),
-    resourceNotice: () => options.resource,
     start: async () => {},
     close: async () => {},
     cancel: () => {},
@@ -311,12 +309,6 @@ describe("ChatApp session transcript", () => {
     expect(ui.frame()).not.toContain("<skill");
   });
 
-  test("AC-9 resource mount notice follows replay", async () => {
-    const ui = mount({ history: HISTORY, resource: "resource notice" });
-    await Promise.resolve(act(async () => {}));
-    inOrder(ui.frame(), WELCOME, "earlier question", "earlier answer", "resumed first session", "resource notice");
-  });
-
   test("AC-10 identical interruption notice follows each session rebuild", async () => {
     const ui = mount({ interrupted: true });
     for (const id of ["s2", "s3"]) {
@@ -328,13 +320,12 @@ describe("ChatApp session transcript", () => {
   });
 
   test("sandbox mount warning follows opening replay without erasing other mount notices", async () => {
-    const ui = mount({ history: HISTORY, interrupted: true, resource: "resource notice", unsafeSandbox: true });
+    const ui = mount({ history: HISTORY, interrupted: true, unsafeSandbox: true });
     await Promise.resolve(act(async () => {}));
     inOrder(
       ui.frame(),
       "earlier answer",
       "resumed first session",
-      "resource notice",
       INTERRUPTED,
       "sandbox unavailable: commands run outside the sandbox",
     );

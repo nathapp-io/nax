@@ -159,6 +159,16 @@ function mountScreen(options: ScreenOptions = {}) {
       .split("\n")
       .map((row) => row.trimEnd());
   const frame = (): string => rows().join("\n");
+  /** Give the screen a terminal size: ink's testing stream reports none until one is defined. */
+  const resize = async (columns: number, terminalRows: number): Promise<void> => {
+    await Promise.resolve(
+      act(async () => {
+        Object.defineProperty(ui.stdout, "columns", { value: columns, configurable: true });
+        Object.defineProperty(ui.stdout, "rows", { value: terminalRows, configurable: true });
+        ui.stdout.emit("resize");
+      }),
+    );
+  };
   /** A keypress in its own act, for a key that does its work synchronously. */
   const press = (sequence: string): void => {
     act(() => {
@@ -238,6 +248,7 @@ function mountScreen(options: ScreenOptions = {}) {
     steerWith,
     current,
     endTurn,
+    resize,
   };
 }
 
@@ -624,7 +635,13 @@ describe("ctrl+s when the host throws", () => {
 });
 
 describe("/help names ctrl+s", () => {
-  /** The listing's own rows, in the order the transcript draws them. */
+  /**
+   * The overlay's rows with the pointer's two columns off and trailing blanks dropped: a
+   * built-in's label and a keyboard line both start at column zero.
+   */
+  const overlayRows = (rows: readonly string[]): readonly string[] => rows.map((row) => row.slice(2).trimEnd());
+
+  /** The overlay's built-in rows, in the order it draws them. */
   const listingRows = (rows: readonly string[]): readonly string[] => rows.filter((row) => row.startsWith("/"));
 
   test.each([
@@ -632,15 +649,18 @@ describe("/help names ctrl+s", () => {
     ["AC-21", ACP_MODEL],
   ])("%s ends with the ctrl+s line, after the built-in commands", async (_ac, model) => {
     const ui = mountScreen({ model });
+    // Tall enough for the whole overlay: the keyboard block is its last rows.
+    await ui.resize(80, 40);
     await ui.submit("/help");
-    const rows = ui.rows();
-    const hint = rows.findIndex((row) => row.trimEnd() === STEER_HINT);
+    const rows = overlayRows(ui.rows());
+    const hint = rows.findIndex((row) => row === STEER_HINT);
     expect(hint).toBeGreaterThanOrEqual(0);
-    // After the last built-in, and the last row of the listing.
+    // After the last built-in, and the last row of the overlay.
     expect(listingRows(rows).at(-1)).toBe(LAST_BUILTIN);
+    expect(rows.indexOf(LAST_BUILTIN)).toBeLessThan(hint);
     expect(rows.slice(hint + 1).filter((row) => row.startsWith("/"))).toEqual([]);
   });
 });
 
 /** The last built-in `/help` lists: the line the ctrl+s hint follows. */
-const LAST_BUILTIN = "/quit  Quit nax chat";
+const LAST_BUILTIN = "/quit      Quit nax chat";
