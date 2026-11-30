@@ -3,6 +3,7 @@ import { cleanup, render } from "ink-testing-library";
 import { act } from "react";
 import { type ChatHistory, type ChatHost, type ChatHostState, createChatAskController } from "@/chat";
 import { ChatApp } from "@/tui/chat";
+import { CONTINUE_HINT } from "@/tui/chat/session-transcript";
 
 const INTERRUPTED = "The last turn was interrupted. Send a message to continue it.";
 const SKILL_TITLE = '<skill name="superpowers:brainstorming" source="test">body</skill>';
@@ -215,6 +216,22 @@ describe("ChatApp session transcript", () => {
     expect(ui.frame()).not.toContain("private skill body");
     await ui.key("\u000f");
     expect(ui.frame()).toContain("private skill body");
+  });
+
+  test("a fresh session's empty input offers the starter example", () => {
+    expect(mount().frame()).toContain('Try "explain how nax run picks a model"');
+  });
+
+  test("a resumed session's empty input offers to continue, not the starter example", () => {
+    const frame = mount({ history: HISTORY }).frame();
+    expect(frame).toContain(CONTINUE_HINT);
+    expect(frame).not.toContain('Try "explain');
+  });
+
+  test("the input offers to continue once a message is sent", async () => {
+    const ui = mount();
+    await ui.command("first message");
+    expect(ui.frame()).toContain(CONTINUE_HINT);
   });
 
   test("AC-2 replays opening history after welcome", () => {

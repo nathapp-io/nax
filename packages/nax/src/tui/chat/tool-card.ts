@@ -9,6 +9,7 @@
 import { TOOL_RESULT_PREVIEW_BYTES } from "@nathapp/nax-agent";
 import { GENERAL_AGENT_NAME } from "@/chat";
 import { describeImageParts } from "@/chat/images";
+import { SKILL_BASE_DIR_PREFIX } from "@/resources";
 import { formatDuration } from "./duration";
 import { resultFieldLines } from "./tool-result-fields";
 import { isProviderTool, providerToolTitle } from "./tool-titles";
@@ -376,12 +377,42 @@ function imageReadSummary(preview: string): string | undefined {
 }
 
 /** `+` marks a preview that filled the byte cap nax-agent applies, so its count is a floor. */
+/**
+ * `<verb> N lines` over `counted`, with `+` when `preview` filled the result byte cap (more was cut).
+ * Read and Skill share it so their counts cannot drift.
+ */
+function countedLines(verb: string, counted: string, preview: string): CardLine {
+  const filledCap = Buffer.byteLength(preview, "utf8") >= TOOL_RESULT_PREVIEW_BYTES;
+  return muted(`${verb} ${linesLabel(lineCount(counted), filledCap ? "+" : "")}`);
+}
+
 function readSummary(entry: ToolEntry): Capped<CardLine> {
   const preview = previewText(entry);
   const image = imageReadSummary(preview);
   if (image !== undefined) return { shown: [muted(`Read ${image}`)], hidden: 0 };
-  const filledCap = Buffer.byteLength(preview, "utf8") >= TOOL_RESULT_PREVIEW_BYTES;
-  return { shown: [muted(`Read ${linesLabel(lineCount(preview), filledCap ? "+" : "")}`)], hidden: 0 };
+  return { shown: [countedLines("Read", preview, preview)], hidden: 0 };
+}
+
+/** What separates the skill provider's base-directory header from the skill body. */
+const SKILL_HEADER_END = "\n\n";
+
+/**
+ * A loaded skill's text without the base-directory header the model needs and a reader does not.
+ * Only a skill body carries the header: a reference-file load (`file` set) is counted as it is.
+ * A header the byte cap cut short leaves no body, so the card says Done.
+ */
+function skillBody(entry: ToolEntry, preview: string): string {
+  if (stringField(entry.input, "file") !== undefined || !preview.startsWith(SKILL_BASE_DIR_PREFIX)) return preview;
+  const end = preview.indexOf(SKILL_HEADER_END);
+  return end === -1 ? "" : preview.slice(end + SKILL_HEADER_END.length);
+}
+
+/** A Skill card reports how much it loaded, never the base-directory line its result starts with. */
+function skillSummary(entry: ToolEntry): Capped<CardLine> {
+  const preview = previewText(entry);
+  const body = skillBody(entry, preview);
+  if (body.trim() === "") return { shown: [muted(DONE)], hidden: 0 };
+  return { shown: [countedLines("Loaded", body, preview)], hidden: 0 };
 }
 
 function bashSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
@@ -433,6 +464,8 @@ function okSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
       return askHumanSummary(entry, expanded);
     case AGENT_RUN_TOOL:
       return agentSummary(entry, expanded);
+    case SKILL_LOAD_TOOL:
+      return skillSummary(entry);
     default:
       return showsResultFields(entry.name) ? providerSummary(entry, expanded) : textSummary(entry);
   }

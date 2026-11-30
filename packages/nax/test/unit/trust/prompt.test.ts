@@ -49,9 +49,7 @@ describe("promptTrustChoice", () => {
 
     await trust.promptTrustChoice("/r/p", "/r");
 
-    expect(asked).toBe(
-      "Trust /r/p? nax will run this project's plugins, hooks, MCP servers and test commands. [y]es / [p]arent (/r) / [N]o ",
-    );
+    expect(asked).toBe(QUESTION_WITH_PARENT);
   });
 
   test("US-002 AC19: refuses the parent choice when no parent was offered", async () => {
@@ -69,11 +67,32 @@ describe("promptTrustChoice", () => {
 
     await trust.promptTrustChoice("/home/u/p", null);
 
-    expect(asked).toBe(
-      "Trust /home/u/p? nax will run this project's plugins, hooks, MCP servers and test commands. [y]es / [N]o ",
-    );
+    expect(asked).toBe(QUESTION_WITHOUT_PARENT);
   });
 });
+
+/** The question asked when a parent folder can be trusted: one fact per line, then the choices. */
+const QUESTION_WITH_PARENT = [
+  "Trust this folder?",
+  "  /r/p",
+  "  nax will run this project's plugins, hooks, MCP servers and test commands.",
+  "",
+  "  y  trust this folder",
+  "  p  trust the parent folder and every project under it: /r",
+  "  N  do not trust it (default)",
+  "Answer [y/p/N]: ",
+].join("\n");
+
+/** The question asked when no parent may be trusted: the parent choice is not offered. */
+const QUESTION_WITHOUT_PARENT = [
+  "Trust this folder?",
+  "  /home/u/p",
+  "  nax will run this project's plugins, hooks, MCP servers and test commands.",
+  "",
+  "  y  trust this folder",
+  "  N  do not trust it (default)",
+  "Answer [y/N]: ",
+].join("\n");
 
 const PROMPT_MODULE = new URL("../../../src/trust/prompt.ts", import.meta.url).pathname;
 
@@ -121,9 +140,7 @@ describe("production trust prompt input", () => {
     const result = await runPromptThenReadStdin(input);
 
     expect(result.choice).toBe(choice);
-    expect(result.stderr).toBe(
-      "Trust /r/p? nax will run this project's plugins, hooks, MCP servers and test commands. [y]es / [p]arent (/r) / [N]o ",
-    );
+    expect(result.stderr).toBe(QUESTION_WITH_PARENT);
   });
 
   test("#2733: leaves stdin readable for the reader that follows the prompt", async () => {

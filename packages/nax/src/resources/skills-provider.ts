@@ -57,6 +57,12 @@ async function readReference(skill: SkillResource, name: string, file: string): 
   }
 }
 
+/**
+ * The line a loaded skill body starts with, naming where its relative files live. The model
+ * needs it; the chat card leaves it out of the summary it draws.
+ */
+export const SKILL_BASE_DIR_PREFIX = "Base directory for this skill: ";
+
 async function loadSkill(catalog: ResourceCatalog, input: Record<string, unknown>): Promise<ToolResult> {
   const { name, file } = input;
   if (typeof name !== "string" || (file !== undefined && typeof file !== "string")) {
@@ -72,7 +78,7 @@ async function loadSkill(catalog: ResourceCatalog, input: Record<string, unknown
   }
   if (file !== undefined) return readReference(skill, name, file);
   if (!skill.modelInvocable) return failure(`skill ${name} can only be invoked by the user`);
-  return { content: `Base directory for this skill: ${skill.baseDir}\n\n${skill.body}` };
+  return { content: `${SKILL_BASE_DIR_PREFIX}${skill.baseDir}\n\n${skill.body}` };
 }
 
 /** Lazily share even an in-flight catalog load for this provider's lifetime. */

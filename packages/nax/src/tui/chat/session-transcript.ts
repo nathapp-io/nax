@@ -32,3 +32,14 @@ export function sessionTranscript(host: ChatHost): readonly TranscriptEntry[] {
   }
   return rows;
 }
+
+/** What an empty input offers once the session holds a conversation, in place of the starter example. */
+export const CONTINUE_HINT = "Continue the conversation · / for commands";
+
+/**
+ * The empty input's hint for these rows: `CONTINUE_HINT` once a message is in the transcript
+ * (a resumed history, or one sent here), otherwise none, so the input keeps its starter example.
+ */
+export function idleInputHint(entries: readonly TranscriptEntry[]): string | undefined {
+  return entries.some((entry) => entry.kind === "user" || entry.kind === "skill") ? CONTINUE_HINT : undefined;
+}

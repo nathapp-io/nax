@@ -261,7 +261,8 @@ describe("source renderChat physical resize", () => {
         await call("/idle");
         const idle = await until(
           current,
-          (frame) => !frame.includes("Writing") && !frame.includes("Thinking") && frame.includes("Try"),
+          // The idle input's hint: the starter example or, once a message is in, the continue hint.
+          (frame) => !frame.includes("Writing") && !frame.includes("Thinking") && frame.includes("/ for commands"),
         );
         const expectedIdle = await until(
           () => capture(true),

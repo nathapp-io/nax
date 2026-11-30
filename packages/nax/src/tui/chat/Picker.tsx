@@ -58,6 +58,9 @@ const FIRST_ENTRY = 0;
 /** The columns between a row's label and what follows it: the pointer's own gap. */
 const COLUMN_GAP = "  ";
 
+/** A padded label column takes at most 1/LABEL_COLUMN_SHARE of the picker's width. */
+const LABEL_COLUMN_SHARE = 2;
+
 /** The marker a list puts on the value the session is already on. */
 const CURRENT_MARK = "(current)";
 
@@ -170,10 +173,26 @@ function heldLabel(pid: number): string {
   return `in use (pid ${pid})`;
 }
 
+/**
+ * The column every detail starts after: the widest label among the drawn rows that carry a
+ * detail (a long id scrolled out of the window does not widen the rows on screen), capped at
+ * half the picker so one long label cannot push the others' details off the row.
+ */
+function labelColumns(entries: readonly PickerEntry[], columns: number): number {
+  const widest = Math.max(
+    0,
+    ...entries.filter((entry) => entry.detail !== undefined).map((e) => displayWidth(e.label)),
+  );
+  return Math.min(widest, Math.floor(columns / LABEL_COLUMN_SHARE));
+}
+
 /** One entry: the pointer, its label, then the detail, the marker and its holder's column. */
-function entryRow(entry: PickerEntry, chosen: boolean, theme: ChatTheme, columns: number): StyledLine {
+function entryRow(entry: PickerEntry, chosen: boolean, theme: ChatTheme, columns: number, labelWidth = 0): StyledLine {
   const spans: Span[] = [pointerPrefix(theme, chosen), styled(entry.label, chosen ? { bold: true } : {})];
-  if (entry.detail !== undefined) spans.push(styled(`${COLUMN_GAP}${entry.detail}`, { color: "muted" }));
+  if (entry.detail !== undefined) {
+    const pad = SPACE.repeat(Math.max(0, labelWidth - displayWidth(entry.label)));
+    spans.push(styled(`${pad}${COLUMN_GAP}${entry.detail}`, { color: "muted" }));
+  }
   if (entry.current === true) spans.push(styled(`${COLUMN_GAP}${CURRENT_MARK}`, { color: "accent" }));
   if (entry.heldPid !== undefined) {
     spans.push(styled(`${COLUMN_GAP}${heldLabel(entry.heldPid)}`, { color: "warning" }));
@@ -204,6 +223,7 @@ export function pickerLayout(model: PickerModel, options: PickerLayoutOptions): 
   const last = Math.max(FIRST_ENTRY, model.entries.length - 1);
   const selected = Math.min(Math.max(options.selected ?? FIRST_ENTRY, FIRST_ENTRY), last);
   const first = windowStart(model.entries.length, selected, rows);
+  const labelWidth = labelColumns(model.entries.slice(first, first + rows), columns);
   const lines: StyledLine[] = [
     ruleRow(options.theme, columns),
     cutSpans([styled(displayText(model.title), { bold: true })], columns),
@@ -217,7 +237,7 @@ export function pickerLayout(model: PickerModel, options: PickerLayoutOptions): 
       : []),
     ...model.entries
       .slice(first, first + rows)
-      .map((entry, at) => entryRow(entry, first + at === selected, options.theme, columns)),
+      .map((entry, at) => entryRow(entry, first + at === selected, options.theme, columns, labelWidth)),
     ...(model.note === undefined ? [] : [noteRow(model.note, options.theme, columns)]),
     ruleRow(options.theme, columns),
   ];

@@ -69,7 +69,7 @@ import {
 import type { MouseEvents } from "./mouse-input";
 import { Picker, useChatPicker } from "./Picker";
 import { SlashMenu } from "./SlashMenu";
-import { sessionTranscript } from "./session-transcript";
+import { idleInputHint, sessionTranscript } from "./session-transcript";
 import {
   LISTING_TITLES,
   parseSlashCommand,
@@ -325,6 +325,8 @@ export function ChatApp({
   const [answerDraft, setAnswerDraft] = useState<QuestionAnswer>(NO_ANSWER);
   /** What an empty input offers instead of its placeholder: a declined ask's instruction. */
   const [hint, setHint] = useState<string | undefined>(undefined);
+  /** The empty input's hint: an owner's instruction first, then whether a conversation exists yet. */
+  const inputHint = hint ?? idleInputHint(entries);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [expanded, setExpanded] = useState(false);
   /** The query an escape put the slash menu away at; suppression ends when the text changes. */
@@ -462,7 +464,10 @@ export function ChatApp({
       // Preserve loaded-list batching: measure a newly typed query before React paints it.
       return allocateChatFrame({
         ...frameOptions,
-        input: measureInput({ ...draft, editor }, { width: size.columns, container: size.columns, busy, hint }),
+        input: measureInput(
+          { ...draft, editor },
+          { width: size.columns, container: size.columns, busy, hint: inputHint },
+        ),
         menus: rows,
       }).regions.menus.rows;
     },
@@ -481,7 +486,7 @@ export function ChatApp({
     rows: size.rows,
     ...measureFrameSurfaces({
       draft,
-      input: { width: size.columns, container: size.columns, busy, hint },
+      input: { width: size.columns, container: size.columns, busy, hint: inputHint },
       ask,
       askModel,
       answer,
@@ -1472,7 +1477,7 @@ export function ChatApp({
           active={targets.input}
           busy={busy}
           maxRows={inputBudget}
-          hint={hint}
+          hint={inputHint}
           yieldNavigation={mention.ownsNavigation}
           handle={inputHandle}
           onClearArmedChange={setClearArmed}

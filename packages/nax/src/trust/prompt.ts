@@ -14,8 +14,32 @@
 import type { Readable } from "node:stream";
 import type { TrustChoice } from "./types";
 
-/** The invariant half of the question, between the root and the choices. */
-const CONSEQUENCE = "? nax will run this project's plugins, hooks, MCP servers and test commands.";
+/** What trusting a folder lets nax do: the line under the folder the question names. */
+const CONSEQUENCE = "nax will run this project's plugins, hooks, MCP servers and test commands.";
+/** How far the folder and the choices sit in from the question, so the paths read as a block. */
+const INDENT = "  ";
+
+/**
+ * The question, one fact per line: what is asked, the folder, what trust allows, then each
+ * choice on its own row (the parent's full path on its own line, never wrapped into the
+ * sentence) and a short answer prompt. Plain text: stderr may not be a terminal.
+ */
+function trustQuestion(root: string, parent: string | null): string {
+  const choices = [
+    `${INDENT}y  trust this folder`,
+    ...(parent === null ? [] : [`${INDENT}p  trust the parent folder and every project under it: ${parent}`]),
+    `${INDENT}N  do not trust it (default)`,
+  ];
+  const keys = parent === null ? "y/N" : "y/p/N";
+  return [
+    "Trust this folder?",
+    `${INDENT}${root}`,
+    `${INDENT}${CONSEQUENCE}`,
+    "",
+    ...choices,
+    `Answer [${keys}]: `,
+  ].join("\n");
+}
 
 /**
  * Injectable seam for reading one answer. The production `ask` writes the
@@ -36,8 +60,7 @@ export const _trustPromptDeps: { ask: (question: string) => Promise<string | nul
  * caller decided no parent may be trusted.
  */
 export async function promptTrustChoice(root: string, parent: string | null): Promise<TrustChoice> {
-  const choices = parent === null ? "[y]es / [N]o " : `[y]es / [p]arent (${parent}) / [N]o `;
-  const answer = (await _trustPromptDeps.ask(`Trust ${root}${CONSEQUENCE} ${choices}`))?.trim().toLowerCase() ?? "";
+  const answer = (await _trustPromptDeps.ask(trustQuestion(root, parent)))?.trim().toLowerCase() ?? "";
   if (answer === "y" || answer === "yes") return "yes";
   // An unoffered parent choice is not consent to the parent: refuse, do not guess.
   if (parent !== null && (answer === "p" || answer === "parent")) return "parent";
