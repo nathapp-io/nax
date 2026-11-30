@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   type AgentSession,
   type AgentSessionAdapter,
+  AgentSessionError,
   attachTurnSpend,
   type BackendInfo,
   type BackendOpenContext,
@@ -222,6 +223,7 @@ describe("choiceAnswers: the port the backend is opened with (US-001)", () => {
     // Object.assign adds a value the type does not declare: the runtime validator is what this pins.
     Object.assign(options, { choiceAnswers: "html" });
     const error = await rejectsWith(createAgentSession(options), "AGENT_SESSION_INVALID_OPTIONS");
+    expect(error).toBeInstanceOf(AgentSessionError);
     // Named, not merely rejected as an unknown key: that is the refusal this test is about.
     expect(error.context).toMatchObject({ path: "choiceAnswers" });
     expect(state.opened).toEqual([]);
@@ -237,6 +239,7 @@ describe("choiceAnswers: the port the backend is opened with (US-001)", () => {
     };
     Object.assign(options, { choiceAnswers: "html" });
     const error = await rejectsWith(resumeAgentSession("s", options), "AGENT_SESSION_INVALID_OPTIONS");
+    expect(error).toBeInstanceOf(AgentSessionError);
     expect(error.context).toMatchObject({ path: "choiceAnswers" });
   });
 
@@ -252,6 +255,7 @@ describe("choiceAnswers: the port the backend is opened with (US-001)", () => {
     // Object.assign adds a value the type does not declare: the runtime validator is what this pins.
     Object.assign(options, { choiceAnswers: "html" });
     const error = await rejectsWith(resumeAgentSession("s", options), "AGENT_SESSION_INVALID_OPTIONS");
+    expect(error).toBeInstanceOf(AgentSessionError);
     expect(error.context).toMatchObject({ path: "choiceAnswers" });
     expect(state.opened).toEqual([]);
   });

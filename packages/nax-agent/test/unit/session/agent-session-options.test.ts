@@ -7,7 +7,13 @@
  * native profile rule rejects from createAgentSession (raised in open).
  */
 import { describe, expect, test } from "bun:test";
-import { createAgentSession, type EmbedderTool, nativeBackend, type SessionBackend } from "@nathapp/nax-agent";
+import {
+  AgentSessionError,
+  createAgentSession,
+  type EmbedderTool,
+  nativeBackend,
+  type SessionBackend,
+} from "@nathapp/nax-agent";
 import { createMemoryTranscriptStore } from "#src/native/session/memory-transcript-store";
 import {
   DEFAULT_APPROVAL_TIMEOUT_MS,
@@ -175,6 +181,7 @@ describe("choiceAnswers (US-001)", () => {
     assertNaxError(caught);
     expect(caught.code).toBe("AGENT_SESSION_INVALID_OPTIONS");
     expect(caught.context).toMatchObject({ path: "choiceAnswers" });
+    expect(caught).toBeInstanceOf(AgentSessionError);
   });
 });
 

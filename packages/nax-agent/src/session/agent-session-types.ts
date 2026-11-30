@@ -114,17 +114,19 @@ export interface CreateAgentSessionOptions {
   /**
    * How a choice ask (`askChoices`) reaches this host. `"text"` is for a host
    * whose answers are text only: the backend is opened with an ask port that has
-   * no `askChoices`, so a choice form is asked one field at a time through
-   * `askQuestion`, with the options rendered as text. Default `"structured"`,
-   * the combined choice ask.
+   * no `askChoices`. Fallback rendering through `askQuestion` is backend-specific:
+   * ACP asks one field at a time; native asks the entire rendered form once.
+   * Default `"structured"`, the combined choice ask.
    */
   readonly choiceAnswers?: ChoiceAnswerMode;
 }
 
 /**
  * A host's choice-answer surface: `"structured"` takes the combined choice ask
- * (`askChoices`, an answer per question), `"text"` takes one `askQuestion` per
- * field. Unrelated to the `ChoiceAnswer` answer object in `choice-questions.ts`.
+ * (`askChoices`, an answer per question). `"text"` omits `askChoices` and uses
+ * backend-specific `askQuestion` fallback rendering: ACP asks per field; native
+ * asks the entire rendered form once. Unrelated to the `ChoiceAnswer` answer
+ * object in `choice-questions.ts`.
  */
 export type ChoiceAnswerMode = "structured" | "text";
 
