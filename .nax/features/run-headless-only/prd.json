@@ -1,0 +1,217 @@
+{
+  "project": "nax-monorepo",
+  "feature": "run-headless-only",
+  "branchName": "feat/run-headless-only",
+  "createdAt": "2026-11-30T05:52:34.571Z",
+  "updatedAt": "2026-11-30T05:52:34.571Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Make nax run always headless and delete its run TUI",
+      "description": "**Goal** — Make every `nax run` use headless logging and execution, remove the run TUI and its exclusive tests, and retain flag compatibility.\n\n**Motivation** — `nax chat` already drives runs headless.\n\n**Approach** — Behaviour after this feature (design):\n- Every `nax run` initialises the run logger headless: `headless: true`, the resolved `formatterMode` (`quiet` / `normal` / `verbose` / `json`) and console output not suppressed. `isTTY`, `--headless` and `NAX_HEADLESS` no longer change that.\n- `bin/nax.ts`'s run action never loads the PRD for a TUI, never calls `mountRunTui`, and always calls `printRunSummary` after the run. The `[Headless mode — pipe output]` banner is removed (every run is headless, so it says nothing).\n- `executeSingleAgentRun` always calls `run()` with `headless: true` and the resolved `formatterMode`. Its `useHeadless`, `agentStreamEvents` and `tuiInstance` parameters are removed; `runBakeoffMode` and `waitForScheduledRun` lose their `tuiInstance` parameter. `bin/nax.ts` no longer builds an `AgentStreamEventBus` (the runtime builds its own when none is passed, as headless runs do today).\n- `waitForScheduledRun` keeps its `isTTY` input: the `--schedule` countdown is still quiet when stdout is not a TTY or `--json` is set, and still shown on a terminal.\n- `--headless` is still accepted. Its help text becomes\n  `Skip the --plan confirmation prompt (every run is headless)`. `displayPlanConfirmation` in `bin/run-action.ts` keeps reading `options.headless` to skip `Proceed with execution?`.\n- `NAX_HEADLESS` is no longer read by `nax run`.\n\nConsequence for the `cli` interaction plugin (design):\n`initInteractionChain` (`src/interaction/init.ts`) already skips the stdin-based `cli` plugin in a headless run unless chat asks are wired (`chatAsksDir` + secret). Because every run is now headless, a terminal `nax run` with `interaction.plugin: \"cli\"` (the default) no longer prompts on stdin. The interaction chain is null, so the paused-story prompt in `run-setup-init.ts` is skipped and those stories stay paused, exactly as a non-TTY run behaves today. Bash approval prompts (`bashApproval` `gated` / `escalate` reaching the `ask` tier) and trigger prompts go the same way: with no reachable human an `ask` denies. Telegram and webhook plugins, and chat asks, are unaffected. This is the intended behaviour, not a change to `initInteractionChain`.\n\nIntegration (design):\nSymbols this feature only reads:\n- `initLogger(options)`, `getLogger()`, `resetLogger()` — `src/logger/logger.ts`\n- `run(options)` — `src/execution/runner.ts`; `_runnerDeps.runExecutionPhase` receives an options object carrying `formatterMode` and `headless` (`runner.ts:291-309`)\n- `PipelineEventEmitter` — `src/pipeline/events.ts` (today re-exported by `src/tui/index.tsx`)\n- `initInteractionChain(config, headless, options)` — `src/interaction/init.ts`\n\nSymbols this feature changes. The baseline only locates the code; implement the target.\n- `initRunLogging` — `bin/run-action.ts`\n  - Baseline: returns `RunLogSetup { outputDir, runsDir, runId, logFilePath, useHeadless }` and computes `useHeadless` with `resolveUseHeadless({ isTTY, headlessFlag, headlessEnv, formatterMode })`.\n  - Target: `initRunLogging(params: { options; config; workdir; logLevel; formatterMode }): RunLogSetup` with `RunLogSetup { outputDir, runsDir, runId, logFilePath }`; it calls `initLogger({ level: logLevel, filePath: logFilePath, useChalk: true, formatterMode, headless: true, suppressConsole: false })`.\n- `executeSingleAgentRun` — `bin/run-action-execute.ts`\n  - Baseline: params include `useHeadless`, `agentStreamEvents`, `tuiInstance`; passes `formatterMode: useHeadless ? formatterMode : undefined, headless: useHeadless` to `run()`.\n  - Target: those three params removed; passes `formatterMode, headless: true` to `run()`.\n- `runBakeoffMode`, `waitForScheduledRun` — `bin/run-action-execute.ts`\n  - Target: `tuiInstance` param removed; nothing else changes.\n- `mountRunTui` (`bin/run-action-execute.ts`), `TuiInstance` (`bin/run-action.ts`) — deleted in US-001.\n- The `--headless` option description in `bin/nax.ts` — the target text above.\n\nImplementation scope within packages/nax: import `PipelineEventEmitter` directly from `src/pipeline/events` in both bin/nax.ts and bin/run-action-execute.ts; drop the TUI barrel, renderTui, StoryDisplayState and AgentStreamEventBus imports, and other imports left unused by these edits (for example join, NAX_BUILD_INFO and LoadedPrd where unused; keep LoadedPrd where planning still uses it). Remove TUI unmount scaffolding without changing non-TUI failure propagation. Update stale run-TUI comments in src/execution/runner.ts (headless option, event emitter and stream bus), src/logger/logger.ts and src/logger/types.ts (console suppression), src/execution/lifecycle/headless-formatter.ts (header), bin/nax.ts (before any TUI), bin/run-action.ts (header note on the TUI PRD load), printRunSummary's documentation, and the run-action-execute.ts header and waitForScheduledRun/executeSingleAgentRun documentation.\n\nDelete only the run UI source: src/tui/App.tsx, src/tui/index.tsx, src/tui/types.ts, src/tui/components/, src/tui/hooks/, and src/cli/run-mode.ts. Delete these exclusive tests: test/ui/LiveActivityPanel.test.tsx, test/ui/StoriesPanel.test.tsx, test/ui/tui-ctrl-key.test.tsx, test/ui/tui-entry.test.tsx, test/ui/tui-keyboard-actions.test.tsx, test/ui/tui-queue-write-failure.test.tsx, test/ui/tui-retry.test.tsx, test/ui/useAgentStreamEvents.test.tsx, test/ui/useKeyboard.test.tsx, test/ui/usePipelineBusEvents.test.tsx, test/ui/usePipelineEvents.test.tsx, test/unit/ui/tui-controls.test.ts, test/unit/ui/tui-layout.test.ts, test/unit/ui/tui-stories.test.ts, and test/unit/cli/run-mode.test.ts. Keep test/unit/ui/tui-cost.test.ts and all chat code/tests. Remove only the deleted useAgentStreamEvents hook entry in scripts/baselines/complexity-baseline.json; no other entry changes. Remove only the six-test headless mode detection logic describe block from test/integration/pipeline/pipeline-events.test.ts; keep PipelineEventEmitter and runPipeline event emission blocks. Retitle the test in test/unit/cli/bin-nax-parse-async.test.ts to end `(publish-only load + features list)` rather than `(TUI load + features list)`; keep its assertion that at least two loadPRD(prdPath) occurrences are guarded by try/catch.\n\nUpdate test/integration/execution/run-artifact-registration.test.ts's `AC-1: real setup keeps the logger-time runId and writes it to run.start` calls to drop isTTY from initRunLogging and useHeadless/agentStreamEvents/tuiInstance from executeSingleAgentRun, preserving its runId invariant. Create test/integration/cli/run-action-headless.test.ts for the five integration ACs: test the real logger helper for normal/verbose/json and the real run path with an existing _runnerDeps.runExecutionPhase capture-and-throw seam for verbose/headless and quiet. Mirror the artifact fixture (written prd.json, dryRun, skipPrecheck, reset reentrancy guard), use shared config/temp fixtures, restore environment/console/deps/guard/logger state, and avoid importing the self-executing bin/nax.ts. ACs 1-3 are regression guards; ACs 4-5 fail before the change.\n\nFailure Handling (existing behavior retained):\n| Situation | Behaviour |\n|:--|:--|\n| `nax run` on a TTY with `--json` | Raw JSONL on stdout, as today (BUG-23 stays fixed). |\n| `nax run` on a TTY, a corrupt `prd.json` | The run's own PRD load reports it; the TUI-only `Error loading PRD` branch is gone. |\n| `--schedule` cancelled with Ctrl+C | Prints `Scheduled run cancelled.` and exits 0, with no TUI to unmount. |\nThese rows are existing behavior, reviewed rather than new corrupt-PRD/schedule-cancel test cases. The build/static gate, `bun run typecheck` and `bun run check:all` from packages/nax detect dangling deleted-module imports. There is no runtime AC for an absence. bin/nax.ts summary/banner/formatter wiring is verified by the same gate and review; the entry module has no unit seam.\n\n**Scope** — In: run CLI logging, execution wiring, exclusive run-TUI deletion, affected test migration, five integration cases and stale source-comment cleanup. Out: guide and architecture Markdown changes belong to US-002. Boundary exclusions:\n- `nax chat` and its TUI under `packages/nax/src/tui/chat/` are not changed.\n- Attaching `nax chat` to a run it did not launch (a `nax run --chat` mode) is not built here; it may follow as its own feature.\n- The `ink`, `ink-spinner` and `ink-testing-library` dependencies stay, because the chat TUI uses them.\n- `initInteractionChain` is not changed; a terminal `nax run` with the `cli` interaction plugin no longer prompts on stdin, which is accepted.\n- `--headless` is not removed or deprecated, and no warning is printed when it is passed.\n- The queue file protocol (`.queue.txt`, PAUSE / ABORT / SKIP / RETRY) is not changed, and `src/utils/queue-writer.ts` with its test stays even though the run TUI was its only production caller.\n- `nax plan`, `nax agents run` and every other command's headless handling are not changed.\n- US-001 only: the three Design Failure Handling rows describe behaviour existing code already provides (the PRD load in `run-setup.ts`, `waitForScheduledRun`'s cancel path, the json formatter); no new test asserts the corrupt-PRD or schedule-cancel rows.\n\n**Interface** — `initRunLogging(params: { options; config; workdir; logLevel; formatterMode }): RunLogSetup` with `RunLogSetup { outputDir, runsDir, runId, logFilePath }`; `initLogger({ level: logLevel, filePath: logFilePath, useChalk: true, formatterMode, headless: true, suppressConsole: false })`. `executeSingleAgentRun` removes `useHeadless`, `agentStreamEvents`, `tuiInstance` and forwards `formatterMode, headless: true`; `runBakeoffMode` and `waitForScheduledRun` remove `tuiInstance`, with wait retaining `isTTY`. No new exported seam.",
+      "acceptanceCriteria": [
+        "[integration] With NAX_HEADLESS unset, calling initRunLogging with formatterMode: \"normal\", logLevel: \"info\" and options that do not set headless, then calling getLogger().info(\"probe.stage\", \"probe message\"), writes a console line containing probe message.",
+        "[integration] With NAX_HEADLESS unset and formatterMode: \"verbose\", the console line written by getLogger().info(\"probe.stage\", \"probe message\") after initRunLogging is formatted text that contains probe.stage and does not start with {.",
+        "[integration] With formatterMode: \"json\", the console line written by getLogger().info(\"probe.stage\", \"probe message\") after initRunLogging starts with { and parses as JSON whose message is probe message.",
+        "[integration] Using the fixture setup of the existing test AC-1: real setup keeps the logger-time runId and writes it to run.start (a written prd.json, dryRun, skipPrecheck, the reentrancy guard reset), with _runnerDeps.runExecutionPhase stubbed to capture its options and then throw, executeSingleAgentRun called with formatterMode: \"verbose\" and options that do not set headless makes the captured options carry headless: true and formatterMode: \"verbose\".",
+        "[integration] With the same stub, executeSingleAgentRun called with formatterMode: \"quiet\" makes the captured options carry formatterMode: \"quiet\".",
+        "[review; existing failure-handling behavior, no new test] When nax run is invoked on a TTY with --json, its logging output remains raw JSONL on stdout, as today (BUG-23 stays fixed).",
+        "[review; existing failure-handling behavior, no new test] When nax run is invoked on a TTY with a corrupt prd.json, the run's own PRD load reports the error rather than the removed TUI-only Error loading PRD branch.",
+        "[review; existing failure-handling behavior, no new test] When a --schedule wait is cancelled with Ctrl+C, waitForScheduledRun prints Scheduled run cancelled. and exits 0, with no TUI to unmount."
+      ],
+      "tags": [
+        "cli",
+        "headless",
+        "refactor",
+        "tui-removal"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "The behavioral change is confined to three existing CLI files using an established logger API and runner test seam; the remaining work is mechanical deletion, caller updates and comment cleanup, with no new abstraction or permission-policy implementation. Single-session TDD for the five specified integration cases is sufficient."
+      },
+      "contextFiles": [
+        "packages/nax/bin/nax.ts",
+        "packages/nax/bin/run-action.ts",
+        "packages/nax/bin/run-action-execute.ts",
+        "packages/nax/test/integration/execution/run-artifact-registration.test.ts",
+        "packages/nax/test/integration/cli/cli-core-headless.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/integration/cli/run-action-headless.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/bin/run-action.ts",
+          "reason": "`initRunLogging` loses its `isTTY` param and `RunLogSetup` loses `useHeadless`; the logger is always initialised headless with console output on; `TuiInstance` and the `renderTui` / `resolveUseHeadless` imports are deleted."
+        },
+        {
+          "path": "packages/nax/bin/run-action-execute.ts",
+          "reason": "`PipelineEventEmitter` is imported from the pipeline events module and the TUI barrel import is removed; `mountRunTui` is deleted; `executeSingleAgentRun` loses `useHeadless`, `agentStreamEvents` and `tuiInstance` and always passes `headless: true` with `formatterMode`; `runBakeoffMode` and `waitForScheduledRun` lose `tuiInstance`."
+        },
+        {
+          "path": "packages/nax/bin/nax.ts",
+          "reason": "the run action drops the TUI mount block, the `AgentStreamEventBus`, the headless banner and the `useHeadless` summary guard; `PipelineEventEmitter` is imported from the pipeline events module instead of the TUI barrel; the `--headless` description changes to the Design text."
+        },
+        {
+          "path": "packages/nax/test/integration/execution/run-artifact-registration.test.ts",
+          "reason": "the test `AC-1: real setup keeps the logger-time runId and writes it to run.start` passes `isTTY: false` to `initRunLogging` and `useHeadless: false`, `agentStreamEvents: undefined`, `tuiInstance: undefined` to `executeSingleAgentRun`. Those parameters no longer exist. Remove them from both calls; the invariant that the run id built at logger time is the one written to `run.start` stays."
+        },
+        {
+          "path": "packages/nax/scripts/baselines/complexity-baseline.json",
+          "reason": "delete the entry for the useAgentStreamEvents hook under src/tui/hooks, whose file this story deletes; no other entry changes."
+        },
+        {
+          "path": "packages/nax/test/integration/pipeline/pipeline-events.test.ts",
+          "reason": "delete the `headless mode detection logic` describe block, whose six tests recompute an inline copy of the removed TTY rule and assert on that copy; the `PipelineEventEmitter` and `runPipeline event emission` blocks stay."
+        },
+        {
+          "path": "packages/nax/test/unit/cli/bin-nax-parse-async.test.ts",
+          "reason": "the test titled wraps every bare loadPRD(prdPath) await (TUI load + features list) in try/catch names the TUI load this story removes. Retitle it to end (publish-only load + features list); its assertion (at least two loadPRD(prdPath) occurrences in the bin nax entry file, each inside a try) still holds and stays."
+        },
+        {
+          "path": "packages/nax/test/ui/LiveActivityPanel.test.tsx",
+          "reason": "delete the whole file: every test in it exercises the run TUI or `resolveUseHeadless`, which this story deletes, and nothing replaces them."
+        },
+        {
+          "path": "packages/nax/test/ui/StoriesPanel.test.tsx",
+          "reason": "delete the whole file: every test in it exercises the run TUI or `resolveUseHeadless`, which this story deletes, and nothing replaces them."
+        },
+        {
+          "path": "packages/nax/test/ui/tui-ctrl-key.test.tsx",
+          "reason": "delete the whole file: every test in it exercises the run TUI or `resolveUseHeadless`, which this story deletes, and nothing replaces them."
+        },
+        {
+          "path": "packages/nax/test/ui/tui-entry.test.tsx",
+          "reason": "delete the whole file: every test in it exercises the run TUI or `resolveUseHeadless`, which this story deletes, and nothing replaces them."
+        },
+        {
+          "path": "packages/nax/test/ui/tui-keyboard-actions.test.tsx",
+          "reason": "delete the whole file: every test in it exercises the run TUI or `resolveUseHeadless`, which this story deletes, and nothing replaces them."
+        },
+        {
+          "path": "packages/nax/test/ui/tui-queue-write-failure.test.tsx",
+          "reason": "delete the whole file: every test in it exercises the run TUI or `resolveUseHeadless`, which this story deletes, and nothing replaces them."
+        },
+        {
+          "path": "packages/nax/test/ui/tui-retry.test.tsx",
+          "reason": "delete the whole file: every test in it exercises the run TUI or `resolveUseHeadless`, which this story deletes, and nothing replaces them."
+        },
+        {
+          "path": "packages/nax/test/ui/useAgentStreamEvents.test.tsx",
+          "reason": "delete the whole file: every test in it exercises the run TUI or `resolveUseHeadless`, which this story deletes, and nothing replaces them."
+        },
+        {
+          "path": "packages/nax/test/ui/useKeyboard.test.tsx",
+          "reason": "delete the whole file: every test in it exercises the run TUI or `resolveUseHeadless`, which this story deletes, and nothing replaces them."
+        },
+        {
+          "path": "packages/nax/test/ui/usePipelineBusEvents.test.tsx",
+          "reason": "delete the whole file: every test in it exercises the run TUI or `resolveUseHeadless`, which this story deletes, and nothing replaces them."
+        },
+        {
+          "path": "packages/nax/test/ui/usePipelineEvents.test.tsx",
+          "reason": "delete the whole file: every test in it exercises the run TUI or `resolveUseHeadless`, which this story deletes, and nothing replaces them."
+        },
+        {
+          "path": "packages/nax/test/unit/ui/tui-controls.test.ts",
+          "reason": "delete the whole file: every test in it exercises the run TUI or `resolveUseHeadless`, which this story deletes, and nothing replaces them."
+        },
+        {
+          "path": "packages/nax/test/unit/ui/tui-layout.test.ts",
+          "reason": "delete the whole file: every test in it exercises the run TUI or `resolveUseHeadless`, which this story deletes, and nothing replaces them."
+        },
+        {
+          "path": "packages/nax/test/unit/ui/tui-stories.test.ts",
+          "reason": "delete the whole file: every test in it exercises the run TUI or `resolveUseHeadless`, which this story deletes, and nothing replaces them."
+        },
+        {
+          "path": "packages/nax/test/unit/cli/run-mode.test.ts",
+          "reason": "delete the whole file: every test in it exercises the run TUI or `resolveUseHeadless`, which this story deletes, and nothing replaces them."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-002",
+      "title": "Document headless-only nax run and the chat live view",
+      "description": "**Goal** — Update the five root-level guide and architecture documents to describe headless-only `nax run` and chat as the live view.\n\n**Motivation** — One mode means one output to keep correct.\n\n**Approach** — Update `docs/guides/cli-reference.md` (the `nax run` flag table row for `--headless`), `docs/guides/triggers.md` (the interaction plugin table and its headless sentence), `docs/architecture/ARCHITECTURE.md` (the §32 index line), `docs/architecture/subsystems.md` (§32 TUI and the logger section's TUI sentence) and `docs/architecture/conventions.md` (the source tree) to say every `nax run` is headless, that `--headless` only skips the `--plan` confirmation prompt, and that `nax chat` is the live view.\n\nDetailed documentation targets:\n- `docs/guides/cli-reference.md` — the `--headless` row describes headless-only `nax run`.\n- `docs/guides/triggers.md` — the cli plugin row and the headless sentence say every `nax run` is headless, so the cli plugin never prompts in a run, and a run needs telegram, webhook or chat asks to reach a person (with none, an ask such as a Bash approval denies).\n- `docs/architecture/ARCHITECTURE.md` — the §32 index line describes the chat TUI only.\n- `docs/architecture/subsystems.md` — §32 TUI describes only the chat TUI under src/tui/chat and states `nax run` has no TUI and is always headless, with no mention of the deleted App, components and hooks or the run-mode module; the logger section's sentence that suppressConsole is set in TUI mode is removed.\n- `docs/architecture/conventions.md` — the source tree no longer lists the tui components and hooks directories under tui.\n\nUse the compatibility help meaning from US-001: `Skip the --plan confirmation prompt (every run is headless)`. Explain the existing headless interaction consequence without proposing changes to initInteractionChain: cli cannot prompt during a run; telegram, webhook and chat asks remain the reachable-human channels; asks deny with no reachable human. Do not imply that chat can attach to a run it did not launch.\n\n**Scope** — In: only the five specified Markdown documents, reviewed against the six original documentation criteria and the explicit no-reachable-human negative-path documentation criterion after US-001. Out: runtime implementation, source/test deletion and integration tests belong to US-001. Boundary exclusions:\n- `nax chat` and its TUI under `packages/nax/src/tui/chat/` are not changed.\n- Attaching `nax chat` to a run it did not launch (a `nax run --chat` mode) is not built here; it may follow as its own feature.\n- `--headless` is not removed or deprecated, and no warning is printed when it is passed.\n- `initInteractionChain` is not changed; a terminal `nax run` with the `cli` interaction plugin no longer prompts on stdin, which is accepted.\n- Website copy in the separate `nax-website` repository is not updated by this feature.\n\n**Interface** — None. US-002 is documentation that describes US-001's behaviour and exports nothing. **No-test:** documentation only; no files are created and no runtime tests are added.",
+      "acceptanceCriteria": [
+        "[review] In docs/guides/cli-reference.md's nax run flag table, the --headless row says it skips the --plan confirmation prompt and that every run is headless.",
+        "[review] The interaction plugin section in docs/guides/triggers.md states every nax run is headless, so the cli plugin never prompts during a run and a run reaches a person only through telegram, webhook or chat asks.",
+        "[review] Section §32 TUI in docs/architecture/subsystems.md describes only the chat TUI and states nax run is always headless, with no run-TUI components or run-mode module listed.",
+        "[review] The logger section in docs/architecture/subsystems.md has no sentence saying suppressConsole is set in TUI mode.",
+        "[review] The tui entry in docs/architecture/conventions.md's source tree has no components or hooks children.",
+        "[review] The §32 index line in docs/architecture/ARCHITECTURE.md describes the chat TUI only.",
+        "[review; negative path] docs/guides/triggers.md states that when a run has no reachable human through telegram, webhook or chat asks, an ask such as a Bash approval denies rather than prompting through the cli plugin."
+      ],
+      "tags": [
+        "documentation",
+        "cli",
+        "headless"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "no-test",
+        "reasoning": "Five tightly related documentation edits span root guides and architecture references, with no new abstractions or runtime changes.",
+        "noTestJustification": "The binding spec explicitly declares US-002 documentation-only. It edits five Markdown references to describe US-001 and changes no executable behavior; its six original criteria and the added no-reachable-human documentation criterion are verified by review."
+      },
+      "contextFiles": [
+        "docs/guides/cli-reference.md",
+        "docs/architecture/subsystems.md",
+        "docs/architecture/conventions.md",
+        "docs/guides/triggers.md",
+        "docs/architecture/ARCHITECTURE.md"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "docs/guides/cli-reference.md",
+          "reason": "the `--headless` row describes headless-only `nax run`."
+        },
+        {
+          "path": "docs/guides/triggers.md",
+          "reason": "the cli plugin row and the headless sentence say every `nax run` is headless, so the cli plugin never prompts in a run, and a run needs telegram, webhook or chat asks to reach a person (with none, an ask such as a Bash approval denies)."
+        },
+        {
+          "path": "docs/architecture/ARCHITECTURE.md",
+          "reason": "the §32 index line describes the chat TUI only."
+        },
+        {
+          "path": "docs/architecture/subsystems.md",
+          "reason": "§32 TUI describes only the chat TUI under src/tui/chat and states `nax run` has no TUI and is always headless, with no mention of the deleted App, components and hooks or the run-mode module; the logger section's sentence that suppressConsole is set in TUI mode is removed."
+        },
+        {
+          "path": "docs/architecture/conventions.md",
+          "reason": "the source tree no longer lists the tui components and hooks directories under tui."
+        }
+      ],
+      "workdirSource": "defaulted"
+    }
+  ],
+  "analysis": "This is an existing-code simplification in @nathapp/nax, not a new runtime or UI. Navigation: codebase-memory MCP is unavailable in this session, so findings were verified by direct reads and targeted text searches rooted at /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax. Exactly two binding stories are retained: US-001 in packages/nax with no dependencies; US-002 is root-spanning documentation dependent on US-001 and omits workdir. The explicitly declared documentation story overrides the generic prohibition on documentation-only stories.\n\nCurrent run wiring: packages/nax/bin/run-action.ts:90 defines LoadedPrd (still needed by planning), :92 defines FormatterMode, and :94 defines the removable TuiInstance. initRunLogging at :471 takes isTTY, allocates the canonical runId/log paths, computes resolveUseHeadless from stdout, options.headless, NAX_HEADLESS and formatterMode at :493-496, conditionally supplies formatterMode and suppresses console output at :499-506, and returns useHeadless at :509. Keep its output directory and runId construction unchanged; delete only mode selection and obsolete API fields. displayPlanConfirmation at :440-458 still uses options.headless to skip Proceed with execution?; do not change that remaining flag meaning. The run-action.ts header at :20-23 names a TUI-only PRD load that will disappear. Other preflight comments at :139 and :181 also mention TUI setup and should be made accurate without reordering gates.\n\npackages/nax/bin/run-action-execute.ts:25-46 implements mountRunTui, using join, StoryDisplayState, renderTui and NAX_BUILD_INFO solely for that mount. waitForScheduledRun at :49-82 takes isTTY and tuiInstance; quiet is formatterMode === json || !isTTY at :69. Preserve the countdown rule and signal cleanup/cancel outcome, removing only TUI teardown and the obsolete parameter. runBakeoffMode at :89-120 likewise removes only the TUI parameter/teardown, preserving reports and exit outcomes. executeSingleAgentRun at :128-192 conditionally forwards formatterMode/headless and injects the stream bus, wrapping run in TUI-unmount finally; simplify to the existing run call with unconditional headless: true and formatterMode and no CLI-created bus. Keep runId forwarding, chat ask forwarding, fresh/resume selection, hooks, dryRun, skipPrecheck, publishOnly and all other existing run options unchanged. printRunSummary at :195-203 is already a plain console summary; its TUI-specific documentation becomes obsolete.\n\npackages/nax/bin/nax.ts:105-106 imports AgentStreamEventBus and PipelineEventEmitter via the removable TUI barrel; import the emitter directly from src/pipeline/events instead. The --headless option at :253 currently advertises disabling TUI. The action at :363-372 reads stdout.isTTY and initializes logging; keep isTTY only for scheduling. The emitter/stream/mount/banner block at :379-400 creates a bus and eagerly loads PRD solely to seed the TUI. Remove that block except the emitter creation. Update wait/bakeoff/execution calls at :405-432 to the reduced APIs; unguard printRunSummary at :449-452. Preserve the latest.jsonl symlink block at :435-447 and its warning path. The action runs on entry-module import, so do not introduce a new test seam or import bin/nax.ts in integration tests. Its output wiring is verified by review and existing build/static checks rather than text-existence or runtime-absence ACs. Keep the publish-only guarded loadPRD at :343-349 and the features-list load; remove only the TUI load.\n\nDownstream contracts: packages/nax/src/execution/runner.ts:100-110 documents formatterMode/headless and injectable stream events; change stale TUI comments, not the public runner defaults or API. run() defaults headless to false at :159 for other callers, forwards it into setup at :232, and forwards formatterMode/headless into _runnerDeps.runExecutionPhase at :308-309. packages/nax/src/runtime/index.ts:282 already creates opts?.agentStreamEvents ?? new AgentStreamEventBus(); runtime consumers still require that bus for usage audit, logging and idle watchdog at :398-400. Delete the CLI allocation, not the runtime bus or dependency injection capability. packages/nax/src/execution/runner-execution.ts:173 preserves JSON header suppression; runner-completion.ts:205 preserves JSON footer suppression. packages/nax/src/execution/lifecycle/run-setup.ts:398 already loads PRD for the run, so removing the extra TUI PRD load does not remove execution validation. Logger constructor options are stored in packages/nax/src/logger/logger.ts:124-129; console enablement uses !suppressConsole at :195 and its obsolete TUI explanation is at :198. Update that comment and packages/nax/src/logger/types.ts:44, retaining the general file-only suppression option and non-run logger behavior. Update the headless-formatter.ts:4 header comment.\n\nInteraction consequence is intentional, not new access-control implementation: packages/nax/src/interaction/init.ts:62-79 determines chat availability from chatAsksDir plus secret and returns null for headless + cli without chat. Telegram/webhook and chat registration at :91-107 remain untouched. With all terminal runs now headless, default cli no longer opens stdin, paused stories remain paused, and asks without a reachable human deny through existing behavior. packages/nax/src/execution/lifecycle/run-setup-init.ts:239 already identifies the headless skip for paused-story prompts. Do not change permission resolution, approval policies, secrets, session contracts or interaction-chain logic. Chat job argv already contains --headless in packages/nax/src/chat/jobs/job-argv.ts:183 and :196; backward compatibility requires accepting that flag without warning. Chat's entry point imports @/tui/chat directly (packages/nax/src/cli/chat.ts:40); targeted search found no chat import of the removable parent types/components/hooks/App/index modules. Preserve the entire chat subtree, its tests and Ink dependencies. Preserve src/utils/queue-writer.ts and its tests and the queue protocol; deleting keyboard controls is not deleting queue handling.\n\nTest plan and migration: packages/nax/test/integration/execution/run-artifact-registration.test.ts:76-137 is the canonical real-setup fixture. It creates a real PRD, resets _runnerReentrancyGuard.inFlight, substitutes _runnerDeps.runExecutionPhase, catches its deliberate stop, flushes the logger and checks the logger-time id in run.start. Remove isTTY at :86 and useHeadless/agentStreamEvents/tuiInstance at :125-127 without weakening its runId assertion. Create only packages/nax/test/integration/cli/run-action-headless.test.ts for five specified cases. Logger cases must call initRunLogging, not merely initLogger; unset and restore NAX_HEADLESS for ACs 1-2, omit headless from options, capture console output, restore console/env/deps/reentrancy state in finally/teardown, reset/flush the singleton, and use temporary output directories. Runner cases mirror the artifact fixture, stub only the existing execution-phase seam, capture options before throwing, and verify verbose/headless and quiet propagation. Do not mock the CLI run helper or skip real run setup. Existing packages/nax/test/integration/cli/cli-core-headless.test.ts:29-174 covers normal/json/quiet formatting plus the non-headless logger fallback; retain it because other commands still use the general logger API. ACs 1-3 guard existing logger behavior; ACs 4-5 fail before implementation. No new corrupt-PRD or schedule-cancel tests are required or allowed by the spec's explicit US-001 exclusion. The three failure-handling table rows are retained as review-only behavioral criteria, separate from the five new integration cases.\n\nDeletion migration is deliberate, not replacement coverage: delete src/tui/App.tsx, index.tsx, types.ts, components/, hooks/ and src/cli/run-mode.ts. Delete all eleven named test/ui run-TUI files, three test/unit/ui files (tui-controls, tui-layout, tui-stories) and test/unit/cli/run-mode.test.ts. Retain test/unit/ui/tui-cost.test.ts:8-11: its imports are pipeline events/types and PRD types, not the deleted TUI. Delete only the headless mode detection logic describe block in test/integration/pipeline/pipeline-events.test.ts:406-460: these six tests copy the old selection expression inline. Preserve its emitter and runPipeline event-emission blocks starting at :112 and :294. Retitle test/unit/cli/bin-nax-parse-async.test.ts:46 from TUI load + features list to publish-only load + features list; keep its at-least-two guarded loadPRD assertion at :48-51. Remove only scripts/baselines/complexity-baseline.json:100, the useAgentStreamEvents deleted-hook entry; do not change other baseline entries. The build/static gate, package typecheck and check:all detect dangling imports, with review for the deletion boundary; do not add ACs that assert module absence or passing quality gates. Targeted tests use bun test with explicit paths and timeout, never bare bun test. In a nax session the pipeline owns lint/typecheck/tests and coverage must not run with NAX_SANDBOXED=1. No commands or test runs were available/performed during this PRD draft.\n\nDocumentation inventory: docs/guides/cli-reference.md:169 describes --headless as non-interactive output and needs the new confirmation-only meaning. docs/guides/triggers.md:73 calls cli local terminal prompts and :78 conditionally skips it only in headless mode; explain that every run is headless and reachable humans require telegram, webhook or chat asks, retaining the ask-denies rule at :80. docs/architecture/ARCHITECTURE.md:78 indexes run-TUI components/hooks. docs/architecture/subsystems.md:733-742 describes the removed App/components/hooks/run-mode; replace §32 with chat-only TUI under src/tui/chat and always-headless run behavior. Its logger sentence at :1280 says suppressConsole is set in TUI mode; remove that claim. docs/architecture/conventions.md:77-79 lists tui/components and tui/hooks; replace with chat-oriented structure. US-002 changes only these five Markdown files, creates no files, exports no seam, needs no runtime tests and is reviewed against the six original criteria plus the explicit no-reachable-human negative-path documentation criterion.\n\nRisk and compatibility: terminal users lose the run dashboard/key controls and stdin interaction intentionally. Explain chat as the live view, but do not claim this feature attaches chat to independently started runs. stdout formatting must remain quiet/normal/verbose/json, especially preserving BUG-23 on TTY JSON; do not widen this work into redesigning existing printRunSummary or every command's stdout behavior. Keep schedule TTY countdown, bakeoff results/exit codes, logger-time runId and artifact paths stable. NAX_HEADLESS ceases to influence nax run only; --headless remains accepted and solely skips the --plan execution confirmation. No config migration, dependency removal, version bump, queue migration or cross-package implementation is needed. Follow docs/architecture/ARCHITECTURE.md patterns, existing _deps seams and shared test helpers; do not edit generated AGENTS/CLAUDE files.\n\nRefine-pass audit: re-read spec.md:220-245, run-action.ts:438-509, run-action-execute.ts:49-203, the artifact fixture at :76-137 and triggers.md:68-80. All eleven stated spec ACs remain in their original stories: US-001 AC1 normal console probe with NAX_HEADLESS unset and no headless option; AC2 verbose formatted probe containing probe.stage and not starting with a JSON brace; AC3 JSON probe parsing to message = probe message; AC4 the named existing real-setup fixture, capture-and-throw seam, omitted headless option and captured headless true plus verbose mode; AC5 the same seam capturing quiet mode. US-002 AC1 the flag-table meaning; AC2 cli never prompting in any run and the three reachable-human channels; AC3 chat-only section with always-headless run and no run-TUI/run-mode listings; AC4 no TUI-mode suppressConsole sentence; AC5 no tui components/hooks source-tree children; AC6 chat-only index line. The existing-fixture and same-stub qualifiers, no-headless-option preconditions and all negative assertions are retained. Three existing failure-table rows remain review-only checks with their as-today/BUG-23 and no-TUI qualifications; they do not mandate new corrupt-PRD or schedule-cancel tests. These observable log/error/exit outcomes supply US-001's negative path. US-002 adds only a reviewable file-content negative-path criterion for the already-specified no-human ask-denies explanation; it does not add executable behavior or tests. All five contextFiles for each story exactly match the spec's recommended lists, and only the new run-action-headless test is expected output. Binding story ids, workdir ownership and dependencies are unchanged. All nine feature-level exclusions from spec.md:101-109 remain verbatim in outOfScope, including the explicitly scoped US-001 testing exclusion, which does not prohibit US-002 documentation. No story-local exclusion has been hoisted. US-001 is reduced to medium/tdd-simple because only three existing CLI files change behavior, integration seams already exist, and deletion/comment cleanup introduces no architecture. US-002 stays medium/no-test. Acceptance outcomes and descriptions are consistent; general logger and runner APIs, chat, queue, other commands, runId and existing cancel/error behavior remain protected.",
+  "outOfScope": [
+    "`nax chat` and its TUI under `packages/nax/src/tui/chat/` are not changed.",
+    "Attaching `nax chat` to a run it did not launch (a `nax run --chat` mode) is not built here; it may follow as its own feature.",
+    "The `ink`, `ink-spinner` and `ink-testing-library` dependencies stay, because the chat TUI uses them.",
+    "`initInteractionChain` is not changed; a terminal `nax run` with the `cli` interaction plugin no longer prompts on stdin, which is accepted.",
+    "`--headless` is not removed or deprecated, and no warning is printed when it is passed.",
+    "The queue file protocol (`.queue.txt`, PAUSE / ABORT / SKIP / RETRY) is not changed, and `src/utils/queue-writer.ts` with its test stays even though the run TUI was its only production caller.",
+    "`nax plan`, `nax agents run` and every other command's headless handling are not changed.",
+    "Website copy in the separate `nax-website` repository is not updated by this feature.",
+    "US-001 only: the three Design Failure Handling rows describe behaviour existing code already provides (the PRD load in `run-setup.ts`, `waitForScheduledRun`'s cancel path, the json formatter); no new test asserts the corrupt-PRD or schedule-cancel rows."
+  ],
+  "routingProfile": "native-codex-ds"
+}
