@@ -1,8 +1,9 @@
 /**
  * Headless Output Formatting
  *
- * Handles console output formatting for headless (non-TUI) mode.
- * Extracts run header and footer formatting logic from runner.ts.
+ * The run header, footer and advisory summary a non-interactive run prints.
+ * Every `nax run` (and every `nax chat`-launched run) is headless, so this is the
+ * run's only stdout output besides the logger. Extracted from runner.ts.
  */
 
 import chalk from "chalk";

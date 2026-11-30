@@ -39,9 +39,13 @@ export interface LoggerOptions {
   useChalk?: boolean;
   /** Formatter verbosity mode for console output (default: uses formatConsole) */
   formatterMode?: "quiet" | "normal" | "verbose" | "json";
-  /** Whether running in headless mode (enables formatter) */
+  /** Non-interactive run. Retained for callers; console visibility is decided by `suppressConsole`. */
   headless?: boolean;
-  /** Suppress all console output (file-only logging). Set true in TUI mode so Ink's terminal is not corrupted. */
+  /**
+   * Suppress all console output (file-only logging). Set true only when another
+   * renderer owns the terminal (the chat TUI) — a `nax run` is always headless and
+   * always leaves console output on.
+   */
   suppressConsole?: boolean;
 }
 

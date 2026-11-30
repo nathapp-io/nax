@@ -91,22 +91,29 @@ export interface RunOptions {
   useBatch?: boolean;
   /** Retained for compatibility; ignored. Every run is sequential. */
   parallel?: number;
-  /** Optional event emitter for TUI integration */
+  /** Optional pipeline event emitter for run observers (bake-off, `nax chat`). */
   eventEmitter?: PipelineEventEmitter;
   /** Path to write a machine-readable JSON status file */
   statusFile: string;
   /** Path to JSONL log file (for crash recovery) */
   logFilePath?: string;
-  /** Formatter verbosity mode for headless stdout (default: "normal") */
+  /** Formatter verbosity mode for stdout (default: "normal") */
   formatterMode?: "quiet" | "normal" | "verbose" | "json";
-  /** Whether running in headless mode (vs TUI mode) */
+  /**
+   * Non-interactive run — nobody is attached to the output. `nax run`, `nax resume`
+   * and `nax chat` all pass `true` (the run TUI no longer exists): it gates the
+   * run header/footer, the paused-story prompt and the stdin `cli` interaction plugin.
+   */
   headless?: boolean;
   /** Chat-launched run's ask directory and memory-only stdin secret. */
   chatAsksDir?: string;
   chatAskSecret?: Uint8Array;
   /** Skip precheck validations (for advanced users) */
   skipPrecheck?: boolean;
-  /** Pre-built AgentStreamEventBus so the TUI can subscribe to live agent events. */
+  /**
+   * Pre-built AgentStreamEventBus for live agent-event observers (`nax chat`).
+   * The runtime builds its own when none is passed, which is what `nax run` does.
+   */
   agentStreamEvents?: import("../runtime").IAgentStreamEventBus;
   /**
    * Resume mode for checkpoint seeding, read by the workflow stage through
