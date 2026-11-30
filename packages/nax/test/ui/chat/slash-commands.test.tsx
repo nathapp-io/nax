@@ -6,7 +6,14 @@ import type { ChatHost, ChatHostState, ChatMcpState } from "@/chat";
 import { type ChatJob, type ChatJobs, formatMcpListing } from "@/chat";
 import { featureDir } from "@/config";
 import { buildChatFeatureMessage } from "@/prompts";
-import { buildResourceCatalog, formatPluginsListing, formatSkillsListing, type SkillResource } from "@/resources";
+import {
+  buildResourceCatalog,
+  CLAUDE_HOOKS_NOTE,
+  formatPluginsListing,
+  formatSkillsListing,
+  type ResourceOrigin,
+  type SkillResource,
+} from "@/resources";
 import { ChatApp } from "@/tui/chat";
 import { COMMAND_DESCRIPTIONS, COMMANDS, type SlashCommandName } from "@/tui/chat/slash-commands";
 import { _imageAttachDeps } from "@/tui/chat/use-image-attach";
@@ -321,27 +328,49 @@ describe("slash command routing", () => {
   });
 });
 describe("resource listings", () => {
+  const pluginOrigin: ResourceOrigin = { kind: "claude-plugin", plugin: "sp", marketplace: "m" };
+  const pluginSkill: SkillResource = {
+    kind: "skill",
+    name: "demo",
+    qualifiedName: "demo",
+    description: "",
+    body: "",
+    baseDir: "/s",
+    path: "/s/SKILL.md",
+    modelInvocable: true,
+    origin: { kind: "claude-project" },
+  };
+  /** A catalog whose one Claude Code plugin declares `hooks` hook files. */
+  function pluginCatalog(hooks: number) {
+    return buildResourceCatalog([
+      {
+        id: "sp@m",
+        origin: pluginOrigin,
+        root: "/sp",
+        skills: [pluginSkill],
+        commands: [],
+        agents: [],
+        mcpServers: [],
+        hooks: Array.from({ length: hooks }, (_unused, at) => ({
+          kind: "hooks",
+          events: ["Start"],
+          path: `/sp/hooks${at}.json`,
+          origin: pluginOrigin,
+        })),
+        diagnostics: [],
+      },
+    ]);
+  }
   test.each(["skills", "plugins"] as const)(
     "US-015 AC-7/8/9/10 /%s displays local catalog without sending",
     async (name) => {
       const ui = mount();
-      const skill: SkillResource = {
-        kind: "skill",
-        name: "demo",
-        qualifiedName: "demo",
-        description: "",
-        body: "",
-        baseDir: "/s",
-        path: "/s/SKILL.md",
-        modelInvocable: true,
-        origin: { kind: "claude-project" },
-      };
       const catalog = buildResourceCatalog([
         {
           id: "project",
-          origin: skill.origin,
+          origin: pluginSkill.origin,
           root: "/s",
-          skills: [skill],
+          skills: [pluginSkill],
           commands: [],
           agents: [],
           mcpServers: [],
@@ -357,6 +386,33 @@ describe("resource listings", () => {
       expect(ui.send).not.toHaveBeenCalled();
     },
   );
+  test("US-005 AC-9 /plugins ends a hook-declaring package's line with its hook count", async () => {
+    const ui = mount();
+    await ui.resize(80, 40);
+    Object.assign(ui.host, { catalog: pluginCatalog(1) });
+    await ui.line("/plugins");
+    const rows = ui.rows();
+    expect(rows.some((row) => row === "Plugins")).toBe(true);
+    expect(rows.find((row) => row.startsWith("sp@m  "))?.endsWith("hooks 1 (not run by nax)")).toBe(true);
+    expect(ui.send).not.toHaveBeenCalled();
+  });
+  test("US-005 AC-10 the listing wraps the hooks note at word boundaries and reads whole", async () => {
+    const ui = mount();
+    await ui.resize(80, 40);
+    Object.assign(ui.host, { catalog: pluginCatalog(1) });
+    await ui.line("/plugins");
+    const wrapped = ui.rows().map((row) => row.trim());
+    // Wrapped, not printed on one row: the note is wider than the frame.
+    expect(wrapped).not.toContain(CLAUDE_HOOKS_NOTE);
+    expect(wrapped.join(" ")).toContain(CLAUDE_HOOKS_NOTE);
+    // Every row of the note is a whole-word slice of it: a break inside a word would need a
+    // space the note does not have, so the joined rows would no longer read as the note.
+    const first = wrapped.findIndex((row) => row.startsWith("hooks from Claude Code"));
+    const last = wrapped.findIndex((row) => row.endsWith("~/.nax/hooks.json (global)"));
+    expect(first).toBeGreaterThanOrEqual(0);
+    expect(last).toBeGreaterThan(first);
+    expect(wrapped.slice(first, last + 1).join(" ")).toBe(CLAUDE_HOOKS_NOTE);
+  });
 });
 describe("mcp command", () => {
   const mcp: ChatMcpState = {
