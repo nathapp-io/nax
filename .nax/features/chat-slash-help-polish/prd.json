@@ -1,0 +1,506 @@
+{
+  "project": "nax-monorepo",
+  "feature": "chat-slash-help-polish",
+  "branchName": "feat/chat-slash-help-polish",
+  "createdAt": "2026-11-30T09:16:37.927Z",
+  "updatedAt": "2026-11-30T09:16:37.927Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Slash menu lists one row per name",
+      "description": "**Goal** \u2014 Show each unqualified slash name once using its dispatch winner, and render blank command descriptions without a trailing gap.\n\n**Motivation** \u2014 Typing `/code` listed `/code-review (command)` twice and `/codebase-memory (skill)` twice.\n\n**Approach** \u2014 The menu lists, in order: the built-ins (`COMMANDS` order, unchanged), then each catalog command that `/name` runs, then each catalog skill that `/name` runs. \"Runs\" follows today's dispatch order in `runSlashCommand` (a built-in first, then `catalogCommand`: `findCommand`, then `findSkill`):\n\n- A catalog command is listed when `catalog.findCommand(command.name)` is that same command object (it is the winner for its name) and its name is not a built-in name.\n- A catalog skill is listed when `catalog.findSkill(skill.name)` is that same skill object, its name is not a built-in name, and `catalog.findCommand(skill.name)` is undefined.\n\nA shadowed resource stays reachable by its qualified name (`/<plugin>:<name>`) through `findSkill` / `findCommand`, which index qualified names too; the menu does not list it.\n\nA new export in `slash-menu.ts` owns the rule, so the menu and `/help`'s counts agree:\n\n```typescript\n/** The catalog's commands and skills that `/name` runs: one per name, in catalog order. */\nexport interface CatalogMenuEntries {\n  readonly commands: readonly CommandResource[];\n  readonly skills: readonly SkillResource[];\n}\n\n/** The winners `slashMenuItems` lists; empty lists for an absent catalog. */\nexport function catalogMenuEntries(catalog: ResourceCatalog | undefined): CatalogMenuEntries;\n```\n\n`catalogItems` builds its items from `catalogMenuEntries(catalog)`. A command whose description is absent, empty or whitespace-only reads `(command)` with nothing after it (today it reads `(command) ` with a trailing space). A skill's description is required by its parser, so its `(skill) <description>` form is unchanged.\n\n**Scope** \u2014 In: slash-menu.ts, additions to existing test/unit/tui/chat/slash-menu.test.ts and new test/ui/chat/slash-menu-winners.test.tsx. Every existing assertion stays: fixtures declare each name once, so winners are every entry. Keep sanitization and both slashMenuItems entry points. Out: US-002's height/elision, US-003's help consumer and US-005/006's notices. `/skills` keeps listing every loaded skill, shadowed ones included, with their diagnostics (`formatSkillsListing` is unchanged). The precedence between a built-in, a catalog command and a catalog skill of the same name is unchanged; the menu only stops listing the entries that precedence hides.\n\n**Interface** \u2014 Use the verbatim CatalogMenuEntries and catalogMenuEntries declarations above; US-003 consumes the shared rule.",
+      "acceptanceCriteria": [
+        "[unit] catalogMenuEntries over buildResourceCatalog of two claude-project packages that both declare the command deploy (descriptions A then B) returns commands equal to the one-element list holding the deploy described A.",
+        "[unit] catalogMenuEntries over two packages that both declare the skill review (descriptions First then Second) returns skills equal to the one-element list holding the review described First.",
+        "[unit] catalogMenuEntries over a catalog with the command deploy and the skill deploy returns an empty skills list.",
+        "[unit] catalogMenuEntries over a catalog with a command named help returns an empty commands list.",
+        "[unit] catalogMenuEntries over a catalog with a skill named mode returns an empty skills list.",
+        "[unit] catalogMenuEntries(undefined) returns { commands: [], skills: [] }.",
+        "[unit] slashMenuItems for a host whose catalog has two packages that both declare the command deploy returns exactly one item named deploy.",
+        "[unit] slashMenuItems for a host whose catalog has two packages that both declare the skill review returns exactly one item named review.",
+        "[unit] slashMenuItems for a catalog holding a skill named skills returns exactly one item named skills, whose description is List skills.",
+        "[unit] slashMenuItems gives a catalog command whose description is the empty string the description (command).",
+        "[unit] slashMenuItems gives a catalog command whose description is \"   \" the description (command).",
+        "[unit] slashMenuItems gives a catalog command with no description field the description (command).",
+        "[integration] The mounted ChatApp over a catalog whose two packages both declare the command deploy (templates first $ARGUMENTS then second $ARGUMENTS), after typing /dep, draws exactly one menu row whose text starts with \u276f /deploy.",
+        "[integration] In that mounted screen, pressing Return on the /deploy row calls the host's send once with a message that starts with first.",
+        "[unit] slashMenuItems for a host with no catalog returns the built-ins only, in COMMANDS order."
+      ],
+      "tags": [
+        "feature",
+        "chat",
+        "tui",
+        "resources"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "A focused model change uses existing lookup identity and dispatch rules, verified by pure and mounted tests without new architecture."
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/slash-menu.ts",
+        "packages/nax/src/resources/catalog.ts",
+        "packages/nax/src/resources/types.ts",
+        "packages/nax/test/unit/tui/chat/slash-menu.test.ts",
+        "packages/nax/test/ui/chat/slash-menu.test.tsx"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/ui/chat/slash-menu-winners.test.tsx"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/src/tui/chat/slash-menu.ts",
+          "reason": "add \"catalogMenuEntries\" and build \"catalogItems\" from the winners; an absent, empty or whitespace-only command description reads \"(command)\"."
+        },
+        {
+          "path": "packages/nax/test/unit/tui/chat/slash-menu.test.ts",
+          "reason": "add this story's \"catalogMenuEntries\", deduped \"slashMenuItems\" and \"(command)\" cases to the file. Every existing assertion stays: its fixtures declare each name once, so the winners are every entry."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-002",
+      "title": "Elide slash rows and grow the menu on tall terminals",
+      "description": "**Goal** \u2014 Mark clipped slash rows with the theme ellipsis and size menu requests to terminal height.\n\n**Motivation** \u2014 A bare `/` drew 7 rows and `\u2026 118 more` on a 50-row screen: `slashMenuQueryState` asks for `slashMenuRows(matches.length)`, capped by the constant `SLASH_MENU_MAX_ROWS = 8`.\n\n**Approach** \u2014 `menuRow` in `SlashMenu.tsx` cuts a row that is wider than the terminal with `elideSpansEnd` (already exported by `wrap.ts`) and the marker `styled(theme.glyphs.ellipsis, { color: \"muted\" })`, so a cut row ends in `\u2026` (Unicode theme) or `...` (ASCII theme) and is at most `width` columns wide, exactly `width` when the cut does not fall on a blank. A row that fits is drawn as today.\n\nThe menu's height follows the terminal. A new export in `slash-menu.ts`:\n\n```typescript\n/** The most rows the menu asks for on a terminal `terminalRows` tall: a third of it, never under SLASH_MENU_MAX_ROWS. */\nexport function slashMenuMaxRows(terminalRows?: number): number;\n// slashMenuMaxRows(undefined) === 8, slashMenuMaxRows(24) === 8, slashMenuMaxRows(50) === 16\n```\n\nIt returns `Math.max(SLASH_MENU_MAX_ROWS, Math.floor(terminalRows / 3))` for a finite positive `terminalRows`, and `SLASH_MENU_MAX_ROWS` otherwise. `slashMenuQueryState` gains an optional `terminalRows` input and reports `rows: slashMenuRows(matches.length, slashMenuMaxRows(terminalRows))` while open. `ChatApp.tsx` passes `terminalRows: size.rows` at its one `slashMenuQueryState` call. The frame allocator (`allocateChatFrame`) already sheds menu rows before the transcript's reserved row, and `SlashMenu` already draws into `regions.menus.rows`, so a short terminal still shows fewer rows. `SLASH_MENU_MAX_ROWS` stays 8 and keeps its meaning as the floor and as the default of `slashMenuRows` / `slashMenuWindow`; `use-mention-menu.ts` keeps using it unchanged. `use-slash-menu-keys.ts` also calls `slashMenuQueryState`, but reads only `.open`, which `terminalRows` does not affect, so it needs no change.\n\n**Scope** \u2014 In: slash-menu.ts, SlashMenu.tsx, one ChatApp.tsx terminalRows argument, unit additions to slash-menu.test.ts and new slash-menu-height.test.tsx. Every existing unit assertion stays: callers without terminalRows still default to eight. In test/ui/chat/slash-menu.test.tsx retitle `AC-10 eighteen matches draw eight rows` to `AC-10 eighteen matches draw ten rows on a 30-row terminal`; its 80x30 fixture expects nine commands from /help through /feature, adding `  /cost      Show session cost` and `  /feature   Load a feature spec into the conversation` after /clear, followed by `  \u2026 9 more`. ChatApp.tsx is a .tsx file, which check:file-sizes does not scan because it globs src/**/*.ts. Out: US-001 winner filtering, US-003/004 picker work and US-006 notice deletion. The mention menu (`use-mention-menu.ts`, `MentionMenu.tsx`) keeps its 8-row cap and its own row rendering.\n\n**Interface** \u2014 `export function slashMenuMaxRows(terminalRows?: number): number;` and optional `terminalRows?: number` in slashMenuQueryState's existing options object; other row/window defaults remain eight.",
+      "acceptanceCriteria": [
+        "[unit] slashMenuLayout at width 30 with the Unicode theme, for an item whose description is 60 x characters with no spaces, draws a row exactly 30 columns wide.",
+        "[unit] slashMenuLayout at width 30 with the Unicode theme, for an item whose description is 60 x characters with no spaces, draws a row whose last character is \u2026.",
+        "[unit] slashMenuLayout at width 30 with the ASCII theme, for an item whose description is 60 x characters with no spaces, draws a row that ends in `...`.",
+        "[unit] slashMenuLayout at width 80, for an item whose row fits, draws the row ending with the last character of its description.",
+        "[unit] slashMenuMaxRows returns 8 for undefined, for 0, for -5 and for NaN.",
+        "[unit] slashMenuMaxRows returns 8 for 24, 16 for 50 and 20 for 60.",
+        "[unit] slashMenuQueryState for the query / over 30 items returns rows 16 when given terminalRows: 50.",
+        "[unit] slashMenuQueryState for the query / over 30 items returns rows 8 when given no terminalRows.",
+        "[integration] The mounted ChatApp over a host with no catalog, at 120 columns by 50 rows, after typing /, draws 15 command rows from /help to /compact in COMMANDS order.",
+        "[integration] That menu's last row is `  \u2026 3 more`.",
+        "[integration] The mounted ChatApp over a host with no catalog, at 80 columns by 24 rows, after typing /, draws 7 command rows from /help to /clear.",
+        "[integration] That menu's last row is `  \u2026 11 more`."
+      ],
+      "tags": [
+        "feature",
+        "chat",
+        "tui",
+        "layout"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Existing span elision and frame allocation support a bounded three-module change connecting terminal height to the menu model while preserving defaults."
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/slash-menu.ts",
+        "packages/nax/src/tui/chat/SlashMenu.tsx",
+        "packages/nax/src/tui/chat/wrap.ts",
+        "packages/nax/src/tui/chat/frame-layout.ts",
+        "packages/nax/test/ui/chat/slash-menu.test.tsx"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/ui/chat/slash-menu-height.test.tsx"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/src/tui/chat/slash-menu.ts",
+          "reason": "add \"slashMenuMaxRows\" and the \"terminalRows\" input of \"slashMenuQueryState\"."
+        },
+        {
+          "path": "packages/nax/src/tui/chat/SlashMenu.tsx",
+          "reason": "\"menuRow\" elides with the theme ellipsis instead of \"cutSpans\"."
+        },
+        {
+          "path": "packages/nax/src/tui/chat/ChatApp.tsx",
+          "reason": "pass \"terminalRows: size.rows\" to its \"slashMenuQueryState\" call."
+        },
+        {
+          "path": "packages/nax/test/unit/tui/chat/slash-menu.test.ts",
+          "reason": "add this story's \"slashMenuMaxRows\", \"terminalRows\" and ellipsis-row cases to the file. Every existing assertion stays: they call \"slashMenuQueryState\" and \"slashMenuRows\" without \"terminalRows\", whose default is still 8."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/slash-menu.test.tsx",
+          "reason": "the test \"AC-10 eighteen matches draw eight rows\" (80x30 screen) expects seven command rows from \"/help\" to \"/clear\" and \" \u2026 11 more\". On a 30-row terminal the menu now asks for \"slashMenuMaxRows(30)\" = 10 rows. Retitle it \"AC-10 eighteen matches draw ten rows on a 30-row terminal\" and expect nine command rows from \"/help\" to \"/feature\" (adding \" /cost Show session cost\" and \" /feature Load a feature spec into the conversation\" after \"/clear\") followed by \" \u2026 9 more\"."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-003",
+      "title": "Open /help as an aligned overlay",
+      "description": "**Goal** \u2014 Replace transcript help with an aligned picker overlay containing built-ins, keyboard rows and winner-count summary.\n\n**Motivation** \u2014 `/help` on a 24-row terminal landed with its command rows above the viewport; its rows read `/help  Show commands and skills`, `/sessions  List saved sessions` (no column), and `/compact  compact the conversation history`.\n\n**Approach** \u2014 `/help` stops printing into the transcript. It answers `{ kind: \"picker\", picker: \"help\" }`, and the screen's existing picker machinery draws it. `PickerKind` gains `\"help\"`.\n\nA new module `packages/nax/src/tui/chat/help-picker.ts`:\n\n```typescript\n/** The help overlay's rows: built-ins with aligned descriptions, then the keyboard rows; `summary` is its note. */\nexport function helpPickerModel(input: { readonly summary?: string }): PickerModel;\n\n/** The catalog summary `/help` shows, or undefined on an ACP brain or for an empty catalog. */\nexport function helpSummary(host: Pick<ChatHost, \"catalog\"> & Partial<Pick<ChatHost, \"current\">>): string | undefined;\n```\n\n`helpPickerModel` returns `{ kind: \"help\", title: \"Help\", entries, note? }`:\n\n1. One entry per built-in, in `COMMANDS` order: `value` is the name, `label` is `/<name>` padded with spaces to the widest built-in label (`/sessions`, 9 columns), `detail` is `COMMAND_DESCRIPTIONS[name]`. Because every label has the same width, the picker's existing `entryRow` (label, `COLUMN_GAP`, detail) puts every description in one column.\n2. One entry `{ value: \"\", label: \"Keyboard\" }`.\n3. One entry per line of `CHAT_KEYBOARD_HELP` split on `\\n`, every line after its first (`Keyboard`), `{ value: \"\", label: <line> }`, in order.\n4. `note` is `{ text: summary, tone: \"muted\" }` when `summary` is defined, and absent otherwise.\n\n`helpSummary(host)` returns undefined when `acpBrainOf(host)` is defined (an ACP brain shows built-ins and keys only, as today). Otherwise it returns `resourceHelp(commands, skills)` with the counts of `catalogMenuEntries(host.catalog)`, so the summary counts the same rows the menu lists (`resourceHelp` already returns undefined for 0 and 0).\n\nWiring:\n\n- `pickerModel` (`picker-model.ts`) returns `helpPickerModel({ summary: input.helpSummary })` for kind `help`. `PickerModelInput` gains `helpSummary?: string`. `TITLES.help` is `\"Help\"`.\n- `modelOf` in `useChatPicker.ts` passes `helpSummary: helpSummary(host)` when the state's kind is `help`.\n- `useChatPicker`'s `choose`, for kind `help`, closes the picker (as every choice does) and takes no host action (US-003).\n- `Picker.tsx`: a `help` picker's entry window is bounded by the budget only, not by `PICKER_MAX_ROWS` (`visibleEntries` and `measurePicker` use `model.entries.length` as the cap for kind `help`, `PICKER_MAX_ROWS` for every other kind) (US-003).\n- `esc-layer.ts`: `PICKER_HINTS.help` is `\"esc to close help\"`.\n- `slash-commands.ts`: `case \"help\"` returns the picker outcome; `formatHelp` is deleted, and so are its imports of `CHAT_KEYBOARD_HELP` and `resourceHelp` (now read by `help-picker.ts`). `LISTING_TITLES` loses its `help` entry, since `/help` shows no listing. `COMMAND_DESCRIPTIONS.compact` becomes `\"Compact the conversation history\"`.\n\n**Scope** \u2014 In: new help-picker.ts, new test/unit/tui/chat/help-picker.test.ts, new test/ui/chat/chat-help-overlay.test.tsx, wiring modules above and all obsolete transcript-help assertions. This milestone's Return closes help without actionFor/runControl or host.resume. Out: US-004's page keys and command callback, US-002's menu height and US-006's notice removal. No help text is added for catalog commands or skills inside `/help`; the summary line points at `/` search and `/skills`, as today. `CHAT_KEYBOARD_HELP` keeps its exact ten-line text (pinned by `help-text.test.ts`). The picker gains no home/end keys and no filtering for the help kind. US-003 only: `/help` typed while a turn runs keeps today's busy notice from `runControl`, pinned by the existing `slash-commands.test.tsx` case `AC-19 blocks /%s during turn`, so no new AC. US-003 only: a terminal too short for the help overlay's frame and one entry shows the frame's existing `TERMINAL_TOO_SMALL` diagnostic row, which `frame-layout` already tests; no new AC.\n\nRequired test migration: in test/ui/chat/slash-commands.test.tsx replace `AC-16 US-024 AC-14 help lists every command with its description`, `effort help appears between model and sessions`, `US-008 AC-21 US-024 AC-14 help lists /image and /mcp after /plugins`, `US-002 AC-5 /help renders exactly one listing titled Commands`, and `US-011 AC-15 US-024 AC-15 help lists /agents between /mcp and /quit` with the same order invariants from overlay rows at the same terminal size, or the single Help title for the title case. Each label is padded to nine columns, followed by two spaces and its description. Keep expect(ui.host.catalog).toBeUndefined(); resourceNotice's assertion belongs to US-006. Define local resize(columns, rows) using Object.defineProperty on stdout dimensions and stdout.emit(\"resize\") as in slash-commands.test.tsx in jobs-picker.test.tsx, chat-compact.test.tsx, chat-app-image-command.test.tsx, slash-resources.test.tsx and chat-steering.test.tsx; resize to 80x40 before help. Jobs expects `/jobs      Show nax jobs and background tasks`. Compact checks /agents < `/compact   Compact the conversation history` < /jobs after trimming only the two-column pointer prefix. Image checks padded /image immediately follows padded /plugins and drops transcript pageUp. Resources preserves type-/ search, pgup/pgdn, shift+enter and ctrl+o checks against overlay rows. Steering's native/ACP cases strip pointer columns/trailing blanks and find `/quit     Quit nax chat`, then Keyboard, then STEER_HINT, with no slash row after STEER_HINT; update LAST_BUILTIN. Leave `AC-17 a slash line calls neither steer, cancel nor send` unchanged. In unit/tui/chat/slash-commands-acp.test.ts replace both ACP/no-catalog help-text cases with picker outcome and shown empty, deleting BUILTIN_ROWS/CHAT_KEYBOARD_HELP once unused. In slash-memory.test.ts replace previous full-help text with helpPickerModel({}) adjacency: jobs, memory with detail Show memory notes and sync status, quit; delete PREVIOUS_HELP_ROWS/CHAT_KEYBOARD_HELP. In chat-help-summary.test.tsx change only the header comment from transcript to overlay note; existing assertions stay. Removal cleanup is verified by typecheck/lint rather than an AC.\n\n**Interface** \u2014 Use the verbatim helpPickerModel/helpSummary declarations above; PickerKind adds help, PickerModelInput adds optional helpSummary, and help uses the existing SlashOutcome picker variant.",
+      "acceptanceCriteria": [
+        "[unit] runSlashCommand for /help on a native host returns { kind: \"picker\", picker: \"help\" }.",
+        "[unit] runSlashCommand for /help on a native host calls show zero times.",
+        "[unit] COMMAND_DESCRIPTIONS.compact is Compact the conversation history.",
+        "[unit] helpPickerModel({}) returns a model whose kind is help and whose title is Help.",
+        "[unit] The first 18 entries of helpPickerModel({}) have the built-in names as value, in COMMANDS order.",
+        "[unit] Each of those 18 entries has as label its /name padded with spaces to 9 columns.",
+        "[unit] Each of those 18 entries has as detail its COMMAND_DESCRIPTIONS text.",
+        "[unit] The 19th entry of helpPickerModel({}) is { value: \"\", label: \"Keyboard\" }.",
+        "[unit] The entries after the 19th are, in order, one per line of CHAT_KEYBOARD_HELP split on newline after its first line, each with value empty string and that line as label.",
+        "[unit] helpPickerModel({ summary: \"2 commands \u00b7 1 skill \u2014 type / to search; /skills for details\" }) has the note { text: \"2 commands \u00b7 1 skill \u2014 type / to search; /skills for details\", tone: \"muted\" }.",
+        "[unit] helpPickerModel({}) has no note.",
+        "[unit] helpSummary for a host whose catalog has two packages both declaring the command deploy and one declaring the skill review returns 1 command \u00b7 1 skill \u2014 type / to search; /skills for details.",
+        "[unit] helpSummary returns undefined for a host with no catalog.",
+        "[unit] helpSummary returns undefined for a host whose current model is acp:codex and whose catalog holds one command.",
+        "[unit] pickerRows for helpPickerModel({}) with a budget of 40 returns 31: three frame rows and all 28 entries.",
+        "[unit] pickerLayout of helpPickerModel({}) at width 80 and budget 40 draws every built-in row with its description starting after the same 13 columns (the two-column pointer prefix, the 9-column label and the two-space gap).",
+        "[integration] The mounted ChatApp at 80 columns by 40 rows, after /help and Return, draws the row \u276f /help      Show commands and skills.",
+        "[integration] In that screen the frame holds a row reading Help, the overlay's title.",
+        "[integration] With the help overlay open at 80 columns by 40 rows, the footer hint reads esc to close help.",
+        "[integration] With the help overlay open, pressing Return on the /help row closes the overlay and the input prompt row is drawn again.",
+        "[integration] Pressing Return on the /help row of the open overlay calls the host's resume zero times.",
+        "[integration] The mounted ChatApp over a catalog whose two packages both declare the command deploy, after /help, draws the note row 1 command \u00b7 0 skills \u2014 type / to search; /skills for details.",
+        "[integration] The mounted ChatApp on an acp:codex model with a catalog holding one command, after /help, draws the help overlay's /help row.",
+        "[integration] In that ACP screen, the overlay draws no row holding type / to search."
+      ],
+      "tags": [
+        "feature",
+        "chat",
+        "tui",
+        "help",
+        "picker"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Adds a pure help builder and standard branches in existing picker dispatch, measurement and hints, reusing the renderer and lifecycle without new asynchronous or security behavior; the many test migrations do not require isolated implementation sessions."
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/Picker.tsx",
+        "packages/nax/src/tui/chat/picker-model.ts",
+        "packages/nax/src/tui/chat/useChatPicker.ts",
+        "packages/nax/src/tui/chat/slash-commands.ts",
+        "packages/nax/src/tui/chat/help-text.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/tui/chat/help-picker.ts",
+        "packages/nax/test/unit/tui/chat/help-picker.test.ts",
+        "packages/nax/test/ui/chat/chat-help-overlay.test.tsx"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/src/tui/chat/slash-commands.ts",
+          "reason": "\"PickerKind\" adds \"help\"; the \"help\" case returns the picker outcome; delete \"formatHelp\" and its two help-text imports; delete the \"help\" entry of \"LISTING_TITLES\"; \"COMMAND_DESCRIPTIONS.compact\" becomes \"Compact the conversation history\"."
+        },
+        {
+          "path": "packages/nax/src/tui/chat/picker-model.ts",
+          "reason": "\"PickerModelInput.helpSummary\", \"TITLES.help\", and the \"help\" branch of \"pickerModel\"."
+        },
+        {
+          "path": "packages/nax/src/tui/chat/Picker.tsx",
+          "reason": "budget-only window for kind \"help\" in \"visibleEntries\" and \"measurePicker\"."
+        },
+        {
+          "path": "packages/nax/src/tui/chat/useChatPicker.ts",
+          "reason": "\"helpSummary\" in \"modelOf\", and a \"help\" branch of \"choose\" that closes the picker and takes no host action."
+        },
+        {
+          "path": "packages/nax/src/tui/chat/esc-layer.ts",
+          "reason": "\"PICKER_HINTS.help\" is \"esc to close help\"."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/slash-commands.test.tsx",
+          "reason": "the tests \"AC-16 US-024 AC-14 help lists every command with its description\", \"effort help appears between model and sessions\", \"US-008 AC-21 US-024 AC-14 help lists /image and /mcp after /plugins\", \"US-002 AC-5 /help renders exactly one listing titled Commands\" and \"US-011 AC-15 US-024 AC-15 help lists /agents between /mcp and /quit\" assert that the transcript holds \"/name description\" rows joined by newlines, or one \"Commands\" listing title. This feature draws \"/help\" as the help picker. Replace each with the same order invariant read from the help overlay's rows at the same terminal size: each named built-in's row is its \"/name\" label padded to 9 columns, two spaces, then its description (for \"/compact\", \"Compact the conversation history\"), and the rows appear in \"COMMANDS\" order; for \"US-002 AC-5\", the frame shows the \"Help\" title row once. Keep the line \"expect(ui.host.catalog).toBeUndefined()\"; the line asserting \"ui.host.resourceNotice\" is US-006's."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/jobs-picker.test.tsx",
+          "reason": "the test \"AC-6 help lists the new description\" asserts the frame holds \"/jobs Show nax jobs and background tasks\". The help overlay pads labels to 9 columns, and at 80x24 the \"/jobs\" entry (index 15) sits outside its window. Define a local resize(columns, rows) in the test file (the Object.defineProperty + stdout.emit(\"resize\") form used in slash-commands.test.tsx), resize to 80x40, then submit \"/help\" and assert the frame holds a row containing \"/jobs Show nax jobs and background tasks\" (the label padded to 9 columns, then two spaces)."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/chat-compact.test.tsx",
+          "reason": "the test \"AC-18 between /agents and /jobs\" looks for a row starting \"/compact compact the conversation history\". The overlay rows start with the pointer column, the description is capitalised, and at 80x24 the window ends before \"/jobs\". Define a local resize(columns, rows) in the test file (the Object.defineProperty + stdout.emit(\"resize\") form used in slash-commands.test.tsx), resize to 80x40 before \"/help\", then replace the prefixes with row matches on \"/agents\", \"/compact Compact the conversation history\" and \"/jobs\" (trimmed of the two-column pointer prefix); keep the order assertion agents < compact < jobs."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/chat-app-image-command.test.tsx",
+          "reason": "the test \"AC-7 /help lists the image command directly after /plugins\" asserts the frame holds \"/plugins List plugins and what they provide\\n/image Attach an image to the next message\". Define a local resize(columns, rows) in the test file (the Object.defineProperty + stdout.emit(\"resize\") form used in slash-commands.test.tsx) and resize to 80x40 before \"/help\"; replace the assertion with: the help overlay's \"/image\" row directly follows its \"/plugins\" row, each label padded to 9 columns. Drop the pageUp key press, which scrolled the transcript."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/slash-resources.test.tsx",
+          "reason": "the test \"help summarizes resources and exposes keyboard controls\" expects the transcript frame to show \"pgup/pgdn\", \"shift+enter\" and \"ctrl+o\" at the default 80x24 size, where the overlay's window does not reach the keyboard rows. Define a local resize(columns, rows) in the test file (the Object.defineProperty + stdout.emit(\"resize\") form used in slash-commands.test.tsx) and resize to 80x40 before \"/help\"; keep the checks for \"type / to search\", \"pgup/pgdn\", \"shift+enter\" and \"ctrl+o\", now read from the overlay's rows."
+        },
+        {
+          "path": "packages/nax/test/unit/tui/chat/slash-commands-acp.test.ts",
+          "reason": "the tests \"AC-6 AC-7 /help lists exactly the built-ins, an empty line and the keyboard block\" (ACP host) and \"AC-5 /help with no catalog has no summary line and ends with the keyboard block\" (native host) read the text \"runSlashCommand\" passes to \"show\" for \"/help\", built from \"BUILTIN_ROWS\" and \"CHAT_KEYBOARD_HELP\". \"/help\" now shows nothing and answers the help picker. Replace each with: the outcome is { kind: \"picker\", picker: \"help\" } and \"shown\" is empty. Delete \"BUILTIN_ROWS\" and the \"CHAT_KEYBOARD_HELP\" import once nothing reads them; the row text is pinned by the help-picker tests instead."
+        },
+        {
+          "path": "packages/nax/test/unit/tui/chat/slash-memory.test.ts",
+          "reason": "the test \"AC-21 inserts only the memory row, between jobs and quit\" compares the text \"/help\" shows with \"PREVIOUS_HELP_ROWS\" plus the memory row and \"CHAT_KEYBOARD_HELP\". \"/help\" now shows nothing. Rewrite it against \"helpPickerModel({})\": its entry with value \"memory\" (detail \"Show memory notes and sync status\") sits directly after the entry \"jobs\" and directly before the entry \"quit\". Delete \"PREVIOUS_HELP_ROWS\" and the \"CHAT_KEYBOARD_HELP\" import once nothing reads them."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/chat-steering.test.tsx",
+          "reason": "the tests \"AC-20 / AC-21 ends with the ctrl+s line, after the built-in commands\" (native and ACP models) find the transcript row equal to \"STEER_HINT\" and the last row starting with a slash equal to \"LAST_BUILTIN\" (\"/quit Quit nax chat\"). The overlay's rows carry the two-column pointer prefix, pad labels to 9 columns, and at 80x24 its window ends before the keyboard rows. Define a local resize(columns, rows) in the test file (the Object.defineProperty + stdout.emit(\"resize\") form used in slash-commands.test.tsx), resize to 80x40 before \"/help\", and assert on the overlay's rows with the two-column prefix removed and trailing blanks trimmed: a row equals \"/quit Quit nax chat\", a later row equals \"Keyboard\", a later row equals \"STEER_HINT\", and no row after the \"STEER_HINT\" row starts with a slash. Update \"LAST_BUILTIN\" to the padded form. The test \"AC-17 a slash line calls neither steer, cancel nor send\" (which steers \"/help\" during a turn) asserts only on steer, cancel and send, which this feature leaves unchanged, so it stays as is."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/chat-help-summary.test.tsx",
+          "reason": "comment only: its header says the summary row is drawn in the transcript; reword it to say the help overlay's note row. Its assertions stay: the note row still reads \"1 command \u00b7 0 skills \u2014 type / to search\" and lists no \"/deploy\"."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-004",
+      "title": "Page through pickers and run help commands",
+      "description": "**Goal** \u2014 Add page navigation to every picker and execute non-empty help selections through typed-line submission.\n\n**Motivation** \u2014 `/help` on a 24-row terminal landed with its command rows above the viewport; its rows read `/help  Show commands and skills`, `/sessions  List saved sessions` (no column), and `/compact  compact the conversation history`.\n\n**Approach** \u2014 (US-004) `ChatApp.tsx` passes a `runCommand` to `useChatPicker` that runs `/name` through the same submit path a typed line takes (for example `submit(`/${name}`, false)`), so a chosen command meets the busy guard and the listing sink exactly as if it were typed.\n\nThe picker also owns `pageUp` and `pageDown` for every kind: each moves the pointer by the number of entry rows the window shows (at least 1), clamped to the first and last entry, the same clamp the arrows use (US-004).\n\nUS-004 adds: it then calls the new optional `ChatPickerOptions.runCommand?(name: string): void` with `entry.value` when that value is non-empty. An entry with an empty value only closes. It never reaches `actionFor` or `runControl`.\n\nRetain US-003's rows: built-ins have a command-name value while Keyboard and following lines have empty values. Close before invoking the callback, keeping lifecycle cleanup consistent. This supersedes US-003's intermediate close-only command activation only when the callback is supplied; final /help may reopen help and /mode opens its picker. Keep US-003's PRD AC20 as a dependency-milestone acceptance criterion rather than deleting it or applying that no-callback screen outcome to the final callback-enabled configuration. Retain isolated no-callback closure and no fallthrough to host.resume. Page size is the actual allocated entry rows after frame/filter/note rows, at least one. Preserve latest-pointer refs so batched keys choose the newest selection.\n\n**Scope** \u2014 In: Picker.tsx ownsPickerKey/applyEntryKey paging for every kind, useChatPicker.ts callback and help choice branch, one ChatApp.tsx runCommand option, and new test/ui/chat/chat-help-overlay-keys.test.tsx. Update Picker.tsx's header: picker owns pageUp/pageDown while home/end stay with the viewport. ChatApp.tsx is a .tsx file not scanned by check:file-sizes' src/**/*.ts glob. Out: US-003 model construction, US-002 menu sizing, US-005/006 hooks text and permission/session policy changes. /mode merely dispatches its existing command. The picker gains no home/end keys and no filtering for the help kind. US-004 only: a command chosen in the help overlay while a turn runs meets the same submit busy guard as a typed line; the typed-line case is pinned by the existing `slash-commands.test.tsx` case `AC-19 blocks /%s during turn`, so no new AC.\n\n**Interface** \u2014 `ChatPickerOptions.runCommand?(name: string): void`; the callback receives the unprefixed value and ChatApp calls submit with a slash-prefixed line and ownsDraft=false.\n\n```typescript\nrunCommand: (name) => { void submit(`/${name}`, false); }\n```",
+      "acceptanceCriteria": [
+        "[integration] The mounted ChatApp at 80 columns by 24 rows, after /help, draws fewer than 28 help entry rows.",
+        "[integration] In that overlay, pressing pageDown once moves the pointer down by the number of entry rows the window shows.",
+        "[integration] Pressing pageUp once after that returns the pointer to the /help row.",
+        "[integration] With the help overlay open, pressing pageDown until the pointer stops leaves it on the last keyboard row, up  edit queued messages (empty prompt).",
+        "[integration] With the help overlay open over a host whose session cost is 0, moving the pointer to /cost and pressing Return closes the overlay.",
+        "[integration] After that Return, the transcript shows the Cost listing with $0.00.",
+        "[integration] With the help overlay open, moving the pointer to /mode and pressing Return opens the Permission mode picker.",
+        "[integration] With the help overlay open, moving the pointer to the Keyboard row and pressing Return closes the overlay.",
+        "[integration] That Return on the Keyboard row calls the host's send zero times.",
+        "[integration] The mounted ChatApp at 80 columns by 24 rows over a host with 20 models, after /model, pressing pageDown once moves the pointer to the 9th model.",
+        "[integration] In that model picker, pressing pageUp once after that returns the pointer to the 1st model."
+      ],
+      "tags": [
+        "feature",
+        "chat",
+        "tui",
+        "picker",
+        "keyboard"
+      ],
+      "dependencies": [
+        "US-003"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Extends existing clamped movement and an optional hook callback across three source modules, reusing existing submit guards instead of changing permission or session behavior."
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/Picker.tsx",
+        "packages/nax/src/tui/chat/useChatPicker.ts",
+        "packages/nax/src/tui/chat/ChatApp.tsx",
+        "packages/nax/src/tui/chat/help-picker.ts",
+        "packages/nax/test/ui/chat/picker.test.tsx"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/ui/chat/chat-help-overlay-keys.test.tsx"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/src/tui/chat/Picker.tsx",
+          "reason": "\"pageUp\" / \"pageDown\" handling for every kind in \"ownsPickerKey\" and \"applyEntryKey\"; and the module header's key paragraph (which says pageUp / pageDown stay with the transcript viewport) now says the picker owns pageUp / pageDown while home / end stay with the viewport."
+        },
+        {
+          "path": "packages/nax/src/tui/chat/useChatPicker.ts",
+          "reason": "\"ChatPickerOptions.runCommand\", and the \"help\" branch of \"choose\" calls it with a non-empty entry value after closing."
+        },
+        {
+          "path": "packages/nax/src/tui/chat/ChatApp.tsx",
+          "reason": "pass a \"runCommand\" to \"useChatPicker\" that submits \"/name\" through the typed-line path."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-005",
+      "title": "Explain declared hooks in /plugins",
+      "description": "**Goal** \u2014 Print hook counts only on hook-declaring packages and add one precise Claude-origin hooks note to /plugins.\n\n**Motivation** \u2014 The hooks notice is accurate (agent hooks from #2766 run only `.nax/hooks.json`; Claude Code hooks are parsed for event names only, `src/resources/parse-hooks.ts`), but it repeats on every start and names no package.\n\n**Approach** \u2014 `formatPluginsListing` (`src/resources/listing.ts`, called only by `/plugins` in `slash-commands.ts`):\n\n- `packageLines` writes `, hooks N (not run by nax)` after `mcp M` only when the package declares hooks (`pkg.hooks.length > 0`). A package with no hooks ends at `mcp M`.\n- When any catalog package whose origin kind is `claude-plugin`, `claude-user` or `claude-project` declares hooks, the Claude Code section ends with one more line, the exported constant `CLAUDE_HOOKS_NOTE`:\n  `hooks from Claude Code settings and plugins are not run by nax; nax runs agent hooks from .nax/hooks.json (project) and ~/.nax/hooks.json (global)`.\n  It follows the package and discovery-diagnostic lines (after `(none)` when no plugin package is listed). A `nax-plugin` package's hooks do not add it.\n\n**Scope** \u2014 In: listing.ts, existing test/unit/resources/listing.test.ts and a mounted /plugins seam in existing test/ui/chat/slash-commands.test.tsx; no new files. Update `US-015 AC-4/5 lists package counts, deferred capabilities, diagnostics and nax extensions` to end the package line in `hooks 1 (not run by nax)` and insert CLAUDE_HOOKS_NOTE after its diagnostic line before the blank separator. Update `US-002 AC-12 hooks stay listed as not executed` to the new wording. `US-015 AC-6 non-Claude packages do not populate Claude section` stays unchanged. Preserve discovery diagnostics, deduplication and section ordering. Settings-origin note detection does not make settings packages listed plugins. The mounted seam uses normal /plugins dispatch and trimmed/space-joined rows for the wrapped note. Out: US-006 removes startup notice after this replacement exists; US-001/003 winner counts and help are separate. nax does not start executing hooks declared by Claude Code settings or plugins; only the wording and placement of the message change. `/skills` keeps listing every loaded skill, shadowed ones included, with their diagnostics (`formatSkillsListing` is unchanged).\n\n**Interface** \u2014 Export CLAUDE_HOOKS_NOTE with the exact text above from src/resources/listing.ts; retain formatPluginsListing(catalog, naxPlugins)'s existing signature and string return.",
+      "acceptanceCriteria": [
+        "[unit] formatPluginsListing for a claude-plugin package sp@m with 1 skill, 2 agents, 1 MCP server and 2 hook declarations writes its package line as sp@m  skills 1, commands 0, agents 2, mcp 1, hooks 2 (not run by nax).",
+        "[unit] formatPluginsListing for a claude-plugin package with no hooks writes its package line ending at mcp 0, with nothing after it.",
+        "[unit] CLAUDE_HOOKS_NOTE is hooks from Claude Code settings and plugins are not run by nax; nax runs agent hooks from .nax/hooks.json (project) and ~/.nax/hooks.json (global).",
+        "[unit] formatPluginsListing for a catalog whose claude-plugin package declares hooks returns the lines Claude Code plugins, the package line, the package's diagnostic lines, CLAUDE_HOOKS_NOTE, an empty line, nax plugins, in that order.",
+        "[unit] formatPluginsListing for a catalog with only a claude-user package that declares hooks returns Claude Code plugins, (none), CLAUDE_HOOKS_NOTE, an empty line, nax plugins, (none).",
+        "[unit] formatPluginsListing for a catalog with only a claude-project package that declares hooks includes CLAUDE_HOOKS_NOTE as the line after (none).",
+        "[unit] formatPluginsListing for a catalog whose only hook-declaring package is a nax-plugin package returns Claude Code plugins\n(none)\n\nnax plugins\n(none).",
+        "[unit] formatPluginsListing for a catalog where no package declares hooks returns a listing with no CLAUDE_HOOKS_NOTE line.",
+        "[integration] The mounted ChatApp over a catalog whose claude-plugin package declares hooks, after /plugins, shows the Plugins listing with the package line ending hooks 1 (not run by nax).",
+        "[integration] In that listing, the CLAUDE_HOOKS_NOTE text is wrapped at word boundaries by the listing layout: the listing's rows, trimmed and joined with single spaces, include the whole note."
+      ],
+      "tags": [
+        "feature",
+        "chat",
+        "resources",
+        "hooks"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "A focused formatting change with pure and mounted dispatch verification; discovery and hook execution remain untouched."
+      },
+      "contextFiles": [
+        "packages/nax/src/resources/listing.ts",
+        "packages/nax/src/resources/types.ts",
+        "packages/nax/test/unit/resources/listing.test.ts",
+        "packages/nax/src/tui/chat/slash-commands.ts",
+        "packages/nax/test/ui/chat/slash-commands.test.tsx"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/src/resources/listing.ts",
+          "reason": "hooks part only when declared, \"CLAUDE_HOOKS_NOTE\", and the note line."
+        },
+        {
+          "path": "packages/nax/test/unit/resources/listing.test.ts",
+          "reason": "add this story's hooks-part and \"CLAUDE_HOOKS_NOTE\" cases to the file. The test \"US-015 AC-4/5 lists package counts, deferred capabilities, diagnostics and nax extensions\" expects the exact listing whose package line ends \"hooks 1 (not executed)\"; replace that line's ending with \"hooks 1 (not run by nax)\" and insert \"CLAUDE_HOOKS_NOTE\" as the line after the package's diagnostic line, before the blank line. The test \"US-002 AC-12 hooks stay listed as not executed\" expects \"hooks 1 (not executed)\"; replace with \"hooks 1 (not run by nax)\". The test \"US-015 AC-6 non-Claude packages do not populate Claude section\" stays as is: a \"nax-plugin\" package's hooks add no note."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-006",
+      "title": "Remove the startup hooks notice",
+      "description": "**Goal** \u2014 Delete the one-shot hooks startup notice and host API once /plugins provides the explanation.\n\n**Motivation** \u2014 The hooks notice is accurate (agent hooks from #2766 run only `.nax/hooks.json`; Claude Code hooks are parsed for event names only, `src/resources/parse-hooks.ts`), but it repeats on every start and names no package.\n\n**Approach** \u2014 US-006 then deletes the startup notice: `ChatHost.resourceNotice` (`chat-host-types.ts`), its implementation and `resourceNoticeRead` field in `chat-host.ts`, and the `useEffect` in `ChatApp.tsx` that appends it. Nothing else reads it.\n\nTerminal cleanup: delete `ChatHost.resourceNotice`, its implementation and `resourceNoticeRead` in `chat-host.ts`, and the `ChatApp.tsx` effect that appends it, now that US-005 puts the message in `/plugins`. Removal is verified by the build/static gate: `bun run typecheck` (and `bun run lint`) in `packages/nax` fail on any remaining reference.\n\n**Scope** \u2014 In: chat-host-types.ts, chat-host.ts, ChatApp.tsx, affected tests/fakes and new test/ui/chat/chat-app-no-hooks-notice.test.tsx over createChatHost. Delete test/unit/chat/chat-host-resources.test.ts cases `US-015 AC-11/12 counts hook packages rather than events and consumes notice once` and `US-015 AC-15 returns no resource notice repeatedly without hooks or resources`; US-005 pins the replacement explanation. In test/ui/chat/chat-app.test.tsx replace `US-015 AC-13 hooks notice appears once across real host resume` with no row mentioning `not executed by nax` before and after `/resume other`, retaining interrupted-turn notice after resume. In chat-app-session.test.tsx remove the resource option and resourceNotice fake, delete `AC-9 resource mount notice follows replay`, and drop resource option/resource notice from the sandbox test's inOrder while keeping remaining notice order. In slash-commands.test.tsx delete only expect(ui.host.resourceNotice).toBeUndefined() from its help case. Preserve notice(), welcome/replay rows, interrupted-turn notices, sandbox/switch warnings and session operations. Out: US-005 listing work, US-003/004 help behavior and session security/lifecycle changes. nax does not start executing hooks declared by Claude Code settings or plugins; only the wording and placement of the message change.\n\n**Interface** \u2014 Delete `resourceNotice?(): string | undefined` from ChatHost and remove resourceNotice()/resourceNoticeRead rather than retaining a no-op API.",
+      "acceptanceCriteria": [
+        "[integration] The mounted ChatApp over a host built by createChatHost whose catalog holds two claude-project packages that each declare hooks, once started, draws the same transcript rows as the same host built with packages that declare no hooks: the welcome rows and no notice row.",
+        "[integration] The same mounted host, after /resume other, draws the interrupted-turn notice.",
+        "[integration] After that resume, the frame holds no row mentioning not executed by nax."
+      ],
+      "tags": [
+        "feature",
+        "chat",
+        "hooks",
+        "cleanup"
+      ],
+      "dependencies": [
+        "US-005"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Deletes a presentation-only host method, field and effect using existing tests; resume is regression-fixture setup, not a change to session lifecycle, authentication or access control, so ordinary TDD is sufficient."
+      },
+      "contextFiles": [
+        "packages/nax/src/chat/chat-host.ts",
+        "packages/nax/src/chat/chat-host-types.ts",
+        "packages/nax/src/tui/chat/ChatApp.tsx",
+        "packages/nax/test/unit/chat/chat-host-resources.test.ts",
+        "packages/nax/test/ui/chat/chat-app-session.test.tsx"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/ui/chat/chat-app-no-hooks-notice.test.tsx"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/src/chat/chat-host-types.ts",
+          "reason": "delete \"resourceNotice?(): string | undefined\"."
+        },
+        {
+          "path": "packages/nax/src/chat/chat-host.ts",
+          "reason": "delete \"resourceNotice()\" and the \"resourceNoticeRead\" field."
+        },
+        {
+          "path": "packages/nax/src/tui/chat/ChatApp.tsx",
+          "reason": "delete the \"useEffect\" that appends \"host.resourceNotice?.()\"."
+        },
+        {
+          "path": "packages/nax/test/unit/chat/chat-host-resources.test.ts",
+          "reason": "delete the tests \"US-015 AC-11/12 counts hook packages rather than events and consumes notice once\" and \"US-015 AC-15 returns no resource notice repeatedly without hooks or resources\", which call the deleted \"resourceNotice\"; the hooks message is pinned by US-005's listing tests instead."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/chat-app.test.tsx",
+          "reason": "the test \"US-015 AC-13 hooks notice appears once across real host resume\" asserts the frame shows \"hooks declared by 2 package(s) are not executed by nax\" once before and after \"/resume other\". Replace with: before and after \"/resume other\", the frame holds no row mentioning \"not executed by nax\", and the interrupted-turn notice still appears after the resume."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/chat-app-session.test.tsx",
+          "reason": "the fake host sets \"resourceNotice: () => options.resource\", and the tests \"AC-9 resource mount notice follows replay\" and \"sandbox mount warning follows opening replay without erasing other mount notices\" order the frame around \"resource notice\". Delete the \"resource\" option and the \"resourceNotice\" field, delete \"AC-9\", and in the sandbox test drop the \"resource\" option and the \"resource notice\" item from the \"inOrder\" list, keeping the order of the remaining notices."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/slash-commands.test.tsx",
+          "reason": "the test \"AC-16 US-024 AC-14 help lists every command with its description\" asserts \"ui.host.resourceNotice\" is undefined, which no longer type-checks against \"ChatHost\"; delete that one line."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-007",
+      "title": "Document menu, help overlay and hooks behavior",
+      "description": "**Goal** \u2014 Update the root chat guide for the final menu, help overlay and hooks explanation.\n\n**Motivation** \u2014 Every chat start prints `hooks declared by N package(s) are not executed by nax`, which names nothing, and `/plugins` prints `hooks 0 (not executed)` even for packages that declare no hooks.\n\n**Approach** \u2014 Update `docs/guides/chat.md`: the `/help` row, the slash menu description, and a hooks sentence in \"Skills, commands and subagents\".\n\nThe /help table row describes an overlay listing commands and keyboard controls, where Return runs a command and Esc closes it. The Built-in commands intro states that / lists one row per name, the entry /name runs, and shadowed plugin resources remain accessible by /<plugin>:<name>. Under Skills, commands and subagents explain that /plugins lists plugin packages declaring hooks and adds a note when settings/plugin hooks exist, that nax does not run them, and that agent hooks run from .nax/hooks.json (project) and ~/.nax/hooks.json (global). Read US-005's CLAUDE_HOOKS_NOTE for exact locations and meaning.\n\n**Scope** \u2014 In: docs/guides/chat.md only after US-001 through US-006. No-test: documentation only, as required by the binding story. Out: runtime changes and generated AGENTS.md/CLAUDE.md. nax does not start executing hooks declared by Claude Code settings or plugins; only the wording and placement of the message change. No help text is added for catalog commands or skills inside `/help`; the summary line points at `/` search and `/skills`, as today.\n\n**Interface** \u2014 No runtime API changes; document final help-picker behavior and qualified resource syntax.",
+      "acceptanceCriteria": [
+        "[review] docs/guides/chat.md, Built-in commands table: the /help row says it opens a help overlay listing the commands and keyboard controls, where Return runs a command and Esc closes it.",
+        "[review] docs/guides/chat.md, Built-in commands intro: says the / menu lists one row per name, the entry that /name runs, and that a shadowed plugin skill or command is reached by its qualified name /<plugin>:<name>.",
+        "[review] docs/guides/chat.md, Skills, commands and subagents: says /plugins lists the plugin packages that declare hooks and adds a note when settings or plugin hooks exist, saying nax does not run them and runs agent hooks from .nax/hooks.json (project) and ~/.nax/hooks.json (global)."
+      ],
+      "tags": [
+        "documentation",
+        "chat",
+        "guide"
+      ],
+      "dependencies": [
+        "US-001",
+        "US-002",
+        "US-003",
+        "US-004",
+        "US-005",
+        "US-006"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "simple",
+        "testStrategy": "no-test",
+        "reasoning": "Documentation-only work in a root guide after the six implementation stories; package workdir is omitted because this is repository-root documentation.",
+        "noTestJustification": "The binding story only changes the root Markdown chat guide. It changes no runtime behavior; its three preserved spec criteria and added negative documentation regression are verified by review."
+      },
+      "contextFiles": [
+        "docs/guides/chat.md",
+        "packages/nax/src/resources/listing.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "docs/guides/chat.md",
+          "reason": "the \"/help\" table row, the menu paragraph under Built-in commands, and a new hooks sentence under Skills, commands and subagents."
+        }
+      ],
+      "workdir": ".",
+      "workdirSource": "stated"
+    }
+  ],
+  "analysis": "This is an enhancement to the existing Bun/TypeScript React/Ink chat UI, not greenfield. All runtime changes are inside packages/nax; US-007 updates the root chat guide and omits workdir. Codebase-memory MCP was unavailable, so code navigation used direct reads and targeted searches. No changes to nax-ai, nax-agent, nax-agent-acp, dependencies, versions, credentials, resource discovery, hook execution or persistent schemas are required. Follow docs/architecture/ARCHITECTURE.md:11-40 for architecture, injection and testing guidance. Use package-scoped Bun commands and explicit test paths; never bare bun test or bun run nax. Normal lint/typecheck/test gates run through the pipeline. Do not run coverage in NAX_SANDBOXED=1.\n\nResource/menu findings: packages/nax/src/resources/catalog.ts:15-56 retains all resources while indexing the first package's short-name winner and each qualified name. packages/nax/src/resources/types.ts:14-40 defines required skill descriptions and optional command descriptions; :96-123 defines catalog arrays, lookup methods and package hooks. Never deduplicate the catalog arrays, clone winners, change precedence or remove qualified lookup. packages/nax/src/tui/chat/slash-commands.ts:315-317 tries findCommand before findSkill after built-in dispatch. packages/nax/src/tui/chat/slash-menu.ts:38-70 currently appends every resource; slashMenuItems and slashMenuItemsForModel share catalogItems and must share winner filtering. Compare resource object identity before sanitization. Preserve displayText's sanitization and single-line flattening at slash-menu.ts:37-39. Existing unit tests at packages/nax/test/unit/tui/chat/slash-menu.test.ts:79-105 cover ordering, absent catalogs and sanitization and remain unchanged; add winner/blank-description cases. The new mounted winners test must prove both unique display and first-template dispatch through host.send.\n\nHeight/render findings: slash-menu.ts:95-180 owns eight-row defaults and query measurement, with slashMenuQueryState at :163. Only slashMenuQueryState gains terminalRows; slashMenuRows/slashMenuWindow defaults remain eight. SlashMenu.tsx:58-69 cuts rows without a marker; slashMenuLayout at :95-116 reserves the overflow-count row, so a 16-row request means 15 command rows and one overflow row. Use elideSpansEnd already exported at packages/nax/src/tui/chat/wrap.ts:448 with a muted theme ellipsis, preserving display-column/grapheme behavior. Keep cutSpans for unrelated rendering, including overflow rows. ChatApp.tsx:433-439 is the screen's single query-state call; pass size.rows. use-slash-menu-keys reads open only and needs no change. allocateChatFrame remains unchanged and sheds menu rows before the transcript reserve. TERMINAL_TOO_SMALL is defined at frame-layout.ts:56 and rendered by ChatApp.tsx:1502. Existing mounted conventions at test/ui/chat/slash-menu.test.tsx:105-203 use typed hosts, act, real key sequences and stdout resize events. Its 80x30 AC-10 now draws nine commands through /feature plus '  \u2026 9 more'; new mounted cases cover 120x50 and 80x24. Mention-menu caps/rendering are untouched.\n\nHelp findings: slash-commands.ts:23 owns PickerKind; :59-105 owns 18 built-ins and compact's lowercase description; :111-120 maps help to Commands; :212-220 formats unaligned transcript help; :379 is the help switch. Replace help text with a picker outcome and remove formatHelp, its help-text imports and LISTING_TITLES.help. Keep COMMANDS order and capitalize compact. help-text.ts:2-13 contains exactly ten keyboard lines; :25-29 builds resourceHelp and omits zero/zero. New help-picker.ts reuses that text and US-001's winners; acpBrainOf at slash-commands.ts:164-174 preserves ACP omission and unopened-session handling. Import PickerModel as a type in the new module to avoid a runtime cycle through picker-model.ts. picker-model.ts:28-34 has an exhaustive title Record, :72-83 defines model/note data, :85-112 defines input. Add helpSummary input and dispatch help before resume fallback, following the dedicated jobs builder. esc-layer.ts:55-61 is another exhaustive Record needing help's hint.\n\nPicker geometry/lifecycle: Picker.tsx:92-99 computes fixed and visible rows, :120-127 computes desired size, :152-160 draws pointer, label and two-space detail gap. Change both measurement and rendering so only help removes the eight-entry cap. Help contains 28 entries and occupies 31 rows without a note. Nine-column labels start descriptions after 13 columns including pointer and gap. useChatPicker.ts:37-46 defines options; :101-120 builds models; :192-236 chooses rows. actionFor at :67-77 otherwise falls through to host.resume, so help requires an early branch. Preserve opening counters, pending-map cleanup and stale async guards. US-003 is an intermediate close-only help milestone; its mounted /help Return criterion is validated before the optional activation callback exists. US-004 later adds the callback, so final ChatApp /help selection may reopen help. Preserve the US-003 PRD criterion and its milestone meaning, retain no-callback closure and zero host.resume regressions, and validate final callback-enabled closure with /cost and picker replacement with /mode. Do not impose the intermediate no-callback screen outcome on the final callback-enabled configuration.\n\nPaging/submit: Picker.tsx:211-221 owns keys, :253-260 applies them, :302-341 keeps latest synchronous selection/query state and clamps moves. Add unmodified pageUp/pageDown for every kind using the actual visible entry count after fixed rows, at least one, not total frame height or a hardcoded eight for help. Keep model filtering, left/right effort, jobs ctrl+x, modifier ownership and home/end unchanged. Update its header at :26-33 that currently assigns page keys to the transcript. ChatApp.tsx:410-416 supplies picker options; :834-875 is canonical typed submission including attachment handling and TURN_BUSY_NOTICE. Its runCommand callback must call void submit(`/${name}`, false), not direct host methods or nested runControl, preserving listing routing and unrelated draft attachments. /mode opens the existing picker without changing permission/security policy.\n\nHooks: packages/nax/src/resources/listing.ts:29-41 collects discovery diagnostics, :54-59 currently prints hooks even when zero, :62-82 assembles sections. Keep displayed plugin packages limited to claude-plugin but detect the note across hook-declaring claude-plugin, claude-user and claude-project packages. Append it once after package/discovery diagnostics, after '(none)' when no plugin rows are present, before the section separator. A nax-plugin-only hook declaration does not trigger it. Preserve discovery-diagnostic deduplication and formatSkillsListing at :44-52. Existing exact expectations at test/unit/resources/listing.test.ts:97-125 change only wording and note placement; non-Claude exclusion remains. Add mounted /plugins assertions to existing test/ui/chat/slash-commands.test.tsx so US-005 creates no files. The long note wraps; assert against trimmed rows joined with single spaces.\n\nStartup removal: chat-host.ts:114 stores resourceNoticeRead; :341-346 implements resourceNotice; chat-host-types.ts:123 exposes it; ChatApp.tsx:601-604 appends it. Targeted search found only these production sites and test references at unit/chat/chat-host-resources.test.ts:104-113, ui/chat/chat-app-session.test.tsx:65 and ui/chat/slash-commands.test.tsx:212. Delete the API/state/effect rather than keeping a deprecated no-op. Preserve notice(), interrupted resume notices, sandbox/switch warnings, welcome/replay order and all session operations; chat-host.ts:348 onward is read-only resume implementation. US-006 changes presentation only: resourceNotice neither owns sessions nor performs authentication/access control, and real-host resume is regression-fixture setup. Route this bounded deletion as medium/tdd-simple; security isolation is not triggered merely by the host file or a resume assertion.\n\nTest migrations: US-003 replaces transcript-help expectations in slash-commands.test.tsx with padded overlay rows/single Help title while retaining expect(ui.host.catalog).toBeUndefined(); resourceNotice's assertion stays until US-006. jobs-picker.test.tsx, chat-compact.test.tsx, chat-app-image-command.test.tsx, slash-resources.test.tsx and chat-steering.test.tsx require local stdout resize helpers and 80x40 before help to expose late entries and keyboard rows. Strip only pointer columns and trailing blanks when checking order. Image drops transcript pageUp. Steering retains ctrl+s ordering and its mid-turn no-steer/cancel/send case. Unit slash-commands-acp.test.ts replaces both help strings with picker outcome/no shown output and removes BUILTIN_ROWS/CHAT_KEYBOARD_HELP. slash-memory.test.ts switches to helpPickerModel's jobs/memory/quit adjacency and removes PREVIOUS_HELP_ROWS/CHAT_KEYBOARD_HELP. chat-help-summary.test.tsx:2-7 only updates its transcript-oriented comment; singular-summary/no-/deploy assertions stay. US-006 deletes obsolete one-shot notice unit cases, changes chat-app.test.tsx's once-across-resume assertion to absence plus preserved interruption, removes resource fake options/API/order assertions from chat-app-session.test.tsx and deletes only the help test's resourceNotice assertion. Reuse @test/helpers picker tools already imported by picker.test.tsx:15-24; its 776-line baseline is near the test-file limit, so put new integration in specified new files.\n\nDocumentation: docs/guides/chat.md:92-119 contains the menu intro and command table; :141-158 contains resource behavior. Update only those root guide sections, matching CLAUDE_HOOKS_NOTE's locations and final Return/Esc behavior. Do not edit generated AGENTS.md/CLAUDE.md.\n\nRisks/migration: duplicate removal, taller menus, help no longer producing transcript listings, picker page-key ownership and moving hooks text to /plugins are intentional UI changes. Qualified lookup, dispatch precedence, ACP behavior, /skills diagnostics, mention-menu behavior, exact keyboard text and existing busy behavior must remain. No data/config migration is needed. Independent branches share slash-menu.ts, ChatApp.tsx and slash-commands.test.tsx; preserve sibling changes when merging. Dependencies are exactly US-001 -> US-003 -> US-004 and US-005 -> US-006, with independent US-002 and US-007 after all six. Mounted seam tests cover help winner counts, tall-terminal allocation, /cost through submit and /plugins through normal dispatch. Failure-table mapping: no catalog is covered by US-001's built-ins-only table-derived criterion and US-003's absent summary, blank description by US-001, ACP help by US-003. The table's typed-help busy, chosen-command busy and too-small frame rows explicitly require no new AC under the later Out of Scope regression anchors; preserve existing slash-commands.test.tsx AC-19 blocks /%s during turn and frame-layout diagnostics. Each story's testing accompanies implementation; quality gates are validation, not ACs.\n\nRefine-pass preservation ledger: all 77 numbered spec ACs remain in their original stories, with the original ordering and qualifying fixture clauses. US-001 spec AC1-14 map to acceptanceCriteria positions 1-14: (1) first deploy command object A; (2) first review skill object First; (3) command hides same-name skill; (4) built-in help hides command; (5) built-in mode hides skill; (6) absent catalog gives empty entry lists; (7) one deploy menu item; (8) one review menu item; (9) built-in skills description; (10) empty command description; (11) whitespace-only description; (12) missing description; (13) one mounted /deploy row for first/second templates; (14) Return sends first template once. Position 15 is the original failure-table's built-ins-only no-catalog regression. US-002 spec AC1-12 map to positions 1-12: (1) Unicode clipped width exactly 30; (2) final Unicode ellipsis; (3) ASCII three-dot suffix; (4) fitting row preserves final description character; (5) undefined/zero/negative/NaN floor; (6) 24/50/60 row results; (7) terminalRows 50 requests 16; (8) omitted height requests eight; (9) 120x50 draws 15 commands in COMMANDS order through compact; (10) tall overflow three; (11) 80x24 draws seven through clear; (12) short overflow eleven. US-003 spec AC1-24 map to positions 1-24: (1) native picker outcome; (2) zero show calls; (3) capitalized compact text; (4) help kind/title; (5) 18 built-in values in COMMANDS order; (6) nine-column labels; (7) description details; (8) Keyboard separator; (9) remaining keyboard lines in order with empty values; (10) exact muted summary note; (11) absent note; (12) deduplicated command/skill summary; (13) no-catalog undefined summary; (14) ACP undefined summary; (15) budget 40 gives 31 rows including all 28 entries and three frame rows; (16) aligned 13-column description prefix including pointer/label/gap; (17) mounted initial help row; (18) Help title; (19) close-help footer hint; (20) intermediate Return restores prompt; (21) zero resume calls; (22) mounted deduplicated deploy summary seam; (23) ACP built-in help row with catalog; (24) no ACP resource-summary row. US-004 spec AC1-11 map to positions 1-11: (1) short-window help; (2) pageDown visible-entry step; (3) pageUp returns to help; (4) repeated paging clamps to exact final keyboard row; (5) cost choice closes; (6) Cost listing contains $0.00; (7) mode choice opens Permission mode; (8) Keyboard closes; (9) Keyboard never sends; (10) 20-model short picker pages to ninth; (11) pageUp returns to first. US-005 spec AC1-10 map to positions 1-10: (1) exact hook package counts/wording; (2) no-hooks package ends at mcp; (3) exact CLAUDE_HOOKS_NOTE; (4) note follows package diagnostics before blank/nax section; (5) claude-user-only none/note sections; (6) claude-project note after none; (7) nax-plugin-only hooks yield unchanged empty sections; (8) no hooks omits note; (9) mounted Plugins ending; (10) word-boundary wrapped note survives trimmed row joining. US-006 spec AC1-3 map to positions 1-3: (1) hook/no-hook startup transcript equality including welcome and no notice; (2) interrupted-turn notice after resume; (3) no obsolete notice after resume. US-007 spec AC1-3 map to positions 1-3: (1) guide help overlay/Return/Esc; (2) menu winner/qualified-name access; (3) plugin hook disclosure and both agent-hook paths. Position 4 is a refine-requested negative documentation regression rejecting obsolete transcript-listing wording. No deprecated file-content tags were present. All fixture qualifications, ordering requirements, exact final-row strings, the three-frame/all-entries explanation and the 13-column parenthetical remain attached to their assertions.\n\nNegative/regression audit: US-001 has missing catalog, hidden-name and blank-description cases; US-002 has invalid-height fallback plus default-eight and fitting-row regressions; US-003 has absent catalog/note, ACP omission, zero show and zero resume; US-004 has Keyboard no-send, last-entry clamp and the model picker's retained eight-entry page step; US-005 has no-hooks/no-note and nax-plugin exclusion; US-006 has startup equality and obsolete-message absence while preserving interruption; US-007 now explicitly rejects the obsolete help-transcript description. No new busy/too-small obligations were added because the spec expressly defers to existing tests. All 12 feature-level out-of-scope items are preserved verbatim at top level, including the three explicitly labeled per-story regression anchors because the spec places them before Stories. No story-local out-of-scope block was hoisted. Context alignment: all four US-001 recommendations, all five US-002 recommendations, all five US-003 recommendations, all five US-004 recommendations, all three US-005 recommendations, all four US-006 recommendations and both US-007 recommendations are retained. Remaining slots only add useful existing sibling tests; no story-created file is a context input. US-004's help-picker.ts is an allowed upstream US-003 output. Dependencies and IDs exactly match the binding seven-story structure. Scope and data-flow review found no invented runtime helper: the added exports/files are all prescribed, and all other helpers/call sites were verified in source. Routing was reduced to ordinary medium/tdd-simple for US-003's existing-pattern picker extension and US-006's presentation-only deletion; a source filename mentioning sessions is not itself security-critical implementation. All six runtime stories use test-first implementation, and US-007 remains documentation-only/no-test.",
+  "outOfScope": [
+    "Audit item 10 (no-argument slash commands needing two Enters) is dropped: it did not reproduce on 0.94.7, and `SlashMenu.tsx`'s key handling predates the audit.",
+    "Audit items 6, 8, 12 and 13 (Skill result noise, resume layout, trust prompt, model picker column alignment) are separate work.",
+    "The mention menu (`use-mention-menu.ts`, `MentionMenu.tsx`) keeps its 8-row cap and its own row rendering.",
+    "`/skills` keeps listing every loaded skill, shadowed ones included, with their diagnostics (`formatSkillsListing` is unchanged).",
+    "The precedence between a built-in, a catalog command and a catalog skill of the same name is unchanged; the menu only stops listing the entries that precedence hides.",
+    "nax does not start executing hooks declared by Claude Code settings or plugins; only the wording and placement of the message change.",
+    "No help text is added for catalog commands or skills inside `/help`; the summary line points at `/` search and `/skills`, as today.",
+    "`CHAT_KEYBOARD_HELP` keeps its exact ten-line text (pinned by `help-text.test.ts`).",
+    "The picker gains no home/end keys and no filtering for the help kind.",
+    "US-004 only: a command chosen in the help overlay while a turn runs meets the same submit busy guard as a typed line; the typed-line case is pinned by the existing `slash-commands.test.tsx` case `AC-19 blocks /%s during turn`, so no new AC.",
+    "US-003 only: `/help` typed while a turn runs keeps today's busy notice from `runControl`, pinned by the existing `slash-commands.test.tsx` case `AC-19 blocks /%s during turn`, so no new AC.",
+    "US-003 only: a terminal too short for the help overlay's frame and one entry shows the frame's existing `TERMINAL_TOO_SMALL` diagnostic row, which `frame-layout` already tests; no new AC."
+  ],
+  "routingProfile": "native-codex-ds"
+}
