@@ -605,10 +605,6 @@ export function ChatApp({
   }, [host, state.sessionId]);
   useSwitchNotices(state, append);
   useEffect(() => host.asks.onChange(update), [host, update]);
-  useEffect(() => {
-    const resourceNotice = host.resourceNotice?.();
-    if (resourceNotice) append({ kind: "notice", text: resourceNotice });
-  }, [host, append]);
 
   const notice = host.notice();
   const warn = state.mode === "full" && state.sandbox?.kind === "unavailable";

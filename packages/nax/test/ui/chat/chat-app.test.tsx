@@ -116,7 +116,7 @@ describe("chat shell", () => {
     );
     expect(existing).toEqual([false, false, false, false]);
   });
-  test("US-015 AC-13 hooks notice appears once across real host resume", async () => {
+  test("US-006 no row mentions the hooks notice before or after /resume, and the interruption survives it", async () => {
     const meta = fakeHost().host.current().meta;
     const packages: ResourcePackage[] = ["one", "two"].map((id) => ({
       id,
@@ -164,8 +164,11 @@ describe("chat shell", () => {
       await host.start({ mode: "guarded", model: "test-model" });
       const ui = render(<ChatApp host={host} />);
       await Promise.resolve(act(async () => {}));
-      const notice = "hooks declared by 2 package(s) are not executed by nax";
-      expect(ui.lastFrame()?.split(notice)).toHaveLength(2);
+      // US-006: the hooks message lives in /plugins now, so the screen never draws it — not at
+      // the mount, and not after a resume's transcript rebuild.
+      const rowsMentioningHooks = (frame: string | undefined): string[] =>
+        (frame ?? "").split("\n").filter((row) => row.includes("not executed by nax"));
+      expect(rowsMentioningHooks(ui.lastFrame())).toEqual([]);
       act(() => {
         ui.stdin.write("/resume other");
       });
@@ -174,7 +177,8 @@ describe("chat shell", () => {
           ui.stdin.write("\r");
         }),
       );
-      expect(ui.lastFrame()?.split(notice)).toHaveLength(2);
+      expect(rowsMentioningHooks(ui.lastFrame())).toEqual([]);
+      // The resume still draws what it must: the interrupted turn's notice.
       expect(ui.lastFrame()).toContain("The last turn was interrupted.");
     } finally {
       await host.close();

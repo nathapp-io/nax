@@ -120,7 +120,6 @@ export interface ChatHost {
   clear(): Promise<void>;
   resume(input: { id?: string }): Promise<void>;
   notice(): string | undefined;
-  resourceNotice?(): string | undefined;
   switchTo(input: { mode?: ChatMode; model?: string }): Promise<void>;
   send(message: string, onEvent: (event: SessionEvent) => void, options?: ChatSendOptions): Promise<void>;
   /** Whether the open session reads images; `false` when no session is open or it cannot say. */

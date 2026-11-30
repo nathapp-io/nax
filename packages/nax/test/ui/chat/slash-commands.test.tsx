@@ -236,7 +236,6 @@ describe("slash command routing", () => {
     await ui.resize(80, 40);
     await ui.line("/help");
     expect(ui.host.catalog).toBeUndefined();
-    expect(ui.host.resourceNotice).toBeUndefined();
     // US-003: one overlay row per built-in, each label padded to nine columns and its
     // description two spaces after it, in COMMANDS order.
     expect(ui.rows().join("\n")).toContain(COMMANDS.map((name) => helpRow(name)).join("\n"));
