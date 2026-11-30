@@ -68,7 +68,9 @@ export interface MemoryCompactPreview {
 /**
  * What one `compactProjectMemory` call came to. Every arm but `applied` leaves
  * the mirror exactly as it was; `fill` is present on `nothing-to-compact` so a
- * surface can report memory's state alongside the refusal.
+ * surface can report memory's state alongside the refusal. `nothing-to-compact` has
+ * two sources: no note is a candidate (no model call), or the planner's plan retires
+ * and merges nothing (#3091).
  */
 export type MemoryCompactOutcome =
   | {
@@ -241,6 +243,11 @@ async function planCompaction(
   };
   const plan = await dispatchPlan(input, planInput);
   if (plan === null) return { kind: "failed", outcome: { kind: "unparseable" } };
+  // The planner's own answer that no note overlaps or is stale: there is nothing to compact,
+  // not a plan to reject. The validator still refuses an empty plan at apply time (#3091).
+  if (plan.retire.length === 0 && plan.merge.length === 0) {
+    return { kind: "failed", outcome: { kind: "nothing-to-compact", fill: reads.fillBefore } };
+  }
   const existingSlugs = new Set(reads.projectNotes.map((note) => note.slug));
   const check = validateMemoryCompactionPlan(plan, reads.candidates, existingSlugs);
   if (!check.ok) return { kind: "failed", outcome: { kind: "invalid", reasons: check.reasons } };

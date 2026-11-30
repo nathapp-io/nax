@@ -86,6 +86,9 @@ const APPLIED_UNAVAILABLE: MemoryCompactOutcome = { ...APPLIED, fillAfter: null 
 const APPLIED_LINE =
   "Compacted memory: retired 2, merged 3 into 1 (85% -> 41%). Undo: nax memory undo 20261125T101500Z-3fa2c1";
 
+/** What a `nothing-to-compact` outcome at 85% full reads as. */
+const NOTHING_TO_COMPACT_LINE = "[memory] nothing to compact (85% full): no note can be retired or merged";
+
 /** The line a second call made while one is running reports. */
 const BUSY_LINE = "[memory] a compaction is already running";
 
@@ -499,12 +502,26 @@ describe("createHostMemoryCompact", () => {
   });
 
   // AC-23
-  test("AC-23 a nothing-to-compact outcome reports not-applied naming it", async () => {
+  test("AC-23 a nothing-to-compact outcome reports not-applied with the fill", async () => {
     const f = fixture({ outcome: { kind: "nothing-to-compact", fill: 0.85 } });
 
     const report = await answerWith(f, "compact");
 
-    expect(report).toEqual({ kind: "not-applied", line: "[memory] compaction did not apply: nothing-to-compact" });
+    expect(report).toEqual({ kind: "not-applied", line: NOTHING_TO_COMPACT_LINE });
+  });
+
+  // #3091: the agent can only explain a rejected plan if the line carries why.
+  test("an invalid outcome reports not-applied with every reason", async () => {
+    const f = fixture({
+      outcome: { kind: "invalid", reasons: ["first reason", 'merge target "a\nb": second reason'] },
+    });
+
+    const report = await f.factory.compactMemory({ approval: "given" });
+
+    expect(report).toEqual({
+      kind: "not-applied",
+      line: '[memory] compaction did not apply: the plan was rejected (first reason; merge target "a b": second reason)',
+    });
   });
 
   // AC-24
@@ -654,7 +671,6 @@ describe("createHostMemoryCompact", () => {
   test.each([
     ["unparseable", { kind: "unparseable" }],
     ["dry-run", { kind: "dry-run", preview: PREVIEW }],
-    ["invalid", { kind: "invalid", reasons: ["a merge needs at least 2 sources"] }],
     ["declined", { kind: "declined", preview: PREVIEW }],
     ["unsupported", { kind: "unsupported" }],
   ] as readonly [string, MemoryCompactOutcome][])(

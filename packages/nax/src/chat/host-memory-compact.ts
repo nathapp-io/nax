@@ -181,6 +181,25 @@ function percent(fill: number): number {
   return Math.round(fill * 100);
 }
 
+/** A reason quoting a model-chosen slug as one line, so the tool result stays one line. */
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, " ");
+}
+
+/**
+ * The one line a compaction that changed nothing reports. `nothing-to-compact` and `invalid`
+ * say why, so the agent can tell the person (#3091); the other kinds name themselves.
+ */
+function notAppliedLine(outcome: Exclude<MemoryCompactOutcome, { kind: "applied" }>): string {
+  if (outcome.kind === "nothing-to-compact") {
+    return `[memory] nothing to compact (${percent(outcome.fill)}% full): no note can be retired or merged`;
+  }
+  if (outcome.kind === "invalid") {
+    return `[memory] compaction did not apply: the plan was rejected (${oneLine(outcome.reasons.join("; "))})`;
+  }
+  return `[memory] compaction did not apply: ${outcome.kind}`;
+}
+
 /** A configured model as the card and the archive name it: a tier as written, an object as `<agent>/<model>`. */
 function modelString(model: ConfiguredModel): string {
   return typeof model === "string" ? model : `${model.agent}/${model.model}`;
@@ -406,7 +425,7 @@ export function createHostMemoryCompact(input: HostMemoryCompactInput): HostMemo
       notice.restart();
       return { kind: "applied", line: appliedLine(outcome) };
     }
-    return { kind: "not-applied", line: `[memory] compaction did not apply: ${outcome.kind}` };
+    return { kind: "not-applied", line: notAppliedLine(outcome) };
   }
 
   /** One compaction, from the capability refusal to the line it reports. */

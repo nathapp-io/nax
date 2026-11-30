@@ -81,7 +81,7 @@ const APPLIED: MemoryCompactOutcome = {
 };
 
 /** The one report a `nothing-to-compact` outcome produces. */
-const NOTHING_LINE = "[memory] compaction did not apply: nothing-to-compact";
+const NOTHING_LINE = "[memory] nothing to compact (85% full): no note can be retired or merged";
 
 /** A nearly-full index at the fixture's 1000-byte cap: 846 bytes, so the notice names 85% full. */
 const NEARLY_INDEX: RenderedMemoryIndex = { text: "x".repeat(846), omitted: 0 };
