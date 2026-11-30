@@ -55,7 +55,7 @@ describe("replayed ask_human tool cards", () => {
       kind: "tool",
       turnId: "history-1",
       callId: "call-1",
-      name: "nax-memory__search",
+      name: "Frobnicate",
       input: {},
       startedAt: "2026-10-01T00:00:00.000Z",
       endedAt: "2026-10-01T00:00:00.000Z",

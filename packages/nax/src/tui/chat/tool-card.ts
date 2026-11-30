@@ -10,6 +10,8 @@ import { TOOL_RESULT_PREVIEW_BYTES } from "@nathapp/nax-agent";
 import { GENERAL_AGENT_NAME } from "@/chat";
 import { describeImageParts } from "@/chat/images";
 import { formatDuration } from "./duration";
+import { resultFieldLines } from "./tool-result-fields";
+import { isProviderTool, providerToolTitle } from "./tool-titles";
 import type { ToolChild, TranscriptEntry } from "./transcript-model";
 
 /** One tool call in the transcript; the only entry kind a card renders. */
@@ -24,7 +26,9 @@ export interface CardLine {
   readonly tone: "plain" | "muted" | "danger";
   /**
    * The line is one row whatever its length: the layout clips it at the row's width with a
-   * trailing ellipsis instead of wrapping it. Only a running Bash call's live tail sets it.
+   * trailing ellipsis instead of wrapping it. A running Bash call's live tail sets it, and so
+   * does every line of a collapsed provider result, whose field preview shows one clipped row
+   * per line until the card is expanded.
    */
   readonly clip?: boolean;
 }
@@ -52,6 +56,8 @@ export const TOOL_ARG_LIMIT = 60;
 export const BASH_PREVIEW_LINES = 3;
 /** A collapsed ask_human result shows this many answer lines. */
 export const ASK_PREVIEW_LINES = 4;
+/** A collapsed provider tool result shows this many field (or raw result) lines. */
+export const PROVIDER_PREVIEW_LINES = 3;
 /** A collapsed Edit diff shows this many lines. */
 export const DIFF_PREVIEW_LINES = 12;
 /** A running agent card previews this many of its nested tool calls. */
@@ -111,13 +117,14 @@ function lineCount(text: string): number {
 }
 
 /**
- * The card's title: the two provider tools get a plain name, everything else
- * keeps the name the session reported. The lookup is a `Map` so a tool named
- * after an `Object` member (`constructor`, `toString`, `__proto__`) comes back
- * as itself rather than as the inherited value.
+ * The card's title: the tools with a plain name of their own keep it, a provider tool reads
+ * as its provider and tool (`github__create_issue` -> `github · create issue`), and
+ * everything else keeps the name the session reported. Both lookups are `Map`s so a tool
+ * named after an `Object` member (`constructor`, `toString`, `__proto__`) comes back as
+ * itself rather than as the inherited value.
  */
 export function toolTitle(name: string): string {
-  return TITLES.get(name) ?? name;
+  return TITLES.get(name) ?? providerToolTitle(name) ?? name;
 }
 
 function grepArg(input: unknown): string | undefined {
@@ -159,6 +166,32 @@ function agentArg(input: unknown, call: CallModel): string | undefined {
   return agent === undefined ? undefined : `${agent}${modelSuffix(call.model, call.modelSource)}: ${task}`;
 }
 
+/** Whether a value is a plain object: an object that is not an array, and not `null`. */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** One field's value as the card's argument, or undefined when it does not read as one. */
+function fieldArg(value: unknown): string | undefined {
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : undefined;
+  if (typeof value !== "string" || value.trim() === "") return undefined;
+  return value;
+}
+
+/**
+ * A provider tool's argument: the value of its input's first own field, in key order, that
+ * reads as one — a non-blank string or a finite number, written as its decimal text. A call
+ * whose input is not a plain object, and one with no such field, carries no argument.
+ */
+function providerArg(input: unknown): string | undefined {
+  if (!isPlainObject(input)) return undefined;
+  for (const value of Object.values(input)) {
+    const arg = fieldArg(value);
+    if (arg !== undefined) return arg;
+  }
+  return undefined;
+}
+
 /** The argument the call carries, derived per tool; undefined when it carries none. */
 function rawArg(name: string, input: unknown, call: CallModel): string | undefined {
   if (PATH_TOOLS.has(name)) return stringField(input, "path");
@@ -168,6 +201,7 @@ function rawArg(name: string, input: unknown, call: CallModel): string | undefin
   if (name === "Git") return stringField(input, "subcommand");
   if (name === AGENT_RUN_TOOL) return agentArg(input, call);
   if (name === SKILL_LOAD_TOOL) return stringField(input, "name");
+  if (isProviderTool(name)) return providerArg(input);
   return undefined;
 }
 
@@ -275,6 +309,38 @@ function textSummary(entry: ToolEntry): Capped<CardLine> {
   return { shown: [muted(firstNonEmptyLine(entry.preview) ?? DONE)], hidden: 0 };
 }
 
+/**
+ * Whether a provider tool's result reads as fields: every provider tool except the two whose
+ * cards already summarise a result of their own — the Agent card and the Skill card.
+ */
+function showsResultFields(name: string): boolean {
+  return isProviderTool(name) && name !== AGENT_RUN_TOOL && name !== SKILL_LOAD_TOOL;
+}
+
+/** A provider result's lines: its fields when the text is JSON, otherwise the result's own lines. */
+function providerResultLines(entry: ToolEntry): readonly string[] {
+  return resultFieldLines(previewText(entry)) ?? previewLines(entry);
+}
+
+/** One row of a provider result: plain, and one row whatever its length while collapsed. */
+function providerRow(text: string, expanded: boolean): CardLine {
+  return expanded ? plain(text) : { text, tone: "plain", clip: true };
+}
+
+/**
+ * A provider tool's result: its fields (or, for a result that is not JSON, its own lines), the
+ * first `PROVIDER_PREVIEW_LINES` of them while collapsed. Every collapsed row is clipped, so a
+ * long minified line ends in an ellipsis instead of growing the card by a paragraph; expanded,
+ * every line is drawn whole and a wide one wraps. A result with no lines at all keeps the
+ * neutral summary every other tool reports.
+ */
+function providerSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
+  const lines = providerResultLines(entry);
+  if (lines.length === 0) return textSummary(entry);
+  const rows = capped(lines, PROVIDER_PREVIEW_LINES, expanded);
+  return { shown: rows.shown.map((text) => providerRow(text, expanded)), hidden: rows.hidden };
+}
+
 function editSummary(entry: ToolEntry): Capped<CardLine> {
   const path = stringField(entry.input, "path");
   const oldText = stringField(entry.input, "old_string");
@@ -368,7 +434,7 @@ function okSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
     case AGENT_RUN_TOOL:
       return agentSummary(entry, expanded);
     default:
-      return textSummary(entry);
+      return showsResultFields(entry.name) ? providerSummary(entry, expanded) : textSummary(entry);
   }
 }
 
