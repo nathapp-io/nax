@@ -46,6 +46,31 @@ export interface ChatHostState {
   readonly contextWindow?: number;
 }
 
+/**
+ * One chat-initiated memory compaction (US-003 of the host-memory-compact feature).
+ *
+ * `"card"` asks the user first with the host's own card; `"given"` is the answer the user has
+ * already given by typing the command. An absent `model` compacts on the session's current
+ * model. The `signal` is honoured while the card is up; a compaction the user approved runs to
+ * its end, because `compactProjectMemory` takes no signal.
+ */
+export interface ChatCompactInput {
+  /** A model as `/model` or the CLI accepts it; absent means the session's current model. */
+  readonly model?: string;
+  /** "card": ask the user first with the host card. "given": the user already approved (typed the command). */
+  readonly approval: "card" | "given";
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * What one `compactMemory` call came to, and the one line a chat surface shows for it: the same
+ * words `nax memory compact` prints, so the two surfaces read alike. Only `applied` changed the
+ * mirror.
+ */
+export type ChatCompactReport =
+  | { readonly kind: "applied"; readonly line: string }
+  | { readonly kind: "declined" | "cancelled" | "busy" | "unsupported" | "not-applied"; readonly line: string };
+
 export interface ChatSessionRow {
   readonly sessionId: string;
   readonly title: string | null;
@@ -116,6 +141,18 @@ export interface ChatHost {
    * session's brain cannot compact, and when the summarizer itself fails.
    */
   compact?(): Promise<CompactResult>;
+  /**
+   * Compact this project's *memory*, and report the line a surface shows for it (US-004).
+   * Optional so a hand-built host typechecks: one without it — a chat with no memory host, or
+   * a memory provider that cannot compact — makes `/memory compact` answer that compaction is
+   * not available here.
+   *
+   * `approval: "card"` asks the user first with the host's own card, which is what the agent's
+   * `nax-memory-compact__compact` tool does; `"given"` is an answer the user already gave by
+   * typing the command. Never throws: a compaction that failed comes back as a `not-applied`
+   * line, so the conversation carries on.
+   */
+  compactMemory?(input: ChatCompactInput): Promise<ChatCompactReport>;
   /**
    * The models used most recently, newest first, with the effort each was used at (US-006).
    * Optional so a hand-built host typechecks: one without it makes `/model` list the catalogue

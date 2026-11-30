@@ -75,7 +75,7 @@ import { NaxError } from "@/errors";
 import { createMcpPool, type McpPool } from "@/mcp";
 import { createHostCompaction, type HostCompaction } from "./host-compact";
 import { kodaHeldForgetKeys, readForgetPendingKeys } from "./host-forget-keys";
-import { createIndexOverflows, readIndex } from "./host-index";
+import { readIndex } from "./host-index";
 import { mergeRemoteFirst, searchRemote } from "./host-remote-search";
 import { type MemoryRejectedEntry, readStatus } from "./host-status";
 import { createHostWrites, type HostWrites } from "./host-writes";
@@ -538,7 +538,7 @@ function syncParts(input: HostInput): Promise<MemorySyncResult> {
  * repository's notes through the reads' own (warn-deduplicated) view, and feature
  * 1's operations through `_memoryHostDeps`, so an operation stubbed after the host
  * was opened is the one the next write calls. The compaction members are built the
- * same way, and hand a save the same projection the index is rendered from.
+ * same way.
  *
  * @param input.config - The loaded nax config (`memory` is read through `memoryConfigOf`)
  * @param input.repoRoot - Absolute repository root; the `.nax` anchor and the mirror identity
@@ -560,7 +560,6 @@ export async function createMemoryHost(input: CreateMemoryHostInput): Promise<Me
     source: input.source,
     writeMode: config.writeMode,
     repoNotes: async () => (await reads.repoNotes()).notes,
-    indexOverflows: createIndexOverflows(reads, hostInput),
     operations: _memoryHostDeps,
   });
   const compaction = createHostCompaction({

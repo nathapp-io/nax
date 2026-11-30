@@ -83,6 +83,7 @@ export {
   nextChatMode,
 } from "./chat-mode";
 export { type ChatModelChoicesInput, chatEffortLevels, chatModelChoices, tierModels } from "./chat-models";
+export { compactModelOf } from "./compact-model";
 export { type ContextWindowCache, createContextWindowCache } from "./context-window-cache";
 export { type CreateHostMemoryInput, createHostMemory, type HostMemory } from "./host-memory";
 export { createHostRecents, type HostRecents, type HostRecentsInput } from "./host-recents";
@@ -109,11 +110,6 @@ export {
   type JobPanelView,
   readJobPanelView,
 } from "./jobs";
-export {
-  _memoryCompactOfferDeps,
-  createMemoryCompactOffer,
-  type MemoryCompactOffer,
-} from "./memory-compact-offer";
 export {
   _chatMemorySamplerDeps,
   type ChatMemorySampler,

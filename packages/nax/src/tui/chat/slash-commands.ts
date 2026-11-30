@@ -226,9 +226,49 @@ function jobsCommand({ host, show }: CommandContext): SlashOutcome | undefined {
 }
 
 /**
+ * What `/memory` answers when its argument is not one of its two subcommands, or names them
+ * with more words than they take: `sync`, and `compact` with at most one model after it.
+ */
+const MEMORY_USAGE = "usage: /memory [sync | compact [model]]";
+
+/** What `/memory compact` says on a host that has a memory host but no compaction behind it. */
+const MEMORY_COMPACT_UNAVAILABLE = "memory compaction is not available in this session";
+
+/** Whether the arguments name one subcommand, with nothing after it but `compact`'s one model. */
+function memoryArgsValid(args: readonly string[]): boolean {
+  const [sub] = args;
+  if (args.length === 0) return true;
+  if (args.length === 1) return sub === "sync" || sub === "compact";
+  return args.length === 2 && sub === "compact";
+}
+
+/**
+ * `/memory compact [model]`: one compaction, and the line it reports.
+ *
+ * Typing the command *is* the approval, so the request carries `approval: "given"` and no card
+ * goes up — the card belongs to the agent's own tool, which asks on nobody's behalf. A model is
+ * passed only when the person typed one: an absent `model` is what makes the host compact on the
+ * live session model, and a model typed here may replace it for this one run.
+ */
+async function memoryCompactCommand(
+  host: ChatHost,
+  model: string | undefined,
+  show: (text: string) => void,
+): Promise<void> {
+  const compactMemory = host.compactMemory;
+  if (compactMemory === undefined) {
+    show(MEMORY_COMPACT_UNAVAILABLE);
+    return;
+  }
+  const report = await compactMemory({ ...(model === undefined ? {} : { model }), approval: "given" });
+  show(report.line);
+}
+
+/**
  * `/memory` with no argument shows the status block and the index; `/memory sync` runs one
- * sync and shows its result. Nothing else is accepted, and a session without a memory host
- * has nothing to show at all.
+ * sync and shows its result; `/memory compact [model]` runs one compaction and shows its
+ * report. Nothing else is accepted, and a session without a memory host has nothing to show at
+ * all — checked first, so no argument is parsed against a host that cannot answer any of them.
  *
  * The two reads the listing needs are independent, so they are taken together: one failing
  * read is the whole listing's failure, and it is reported as a line rather than thrown — a
@@ -240,13 +280,17 @@ async function memoryCommand(command: SlashCommand, { host, show }: CommandConte
     show("memory is disabled in this session");
     return;
   }
-  const arg = command.args[0];
-  if (command.args.length > 1 || (arg !== undefined && arg !== "sync")) {
-    show("usage: /memory [sync]");
+  const [sub, model] = command.args;
+  if (!memoryArgsValid(command.args)) {
+    show(MEMORY_USAGE);
     return;
   }
-  if (arg === "sync") {
+  if (sub === "sync") {
     show(formatMemorySyncResult(await memory.sync()));
+    return;
+  }
+  if (sub === "compact") {
+    await memoryCompactCommand(host, model, show);
     return;
   }
   try {

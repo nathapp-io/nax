@@ -7,6 +7,11 @@
  * its provider directly after `nax-workflow` — before the MCP providers, so a
  * subagent (which takes `resources.toolProviders`) gets the tools too.
  *
+ * Covers chat-memory-compact-by-agent US-007: the host and its provider are the
+ * bare host, with nothing wrapped round either — the chat no longer watches saves
+ * and no longer offers a compaction at start-up. That card belongs to the agent
+ * now (`nax-memory-compact`), which asks it only when it decides to.
+ *
  * `chatResources` is private, so every case reaches it the way the chat does:
  * through `chatCommand`, and then reads the `resources` the stubbed
  * `createChatHost` received. The memory host is stubbed at the dependency seam,
@@ -15,19 +20,22 @@
 
 import { describe, expect, mock, test } from "bun:test";
 import { dirname } from "node:path";
-import type { MemoryNoteWrite, MemorySaveResult } from "@nathapp/nax-agent";
+import type {
+  AgentSession,
+  MemoryNote,
+  MemoryNoteWrite,
+  MemorySaveResult,
+  ProviderTool,
+  RenderedMemoryIndex,
+  SessionMeta,
+  ToolProvider,
+} from "@nathapp/nax-agent";
 import type { LoopHandlerSet } from "@nathapp/nax-agent/internal";
-import { assertDefined, makeLogger, makeNaxConfig } from "@test/helpers";
-import {
-  type AcpCatalog,
-  type ChatAskController,
-  type ChatMcp,
-  createChatHost,
-  createChatStorage,
-  type MemoryCompactOffer,
-} from "@/chat";
+import { assertDefined, makeFakeMemoryHost, makeLogger, makeNaxConfig } from "@test/helpers";
+import { type AcpCatalog, type ChatHost, type ChatMcp, createChatHost, createChatStorage } from "@/chat";
+import type { ChatResources } from "@/chat/resources";
 import type { AuthListReport } from "@/cli/auth-list";
-import { _chatCommandDeps, chatCommand } from "@/cli/chat";
+import { _chatCommandDeps, type ChatCommandDeps, chatCommand } from "@/cli/chat";
 import type { CreateMemoryHostInput, MemoryHost } from "@/memory";
 import { PluginRegistry } from "@/plugins";
 import { buildResourceCatalog, type loadResourceCatalog } from "@/resources";
@@ -36,40 +44,70 @@ import { buildResourceCatalog, type loadResourceCatalog } from "@/resources";
 const REPO_ROOT = "/r";
 const NAX_DIR = "/r/.nax";
 
+/** Why every host double here refuses a read no case makes. */
+const NOT_READ = "the fake memory host is not read by this test";
+
+/** The tool name the retired start-up card carried, and the one the agent's tool carries. */
+const MEMORY_COMPACT_TOOL = "nax-memory-compact";
+
+/** The one save a case makes through the composed provider. */
+const WRITE: MemoryNoteWrite = {
+  slug: "note-one",
+  type: "project",
+  scope: "project",
+  description: "one fact",
+  body: "the body",
+};
+
+/** The context a tool is run with: nothing here reads the repository. */
+const TOOL_CTX = { root: REPO_ROOT, resolvedPaths: [], maxBytes: 1_000_000, maxFileBytes: 1_000_000 };
+
+/**
+ * An index that is nearly full: 180 of the renderer's 200 lines, which is 90% —
+ * above the default 80% threshold, so it is the state that used to raise the card.
+ */
+const NEARLY_FULL_INDEX: RenderedMemoryIndex = {
+  text: Array.from({ length: 180 }, (_unused, line) => `note ${line}`).join("\n"),
+  omitted: 0,
+};
+
 const EMPTY_MCP: ChatMcp = {
   state: { servers: [], diagnostics: [], events: () => [], withheld: () => [] },
   providers: [],
   close: async () => {},
 };
 
-/**
- * A host nothing here reads: every case asserts that the host arrives, where it
- * was placed and what it was built with — not what a note read returns. A read
- * therefore throws rather than standing in for a real mirror.
- */
-function fakeMemoryHost(): MemoryHost {
-  const unread = async (): Promise<never> => {
-    throw new Error("the fake memory host is not read by this test");
-  };
-  return {
-    dirs: { root: "/m", projectDir: "/m/project", userDir: "/m/user" },
-    providerId: "local",
-    writeMode: "direct",
-    notes: unread,
-    getNote: unread,
-    search: unread,
-    renderIndex: unread,
-    sync: unread,
-    status: unread,
-    save: unread,
-    forget: unread,
-    approve: unread,
-  };
-}
-
 /** A provider like the one `createChatMcp` builds for a locked MCP server. */
 function docsProvider(): ChatMcp["providers"][number] {
   return { id: "docs", kind: "discovered", stages: ["*"], tools: async () => [] };
+}
+
+/**
+ * The handle the stub session opener answers with: what a host reads from an open session and
+ * nothing more, so a real `ChatHost` can open without a terminal, a backend or a transcript.
+ */
+function stubHandle(): { session: AgentSession; meta: SessionMeta; release: () => Promise<void> } {
+  const session: AgentSession = {
+    id: "startup-card-session",
+    backend: { kind: "native", capabilities: {} },
+    lastTurn: undefined,
+    send: () => (async function* () {})(),
+    answer: () => "accepted",
+    cancel() {},
+    close: async () => {},
+  };
+  const meta: SessionMeta = {
+    schemaVersion: 1,
+    sessionId: session.id,
+    cwd: REPO_ROOT,
+    mode: "ask",
+    model: "test/model",
+    bashApproval: "gated",
+    title: null,
+    createdAt: "now",
+    updatedAt: null,
+  };
+  return { session, meta, release: async () => {} };
 }
 
 /** The catalog stub: nothing installed, so only the composition's order is under test. */
@@ -91,8 +129,8 @@ function emptyAcpCatalog(): AcpCatalog {
 /**
  * A `chatCommand` whose every external call is stubbed: the composition runs
  * end to end without a TTY, a trust store, a plugin directory or a mirror.
- * The two factories that receive the composed resources are returned so a case
- * can read their calls.
+ * The factories that receive the composed resources are returned so a case can
+ * read their calls, and so is the host every case's cards go through.
  */
 function fixture() {
   const config = makeNaxConfig({ models: { native: { balanced: "test/model" } } });
@@ -110,15 +148,17 @@ function fixture() {
     }),
     { start: mock(async () => {}), close: mock(async () => {}) },
   );
-  const memory = fakeMemoryHost();
+  // The host's own save, so a case can prove a save through the tool reached it.
+  const saveMemoryNote = mock(
+    async (write: MemoryNoteWrite): Promise<MemorySaveResult> => ({
+      slug: write.slug,
+      status: "active",
+      delivered: false,
+    }),
+  );
+  const memory: MemoryHost = { ...makeFakeMemoryHost(NOT_READ), save: saveMemoryNote };
   const createChatHostMock = mock((_input: Parameters<typeof createChatHost>[0]) => host);
   const createMemoryHostMock = mock(async (_input: CreateMemoryHostInput): Promise<MemoryHost | null> => memory);
-  // A pass-through offer, so the host this composition builds is the host the
-  // resources carry — the wrapping itself is US-018's own file's subject.
-  const offer = passThroughOffer();
-  const createMemoryCompactOfferMock = mock(
-    (_input: Parameters<typeof _chatCommandDeps.createMemoryCompactOffer>[0]): MemoryCompactOffer => offer,
-  );
   const deps = {
     ..._chatCommandDeps,
     createAcpCatalog: emptyAcpCatalog,
@@ -136,7 +176,6 @@ function fixture() {
       async (..._args: Parameters<typeof _chatCommandDeps.createChatMcp>): Promise<ChatMcp> => EMPTY_MCP,
     ),
     createMemoryHost: createMemoryHostMock,
-    createMemoryCompactOffer: createMemoryCompactOfferMock,
     env: { CLAUDE_CONFIG_DIR: "/nonexistent-claude" },
     initInteractionChain: async () => null,
     createChatStorage: () => storage,
@@ -150,19 +189,30 @@ function fixture() {
     writeOut: mock((_message: string) => {}),
     setExitCode: mock((_code: number) => {}),
   };
-  return { deps, config, createChatHostMock, createMemoryHostMock, createMemoryCompactOfferMock, host, memory };
-}
-
-/** The offer that changes nothing: the host it observes is the host it hands back. */
-function passThroughOffer(): MemoryCompactOffer {
-  return { observe: (host: MemoryHost): MemoryHost => host, attach: () => {}, check: async () => {} };
+  return { deps, config, createChatHostMock, createMemoryHostMock, saveMemoryNote, host, memory };
 }
 
 /** The resources the chat handed its host, which is where `chatResources` result is read. */
-function composedResources(createChatHostMock: ReturnType<typeof fixture>["createChatHostMock"]) {
+function composedResources(createChatHostMock: ReturnType<typeof fixture>["createChatHostMock"]): ChatResources {
   const resources = createChatHostMock.mock.calls[0]?.[0].resources;
   assertDefined(resources, "resources handed to createChatHost");
   return resources;
+}
+
+/** The `nax-memory` provider the chat composed, which is the one a save is made through. */
+function memoryProvider(resources: ChatResources): ToolProvider {
+  const provider = resources.toolProviders.find(({ id }) => id === "nax-memory");
+  assertDefined(provider, "nax-memory tool provider");
+  return provider;
+}
+
+/** The one tool a composed `nax-memory` provider offers under this name. */
+async function memoryTool(resources: ChatResources, localName: string): Promise<ProviderTool> {
+  const tool = (await memoryProvider(resources).tools(REPO_ROOT)).find(
+    (candidate) => candidate.localName === localName,
+  );
+  assertDefined(tool, `nax-memory ${localName} tool`);
+  return tool;
 }
 
 describe("chatCommand memory composition", () => {
@@ -216,160 +266,99 @@ describe("chatCommand memory composition", () => {
 });
 
 /**
- * `memory-compaction US-018`: the one compaction offer a chat session makes.
+ * US-007: no offer any more, so the resources hold the bare host.
  *
- * The offer itself is US-017's; what is under test here is the wiring — that
- * `composeChat` builds exactly one offer through `_chatCommandDeps`, hands the
- * host it observed to both memory surfaces, attaches the created host's asks,
- * and fires one unawaited check once the session has started.
+ * The retired offer's `observe` handed both memory surfaces a host with `save` wrapped —
+ * a different object from the one `createMemoryHost` answered with. There is no observer
+ * left: `chatResources` builds the provider over the host itself, so a save reaches it
+ * unwrapped and `resources.memory` is the same object the chat composed.
  */
-
-/** The offer spy: what `chatCommand` asked of it, and in what order. */
-function offerSpy(observed: MemoryHost, order: string[]) {
-  const observe = mock((_host: MemoryHost): MemoryHost => {
-    order.push("observe");
-    return observed;
-  });
-  const attach = mock((_asks: ChatAskController): void => {
-    order.push("attach");
-  });
-  const check = mock((): Promise<void> => {
-    order.push("check");
-    return Promise.resolve();
-  });
-  const offer: MemoryCompactOffer = { observe, attach, check };
-  return { offer, observe, attach, check };
-}
-
-/** The host the offer hands back, told apart from the one it was given. */
-function observedHost(host: MemoryHost) {
-  const save = mock(
-    async (write: MemoryNoteWrite): Promise<MemorySaveResult> => ({
-      slug: write.slug,
-      status: "active",
-      delivered: false,
-    }),
-  );
-  return { observed: { ...host, save }, save };
-}
-
-describe("chatCommand compaction offer", () => {
-  test("memory-compaction US-018 AC-1: resources.memory is the host the offer observed", async () => {
+describe("chatResources memory provider (US-007)", () => {
+  test("US-007 AC-1: hands createMemoryToolProvider the memory host itself", async () => {
     const { deps, createChatHostMock, memory } = fixture();
-    const order: string[] = [];
-    const { observed } = observedHost(memory);
-    const spy = offerSpy(observed, order);
-    await chatCommand({ dir: REPO_ROOT }, { ...deps, createMemoryCompactOffer: () => spy.offer });
-    expect(spy.observe).toHaveBeenCalledTimes(1);
-    expect(spy.observe.mock.calls[0]?.[0]).toBe(memory);
-    expect(composedResources(createChatHostMock).memory).toBe(observed);
+    await chatCommand({ dir: REPO_ROOT }, deps);
+    const resources = composedResources(createChatHostMock);
+    // Identity: the object `createMemoryHost` answered with, not a copy of it.
+    expect(resources.memory).toBe(memory);
+    expect(memoryProvider(resources).id).toBe("nax-memory");
   });
 
-  test("memory-compaction US-018 AC-2: a save through the nax-memory save tool reaches the observed host", async () => {
-    const { deps, createChatHostMock, memory } = fixture();
-    const order: string[] = [];
-    const { observed, save } = observedHost(memory);
-    const spy = offerSpy(observed, order);
-    await chatCommand({ dir: REPO_ROOT }, { ...deps, createMemoryCompactOffer: () => spy.offer });
-    const provider = composedResources(createChatHostMock).toolProviders.find(({ id }) => id === "nax-memory");
-    assertDefined(provider, "nax-memory tool provider");
-    const tool = (await provider.tools(REPO_ROOT)).find(({ localName }) => localName === "save");
-    assertDefined(tool, "nax-memory save tool");
-    await tool.run(
-      { slug: "note-one", type: "project", description: "one fact", body: "the body" },
-      { root: REPO_ROOT, resolvedPaths: [], maxBytes: 1_000_000, maxFileBytes: 1_000_000 },
+  test("US-007 AC-1: a save through the tool reaches that host unwrapped", async () => {
+    const { deps, createChatHostMock, saveMemoryNote } = fixture();
+    await chatCommand({ dir: REPO_ROOT }, deps);
+    const save = await memoryTool(composedResources(createChatHostMock), "save");
+    const result = await save.run(
+      { slug: WRITE.slug, type: WRITE.type, description: WRITE.description, body: WRITE.body },
+      TOOL_CTX,
     );
-    expect(save).toHaveBeenCalledTimes(1);
-    expect(save.mock.calls[0]?.[0]).toEqual({
-      slug: "note-one",
-      type: "project",
-      scope: "project",
-      description: "one fact",
-      body: "the body",
+    expect(saveMemoryNote).toHaveBeenCalledTimes(1);
+    expect(saveMemoryNote.mock.calls[0]?.[0]).toEqual(WRITE);
+    // The answer is the host's own: nothing rewrote or appended to it.
+    expect(result).toEqual({ content: JSON.stringify({ slug: WRITE.slug, status: "active", delivered: false }) });
+  });
+});
+
+/**
+ * US-007: nothing offers a compaction at start-up.
+ *
+ * The retired offer fired an unawaited `check()` from `composeChat`, which raised a
+ * `nax-memory-compact` card whenever the index was nearly full — before the shell had
+ * drawn, and without the agent having decided anything. The card now belongs to the
+ * agent's own `compact` tool, so a session that starts on a nearly full index is asked
+ * nothing at all.
+ *
+ * The host here is the **real** `ChatHost`, built from the composition the command itself
+ * produced and opened through a stub session opener. A stub host would leave the test green
+ * for a card raised anywhere inside `start` — inside its memory preparation, its session
+ * replace, or the job attach — which is exactly where a start-up card would come back.
+ */
+describe("chatCommand start-up cards (US-007)", () => {
+  test("US-007 AC-2: a nearly full index raises no compaction card before the shell runs", async () => {
+    const { deps, createChatHostMock, createMemoryHostMock } = fixture();
+    const nearlyFull: MemoryHost = {
+      ...makeFakeMemoryHost(NOT_READ),
+      renderIndex: async () => NEARLY_FULL_INDEX,
+      notes: async (): Promise<readonly MemoryNote[]> => [],
+    };
+    createMemoryHostMock.mockResolvedValue(nearlyFull);
+    // Every card the real host asks for, in order, and what that list held when the shell drew.
+    const asked: string[] = [];
+    let askedAtShellEntry: readonly string[] | undefined;
+    let composed: ChatHost | undefined;
+    const renderChat = mock(() => {
+      askedAtShellEntry = [...asked];
+      return { unmount() {}, waitUntilExit: async () => {} };
     });
-  });
+    // The composition the command itself builds, with only the host factory replaced — so the
+    // host that starts is a real `ChatHost` over the command's own resources.
+    const composedDeps: ChatCommandDeps = {
+      ...deps,
+      createChatHost: (input) => {
+        const host = createChatHost({ ...input, open: async () => stubHandle() });
+        // Installed on the host's own controller before `start()`, which the command calls next.
+        host.asks.requestHostChoice = (card) => {
+          asked.push(card.tool);
+          return Promise.resolve(card.fallback);
+        };
+        composed = host;
+        return host;
+      },
+      // The recent models are a file this case has no use for.
+      createRecentModelStore: () => ({ load: async () => [], save: async () => {} }),
+      renderChat,
+    };
 
-  test("memory-compaction US-018 AC-3: attaches the created host's asks once", async () => {
-    const { deps, memory, host } = fixture();
-    const order: string[] = [];
-    const spy = offerSpy(memory, order);
-    await chatCommand({ dir: REPO_ROOT }, { ...deps, createMemoryCompactOffer: () => spy.offer });
-    expect(spy.attach).toHaveBeenCalledTimes(1);
-    expect(spy.attach.mock.calls[0]?.[0]).toBe(host.asks);
-  });
+    await chatCommand({ dir: REPO_ROOT }, composedDeps);
 
-  test("memory-compaction US-018 AC-4: attaches before it checks", async () => {
-    const { deps, memory } = fixture();
-    const order: string[] = [];
-    const spy = offerSpy(memory, order);
-    await chatCommand({ dir: REPO_ROOT }, { ...deps, createMemoryCompactOffer: () => spy.offer });
-    expect(order.filter((step) => step === "attach" || step === "check")).toEqual(["attach", "check"]);
-  });
-
-  test("memory-compaction US-018 AC-5: checks once, after startHost resolves", async () => {
-    const { deps, memory, host } = fixture();
-    const order: string[] = [];
-    host.start.mockImplementation(async () => {
-      order.push("start");
-    });
-    const spy = offerSpy(memory, order);
-    await chatCommand({ dir: REPO_ROOT }, { ...deps, createMemoryCompactOffer: () => spy.offer });
-    expect(spy.check).toHaveBeenCalledTimes(1);
-    // The check is the last thing asked of the offer, and only after the session opened.
-    expect(order.at(-1)).toBe("check");
-    expect(order.indexOf("start")).toBeLessThan(order.indexOf("check"));
-  });
-
-  test("memory-compaction US-018 AC-5: a failed start asks the offer nothing", async () => {
-    const { deps, memory, host } = fixture();
-    const order: string[] = [];
-    host.start.mockRejectedValue(new Error("start failed"));
-    const spy = offerSpy(memory, order);
-    await chatCommand({ dir: REPO_ROOT }, { ...deps, createMemoryCompactOffer: () => spy.offer });
-    expect(spy.check).not.toHaveBeenCalled();
-    expect(order).toEqual(["observe", "attach"]);
-  });
-
-  test("memory-compaction US-018 AC-6: a check that never settles still lets the shell start", async () => {
-    const { deps } = fixture();
-    const check = mock(
-      (): Promise<void> =>
-        // Never settles: an awaited check would hold the shell for the whole session.
-        new Promise<void>(() => {}),
-    );
-    const offer: MemoryCompactOffer = { observe: (observed) => observed, attach: () => {}, check };
-    await chatCommand({ dir: REPO_ROOT }, { ...deps, createMemoryCompactOffer: () => offer });
-    expect(check).toHaveBeenCalledTimes(1);
-    expect(deps.renderChat).toHaveBeenCalledTimes(1);
-  });
-
-  test("memory-compaction US-018 AC-7: with memory disabled the offer observes nothing", async () => {
-    const { deps, createMemoryHostMock, createChatHostMock, memory } = fixture();
-    createMemoryHostMock.mockResolvedValue(null);
-    const order: string[] = [];
-    const spy = offerSpy(memory, order);
-    await chatCommand({ dir: REPO_ROOT }, { ...deps, createMemoryCompactOffer: () => spy.offer });
-    expect(spy.observe).not.toHaveBeenCalled();
-    // Still wired: the session's own check runs, there is just nothing to observe.
-    expect(spy.check).toHaveBeenCalledTimes(1);
-    expect(composedResources(createChatHostMock)).not.toHaveProperty("memory");
-  });
-
-  test("memory-compaction US-018 AC-8: builds the offer from the loaded config and the resolved root", async () => {
-    const { deps, config, createMemoryHostMock, memory } = fixture();
-    const order: string[] = [];
-    const spy = offerSpy(memory, order);
-    const createMemoryCompactOffer = mock(
-      (_input: Parameters<typeof _chatCommandDeps.createMemoryCompactOffer>[0]): MemoryCompactOffer => spy.offer,
-    );
-    await chatCommand({ dir: REPO_ROOT, profile: ["fast"] }, { ...deps, createMemoryCompactOffer });
-    expect(createMemoryCompactOffer).toHaveBeenCalledTimes(1);
-    const input = createMemoryCompactOffer.mock.calls[0]?.[0];
-    assertDefined(input, "createMemoryCompactOffer input");
-    // The config the command loaded, not a second one; the root its `.nax` sits in.
-    expect(input.config).toBe(config);
-    expect(input.repoRoot).toBe(dirname(NAX_DIR));
-    // The chat's own logger, the same one the memory host logs through.
-    expect(input.logger.warn).toBe(createMemoryHostMock.mock.calls[0]?.[0].logger?.warn);
+    // The real host ran: it holds the nearly full host the command composed …
+    assertDefined(composed, "the host the command built");
+    expect(composed.memory).toBe(nearlyFull);
+    expect(createChatHostMock).not.toHaveBeenCalled();
+    // … and nothing had asked it for a card by the time the shell drew.
+    assertDefined(askedAtShellEntry, "the shell's render");
+    expect(askedAtShellEntry).not.toContain(MEMORY_COMPACT_TOOL);
+    // Nor later: the whole start-up asked for no compaction card at all.
+    expect(asked).not.toContain(MEMORY_COMPACT_TOOL);
+    expect(renderChat).toHaveBeenCalledTimes(1);
   });
 });

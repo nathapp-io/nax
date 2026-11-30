@@ -22,15 +22,12 @@
  * The tools write through a counting view of the host, so the run can say what it
  * saved without asking the mirror: every save the host resolved is counted, a
  * `pending` one as both saved and pending, and a save the store refused is not
- * counted at all — except the one refusal the run can still act on, a save the
- * full index refused (`MEMORY_FULL`), which is counted on its own line and handed
- * back to the tool unchanged. Closing is the other half — one last sync so a note
- * the last session saved is on the mirror before the run ends, then one summary
- * line, the refusals if there were any, and how full the index is when it is at
- * its cap. Neither of the last two compacts anything: `nax run` never runs a
- * compaction, so the nearly-full line is an instruction for the person and the
- * host's `applyCompaction` is never called. Both halves are guarded the same way
- * everything else here is: a failing sync warns and the run ends anyway, an index
+ * counted at all. Closing is the other half — one last sync so a note the last
+ * session saved is on the mirror before the run ends, then one summary line, and how
+ * full the index is when it is at its cap. Nothing here compacts anything: `nax run`
+ * never runs a compaction, so the nearly-full line is an instruction for the person
+ * and the host's `applyCompaction` is never called. Both halves are guarded the same
+ * way everything else here is: a failing sync warns and the run ends anyway, an index
  * that cannot be read costs the fill line and one warning, and a second close does
  * none of it twice. The host is released last, after those lines, and a close that
  * throws is one more warning.
@@ -38,7 +35,6 @@
 import type { RenderedMemoryIndex, ToolProvider } from "@nathapp/nax-agent";
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import { getProjectKey, type MemoryConfig, memoryConfigOf, type NaxConfig } from "@/config";
-import { NaxError } from "@/errors";
 import { memoryIndexFill, memoryNearlyFull } from "./fill";
 import { type CreateMemoryHostInput, createMemoryHost, type MemoryHost } from "./host";
 import type { MemoryLogger } from "./paths";
@@ -58,17 +54,12 @@ export const RUN_MEMORY_TOOL_STAGES: readonly string[] = ["run"];
  */
 const RUN_MEMORY_STORY_ID = "_run";
 
-/** The code nax-agent refuses a save with when the rendered index has no room for a new note. */
-const MEMORY_FULL_CODE = "MEMORY_FULL";
-
-/** How many of this run's saves the mirror took, and how many it refused, as `close()` reports them. */
+/** How many of this run's saves the mirror took, as `close()` reports them. */
 export interface RunMemorySummary {
   /** Saves that returned a result during this run. */
   readonly saved: number;
   /** Of those, the saves whose result status was `pending`. */
   readonly pending: number;
-  /** Saves the mirror refused because the index was full: `MEMORY_FULL`, counted from zero. */
-  readonly refusedFull: number;
 }
 
 /** One run's memory: the host it reads through, the tools it hands over, and its close. */
@@ -81,9 +72,9 @@ export interface RunMemory {
   /** The counts `close()` logs; read by tests, no other production reader. */
   summary(): RunMemorySummary;
   /**
-   * First call: one sync, then the run's lines — the counts, the refusals if any, and how
-   * full the index is when it is at its cap. A later call awaits that same close and does
-   * none of it again. Never throws, and never compacts anything.
+   * First call: one sync, then the run's lines — the counts, and how full the index is
+   * when it is at its cap. A later call awaits that same close and does none of it again.
+   * Never throws, and never compacts anything.
    */
   close(): Promise<void>;
 }
@@ -112,11 +103,10 @@ type SaveCounts = { -readonly [K in keyof RunMemorySummary]: RunMemorySummary[K]
  * counts what the host resolved.
  *
  * The count is taken after the host's answer, so a write the store refused is not a
- * save the run reports — the tool still answers the model with the refusal, and the
- * summary counts the saves that landed. A refusal because the index is full is the one
- * exception, and it is counted as nothing else: it leaves `saved` where it was, adds one
- * to `refusedFull`, and is rethrown so the tool still answers with the hint that names
- * the way out. Nothing is stamped here: the host already records `RUN_MEMORY_SOURCE`
+ * save the run reports — the tool still answers the model with the reason it failed,
+ * and the summary counts the saves that landed. A throw passes straight through: the
+ * counting view adds no decision of its own, and an error the host raised is the tool's
+ * to report. Nothing is stamped here: the host already records `RUN_MEMORY_SOURCE`
  * from composition, and the write the tool built is forwarded unchanged.
  *
  * The mirror this counts is the run's own. A static provider's tools run in nax's
@@ -127,15 +117,10 @@ function countingHost(host: MemoryHost, counts: SaveCounts): MemoryHost {
   return {
     ...host,
     save: async (write) => {
-      try {
-        const result = await host.save(write);
-        counts.saved += 1;
-        if (result.status === "pending") counts.pending += 1;
-        return result;
-      } catch (error) {
-        if (error instanceof NaxError && error.code === MEMORY_FULL_CODE) counts.refusedFull += 1;
-        throw error;
-      }
+      const result = await host.save(write);
+      counts.saved += 1;
+      if (result.status === "pending") counts.pending += 1;
+      return result;
     },
   };
 }
@@ -143,11 +128,6 @@ function countingHost(host: MemoryHost, counts: SaveCounts): MemoryHost {
 /** The one summary line a run's memory logs, as `close()` writes it. */
 function summaryLine(summary: SaveCounts): string {
   return `Memory: ${summary.saved} saved (${summary.pending} pending)`;
-}
-
-/** The line a run whose full index refused saves logs: the count, and what it means. */
-function refusedLine(summary: SaveCounts): string {
-  return `Memory: ${summary.refusedFull} saves refused (index full)`;
 }
 
 /** The line a run whose index is at its cap logs: the fill, and the one command that fixes it. */
@@ -243,23 +223,18 @@ async function closeOnce(report: CloseReport): Promise<void> {
 }
 
 /**
- * What a run's memory took and what it could not, in the order a reader needs them.
- *
- * A run that refused nothing says nothing about it: the refused line exists for the case
- * the person has to act on, and printing `0 saves refused` on every run would bury it.
+ * What a run's memory took, in the one line a reader needs.
  */
 function logCounts(report: CloseReport): void {
-  const { saved, pending, refusedFull } = report.counts;
+  const { saved, pending } = report.counts;
   report.logger.info("run", summaryLine(report.counts), { storyId: RUN_MEMORY_STORY_ID, saved, pending });
-  if (refusedFull === 0) return;
-  report.logger.info("run", refusedLine(report.counts), { storyId: RUN_MEMORY_STORY_ID, refusedFull });
 }
 
 /**
  * The line a run whose index is at its cap logs, or none when it has room.
  *
  * One read of the index, measured against the configured threshold and byte cap by the
- * same `memoryNearlyFull` the chat's offer asks: a run and a chat must agree on what
+ * same `memoryNearlyFull` the chat's memory notice asks: a run and a chat must agree on what
  * "nearly full" means. Nothing is compacted here — `nax run` never runs a compaction, so
  * the line names the command for the person instead.
  *
@@ -348,7 +323,7 @@ export async function createRunMemory(input: CreateRunMemoryInput): Promise<RunM
   const host = await openHost(input);
   if (host === undefined) return undefined;
   await syncStart(host, input.logger);
-  const counts: SaveCounts = { saved: 0, pending: 0, refusedFull: 0 };
+  const counts: SaveCounts = { saved: 0, pending: 0 };
   return {
     host,
     provider: runProvider(countingHost(host, counts)),

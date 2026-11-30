@@ -16,13 +16,11 @@ import {
   createChatHost,
   createChatMcp,
   createChatStorage,
-  createMemoryCompactOffer,
   createRecentModelStore,
   createWorkflowProvider,
   idleCompactAfterMs,
   MEMLOG_DIR,
   MEMLOG_ENV,
-  type MemoryCompactOffer,
   parseMemlogInterval,
   recentModelsPath,
   resolveChatSessionsDir,
@@ -79,7 +77,6 @@ export const _chatCommandDeps = {
   createChatHost,
   createRecentModelStore,
   createMemoryHost,
-  createMemoryCompactOffer,
   startChatMemorySampler,
   renderChat: (props: ChatAppProps): ChatShell => renderChat(props),
   onSignal: (signal: ChatSignal, handler: () => Promise<void>): (() => void) => {
@@ -241,16 +238,17 @@ async function chatMemory(
  * provider and before the MCP ones, so a subagent (which takes these providers)
  * is handed the memory tools too.
  *
+ * The host is handed over bare, to the resources and to its provider alike: nothing
+ * watches a save any more, and the compaction card a full index used to raise at
+ * start-up belongs to the agent's own `compact` tool (US-007).
+ *
  * @param input.logger - The chat's own logger; the memory host and its repo reads log through it
- * @param input.offer - The session's compaction offer: the host it observes is the one both
- *   memory surfaces hold, so a save through the tool and a save through the host reach it alike
  */
 async function chatResources(
   input: {
     readonly repoRoot: string;
     readonly config: NaxConfig;
     readonly logger: MemoryLogger;
-    readonly offer: MemoryCompactOffer;
   },
   deps: ChatCommandDeps,
 ): Promise<ChatResources> {
@@ -276,10 +274,6 @@ async function chatResources(
       naxPluginPackages: await naxPluginPackages(registry.getResourceDirs()),
     });
     const memory = await chatMemory({ repoRoot, config, logger }, deps);
-    // The offer's observer, not the bare host: both memory surfaces share it, so a
-    // save through the tool and a save through the host reach the same offer. Nothing
-    // to observe when memory is off, so the offer is told nothing.
-    const observed = memory === undefined ? undefined : input.offer.observe(memory);
     const outputDir = projectOutputDir(getProjectKey(config, repoRoot), config.outputDir);
     const mcp = await deps.createChatMcp({ config, catalog, repoRoot, env: deps.env });
     return {
@@ -293,7 +287,7 @@ async function chatResources(
           // then renders the default instructions.
           workflow: config.chat?.workflow,
         }),
-        ...(observed === undefined ? [] : [createMemoryToolProvider(observed)]),
+        ...(memory === undefined ? [] : [createMemoryToolProvider(memory)]),
         ...mcp.providers,
       ],
       // Plugin handlers first, then the agent hooks: `ChatHost` appends rule
@@ -304,7 +298,7 @@ async function chatResources(
         ...(await deps.loadAgentHookHandlers({ surface: "chat", repoRoot })),
       ],
       naxPlugins: registry.plugins.map(({ name, provides }) => ({ name, provides })),
-      ...(observed === undefined ? {} : { memory: observed }),
+      ...(memory === undefined ? {} : { memory }),
       mcp: mcp.state,
       teardown: async () => {
         try {
@@ -369,10 +363,7 @@ async function composeChat(options: ChatCommandOptions, deps: ChatCommandDeps, c
   });
   // Built before the resources: the memory host and its repo reads log through it.
   const logger = chatLogger(deps);
-  // One offer for the session, made before the resources it observes: `chatResources`
-  // hands it the host it builds, and the check below asks through the host's asks.
-  const offer = deps.createMemoryCompactOffer({ config, repoRoot, logger });
-  const resources = await chatResources({ repoRoot, config, logger, offer }, deps);
+  const resources = await chatResources({ repoRoot, config, logger }, deps);
   const storage = deps.createChatStorage({ pid: process.pid, now: () => new Date(), logger });
   const chain = await interactionChain(config, deps);
   const naxEntry = deps.naxEntry();
@@ -409,8 +400,8 @@ async function composeChat(options: ChatCommandOptions, deps: ChatCommandDeps, c
     }
     throw error;
   }
-  // After the host exists and before the session starts: the cards go through its asks.
-  offer.attach(host.asks);
+  // Nothing here offers a compaction: the chat's one card for memory is the agent's own
+  // `compact` tool, asked in the conversation rather than at start-up (US-007).
   try {
     await startHost(host, options, config);
   } catch (error) {
@@ -421,9 +412,6 @@ async function composeChat(options: ChatCommandOptions, deps: ChatCommandDeps, c
     }
     throw error;
   }
-  // Deliberately not awaited: the shell starts while the card is open, and `check`
-  // answers its own failures, so a slow or refused compaction cannot hold the screen.
-  void offer.check();
   acp.warm(cwd);
   const sampler =
     memlogSeconds === undefined

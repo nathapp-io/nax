@@ -1,19 +1,23 @@
 /**
- * run-memory-close.test.ts — what a run's memory says about a full index at close (US-019).
+ * run-memory-close.test.ts — what a run's memory says about its saves at close.
  *
- * `run-memory.test.ts` covers the composition, the counting view the tools write
- * through and the close lifecycle. This file is the report those counts feed: a
- * save the store refused because the rendered index had no room (`MEMORY_FULL`) is
- * counted as a refusal rather than as a save, and `close()` says so — and says how
- * full the index is — without ever compacting anything. `nax run` never runs a
- * compaction, so the nearly-full line is an instruction to the person, not a call.
+ * `run-memory.test.ts` covers the composition, the counting view the tools write through and
+ * the close lifecycle. This file is the report those counts feed: how many saves the mirror
+ * took — `Memory: <saved> saved (<pending> pending)` — and, when the index is at its cap, how
+ * full it is. The fill line is an instruction for the person: `nax run` never compacts
+ * anything, so the close names the command and nothing else.
  *
- * Split from the sibling file by concern: that one is already at its size target,
- * and the close report is a describe block of its own.
+ * No save is refused for being full any more, so there is no refusal count and no refusal
+ * line. A host that still throws `MEMORY_FULL` is a host whose save did not land — the counts
+ * say so by not moving, and the close says nothing about it. AC-10 pins that: the phrase the
+ * former refusal line was built from must never appear in a log.
  *
- * Everything runs through `_runMemoryDeps` (restored after each case) over a real
- * host composed on this case's temp mirror, with only the method a case is about
- * replaced — so what is counted is what a session's `nax-memory__save` did.
+ * Split from the sibling file by concern: that one is already at its size target, and the
+ * close report is a describe block of its own.
+ *
+ * Everything runs through `_runMemoryDeps` (restored after each case) over a real host composed
+ * on this case's temp mirror, with only the method a case is about replaced — so what is
+ * counted is what a session's `nax-memory__save` did.
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -72,11 +76,20 @@ const ROOMY = { text: "x".repeat(100), omitted: 0 };
 /** The percentage the nearly-full fixture works out to, as the run line prints it. */
 const NEARLY_FULL_PERCENT = 90;
 
-/** The counts line every close logs, whatever else it logs. */
+/** The counts line a run that saved nothing logs. */
 const COUNT_LINE = "Memory: 0 saved (0 pending)";
 
-/** The line a run that refused one save logs. */
-const REFUSED_LINE = "Memory: 1 saves refused (index full)";
+/** The counts line a run that landed one save logs. */
+const ONE_SAVED_LINE = "Memory: 1 saved (0 pending)";
+
+/**
+ * The phrase the removed refusal line was built from.
+ *
+ * The close must never log it: a save that cannot land is already visible as a count that did
+ * not move, and a line naming a refusal would tell the person to compact a mirror that has
+ * nothing to do with it.
+ */
+const REFUSAL_PROSE = "saves refused";
 
 /** The line a run whose index is nearly full logs. */
 const NEARLY_FULL_LINE = `Memory for ${PROJECT} is ${NEARLY_FULL_PERCENT}% full; run nax memory compact.`;
@@ -86,7 +99,13 @@ function namedConfig(): NaxConfig {
   return makeNaxConfig({ name: PROJECT, memory: { indexBytes: INDEX_BYTES } });
 }
 
-/** The refusal a save gets when the rendered index has no room: nax-agent's own error. */
+/**
+ * The code nax used to refuse a save with when the index had no room.
+ *
+ * It is a regression fixture, not a behaviour: no `failure()` branch maps it and no host the
+ * run composes can raise it, so what these cases pin is that such a host is treated as any
+ * other failing one.
+ */
 function indexFullRefusal(): NaxError {
   return new NaxError("memory index is full: a new note would drop entries from the index", "MEMORY_FULL", {
     stage: "memory",
@@ -95,7 +114,7 @@ function indexFullRefusal(): NaxError {
   });
 }
 
-describe("a run memory's full-index report", () => {
+describe("a run memory's close report", () => {
   let globalDir: string;
   let repoRoot: string;
   let logger: MockLogger;
@@ -176,8 +195,8 @@ describe("a run memory's full-index report", () => {
     return tool.run(input, RUN_CONTEXT);
   }
 
-  /** One save the store refused because the index was full, made through the run's own tool. */
-  async function refusedSave(memory: RunMemory): Promise<ToolResult> {
+  /** One save made through the run's own tool. */
+  async function save(memory: RunMemory): Promise<ToolResult> {
     return await runTool(memory, "save", REPLAY_BUDGET_INPUT);
   }
 
@@ -202,79 +221,30 @@ describe("a run memory's full-index report", () => {
     cleanupTempDir(repoRoot);
   });
 
-  describe("the refusal counter", () => {
-    test("reports no refused saves before any save", async () => {
-      const memory = await runMemory();
-
-      expect(memory.summary()).toEqual({ saved: 0, pending: 0, refusedFull: 0 });
-    });
-
-    test("counts a save the full index refused", async () => {
+  describe("a save the host failed", () => {
+    // The counting view must not turn a throw into an answer of its own: the tool still
+    // hears about it, and the counts stay where they were rather than recording a save.
+    test("reaches the tool as an error, and counts nothing", async () => {
       const memory = await runMemory({
         save: async () => {
           throw indexFullRefusal();
         },
       });
 
-      await refusedSave(memory);
+      const result = await save(memory);
 
-      expect(memory.summary()).toEqual({ saved: 0, pending: 0, refusedFull: 1 });
-    });
-
-    test("leaves the saved count unchanged when a save is refused as full", async () => {
-      let saves = 0;
-      const memory = await runMemory({
-        save: async (write) => {
-          saves += 1;
-          if (saves > 1) throw indexFullRefusal();
-          return saveResult(write.slug, "active");
-        },
-      });
-      await runTool(memory, "save", REPLAY_BUDGET_INPUT);
-
-      const before = memory.summary();
-      await runTool(memory, "save", { ...REPLAY_BUDGET_INPUT, slug: "replay-window" });
-
-      expect({ before, after: memory.summary() }).toEqual({
-        before: { saved: 1, pending: 0, refusedFull: 0 },
-        after: { saved: 1, pending: 0, refusedFull: 1 },
+      expect({ isError: result.isError, counts: memory.summary() }).toEqual({
+        isError: true,
+        counts: { saved: 0, pending: 0 },
       });
     });
 
-    test("counts one pending save and no refusals", async () => {
-      const memory = await runMemory({ save: async (write) => saveResult(write.slug, "pending") });
-
-      await runTool(memory, "save", REPLAY_BUDGET_INPUT);
-
-      expect(memory.summary()).toEqual({ saved: 1, pending: 1, refusedFull: 0 });
-    });
-
-    // The counting view must not turn the refusal into an answer of its own: the tool's
-    // `MEMORY_FULL` line is what tells the model to overwrite a note or to compact, and a
-    // swallowed throw would reach it as a save that reported nothing.
-    test("reaches the tool as the refusal it is", async () => {
-      const memory = await runMemory({
-        save: async () => {
-          throw indexFullRefusal();
-        },
-      });
-
-      const result = await refusedSave(memory);
-
-      expect({ result, counts: memory.summary() }).toEqual({
-        result: {
-          isError: true,
-          content:
-            "[memory] save refused: memory index is full: a new note would drop entries from the index" +
-            "; run nax memory compact, or overwrite an existing note",
-        },
-        counts: { saved: 0, pending: 0, refusedFull: 1 },
-      });
-    });
-  });
-
-  describe("close", () => {
-    test("logs how many saves the full index refused", async () => {
+    // AC-10 of the story that removed the guard: a save that cannot land is a count that did
+    // not move. The close used to spend a line on it ("N saves refused (index full)"), and
+    // that line told the person to compact — which is exactly what a full-ish index must not
+    // provoke in a run. The whole message list is asserted, so a refused line logged with any
+    // count fails here as well as the prose filter.
+    test("AC-10 logs no line containing `saves refused` for that save", async () => {
       const memory = await runMemory({
         sync: async () => SYNCED,
         renderIndex: async () => ROOMY,
@@ -282,22 +252,42 @@ describe("a run memory's full-index report", () => {
           throw indexFullRefusal();
         },
       });
-      await refusedSave(memory);
+      await save(memory);
+
+      await memory.close();
+
+      expect({
+        refusedProse: messagesAt("info").filter((message) => message.includes(REFUSAL_PROSE)),
+        messages: messagesAt("info"),
+        warns: warns(),
+      }).toEqual({ refusedProse: [], messages: [COUNT_LINE], warns: [] });
+    });
+  });
+
+  describe("close", () => {
+    // AC-9: the counts line names what the run took, in the one wording every memory surface
+    // uses. The logged fields carry the same two numbers, so a line and its data agree.
+    test("AC-9 logs the counts line for one landed save", async () => {
+      const memory = await runMemory({
+        sync: async () => SYNCED,
+        renderIndex: async () => ROOMY,
+        save: async (write) => saveResult(write.slug, "active"),
+      });
+      await save(memory);
 
       await memory.close();
 
       expect(infos()).toContainEqual({
         level: "info",
         stage: "run",
-        message: REFUSED_LINE,
-        data: { storyId: "_run", refusedFull: 1 },
+        message: ONE_SAVED_LINE,
+        data: { storyId: "_run", saved: 1, pending: 0 },
       });
     });
 
-    // The line is conditional on a refusal, so the guard is "the close read the index and
-    // still logged nothing else": a quiet run must not be told to compact, and a close that
-    // logged the refused line unconditionally (with 0) would fail the message list here.
-    test("logs no refused line when nothing was refused", async () => {
+    // The counts line is unconditional and nothing else is: a quiet run's close is one line,
+    // after one read of the index. A close that logged anything else would fail the list here.
+    test("logs the counts line alone for a run that saved nothing", async () => {
       let renders = 0;
       const memory = await runMemory({
         sync: async () => SYNCED,
@@ -316,7 +306,9 @@ describe("a run memory's full-index report", () => {
       });
     });
 
-    test("logs how full memory is when the index is nearly full", async () => {
+    // AC-11: `nax run` never compacts, so a nearly-full index is the person's problem and the
+    // line names the command for them. Unchanged by the removal of the refusal line.
+    test("AC-11 logs how full memory is when the index is nearly full", async () => {
       const memory = await runMemory({ sync: async () => SYNCED, renderIndex: async () => NEARLY_FULL });
 
       await memory.close();
@@ -346,26 +338,24 @@ describe("a run memory's full-index report", () => {
       expect({ renders, messages: messagesAt("info") }).toEqual({ renders: 1, messages: [COUNT_LINE] });
     });
 
-    test("logs the counts, the refusals and the fill in order, then releases the host", async () => {
+    test("logs the counts and the fill in order, then releases the host", async () => {
       const loggedBeforeRelease: string[][] = [];
       const memory = await runMemory({
         sync: async () => SYNCED,
         renderIndex: async () => NEARLY_FULL,
-        save: async () => {
-          throw indexFullRefusal();
-        },
+        save: async (write) => saveResult(write.slug, "active"),
         close: async () => {
           releases += 1;
           loggedBeforeRelease.push([...messagesAt("info")]);
         },
       });
-      await refusedSave(memory);
+      await save(memory);
 
       await memory.close();
 
       expect({ messages: messagesAt("info"), loggedBeforeRelease, releases }).toEqual({
-        messages: [COUNT_LINE, REFUSED_LINE, NEARLY_FULL_LINE],
-        loggedBeforeRelease: [[COUNT_LINE, REFUSED_LINE, NEARLY_FULL_LINE]],
+        messages: [ONE_SAVED_LINE, NEARLY_FULL_LINE],
+        loggedBeforeRelease: [[ONE_SAVED_LINE, NEARLY_FULL_LINE]],
         releases: 1,
       });
     });

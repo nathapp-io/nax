@@ -2,7 +2,7 @@
  * compact-project.ts — one compaction: the plan a model proposes, checked, and
  * applied only if a person says yes.
  *
- * The flow is one shared by `nax memory compact` and the chat offer, and it has
+ * The flow is one shared by `nax memory compact` and the chat's compaction, and it has
  * exactly one billed step. Everything around it is deterministic: the candidates
  * come from the mirror, the facts from the repository, the fill from the index,
  * and the plan is re-validated against the mirror before anything is written.
@@ -91,6 +91,12 @@ export interface CompactProjectMemoryInput {
   readonly host: MemoryHost;
   /** Answer with the preview and write nothing — the shape `nax memory compact --dry-run` needs. */
   readonly dryRun: boolean;
+  /**
+   * Compact with this model instead of `memory.compact.model` (US-002). It replaces both the
+   * model the plan call dispatches on and the model the archive records, so an undo reports the
+   * model the compaction actually ran with.
+   */
+  readonly model?: ConfiguredModel;
   readonly confirm: (preview: MemoryCompactPreview) => Promise<boolean>;
 }
 
@@ -131,6 +137,15 @@ export const _compactProjectDeps: {
  */
 function modelString(model: ConfiguredModel): string {
   return typeof model === "string" ? model : `${model.agent}/${model.model}`;
+}
+
+/**
+ * The model this one compaction runs with: the surface's override when it named one, and
+ * `memory.compact.model` otherwise. One expression, so the dispatch and the archive it
+ * records cannot name different models.
+ */
+function compactionModelOf(input: CompactProjectMemoryInput, memory: MemoryConfig): ConfiguredModel {
+  return input.model ?? memory.compact.model;
 }
 
 /**
@@ -222,7 +237,7 @@ async function planCompaction(
     commits: facts.commits,
     fillPercent: percent(reads.fillBefore),
     targetPercent: percent(memory.compact.threshold),
-    model: memory.compact.model,
+    model: compactionModelOf(input, memory),
   };
   const plan = await dispatchPlan(input, planInput);
   if (plan === null) return { kind: "failed", outcome: { kind: "unparseable" } };
@@ -266,7 +281,7 @@ export async function compactProjectMemory(input: CompactProjectMemoryInput): Pr
   const result = await host.applyCompaction({
     plan: planned.plan,
     expectedCandidates: reads.candidates,
-    model: modelString(memory.compact.model),
+    model: modelString(compactionModelOf(input, memory)),
     fillBefore: reads.fillBefore,
   });
   let fillAfter: number | null = null;

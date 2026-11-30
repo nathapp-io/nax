@@ -32,11 +32,12 @@ import { tierModels } from "./chat-models";
 import { createCloseConfirm } from "./close-confirm";
 import { type ContextWindowCache, createContextWindowCache } from "./context-window-cache";
 import { createHostMemory, type HostMemory } from "./host-memory";
+import { chatHostCompact, type HostMemoryCompact } from "./host-memory-compact";
 import { createHostQueue, type HostQueue } from "./host-queue";
 import { createHostRecents, type HostRecents } from "./host-recents";
 import { createHostCompacting, createHostSteering, type HostCompacting, type HostSteering } from "./host-steer-compact";
 import { chatToolProviders } from "./host-tool-providers";
-import { chatHostState, closeChatHost, createChatLoopHandlers } from "./host-wiring";
+import { chatHostState, closeChatHost, createChatLoopHandlers, withChatSessionOperation } from "./host-wiring";
 import { type ChatJobs, type ChatRunAsks, createHostJobs } from "./jobs";
 import {
   type ChatHistory,
@@ -88,10 +89,7 @@ class NativeChatHost implements ChatHost {
   private readonly loopHandlers: LoopHandlerSet;
   private readonly steering: HostSteering;
   private readonly compacting: HostCompacting;
-  /**
-   * Serializes every read-modify-write of the session metadata's spend — a turn's write and
-   * a compaction's — so neither can replace what the other added.
-   */
+  /** Serializes every read-modify-write of the session metadata's spend: a turn's and a compaction's. */
   private readonly accounting: HostQueue;
   private readonly projectKey: string;
   private readonly outputDir: string;
@@ -100,6 +98,9 @@ class NativeChatHost implements ChatHost {
   private readonly contextWindows: ContextWindowCache;
   /** The index every open carries and every subagent session is told; the host only calls it. */
   private readonly hostMemory: HostMemory;
+  /** US-004: the parent chat's own compaction; absent when the chat has no memory host. */
+  private readonly hostMemoryCompact?: HostMemoryCompact;
+  readonly compactMemory?: HostMemoryCompact["compactMemory"];
   /** US-006: the recent models, newest first; absent when the composition supplied no store. */
   readonly recentModels?: () => readonly string[];
   private readonly recents?: HostRecents;
@@ -145,10 +146,8 @@ class NativeChatHost implements ChatHost {
     this.memory = deps.resources?.memory;
     this.contextWindows = createContextWindowCache(() => _chatHostDeps.lookupContextWindow);
     this.hostMemory = createHostMemory({ memory: deps.resources?.memory, logger: deps.logger });
-    this.recents =
-      deps.recents === undefined
-        ? undefined
-        : createHostRecents({ store: deps.recents.store, initial: deps.recents.initial, logger: deps.logger });
+    const recentsInput = deps.recents;
+    this.recents = recentsInput === undefined ? undefined : createHostRecents({ ...recentsInput, logger: deps.logger });
     const recents = this.recents;
     if (recents !== undefined) this.recentModels = () => recents.recentModels();
     this.nativeModels = deps.models ?? tierModels(deps.config);
@@ -213,8 +212,12 @@ class NativeChatHost implements ChatHost {
       const hostTasks = createHostTasks({ outputDir: this.outputDir, now: deps.now, logger: deps.logger });
       this.tasks = hostTasks.tasks;
       this.shellOutput = hostTasks.tasks;
+      // US-004: the parent chat's compaction, built here so the subagents never see it.
+      const compact = chatHostCompact({ deps, asks: this.asks, handle: () => this.handle });
+      this.hostMemoryCompact = compact;
+      this.compactMemory = compact?.compactMemory;
       const providers = [...resources.toolProviders, ...(hostJobs?.providers ?? []), hostTasks.provider];
-      this.toolProviders = chatToolProviders({ catalog: resources.catalog, providers, runs: this.runs });
+      this.toolProviders = chatToolProviders({ catalog: resources.catalog, providers, runs: this.runs, compact });
     }
     if (hostJobs || this.tasks) {
       const closeOptions = { hostJobs, tasks: this.tasks, asks: this.asks, logger: deps.logger };
@@ -273,15 +276,7 @@ class NativeChatHost implements ChatHost {
 
   private async withSessionOperation(operation: () => Promise<void>): Promise<void> {
     this.assertOpen();
-    // Register before invoking the operation, including its first asynchronous read/open.
-    const completed = Promise.withResolvers<void>();
-    this.sessionOperations.add(completed.promise);
-    try {
-      await operation();
-    } finally {
-      this.sessionOperations.delete(completed.promise);
-      completed.resolve();
-    }
+    await withChatSessionOperation(this.sessionOperations, operation);
   }
 
   async start(input: { mode: ChatMode; model: string }): Promise<void> {
@@ -323,6 +318,8 @@ class NativeChatHost implements ChatHost {
     }
     const previous = this.handle;
     if (previous) this.hostJobs?.sessionChanged();
+    // Every swap, the first open included; the factory ignores an id it has already seen.
+    this.hostMemoryCompact?.sessionChanged(next.meta.sessionId);
     this.handle = next;
     this.activeMemoryIndex = memoryIndex;
     this.ledger ??= createChatLedger({
@@ -431,6 +428,8 @@ class NativeChatHost implements ChatHost {
       writeMeta: (meta) => this.deps.storage.writeMeta(meta),
     });
     this.handle = outcome.handle;
+    // Unconditional: the factory ignores an unchanged id, and a new conversation may compact.
+    this.hostMemoryCompact?.sessionChanged(outcome.handle.meta.sessionId);
     // An in-place switch reuses the live session and the instructions it opened with, so its
     // snapshot stands; only a newly opened session (reopen or openFresh) carries the new one.
     if (outcome.inPlace !== true) this.activeMemoryIndex = memoryIndex;

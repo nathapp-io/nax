@@ -56,8 +56,14 @@ function unreadMemoryHost(): MemoryHost {
 }
 
 describe("ACP_CHAT_PROVIDER_IDS", () => {
-  test("AC-6 names the workflow, jobs, flow and memory providers", () => {
-    expect([...ACP_CHAT_PROVIDER_IDS]).toEqual(["nax-workflow", "nax-jobs", "nax-flow", "nax-memory"]);
+  test("AC-6 names the workflow, jobs, flow, memory and parent-compaction providers", () => {
+    expect([...ACP_CHAT_PROVIDER_IDS]).toEqual([
+      "nax-workflow",
+      "nax-jobs",
+      "nax-flow",
+      "nax-memory",
+      "nax-memory-compact",
+    ]);
   });
 });
 
