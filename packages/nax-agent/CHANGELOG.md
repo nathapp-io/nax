@@ -6,7 +6,18 @@ release may change the public API.
 
 ## [0.94.5] - 2026-11-30
 
-- No changes in this package. Released in lockstep with the other nax packages.
+### Added
+
+- `choiceAnswers` option on `createAgentSession` and `resumeAgentSession`, `"structured"` (default)
+  or `"text"` (#3087). Set `"text"` when your host can only answer with text: the backend's ask port
+  then has no `askChoices`, so a choice form falls back to `askQuestion`. ACP asks one field at a
+  time; native asks the whole rendered form once. The type is exported as `ChoiceAnswerMode`.
+
+### Removed
+
+- `MemorySaveInput.indexOverflows`. A save is no longer refused with `MEMORY_FULL` when the host's
+  index projection is full: the note is staged, delivered and indexed like any other. A host that
+  passed `indexOverflows` should drop it; compaction is now how a full index is handled.
 
 ## [0.94.4] - 2026-11-29
 
