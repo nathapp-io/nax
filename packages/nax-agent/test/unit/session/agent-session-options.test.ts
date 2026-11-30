@@ -7,7 +7,13 @@
  * native profile rule rejects from createAgentSession (raised in open).
  */
 import { describe, expect, test } from "bun:test";
-import { createAgentSession, type EmbedderTool, nativeBackend, type SessionBackend } from "@nathapp/nax-agent";
+import {
+  AgentSessionError,
+  createAgentSession,
+  type EmbedderTool,
+  nativeBackend,
+  type SessionBackend,
+} from "@nathapp/nax-agent";
 import { createMemoryTranscriptStore } from "#src/native/session/memory-transcript-store";
 import {
   DEFAULT_APPROVAL_TIMEOUT_MS,
@@ -149,6 +155,33 @@ describe("resolveAgentSessionOptions", () => {
 
   test("a non-object input is invalid", () => {
     rejects(undefined, "AGENT_SESSION_INVALID_OPTIONS", "options");
+  });
+
+  test("AC-1: choiceAnswers defaults to structured", () => {
+    expect(resolveAgentSessionOptions(base()).choiceAnswers).toBe("structured");
+  });
+
+  test('AC-2: choiceAnswers "text" resolves to text', () => {
+    expect(resolveAgentSessionOptions(base({ choiceAnswers: "text" })).choiceAnswers).toBe("text");
+    expect(resolveAgentSessionOptions(base({ choiceAnswers: "structured" })).choiceAnswers).toBe("structured");
+  });
+});
+
+describe("choiceAnswers (US-001)", () => {
+  test('AC-3: createAgentSession refuses choiceAnswers "html" by name', async () => {
+    // Object.assign adds a value the type does not allow: the runtime check is what this pins.
+    const options = { backend: BACKEND, profile: "none" as const, transcriptStore: createMemoryTranscriptStore() };
+    Object.assign(options, { choiceAnswers: "html" });
+    let caught: unknown;
+    try {
+      await createAgentSession(options);
+    } catch (err) {
+      caught = err;
+    }
+    assertNaxError(caught);
+    expect(caught.code).toBe("AGENT_SESSION_INVALID_OPTIONS");
+    expect(caught.context).toMatchObject({ path: "choiceAnswers" });
+    expect(caught).toBeInstanceOf(AgentSessionError);
   });
 });
 

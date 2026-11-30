@@ -383,6 +383,7 @@ export type {
   AnswerReply,
   AnswerStatus,
   ApprovalDecidedBy,
+  ChoiceAnswerMode,
   CostSource,
   CommandRunResult,
   CompactResult,
@@ -440,15 +441,9 @@ export {
 export { nativeBackend } from "#src/session/native-backend";
 export type { NativeBackendOptions } from "#src/session/native-backend-options";
 export type { ProtocolIds } from "#src/session/protocol-types";
-export type {
-  ApprovalRequest,
-  BackendInfo,
-  BackendOpenContext,
-  OpenedBackend,
-  SessionAskPort,
-  SessionBackend,
-  TurnContribution,
-} from "#src/session/session-backend";
+// Reflowed from a 9-line expanded block: this entry is at its 600-line cap, and `ChoiceAnswerMode` needs a line.
+export type { ApprovalRequest, BackendInfo, BackendOpenContext, OpenedBackend } from "#src/session/session-backend";
+export type { SessionAskPort, SessionBackend, TurnContribution } from "#src/session/session-backend";
 export {
   type AgentSessionAdapter,
   type AuthStamp,

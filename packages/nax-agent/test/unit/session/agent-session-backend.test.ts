@@ -2,9 +2,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   type AgentSession,
   type AgentSessionAdapter,
+  AgentSessionError,
   attachTurnSpend,
   type BackendInfo,
   type BackendOpenContext,
+  type CreateAgentSessionOptions,
   createAgentSession,
   nativeBackend,
   type OpenedBackend,
@@ -17,7 +19,7 @@ import {
 import { NaxError } from "#src/infra/nax-error";
 import { createMemoryTranscriptStore } from "#src/native/session/memory-transcript-store";
 import { _agentSessionDeps } from "#src/session/agent-session-deps";
-import { collect, MODEL, resetScriptedProvider, turnEndOf } from "#test/helpers/agent-session";
+import { collect, eventsOf, MODEL, reader, resetScriptedProvider, turnEndOf } from "#test/helpers/agent-session";
 import { assertNaxError } from "#test/helpers/index";
 
 afterEach(resetScriptedProvider);
@@ -64,7 +66,7 @@ function fresh(): StubState {
   return { opened: [], closes: 0, adapterCloseThrows: false };
 }
 
-async function rejectsWith(promise: Promise<unknown>, code: string): Promise<unknown> {
+async function rejectsWith(promise: Promise<unknown>, code: string): Promise<NaxError> {
   let caught: unknown;
   try {
     await promise;
@@ -203,6 +205,200 @@ describe("agent session: backend seam", () => {
     expect(state.opened).toEqual([]);
   });
 });
+
+describe("choiceAnswers: the port the backend is opened with (US-001)", () => {
+  /** createAgentSession's shared options for a capturing stub backend. */
+  function optionsFor(state: StubState, choiceAnswers?: "structured" | "text"): CreateAgentSessionOptions {
+    return {
+      backend: stubBackend("acp:fake", state),
+      profile: "none",
+      transcriptStore: createMemoryTranscriptStore(),
+      ...(choiceAnswers === undefined ? {} : { choiceAnswers }),
+    };
+  }
+
+  test('AC-4: createAgentSession with choiceAnswers "html" never opens the backend', async () => {
+    const state = fresh();
+    const options: CreateAgentSessionOptions = optionsFor(state);
+    // Object.assign adds a value the type does not declare: the runtime validator is what this pins.
+    Object.assign(options, { choiceAnswers: "html" });
+    const error = await rejectsWith(createAgentSession(options), "AGENT_SESSION_INVALID_OPTIONS");
+    expect(error).toBeInstanceOf(AgentSessionError);
+    // Named, not merely rejected as an unknown key: that is the refusal this test is about.
+    expect(error.context).toMatchObject({ path: "choiceAnswers" });
+    expect(state.opened).toEqual([]);
+  });
+
+  test('AC-5: resumeAgentSession with choiceAnswers "html" is refused by name', async () => {
+    const store = createMemoryTranscriptStore();
+    await store.save("s", { savedAt: new Date(0).toISOString(), messages: [] });
+    const options: CreateAgentSessionOptions = {
+      backend: stubBackend("native", fresh()),
+      profile: "none",
+      transcriptStore: store,
+    };
+    Object.assign(options, { choiceAnswers: "html" });
+    const error = await rejectsWith(resumeAgentSession("s", options), "AGENT_SESSION_INVALID_OPTIONS");
+    expect(error).toBeInstanceOf(AgentSessionError);
+    expect(error.context).toMatchObject({ path: "choiceAnswers" });
+  });
+
+  test('AC-6: resumeAgentSession with choiceAnswers "html" never opens the backend', async () => {
+    const store = createMemoryTranscriptStore();
+    await store.save("s", { savedAt: new Date(0).toISOString(), messages: [] });
+    const state = fresh();
+    const options: CreateAgentSessionOptions = {
+      backend: stubBackend("native", state),
+      profile: "none",
+      transcriptStore: store,
+    };
+    // Object.assign adds a value the type does not declare: the runtime validator is what this pins.
+    Object.assign(options, { choiceAnswers: "html" });
+    const error = await rejectsWith(resumeAgentSession("s", options), "AGENT_SESSION_INVALID_OPTIONS");
+    expect(error).toBeInstanceOf(AgentSessionError);
+    expect(error.context).toMatchObject({ path: "choiceAnswers" });
+    expect(state.opened).toEqual([]);
+  });
+
+  test('AC-7: choiceAnswers "text" opens the backend with no askChoices', async () => {
+    const state = fresh();
+    const session = await createAgentSession(optionsFor(state, "text"));
+    expect(state.opened[0]?.asks.askChoices).toBeUndefined();
+    await session.close();
+  });
+
+  test('AC-8: choiceAnswers "text" keeps asks.askQuestion a function', async () => {
+    const state = fresh();
+    const session = await createAgentSession(optionsFor(state, "text"));
+    expect(typeof state.opened[0]?.asks.askQuestion).toBe("function");
+    await session.close();
+  });
+
+  test('AC-9: choiceAnswers "text" keeps asks.requestApproval a function', async () => {
+    const state = fresh();
+    const session = await createAgentSession(optionsFor(state, "text"));
+    expect(typeof state.opened[0]?.asks.requestApproval).toBe("function");
+    await session.close();
+  });
+
+  test('AC-10: choiceAnswers "text" keeps asks.recordAutoDecision a function', async () => {
+    const state = fresh();
+    const session = await createAgentSession(optionsFor(state, "text"));
+    expect(typeof state.opened[0]?.asks.recordAutoDecision).toBe("function");
+    await session.close();
+  });
+
+  test('AC-11: choiceAnswers "text" keeps asks.noteQuestion a function', async () => {
+    const state = fresh();
+    const session = await createAgentSession(optionsFor(state, "text"));
+    expect(typeof state.opened[0]?.asks.noteQuestion).toBe("function");
+    await session.close();
+  });
+
+  test("AC-12: with no choiceAnswers the port keeps askChoices", async () => {
+    const state = fresh();
+    const session = await createAgentSession(optionsFor(state));
+    expect(typeof state.opened[0]?.asks.askChoices).toBe("function");
+    await session.close();
+  });
+
+  test('AC-13: choiceAnswers "structured" keeps askChoices', async () => {
+    const state = fresh();
+    const session = await createAgentSession(optionsFor(state, "structured"));
+    expect(typeof state.opened[0]?.asks.askChoices).toBe("function");
+    await session.close();
+  });
+
+  test('AC-14: a resume with choiceAnswers "text" opens the backend with no askChoices', async () => {
+    const store = createMemoryTranscriptStore();
+    await store.save("s", { savedAt: new Date(0).toISOString(), messages: [] });
+    const state = fresh();
+    const session = await resumeAgentSession("s", {
+      backend: stubBackend("native", state),
+      profile: "none",
+      transcriptStore: store,
+      choiceAnswers: "text",
+    });
+    expect(state.opened[0]?.asks.askChoices).toBeUndefined();
+    await session.close();
+  });
+
+  test("AC-15: the option is not stored, so a resume without it keeps askChoices", async () => {
+    const store = createMemoryTranscriptStore();
+    const created = fresh();
+    const first = await createAgentSession({
+      backend: stubBackend("native", created),
+      profile: "none",
+      transcriptStore: store,
+      sessionId: "kept",
+      choiceAnswers: "text",
+    });
+    expect(created.opened[0]?.asks.askChoices).toBeUndefined();
+    await collect(first.send("ping"));
+    await first.close();
+    expect(await store.load("kept")).not.toBeNull();
+
+    const resumed = fresh();
+    const second = await resumeAgentSession("kept", {
+      backend: stubBackend("native", resumed),
+      profile: "none",
+      transcriptStore: store,
+    });
+    expect(typeof resumed.opened[0]?.asks.askChoices).toBe("function");
+    await second.close();
+  });
+
+  test('AC-16/AC-17: a text-mode turn\'s askQuestion emits a question "2" answers', async () => {
+    const answers: (string | null)[] = [];
+    const session = await createAgentSession({
+      backend: questionBackend(answers),
+      profile: "none",
+      transcriptStore: createMemoryTranscriptStore(),
+      choiceAnswers: "text",
+    });
+    const events = reader(session.send("go"));
+    const [question] = eventsOf(await events.until("question"), "question");
+    expect(question?.text).toBe("Pick one");
+    expect(session.answer(question?.requestId ?? "", { text: "2" })).toBe("accepted");
+    const rest = await events.rest();
+    expect(answers).toEqual(["2"]);
+    expect(turnEndOf(rest).output).toBe("2");
+    await session.close();
+  });
+});
+
+/**
+ * A backend whose turn asks one question through the port it was opened with,
+ * and whose output is that question's answer: the text-only host's whole path.
+ */
+function questionBackend(answers: (string | null)[]): SessionBackend {
+  return {
+    kind: "acp:fake",
+    async open(ctx) {
+      const handle = { id: "h", agentName: "stub" };
+      return {
+        adapter: {
+          openSession: async () => handle,
+          sendTurn: async () => {
+            const answer = await ctx.asks.askQuestion("Pick one");
+            answers.push(answer);
+            return {
+              output: answer ?? "",
+              tokenUsage: { inputTokens: 1, outputTokens: 1 },
+              estimatedCostUsd: 0,
+              internalRoundTrips: 1,
+            };
+          },
+          closeSession: async () => {},
+        },
+        handle,
+        info: { kind: "acp:fake", capabilities: {} },
+        turnOpts: () => ({ interactionHandler: { onInteraction: async () => null } }),
+        close: async () => {},
+      };
+    },
+  };
+}
 
 const FAILED_SPEND = {
   tokenUsage: { inputTokens: 4, outputTokens: 5 },

@@ -5,7 +5,13 @@
  * the iterator; close during a turn; and the stalled-consumer cap.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { createAgentSession, type EmbedderTool, type EmbedderToolContext } from "@nathapp/nax-agent";
+import {
+  type ChoiceQuestion,
+  createAgentSession,
+  type EmbedderTool,
+  type EmbedderToolContext,
+  renderChoiceQuestionsText,
+} from "@nathapp/nax-agent";
 import { _sessionSandboxDeps } from "#src/coding-tools/coding-tool-sandbox";
 import { createMemoryTranscriptStore } from "#src/native/session/memory-transcript-store";
 import { _agentSessionDeps } from "#src/session/agent-session-deps";
@@ -235,6 +241,44 @@ describe("agent session: questions", () => {
     const toolResult = provider.requests[1]?.messages.find((message) => message.role === "tool-result");
     expect(toolResult).toMatchObject({ isError: true });
     expect(JSON.stringify(toolResult)).toContain("No human operator");
+    await session.close();
+  });
+
+  test("AC-18/AC-19/AC-20 (US-001): a text-mode session asks a choice form as one text question", async () => {
+    installManualTimers();
+    // The payload shape ask-human-choices.test.ts AC-4 drives: the parser names a headless question Q1.
+    const rawQuestion = {
+      question: "Which checks?",
+      options: [{ label: "lint" }, { label: "tests" }, { label: "types" }],
+    };
+    const parsed: ChoiceQuestion = {
+      header: "Q1",
+      question: "Which checks?",
+      options: [{ label: "lint" }, { label: "tests" }, { label: "types" }],
+      multiSelect: false,
+      allowOther: true,
+      required: true,
+    };
+    const provider = installScriptedProvider();
+    provider.push(
+      toolRound([{ id: "q1", name: "ask_human", input: { text: "Pick", questions: [rawQuestion] } }]),
+      textRound("ok"),
+    );
+    const session = await createTestSession(sessionOptions({ choiceAnswers: "text" }));
+    const events = reader(session.send("pick the checks"));
+    const [question] = eventsOf(await events.until("question"), "question");
+
+    // AC-18: the text-only port has no askChoices, so the loop asked askQuestion(text).
+    expect(question === undefined ? "missing" : "questions" in question).toBe(false);
+    // AC-19: that text is the rendering the choice path would have carried anyway.
+    expect(question?.text).toBe(renderChoiceQuestionsText("Pick", [parsed]));
+
+    // AC-20: the person's text is the tool result the model sees.
+    expect(session.answer(question?.requestId ?? "", { text: "2" })).toBe("accepted");
+    expect(turnEndOf(await events.rest()).status).toBe("completed");
+    expect(provider.requests[1]?.messages).toContainEqual(
+      expect.objectContaining({ role: "tool-result", toolCallId: "q1", content: "2" }),
+    );
     await session.close();
   });
 });

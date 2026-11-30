@@ -95,6 +95,7 @@ CHOICE_HEADER_MAX_CHARS
 CHOICE_MAX_QUESTIONS
 COMMAND_SAFETY_DIR
 type ChoiceAnswer
+type ChoiceAnswerMode
 type ChoiceAskResult
 type ChoiceOption
 type ChoiceQuestion

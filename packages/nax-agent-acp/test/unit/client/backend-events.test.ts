@@ -4,6 +4,7 @@ import {
   type AgentSession,
   type AgentSessionProfile,
   type AnswerStatus,
+  type ChoiceAnswerMode,
   createAgentSession,
   createMemoryTranscriptStore,
   type EmbedderTool,
@@ -40,6 +41,7 @@ interface Opened {
 
 interface OpenOptions {
   readonly profile?: AgentSessionProfile;
+  readonly choiceAnswers?: ChoiceAnswerMode;
   readonly backend?: Partial<AcpBackendOptions>;
   readonly script?: FakeScript;
   readonly tools?: readonly EmbedderTool[];
@@ -56,6 +58,7 @@ async function open(turns: readonly FakeTurn[], o: OpenOptions = {}): Promise<Op
   const session = await createAgentSession({
     backend: acpBackend({ agent: "claude", allowUnsandboxed: true, command: "fake-claude", ...o.backend }),
     profile: o.profile ?? "full",
+    choiceAnswers: o.choiceAnswers,
     workdir,
     tools: o.tools ?? [],
     transcriptStore: createMemoryTranscriptStore(),
@@ -374,7 +377,117 @@ const AUTH_FORM: ElicitationSchema = {
 };
 const ASK_AUTH: FakeStep = { kind: "elicit", message: "Which auth?", requestedSchema: AUTH_FORM };
 
+const SELECT_FORM: ElicitationSchema = {
+  type: "object",
+  properties: {
+    env: {
+      type: "string",
+      title: "Environment",
+      oneOf: [
+        { const: "staging", title: "staging" },
+        { const: "production", title: "production" },
+      ],
+    },
+    region: {
+      type: "string",
+      title: "Region",
+      oneOf: [
+        { const: "eu", title: "eu" },
+        { const: "us", title: "us" },
+      ],
+    },
+  },
+};
+const SELECT_ENV_FORM: ElicitationSchema = {
+  type: "object",
+  properties: {
+    env: {
+      type: "string",
+      title: "Environment",
+      oneOf: [
+        { const: "staging", title: "staging" },
+        { const: "production", title: "production" },
+      ],
+    },
+  },
+};
+const ASK_SELECTS: FakeStep = { kind: "elicit", message: "Choose settings", requestedSchema: SELECT_FORM };
+
 describe("elicitation end to end (spec §6.8; D5-i to D5-l, Review Focus 2 and 3)", () => {
+  test("text-only choice answers ask each select once and map replies to form content", async () => {
+    const o = await open([{ steps: [ASK_SELECTS, { kind: "text", text: "ok" }] }], { choiceAnswers: "text" });
+    const questions: Extract<SessionEvent, { type: "question" }>[] = [];
+    const events = await driveTurn(o.session, "go", (event) => {
+      if (event.type !== "question") return;
+      questions.push(event);
+      o.session.answer(event.requestId, { text: questions.length === 1 ? "1" : "us" });
+    });
+    expect(questions).toHaveLength(2);
+    expect(questions.map((question) => question.text)).toEqual([
+      expect.stringContaining("Environment"),
+      expect.stringContaining("Region"),
+    ]);
+    expect(questions.every((question) => !("questions" in question))).toBe(true);
+    expect(o.fake.callsTo("elicitation-answer")).toEqual([
+      { action: "accept", content: { env: "staging", region: "us" } },
+    ]);
+    expect(endOf(events).status).toBe("completed");
+  });
+
+  test("text-only answer asks a single select once", async () => {
+    const o = await open(
+      [
+        {
+          steps: [
+            { kind: "elicit", message: "Choose environment", requestedSchema: SELECT_ENV_FORM },
+            { kind: "text", text: "ok" },
+          ],
+        },
+      ],
+      { choiceAnswers: "text" },
+    );
+    const questions: Extract<SessionEvent, { type: "question" }>[] = [];
+    await driveTurn(o.session, "go", (event) => {
+      if (event.type === "question") {
+        questions.push(event);
+        o.session.answer(event.requestId, { text: "2" });
+      }
+    });
+    expect(questions).toHaveLength(1);
+    expect(questions[0]).toBeDefined();
+    expect(questions[0] && "questions" in questions[0]).toBe(false);
+    expect(o.fake.callsTo("elicitation-answer")).toEqual([{ action: "accept", content: { env: "production" } }]);
+  });
+
+  test("default choice answers keep a single structured question", async () => {
+    const o = await open([{ steps: [ASK_SELECTS, { kind: "text", text: "ok" }] }]);
+    const questions: Extract<SessionEvent, { type: "question" }>[] = [];
+    await driveTurn(o.session, "go", (event) => {
+      if (event.type === "question") {
+        questions.push(event);
+        o.session.answer(event.requestId, {
+          text: "",
+          answers: [{ selected: [1] }, { selected: [0] }],
+        });
+      }
+    });
+    expect(questions).toHaveLength(1);
+    expect(questions[0]).toMatchObject({ questions: [{ header: "Environment" }, { header: "Region" }] });
+    expect(o.fake.callsTo("elicitation-answer")).toEqual([
+      { action: "accept", content: { env: "production", region: "eu" } },
+    ]);
+  });
+
+  test("cancelling a text-only field question cancels the agent's form", async () => {
+    const o = await open([{ steps: [ASK_SELECTS] }], { profile: "ask", choiceAnswers: "text" });
+    const events = await driveTurn(o.session, "go", (event) => {
+      if (event.type === "question") o.session.cancel();
+    });
+    expect(endOf(events).status).toBe("cancelled");
+    await waitForCondition(() => o.fake.callsTo("elicitation-answer").length > 0, 2_000);
+    expect(o.fake.callsTo("elicitation-answer")).toEqual([{ action: "cancel" }]);
+  });
+
   test.each(["ask", "full"] as const)(
     "under %s: a question round trip; the agent gets the form content",
     async (profile) => {

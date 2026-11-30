@@ -30,7 +30,7 @@ import type {
 import { type SendInput, validateImageAttachments } from "./image-input.ts";
 import { createPendingAskTable, type PendingAskTable } from "./pending-asks.ts";
 import { createSessionAskPort } from "./session-ask-port.ts";
-import type { BackendInfo, OpenedBackend } from "./session-backend.ts";
+import type { BackendInfo, OpenedBackend, SessionAskPort } from "./session-backend.ts";
 import { createSteerQueue, type SteerQueue, type SteerResult } from "./steer-channel.ts";
 import { armTurnDeadline } from "./turn-timeout.ts";
 
@@ -431,6 +431,18 @@ function linkOpenSignal(signal: AbortSignal | undefined, controller: AbortContro
   return () => signal?.removeEventListener("abort", abort);
 }
 
+/**
+ * US-001: the ask port for a text-only host — the same port without
+ * `askChoices`, so a choice form is asked one field at a time through
+ * `askQuestion` (which already carries the rendered options). A new object,
+ * never a deletion on the port `createSessionAskPort` returned: another
+ * consumer of that port must keep its own view intact.
+ */
+function textOnlyAsks(asks: SessionAskPort): SessionAskPort {
+  const { askChoices: _dropped, ...rest } = asks;
+  return rest;
+}
+
 async function assemble(
   options: ResolvedAgentSessionOptions,
   sessionId: string,
@@ -441,7 +453,8 @@ async function assemble(
   const table = createPendingAskTable(options.approvalTimeoutMs);
   const slot: LiveSlot = { turn: undefined };
   const closeController = new AbortController();
-  const asks = createSessionAskPort({ table, emit: (body) => slot.turn?.emit(body), turn: () => slot.turn });
+  const port = createSessionAskPort({ table, emit: (body) => slot.turn?.emit(body), turn: () => slot.turn });
+  const asks = options.choiceAnswers === "text" ? textOnlyAsks(port) : port;
   const unlink = linkOpenSignal(raw.openSignal, closeController);
   let opened: OpenedBackend;
   try {
