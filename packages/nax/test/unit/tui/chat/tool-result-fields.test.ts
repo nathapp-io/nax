@@ -117,4 +117,13 @@ describe("resultFieldLines", () => {
   test("renders a top-level array in block form even when every item is a scalar", () => {
     expect(resultFieldLines("[1,2]")).toEqual(["- 1", "- 2"]);
   });
+
+  test("US-001 AC-19 keeps the blank lines after the JSON line, dropping only its last break", () => {
+    expect(resultFieldLines('{"a":1}\nx\r\n\r\n')).toEqual(["a: 1", "x", ""]);
+    expect(resultFieldLines('{"a":1}\nx\n\n\n')).toEqual(["a: 1", "x", "", ""]);
+  });
+
+  test("US-001 AC-19 reads a result that is only JSON from its trimmed text, so blanks above it go", () => {
+    expect(resultFieldLines('{"a":1}\n\n\n')).toEqual(["a: 1"]);
+  });
 });

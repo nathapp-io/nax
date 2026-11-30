@@ -175,8 +175,10 @@ function renderRoot(value: unknown): readonly string[] | undefined {
  *
  * The whole trimmed text is tried first. Failing that, its first line is tried and the rest
  * of the lines follow it verbatim — a nax provider often appends an instruction after its
- * JSON (`{"chain":"c1",…}` then `Call step 1 now.`). Anything else has no fields to show:
- * prose, a JSON scalar, and JSON the 4096-byte preview cap cut short.
+ * JSON (`{"chain":"c1",…}` then `Call step 1 now.`). The suffix is taken from the original
+ * text, not the trimmed one, so only its own last line break goes and any blank line above
+ * that break survives. Anything else has no fields to show: prose, a JSON scalar, and JSON
+ * the 4096-byte preview cap cut short.
  */
 export function resultFieldLines(text: string): readonly string[] | undefined {
   const trimmed = text.trim();
@@ -184,7 +186,7 @@ export function resultFieldLines(text: string): readonly string[] | undefined {
   const whole = parseJsonValue(trimmed);
   const rendered = whole === undefined ? undefined : renderRoot(whole.value);
   if (rendered !== undefined) return rendered;
-  const lines = withoutTrailingBreak(trimmed).split(LINE_BREAK);
+  const lines = withoutTrailingBreak(text.trimStart()).split(LINE_BREAK);
   if (lines.length < 2) return undefined;
   const first = parseJsonValue(lines[0] ?? "");
   const head = first === undefined ? undefined : renderRoot(first.value);
