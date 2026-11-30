@@ -10,6 +10,8 @@
  * view draws from, rather than mocking the two upstream helpers.
  */
 import { describe, expect, test } from "bun:test";
+import { TOOL_RESULT_PREVIEW_BYTES } from "@nathapp/nax-agent";
+import { SKILL_BASE_DIR_PREFIX } from "@/resources";
 import { layoutTranscript } from "@/tui/chat/layout";
 import { displayWidth, plainText } from "@/tui/chat/styled-line";
 import { resolveChatTheme } from "@/tui/chat/theme";
@@ -111,9 +113,40 @@ describe("provider result fallbacks", () => {
     expect(model.hiddenLines).toBe(0);
   });
 
-  test("AC-7 keeps the Skill card's text summary", () => {
+  test("AC-7 summarises a Skill card's result as a line count, not its fields", () => {
     const model = card({ name: "nax-skills__load", preview: '{"a":"1"}' });
-    expect(model.summary).toEqual([{ text: '{"a":"1"}', tone: "muted" }]);
+    expect(model.summary).toEqual([{ text: "Loaded 1 line", tone: "muted" }]);
+  });
+
+  test("a Skill card's summary leaves out the base-directory header", () => {
+    const preview = `${SKILL_BASE_DIR_PREFIX}/home/u/.claude/skills/review\n\n# Review\nstep one\nstep two\n`;
+    const model = card({ name: "nax-skills__load", preview });
+    expect(texts(model)).toEqual(["Loaded 3 lines"]);
+  });
+
+  test("a Skill card counts a reference file's lines as they are", () => {
+    const model = card({ name: "nax-skills__load", input: { name: "review", file: "a.md" }, preview: "one\ntwo" });
+    expect(texts(model)).toEqual(["Loaded 2 lines"]);
+  });
+
+  test.each([
+    ["exactly fills", 0, "Loaded 2+ lines"],
+    ["is one byte under", 1, "Loaded 2 lines"],
+  ])("a Skill card whose result %s the byte cap marks its count accordingly", (_name, short, expected) => {
+    const head = `${SKILL_BASE_DIR_PREFIX}/d\n\nline one\n`;
+    const preview = `${head}${"x".repeat(TOOL_RESULT_PREVIEW_BYTES - head.length - short)}`;
+    expect(Buffer.byteLength(preview, "utf8")).toBe(TOOL_RESULT_PREVIEW_BYTES - short);
+    expect(texts(card({ name: "nax-skills__load", preview }))).toEqual([expected]);
+  });
+
+  test("a Skill reference file that starts like the header is counted whole", () => {
+    const preview = `${SKILL_BASE_DIR_PREFIX}/d\n\nbody`;
+    const model = card({ name: "nax-skills__load", input: { name: "review", file: "a.md" }, preview });
+    expect(texts(model)).toEqual(["Loaded 3 lines"]);
+  });
+
+  test("a Skill card with no result text says Done", () => {
+    expect(texts(card({ name: "nax-skills__load", preview: "" }))).toEqual(["Done"]);
   });
 
   test("AC-8 keeps a failed call's first error line in danger", () => {

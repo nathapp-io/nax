@@ -29,6 +29,7 @@ import { _askCardDeps, AskCard, askCardLayout, countdownLabel, measureAskCard } 
 import { askCardModel } from "@/tui/chat/ask-card";
 import { ChatApp } from "@/tui/chat/ChatApp";
 import { EMPTY_DRAFT, type InputDraft } from "@/tui/chat/ChatInput";
+import { CONTINUE_HINT } from "@/tui/chat/session-transcript";
 import { plainText } from "@/tui/chat/styled-line";
 import { type ChatTheme, resolveChatTheme } from "@/tui/chat/theme";
 import type { TranscriptEntry } from "@/tui/chat/transcript-model";
@@ -632,7 +633,8 @@ describe("AskCard in the chat screen", () => {
     await screen.submit("hello");
     await screen.finish();
     expect(screen.frame()).not.toContain("tell nax what to do instead");
-    expect(screen.frame()).toContain("Try");
+    // The input's own hint is back: the session now holds a message, so it offers to continue.
+    expect(screen.frame()).toContain(CONTINUE_HINT);
   });
 
   test("AC-19 a draft typed before an ask is still there to send after it", async () => {
