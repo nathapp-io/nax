@@ -3,7 +3,7 @@
   "feature": "chat-tool-result-cards",
   "branchName": "feat/chat-tool-result-cards",
   "createdAt": "2026-11-30T04:18:36.993Z",
-  "updatedAt": "2026-11-30T04:48:27.273Z",
+  "updatedAt": "2026-11-30T04:58:35.889Z",
   "userStories": [
     {
       "id": "US-001",
@@ -98,14 +98,17 @@
         "provider-titles"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Extracts a small pure shared lookup and updates two existing presentation models with their regression assertions. Existing consumers supply the integration seams; no permission decision, authentication or session lifecycle behaviour changes."
+        "reasoning": "Extracts a small pure shared lookup and updates two existing presentation models with their regression assertions. Existing consumers supply the integration seams; no permission decision, authentication or session lifecycle behaviour changes.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/tool-card.ts",
@@ -146,7 +149,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "e1f861bbb97acb2ddcb1a0b9946db27845621857"
     },
     {
       "id": "US-003",
