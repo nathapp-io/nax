@@ -83,7 +83,6 @@ describe("registry metadata for a run", () => {
         options: { feature: "feat", headless: true, dryRun: true, dir: out },
         config: makeNaxConfig({ outputDir: out }),
         workdir: out,
-        isTTY: false,
         logLevel: "info",
         formatterMode: "normal",
       });
@@ -120,9 +119,6 @@ describe("registry metadata for a run", () => {
         logFilePath: logged.logFilePath,
         runId: logged.runId,
         formatterMode: "quiet",
-        useHeadless: false,
-        agentStreamEvents: undefined,
-        tuiInstance: undefined,
       }).catch(() => {});
       await getSafeLogger()?.flush();
     } finally {

@@ -732,13 +732,21 @@ rename or `nax migrate --reclaim` / `--merge`).
 
 ## §32 TUI (Terminal UI)
 
-`src/tui/`:
-- React/Ink-based terminal UI for real-time pipeline visualization
-- `App.tsx` — main TUI component
-- `components/` — `StoriesPanel`, `LiveActivityPanel`, `StatusBar`, `CostOverlay`, `HelpOverlay`
-- `hooks/` — `useKeyboard`, `useLayout`, `usePipelineEvents`, `usePipelineBusEvents`, `useAgentStreamEvents`
-- Headless mode (`--headless` flag or env, `src/cli/run-mode.ts`) prints via
-  `src/execution/lifecycle/headless-formatter.ts` instead
+`src/tui/chat/` — the `nax chat` terminal UI, and the only TUI nax has:
+- React/Ink chat client for one live agent session: transcript viewport, agent view, tool
+  cards, ask cards, choice-question cards, slash and mention menus, job strip, picker
+- `ChatApp` composes the frame; `layout*.ts` decides which rows fit;
+  `use-*.ts` hooks own the per-turn state (job panels, foreground tails, idle compaction,
+  image attach, mouse selection)
+- `renderChat()` in `index.ts` mounts it on the terminal's alternate screen; the chat host
+  that drives it is `src/chat/` (`chat-host.ts`)
+
+`nax run` has no TUI: every run is always headless, in a terminal as anywhere else, and
+prints its log lines and closing summary through
+`src/execution/lifecycle/headless-formatter.ts`. `--headless` is still accepted, but its only
+effect is skipping the `--plan` confirmation prompt. A person watches and answers a run in
+`nax chat`, the live view: chat launches a `nax run` as a background job, then shows the job's
+state and recent logs, cancels it, and answers the run's asks.
 
 ---
 
@@ -1277,7 +1285,7 @@ Structured JSONL logging facility — the single place where `LogEntry` records 
 
 **Entry point:** `src/logger/index.ts`
 
-**Called by:** every pipeline stage and subsystem. `suppressConsole: true` is set when TUI mode is active to avoid corrupting Ink's terminal output.
+**Called by:** every pipeline stage and subsystem. The console stream is never suppressed: every `nax run` is headless, so the console is the run's only live output and the formatter mode decides its shape.
 
 ---
 

@@ -70,12 +70,12 @@ Out of the box (no `interaction` block), nax uses the `cli` plugin with a 600000
 | Plugin | Description |
 |:-------|:------------|
 | `telegram` | Send prompts via Telegram bot (recommended for remote runs) |
-| `cli` | Interactive terminal prompts (for local runs) |
+| `cli` | Interactive terminal prompts, read from stdin. Never prompts during a `nax run` — every run is headless (below) |
 | `webhook` | POST interaction requests to a webhook URL; responses arrive on a local HMAC-verified callback server |
 
 The former `auto` plugin was removed and is rejected at startup (`INTERACTION_PLUGIN_REMOVED`). For auto-approval on timeout, set `interaction.defaults.fallback: "continue"`.
 
-In headless mode the `cli` plugin is skipped (it needs a TTY); `telegram` and `webhook` still work.
+**Every `nax run` is headless**, so the interaction chain of a run is always built headless and the stdin-based `cli` plugin is skipped for it, even in a terminal: the `cli` plugin never prompts during a run. A run therefore reaches a person only through `telegram`, `webhook` and chat asks — the ask channel a `nax chat`-launched run wires up, so a person watching that run in chat can answer it. (A `nax chat` session of your own is not a channel for a run it did not launch.) With none of those reachable, an ask denies rather than prompting on stdin: a Bash command at the `ask` tier of a `bashApproval` `gated`/`escalate` stage is denied (the fail-closed `headlessAskResolver`), and a trigger opens no prompt at all, because the trigger subscriber is not wired without a chain — so the paused-story prompt is skipped and those stories stay paused.
 
 **Bash approval prompts:** when a stage's `bashApproval` is `gated` or `escalate` (ADR-030) and a command reaches the `ask` tier, the approval prompt is sent through this same interaction plugin (timeout: `execution.approvalTimeout`, default 600000 ms). With no reachable human, an `ask` denies. Remembered approvals can be inspected with `nax approvals list` and removed with `nax approvals rm`. See [Permissions](permissions.md) and [ADR-030](../adr/ADR-030-bash-approval-modes.md).
 

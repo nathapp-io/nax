@@ -1,60 +1,34 @@
 /**
  * Execution-phase functions for the `nax run` CLI action (bin/nax.ts): the
- * TUI mount, the deferred-schedule wait, the bake-off hand-off, the
- * single-agent run() call and the headless summary.
+ * deferred-schedule wait, the bake-off hand-off, the single-agent run() call
+ * and the run summary.
  *
- * Split from bin/run-action.ts to keep both files under the 600-line cap —
- * see that file's header for the extraction boundaries (BUG-15/ENH-47
- * source-signature tests, no back imports). Everything here takes and returns
- * explicit parameters; nothing may import from bin/nax.ts.
+ * US-001: every `nax run` is headless — there is no run TUI to mount or
+ * unmount, so these helpers only print. See bin/run-action.ts's header for the
+ * extraction boundaries (BUG-15/ENH-47 source-signature tests, no back
+ * imports). Everything here takes and returns explicit parameters; nothing may
+ * import from bin/nax.ts.
  */
-
-import { join } from "node:path";
 
 import chalk from "chalk";
 import type { NaxConfig } from "../src/config";
 import { run } from "../src/execution";
 import type { LoadedHooksConfig } from "../src/hooks";
-import type { AgentStreamEventBus } from "../src/runtime";
+import type { PipelineEventEmitter } from "../src/pipeline/events";
 import { waitForSchedule } from "../src/schedule";
-import { type PipelineEventEmitter, renderTui, type StoryDisplayState } from "../src/tui";
-import { NAX_BUILD_INFO } from "../src/version";
-import type { FormatterMode, LoadedPrd, ResolvedScheduleGate, RunActionOptions, TuiInstance } from "./run-action";
+import type { FormatterMode, ResolvedScheduleGate, RunActionOptions } from "./run-action";
 
-/** Render the TUI for a non-headless run from the already-loaded PRD. */
-export function mountRunTui(params: {
-  prd: LoadedPrd;
-  feature: string;
-  eventEmitter: PipelineEventEmitter;
-  agentStreamEvents: AgentStreamEventBus | undefined;
-  workdir: string;
-}): TuiInstance {
-  const initialStories: StoryDisplayState[] = params.prd.userStories.map((story) => ({
-    story,
-    status: story.passes ? "passed" : "pending",
-    routing: story.routing,
-    cost: 0,
-  }));
-
-  return renderTui({
-    feature: params.feature,
-    version: NAX_BUILD_INFO,
-    stories: initialStories,
-    events: params.eventEmitter,
-    agentStreamEvents: params.agentStreamEvents,
-    queueFilePath: join(params.workdir, ".queue.txt"),
-  });
-}
-
-/** Wait out a deferred --schedule start; unmounts the TUI and exits 0 when cancelled while waiting. */
+/**
+ * Wait out a deferred --schedule start; prints the cancellation and exits 0
+ * when the wait is interrupted (Ctrl+C).
+ */
 export async function waitForScheduledRun(params: {
   scheduleGate: ResolvedScheduleGate;
   feature: string;
   formatterMode: FormatterMode;
   isTTY: boolean;
-  tuiInstance: TuiInstance | undefined;
 }): Promise<void> {
-  const { scheduleGate, feature, formatterMode, isTTY, tuiInstance } = params;
+  const { scheduleGate, feature, formatterMode, isTTY } = params;
   if (!scheduleGate.target) return;
 
   const scheduleController = new AbortController();
@@ -64,18 +38,15 @@ export async function waitForScheduledRun(params: {
     label: feature,
     // --json needs countdown-free output for clean machine parsing, and a
     // genuinely piped/redirected stdout (no TTY) would just accumulate
-    // literal \r characters instead of overwriting a line. Plain
-    // --headless with a real terminal attached still gets the live
-    // countdown, same as interactive mode.
+    // literal \r characters instead of overwriting a line. A real terminal
+    // still gets the live countdown — headless execution says nothing about
+    // whether a human is watching stdout.
     quiet: formatterMode === "json" || !isTTY,
     signal: scheduleController.signal,
   });
   process.removeListener("SIGINT", onSigint);
   if (outcome === "cancelled") {
-    // BUG-22: unmount before exiting — the TUI is already mounted by
-    // this point, and exiting without unmounting left the cancellation
-    // message printed over the still-live TUI frame.
-    tuiInstance?.unmount();
+    // BUG-22: nothing is mounted over stdout, so the message is the only output.
     console.log(chalk.dim("\nScheduled run cancelled."));
     process.exit(0);
   }
@@ -91,9 +62,8 @@ export async function runBakeoffMode(params: {
   workdir: string;
   outputDir: string;
   config: NaxConfig;
-  tuiInstance: TuiInstance | undefined;
 }): Promise<never> {
-  const { options, workdir, outputDir, config, tuiInstance } = params;
+  const { options, workdir, outputDir, config } = params;
   const { handleRunAction, _bakeoffCliDeps } = await import("../src/bakeoff");
   const bakeoffResult = await handleRunAction(
     {
@@ -106,9 +76,6 @@ export async function runBakeoffMode(params: {
     },
     _bakeoffCliDeps,
   );
-  if (tuiInstance) {
-    tuiInstance.unmount();
-  }
   const { renderBakeoffReport } = await import("../src/bakeoff");
   const report = renderBakeoffReport(bakeoffResult as import("../src/bakeoff").BakeoffResult);
   console.log(report);
@@ -120,10 +87,10 @@ export async function runBakeoffMode(params: {
 }
 
 /**
- * The single-agent run() call, with the BUG-51 guarantee: the TUI is
- * unmounted in a finally even when run() throws — otherwise a thrown error
- * prints over the still-mounted TUI frame instead of a clean error message,
- * and the headless summary never runs either.
+ * The single-agent run() call. US-001: `headless: true` and the resolved
+ * `formatterMode` are always forwarded — a `nax run` never has an alternative
+ * output mode to fall back to. The runtime builds its own
+ * AgentStreamEventBus, so no observer bus is passed here.
  */
 export async function executeSingleAgentRun(params: {
   options: RunActionOptions;
@@ -137,11 +104,8 @@ export async function executeSingleAgentRun(params: {
   logFilePath: string;
   runId?: string;
   formatterMode: FormatterMode;
-  useHeadless: boolean;
   chatAsksDir?: string;
   chatAskSecret?: Uint8Array;
-  agentStreamEvents: AgentStreamEventBus | undefined;
-  tuiInstance: TuiInstance | undefined;
 }): Promise<Awaited<ReturnType<typeof run>>> {
   const {
     options,
@@ -155,45 +119,32 @@ export async function executeSingleAgentRun(params: {
     logFilePath,
     runId,
     formatterMode,
-    useHeadless,
-    agentStreamEvents,
-    tuiInstance,
   } = params;
 
-  let result: Awaited<ReturnType<typeof run>>;
-  try {
-    result = await run({
-      prdPath,
-      workdir,
-      config,
-      hooks,
-      feature: options.feature,
-      featureDir,
-      dryRun: options.dryRun,
-      useBatch: options.batch ?? true,
-      eventEmitter,
-      statusFile: statusFilePath,
-      logFilePath,
-      ...(runId ? { runId } : {}),
-      formatterMode: useHeadless ? formatterMode : undefined,
-      headless: useHeadless,
-      chatAsksDir: params.chatAsksDir,
-      chatAskSecret: params.chatAskSecret,
-      skipPrecheck: options.skipPrecheck ?? false,
-      agentStreamEvents,
-      resumeMode: options.fresh === true || options.resume === false ? "fresh" : "auto",
-      ...(options.publishOnly === true ? { publishOnly: true } : {}),
-    });
-  } finally {
-    // Unmount the TUI even when run() throws — see the doc comment above.
-    if (tuiInstance) {
-      tuiInstance.unmount();
-    }
-  }
-  return result;
+  return await run({
+    prdPath,
+    workdir,
+    config,
+    hooks,
+    feature: options.feature,
+    featureDir,
+    dryRun: options.dryRun,
+    useBatch: options.batch ?? true,
+    eventEmitter,
+    statusFile: statusFilePath,
+    logFilePath,
+    ...(runId ? { runId } : {}),
+    formatterMode,
+    headless: true,
+    chatAsksDir: params.chatAsksDir,
+    chatAskSecret: params.chatAskSecret,
+    skipPrecheck: options.skipPrecheck ?? false,
+    resumeMode: options.fresh === true || options.resume === false ? "fresh" : "auto",
+    ...(options.publishOnly === true ? { publishOnly: true } : {}),
+  });
 }
 
-/** Headless-mode run summary (the TUI shows its own). */
+/** The run summary, printed after every `nax run` — `nax chat` is the live view. */
 export function printRunSummary(result: Awaited<ReturnType<typeof run>>): void {
   console.log(chalk.dim("\n── Summary ──────────────────────────────────"));
   console.log(chalk.dim(`   Iterations:  ${result.iterations}`));

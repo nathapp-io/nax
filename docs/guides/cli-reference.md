@@ -166,7 +166,7 @@ nax run -f my-feature
 | `--schedule <when>` | Defer the run start until `<when>` (`30m`, `1h30m`, `17:00`, `2026-07-02T02:00`) |
 | `--fresh` / `--no-resume` | Ignore any existing `checkpoint.jsonl` and re-run every incomplete story from scratch (default: auto-resume) |
 | `--dry-run` | Preview story routing without running agents |
-| `--headless` | Non-interactive output (structured logs, no TUI) |
+| `--headless` | Skip the `--plan` confirmation prompt (every run is headless) |
 | `--verbose` | Debug-level logging |
 | `--quiet` | Warnings and errors only |
 | `--silent` | Errors only |
@@ -196,8 +196,8 @@ nax run -f user-auth --compare claude,codex
 # Start at 2am
 nax run -f user-auth --schedule 02:00
 
-# Run in CI/CD (structured output)
-nax run -f user-auth --headless
+# Plan from a spec without the confirmation prompt (every run is headless)
+nax run -f user-auth --plan --from spec.md --headless
 
 # Raw JSONL for scripting
 nax run -f user-auth --json

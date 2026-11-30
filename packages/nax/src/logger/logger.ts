@@ -195,7 +195,8 @@ export class Logger {
     const consoleEnabled = this.shouldLog(level) && !this.suppressConsole;
     if (!consoleEnabled && !this.filePath) return;
 
-    // Console output (level-gated, suppressed in TUI mode to avoid corrupting Ink's terminal)
+    // Console output (level-gated; `suppressConsole` is for a renderer that owns the
+    // terminal, e.g. the chat TUI — a `nax run` never suppresses it)
     if (consoleEnabled) {
       let consoleOutput: string | null = null;
 

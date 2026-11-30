@@ -101,9 +101,8 @@ import { configureNaxCredentials, DEFAULT_CONFIG, findProjectDir, loadConfig, va
 import { captureForgeIdentity, captureForgeKind } from "../src/forge";
 import { loadHooksConfig } from "../src/hooks";
 import { getSafeLogger, initLogger, resetLogger } from "../src/logger";
+import { PipelineEventEmitter } from "../src/pipeline/events";
 import { countStories, loadPRD } from "../src/prd";
-import { AgentStreamEventBus } from "../src/runtime";
-import { PipelineEventEmitter } from "../src/tui";
 import { validateFeatureName } from "../src/utils/feature-name";
 import { NAX_VERSION } from "../src/version";
 import {
@@ -117,17 +116,10 @@ import {
   resolveRunProjectContext,
   resolveRunScheduleAndPlanFlags,
   resolveRunWorkdir,
-  type TuiInstance,
   validateBakeoffPreflight,
   warnIfPlanDegraded,
 } from "./run-action";
-import {
-  executeSingleAgentRun,
-  mountRunTui,
-  printRunSummary,
-  runBakeoffMode,
-  waitForScheduledRun,
-} from "./run-action-execute";
+import { executeSingleAgentRun, printRunSummary, runBakeoffMode, waitForScheduledRun } from "./run-action-execute";
 
 // US-002: capture the forge identity the caller injected before the command
 // tree exists. The token file is read and deleted here, so nothing nax spawns
@@ -250,7 +242,7 @@ program
   .option("--no-spec-lint", "Plan even when the spec declares sections that extract to nothing")
   .option("--one-shot", "Skip interactive planning Q&A, use single LLM call (ACP only)", false)
   .option("--force", "Force overwrite existing prd.json when using --plan", false)
-  .option("--headless", "Force headless mode (disable TUI, use pipe mode)", false)
+  .option("--headless", "Skip the --plan confirmation prompt (every run is headless)", false)
   .addOption(new Option("--chat-asks <dir>").hideHelp())
   .option("--verbose", "Enable verbose logging (debug level)", false)
   .option("--quiet", "Quiet mode (warnings and errors only)", false)
@@ -312,7 +304,7 @@ program
       process.exit(1);
     }
 
-    // US-003: refuse an untrusted project before the plan phase, hooks, TUI,
+    // US-003: refuse an untrusted project before the plan phase, hooks,
     // project plugins or the deferred --schedule wait can run repository-
     // controlled code. `workdir` is the resolved -d, so the gate checks the
     // project this invocation would act on.
@@ -338,7 +330,7 @@ program
       process.exit(1);
     }
     if (options.publishOnly) {
-      // #2819: refuse before any TUI or logger exists, so the message is the last thing printed.
+      // #2819: refuse before the run logger exists, so the message is the last thing printed.
       let refusal: string | undefined;
       try {
         refusal = publishOnlyRefusal(options, await loadPRD(prdPath));
@@ -361,11 +353,10 @@ program
     resetLogger();
 
     const isTTY = process.stdout.isTTY ?? false;
-    const { outputDir, runsDir, runId, logFilePath, useHeadless } = initRunLogging({
+    const { outputDir, runsDir, runId, logFilePath } = initRunLogging({
       options,
       config,
       workdir,
-      isTTY,
       logLevel,
       formatterMode,
     });
@@ -376,39 +367,19 @@ program
     const globalNaxDir = join(homedir(), ".nax");
     const hooks = await loadHooksConfig(naxDir, globalNaxDir);
 
-    // Create event emitter for TUI integration
+    // Pipeline event emitter handed to run() — bake-off and `nax chat` observe it.
     const eventEmitter = new PipelineEventEmitter();
-
-    // Shared agent stream bus — created here so TUI can subscribe before run() starts
-    const agentStreamEvents = useHeadless ? undefined : new AgentStreamEventBus();
-
-    // Render TUI if not in headless mode
-    let tuiInstance: TuiInstance | undefined;
-    if (!useHeadless) {
-      // Load PRD to get initial story states
-      // BUG-15: a corrupt prd.json must not escape as an unhandled rejection.
-      let prd: Awaited<ReturnType<typeof loadPRD>>;
-      try {
-        prd = await loadPRD(prdPath);
-      } catch (err) {
-        console.error(chalk.red(`Error loading PRD: ${(err as Error).message}`));
-        process.exit(1);
-      }
-      tuiInstance = mountRunTui({ prd, feature: options.feature, eventEmitter, agentStreamEvents, workdir });
-    } else {
-      console.log(chalk.dim("   [Headless mode — pipe output]"));
-    }
 
     // Compute status file path under the output dir
     const statusFilePath = join(outputDir, "status.json");
 
-    await waitForScheduledRun({ scheduleGate, feature: options.feature, formatterMode, isTTY, tuiInstance });
+    await waitForScheduledRun({ scheduleGate, feature: options.feature, formatterMode, isTTY });
 
     // Bake-off routing: when --compare is present, hand off to the bake-off
     // coordinator and skip the single-agent path. When --compare is absent
     // we fall through to the existing single-agent run() call unchanged.
     if (options.compare) {
-      await runBakeoffMode({ options, workdir, outputDir, config, tuiInstance });
+      await runBakeoffMode({ options, workdir, outputDir, config });
     }
 
     const result = await executeSingleAgentRun({
@@ -423,11 +394,8 @@ program
       logFilePath,
       runId,
       formatterMode,
-      useHeadless,
       chatAsksDir,
       chatAskSecret,
-      agentStreamEvents,
-      tuiInstance,
     });
 
     // Create/update latest.jsonl symlink
@@ -446,10 +414,8 @@ program
       console.error(chalk.yellow(`Warning: Failed to create latest.jsonl symlink: ${error}`));
     }
 
-    // Summary (only in headless mode; TUI shows summary itself)
-    if (useHeadless) {
-      printRunSummary(result);
-    }
+    // Every run is headless (US-001): the summary is the run's only closing output.
+    printRunSummary(result);
 
     process.exit(result.success ? 0 : 1);
   });

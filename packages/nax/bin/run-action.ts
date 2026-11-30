@@ -18,9 +18,10 @@
  *   import would cycle). Everything a phase needs arrives as an explicit
  *   parameter.
  * - The BUG-15 / ENH-47 source-signature tests read bin/nax.ts as text, so the
- *   `loadConfig(naxDir ?? undefined, cliOverrides)` try/catch, the TUI's
- *   `loadPRD(prdPath)` try/catch and the latest.jsonl symlink block stay
- *   inline in bin/nax.ts on purpose; only the surrounding phases moved here.
+ *   `loadConfig(naxDir ?? undefined, cliOverrides)` try/catch, the
+ *   `--publish-only` `loadPRD(prdPath)` try/catch and the latest.jsonl symlink
+ *   block stay inline in bin/nax.ts on purpose; only the surrounding phases
+ *   moved here.
  * - `warnIfPlanDegraded` lives here rather than in bin/nax.ts because both the
  *   plan phase (below) and bin/nax.ts's own `plan` command call it; keeping
  *   the definition in bin/nax.ts would force a back import and a cycle.
@@ -39,7 +40,6 @@ import {
 } from "../src/cli";
 import { CHAT_ASK_SECRET_READ_MS, parseChatAsksFlag, readChatAskSecret } from "../src/cli/run-chat-asks";
 import { resolveContextCliOverrides } from "../src/cli/run-context-overrides";
-import { resolveUseHeadless } from "../src/cli/run-mode";
 import { findProjectDir, type NaxConfig, validateDirectory } from "../src/config";
 import { buildRunId } from "../src/execution/run-id";
 import { initLogger, type LogLevel } from "../src/logger";
@@ -47,7 +47,6 @@ import type { PlanResult } from "../src/plan/strategies";
 import { loadPRD } from "../src/prd";
 import { projectOutputDir } from "../src/runtime";
 import { resolveScheduleGate, type ScheduleGateResult } from "../src/schedule";
-import type { renderTui } from "../src/tui";
 import { validateFeatureName } from "../src/utils/feature-name";
 
 /** The parsed `nax run` options, as commander hands them to the action. */
@@ -91,7 +90,6 @@ export interface RunActionOptions {
 
 export type LoadedPrd = Awaited<ReturnType<typeof loadPRD>>;
 export type FormatterMode = "quiet" | "normal" | "verbose" | "json";
-export type TuiInstance = ReturnType<typeof renderTui>;
 export type ResolvedScheduleGate = Extract<ScheduleGateResult, { ok: true }>;
 
 /**
@@ -134,8 +132,8 @@ export function resolveRunWorkdir(options: RunActionOptions): string {
 }
 
 /**
- * Validate removed run flags before any config load, bake-off check or TUI
- * mount — every removal error must print before any TUI exists. Checks run in
+ * Validate removed run flags before any config load or bake-off check —
+ * every removal error must print before the run starts. Checks run in
  * order so the earliest removed flag names itself.
  */
 export function parseRunPreconditionFlags(options: RunActionOptions): {
@@ -174,8 +172,8 @@ export async function readRunChatAskSecret(chatAsksDir: string | undefined): Pro
 
 /**
  * Refuse a `--publish` value that names no mode (US-001). It runs before
- * `resolveRunProjectContext`, so no config is loaded, no project is trusted, no TUI
- * is mounted and no run starts — the refusal is the last thing printed. The mapping
+ * `resolveRunProjectContext`, so no config is loaded, no project is trusted and
+ * no run starts — the refusal is the last thing printed. The mapping
  * itself lives in src/cli/run-publish-override.ts, where it has its own unit test.
  */
 export function refuseInvalidPublishOverride(options: RunActionOptions): void {
@@ -464,19 +462,24 @@ export interface RunLogSetup {
   runsDir: string;
   runId: string;
   logFilePath: string;
-  useHeadless: boolean;
 }
 
-/** Resolve output/run dirs, the run id, headless mode, and initialize the run logger. */
+/**
+ * Resolve output/run dirs, the run id and initialize the run logger.
+ *
+ * US-001: every `nax run` is headless, so the logger is always initialized with
+ * the resolved `formatterMode` and console output left on — no `isTTY` probe,
+ * no `--headless`/`NAX_HEADLESS` input. A terminal run and a piped one now show
+ * the same formatted lines.
+ */
 export function initRunLogging(params: {
   options: RunActionOptions;
   config: NaxConfig;
   workdir: string;
-  isTTY: boolean;
   logLevel: LogLevel;
   formatterMode: FormatterMode;
 }): RunLogSetup {
-  const { options, config, workdir, isTTY, logLevel, formatterMode } = params;
+  const { options, config, workdir, logLevel, formatterMode } = params;
 
   // Resolve output directory: ~/.nax/<projectKey>/ or config.outputDir override
   const projectKey = config.name?.trim() || basename(workdir);
@@ -490,22 +493,17 @@ export function initRunLogging(params: {
   const runId = buildRunId(workdir, new Date());
   const logFilePath = join(runsDir, `${runId}.jsonl`);
 
-  // Determine TUI vs headless mode — see resolveUseHeadless() for the rule.
-  const headlessFlag = options.headless ?? false;
-  const headlessEnv = process.env.NAX_HEADLESS === "1";
-  const useHeadless = resolveUseHeadless({ isTTY, headlessFlag, headlessEnv, formatterMode });
-
   // Initialize logger with selected level, file path, and formatter mode
   initLogger({
     level: logLevel,
     filePath: logFilePath,
     useChalk: true,
-    formatterMode: useHeadless ? formatterMode : undefined,
-    headless: useHeadless,
-    suppressConsole: !useHeadless,
+    formatterMode,
+    headless: true,
+    suppressConsole: false,
   });
 
-  return { outputDir, runsDir, runId, logFilePath, useHeadless };
+  return { outputDir, runsDir, runId, logFilePath };
 }
 
 /** Apply the CLI-only agent and max-cost config overrides in place. */

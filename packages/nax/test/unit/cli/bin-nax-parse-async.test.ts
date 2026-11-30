@@ -43,7 +43,7 @@ describe("BUG-15 — bin/nax.ts observes async action promises", () => {
     assertWrapped(src, "loadConfig(naxDir ?? undefined, cliOverrides)", idx);
   });
 
-  test("wraps every bare loadPRD(prdPath) await (TUI load + features list) in try/catch", async () => {
+  test("wraps every bare loadPRD(prdPath) await (publish-only load + features list) in try/catch", async () => {
     const src = await readBinNaxSource();
     const occurrences = [...src.matchAll(/loadPRD\(prdPath\)/g)];
     expect(occurrences.length).toBeGreaterThanOrEqual(2);

@@ -71,7 +71,7 @@ Deep reference for each subsystem — consult when working on a specific module.
 - **§28 Metrics & Cost Tracking** — `StoryMetrics`, aggregator, cost system
 - **§30 Worktree Support** — Worktree manager, `WorktreeId`, project identity
 - **§31 Queue Management** — PAUSE/ABORT/SKIP mid-run control
-- **§32 TUI (Terminal UI)** — React/Ink terminal UI, components, hooks
+- **§32 TUI (Terminal UI)** — the chat TUI only: `nax chat`'s `src/tui/chat/` (transcript, tool and ask cards, menus, job strip); `nax run` has no TUI and is always headless
 - **§33 Error Classes** — `NaxError` + 4 derived error classes in `src/errors.ts`
 - **§34 Session Manager** (ADR-011 + ADR-019) — `SessionManager` owns full session lifecycle: `openSession` / `sendPrompt` / `closeSession` / `runInSession` / `nameFor` / `handoff`, 7-state machine, scratch dir, runtime helpers (`failAndClose`)
 - **§35 Agent Manager** (ADR-012 + ADR-019) — `AgentManager` is a peer of `SessionManager`. Three entry points: `completeAs` (sessionless), `runAsSession` (caller-managed handle), `runWithFallback` (chain iteration via `executeHop` callback)
