@@ -16,6 +16,7 @@ import { buildResourceCatalog, type ResourcePackage } from "@/resources";
 
 const RETURN = "\r";
 const ESCAPE = "\x1b";
+const DOWN = "\x1b[B";
 const POINTER = "❯";
 const ORIGIN = { kind: "claude-project" } as const;
 /** The row `/help` draws for itself: its label padded to nine columns, then its description. */
@@ -90,16 +91,20 @@ describe("/help opens the overlay", () => {
     expect(ui.frame()).toContain(HELP_HINT);
   });
 
-  test("AC-20 return on the /help row closes the overlay and brings the prompt back", async () => {
+  test("AC-20 return on the /help row closes the overlay, and US-004's /help draws it again", async () => {
     const ui = mountAt();
     await ui.resize(80, 40);
     await ui.submit("/help");
     expect(ui.rows()).toContain(HELP_ROW);
     ui.press(RETURN);
     await ui.settle();
-    expect(ui.rows()).not.toContain("Help");
-    expect(ui.rows()).not.toContain(HELP_ROW);
-    expect(ui.frame()).toContain(INPUT_PLACEHOLDER);
+    // US-004 supersedes this AC's screen outcome. The row's value is the command's name, so the
+    // choice closes the overlay and hands `/help` to the screen, whose answer is this overlay
+    // again — drawn fresh, on its first row, with the prompt behind it rather than beside it.
+    // The close-only outcome the AC pinned is still a real path: a picker mounted without that
+    // callback closes and does nothing, which `picker.test.tsx` pins in isolation.
+    expect(ui.rows()).toContain(HELP_ROW);
+    expect(ui.frame()).not.toContain(INPUT_PLACEHOLDER);
   });
 
   test("AC-21 choosing the /help row resumes nothing at all", async () => {
@@ -112,7 +117,7 @@ describe("/help opens the overlay", () => {
     ui.press(RETURN);
     await ui.settle();
     expect(ui.resume).not.toHaveBeenCalled();
-    expect(ui.rows()).not.toContain("Help");
+    expect(ui.switchTo).not.toHaveBeenCalled();
   });
 
   test("a help row chosen with the pointer moved resumes nothing either", async () => {
@@ -120,7 +125,7 @@ describe("/help opens the overlay", () => {
     await ui.resize(80, 40);
     await ui.submit("/help");
     expect(ui.rows()).toContain(HELP_ROW);
-    ui.press("\x1b[B");
+    ui.press(DOWN);
     ui.press(RETURN);
     await ui.settle();
     expect(ui.resume).not.toHaveBeenCalled();

@@ -413,6 +413,12 @@ export function ChatApp({
     onError: showError,
     show: append,
     openAgent: agentView.open,
+    // A command chosen from the help overlay runs as the typed line does (US-004): its busy
+    // guard, its listing sink and its transcript rows are the same, and the row owns no draft —
+    // the prompt standing behind the overlay is the user's next message, not the command's.
+    runCommand: (name) => {
+      void submit(`/${name}`, false);
+    },
   });
   const ask = host.asks.pending()[0];
   /** A turn is in flight from the send until its stream settles — the footer's busy rule. */
