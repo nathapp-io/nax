@@ -85,6 +85,16 @@ function fixture() {
 function mount() {
   const fixtureHost = fixture();
   const ui = render(<ChatApp host={fixtureHost.host} />);
+  /** Give the screen a terminal size: ink's testing stream reports none until one is defined. */
+  const resize = async (columns: number, terminalRows: number) => {
+    await Promise.resolve(
+      act(async () => {
+        Object.defineProperty(ui.stdout, "columns", { value: columns, configurable: true });
+        Object.defineProperty(ui.stdout, "rows", { value: terminalRows, configurable: true });
+        ui.stdout.emit("resize");
+      }),
+    );
+  };
   const line = async (text: string) => {
     act(() => {
       ui.stdin.write(text);
@@ -95,7 +105,7 @@ function mount() {
       }),
     );
   };
-  return { ...ui, ...fixtureHost, line };
+  return { ...ui, ...fixtureHost, line, resize };
 }
 function command(text: string) {
   const parsed = parseSlashCommand(text);
@@ -245,10 +255,14 @@ describe("catalog slash routing", () => {
   });
   test("help summarizes resources and exposes keyboard controls", async () => {
     const ui = mount();
+    // Tall enough for the whole overlay: the keyboard block is its last rows.
+    await ui.resize(80, 40);
     await ui.line("/help");
     const frame = ui.lastFrame() ?? "";
+    // The overlay lists no catalog command or skill: the summary line stands in for them.
     expect(frame).not.toContain("/brainstorming - Explore ideas");
     expect(frame).toContain("type / to search");
+    // The chat's own keys are the overlay's last rows, one per line of the block.
     expect(frame).toContain("pgup/pgdn");
     expect(frame).toContain("shift+enter");
     expect(frame).toContain("ctrl+o");

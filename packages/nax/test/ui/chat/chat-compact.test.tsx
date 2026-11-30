@@ -190,7 +190,18 @@ function mountScreen(options: ScreenOptions = {}) {
     Bun.stripANSI(ui.lastFrame() ?? "")
       .split("\n")
       .map((row) => row.trimEnd());
+  /** The frame, for a case that only cares whether a line is on it. */
   const frame = (): string => rows().join("\n");
+  /** Give the screen a terminal size: ink's testing stream reports none until one is defined. */
+  const resize = async (columns: number, terminalRows: number): Promise<void> => {
+    await Promise.resolve(
+      act(async () => {
+        Object.defineProperty(ui.stdout, "columns", { value: columns, configurable: true });
+        Object.defineProperty(ui.stdout, "rows", { value: terminalRows, configurable: true });
+        ui.stdout.emit("resize");
+      }),
+    );
+  };
   const press = (sequence: string): void => {
     act(() => {
       ui.stdin.write(sequence);
@@ -237,7 +248,7 @@ function mountScreen(options: ScreenOptions = {}) {
     await turn.finish();
     await settle();
   };
-  return { ...fake, ui, rows, frame, press, pressAndSettle, settle, type, submit, current, endTurn };
+  return { ...fake, ui, rows, frame, resize, press, pressAndSettle, settle, type, submit, current, endTurn };
 }
 
 /** The rows that carry the queue's muted marker, in the order they are drawn. */
@@ -331,11 +342,14 @@ describe("/compact with a host that cannot compact", () => {
 describe("/help lists /compact", () => {
   test("AC-18 between /agents and /jobs", async () => {
     const ui = mountScreen();
+    await ui.resize(80, 40);
     await ui.submit("/help");
-    const rows = ui.rows();
+    // The overlay's rows with the pointer's two columns off: the label is padded to nine
+    // columns, so /compact's description starts three columns after the name.
+    const rows = ui.rows().map((row) => row.slice(2));
     const at = (prefix: string): number => rows.findIndex((row) => row.startsWith(prefix));
     const agents = at("/agents ");
-    const compact = at("/compact  compact the conversation history");
+    const compact = at("/compact   Compact the conversation history");
     const jobs = at("/jobs ");
     expect(agents).toBeGreaterThanOrEqual(0);
     expect(compact).toBeGreaterThan(agents);

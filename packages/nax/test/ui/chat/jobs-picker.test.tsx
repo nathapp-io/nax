@@ -6,6 +6,7 @@ import {
   mountChatPicker as mount,
 } from "@test/helpers";
 import { cleanup } from "ink-testing-library";
+import { act } from "react";
 import type { ChatHost } from "@/chat";
 import type { BackgroundTask, ChatBackgroundTasks } from "@/chat/background/task-types";
 import type { JobPanelView } from "@/chat/jobs/job-panel-view";
@@ -155,6 +156,17 @@ function fakeJobs(rows: ChatJob[], read: ChatJobs["logTail"] = async () => ""): 
 const text = (ui: ReturnType<typeof mount>): string => ui.rows().join("\n");
 const pickerEntries = (ui: ReturnType<typeof mount>) => entryRows(frameOf(ui.rows(), TITLE).inside);
 
+/** Give the screen a terminal size: ink's testing stream reports none until one is defined. */
+async function resize(ui: ReturnType<typeof mount>, columns: number, terminalRows: number): Promise<void> {
+  await Promise.resolve(
+    act(async () => {
+      Object.defineProperty(ui.ui.stdout, "columns", { value: columns, configurable: true });
+      Object.defineProperty(ui.ui.stdout, "rows", { value: terminalRows, configurable: true });
+      ui.ui.stdout.emit("resize");
+    }),
+  );
+}
+
 async function openWith(options: { tasks?: TasksFixture; jobs?: JobsFixture; send?: ChatHost["send"] }) {
   const ui = mount({
     ...(options.tasks ? { tasks: options.tasks.port } : {}),
@@ -189,8 +201,10 @@ describe("/jobs opens the picker", () => {
   });
   test("AC-6 help lists the new description", async () => {
     const ui = mount();
+    // Tall enough for the whole overlay: its twenty-eight rows outgrow the default frame.
+    await resize(ui, 80, 40);
     await ui.submit("/help");
-    expect(text(ui)).toContain("/jobs  Show nax jobs and background tasks");
+    expect(text(ui)).toContain("/jobs      Show nax jobs and background tasks");
   });
   test("a tasks-only host opens the picker too", async () => {
     const ui = await openWith({ tasks: fakeTasks([task()]) });

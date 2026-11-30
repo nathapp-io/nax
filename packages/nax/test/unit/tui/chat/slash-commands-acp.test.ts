@@ -3,9 +3,9 @@
  * is not a built-in goes to the agent as typed, `/help` and the slash menu list built-ins only, and
  * the other built-ins behave as on a native host.
  *
- * US-005 pins both `/help` listings exactly: on an ACP brain the built-in rows, one empty line and
- * the keyboard block; on a native host with no catalog the same text, because an empty catalog has
- * no summary line to insert and joining an absent line would leave a second blank row.
+ * US-003 moved `/help` out of the transcript: it answers with the `help` picker and shows nothing,
+ * on an ACP brain and on a native host with no catalog alike. The rows the overlay draws are
+ * pinned next door, in `test/unit/tui/chat/help-picker.test.ts`.
  */
 import { describe, expect, test } from "bun:test";
 import { type ChatHost, type ChatHostState, createChatAskController } from "@/chat";
@@ -17,15 +17,12 @@ import {
   type ResourceCatalog,
   type SkillResource,
 } from "@/resources";
-import { CHAT_KEYBOARD_HELP } from "@/tui/chat/help-text";
 import { COMMAND_DESCRIPTIONS, COMMANDS, parseSlashCommand, runSlashCommand } from "@/tui/chat/slash-commands";
 import { slashMenuItems } from "@/tui/chat/slash-menu";
 
 const ORIGIN = { kind: "claude-project" } as const;
 const NATIVE_MODEL = "openai/gpt-6";
 const ACP_MODEL = "acp:codex";
-/** The rows every `/help` starts with, in the order the slash menu lists them. */
-const BUILTIN_ROWS = COMMANDS.map((name) => `/${name}  ${COMMAND_DESCRIPTIONS[name]}`);
 
 const review: CommandResource = {
   kind: "command",
@@ -149,14 +146,12 @@ describe("runSlashCommand on an ACP brain", () => {
     expect(outcome).toEqual({ kind: "send", message: "/review  a.ts   b.ts" });
   });
 
-  test("AC-6 AC-7 /help lists exactly the built-ins, an empty line and the keyboard block", async () => {
-    const { shown } = await run(makeHost(ACP_MODEL), "/help");
-    // No catalog command or skill appears: the listing is the built-in rows alone, then the
-    // chat's own keys. Built from the exported block so the composition is what is pinned here.
-    expect(shown).toEqual([[...BUILTIN_ROWS, "", CHAT_KEYBOARD_HELP].join("\n")]);
-    // One keyboard block on both paths (never a shortened ACP variant): the whole ten-row
-    // block follows the single empty row.
-    expect((shown[0] ?? "").split("\n").slice(BUILTIN_ROWS.length + 1)).toHaveLength(10);
+  test("AC-6 AC-7 /help answers with the help picker and prints nothing", async () => {
+    const { outcome, shown } = await run(makeHost(ACP_MODEL), "/help");
+    // The overlay reads the host itself, so the command shows nothing: no catalog command or
+    // skill, the built-ins and the chat's own keys, and no summary on an ACP brain.
+    expect(outcome).toEqual({ kind: "picker", picker: "help" });
+    expect(shown).toEqual([]);
   });
 
   test("AC-8 /model with no argument still opens the model picker", async () => {
@@ -177,14 +172,12 @@ describe("runSlashCommand on an ACP brain", () => {
 });
 
 describe("runSlashCommand on a native brain", () => {
-  test("AC-5 /help with no catalog has no summary line and ends with the keyboard block", async () => {
-    const { shown } = await run(makeHost(NATIVE_MODEL, { withoutCatalog: true }), "/help");
-    const text = shown[0] ?? "";
-    expect(text.split("\n").filter((line) => line.includes("commands ·"))).toEqual([]);
-    expect(text).toEndWith(CHAT_KEYBOARD_HELP);
-    // An empty catalog has no summary to join: exactly one blank row separates the two blocks,
-    // so a leaked `undefined` (which would print a second one) is caught here.
-    expect(text).toBe([...BUILTIN_ROWS, "", CHAT_KEYBOARD_HELP].join("\n"));
+  test("AC-5 /help with no catalog answers with the help picker and prints nothing", async () => {
+    const { outcome, shown } = await run(makeHost(NATIVE_MODEL, { withoutCatalog: true }), "/help");
+    // An empty catalog has no summary to draw, and the overlay's rows are the host's own: the
+    // command answers with the picker and shows no text at all.
+    expect(outcome).toEqual({ kind: "picker", picker: "help" });
+    expect(shown).toEqual([]);
   });
 
   test("AC-11 /skills shows the skills listing", async () => {

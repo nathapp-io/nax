@@ -12,6 +12,7 @@ import {
   isEffortLevel,
   withEffort,
 } from "@/chat";
+import { helpSummary } from "./help-picker";
 import { type PickerEntry, type PickerModel, pickerModel } from "./picker-model";
 import type { PickerKind } from "./slash-commands";
 import type { TranscriptEntry } from "./transcript-model";
@@ -113,6 +114,8 @@ function modelOf(state: PickerState, current: ChatHostState, host: ChatHost): Pi
     modelNote: (model) => host.modelNote?.(model),
     ...(state.kind === "jobs" && host.jobs ? { jobs: host.jobs.list() } : {}),
     ...(state.kind === "jobs" && host.tasks ? { tasks: host.tasks.list() } : {}),
+    // The help overlay counts what the slash menu lists, which only the host's catalog knows.
+    ...(state.kind === "help" ? { helpSummary: helpSummary(host) } : {}),
     ...(state.sessions === undefined ? {} : { sessions: state.sessions }),
     ...(state.warning === undefined ? {} : { warning: state.warning }),
   });
@@ -202,6 +205,14 @@ export function useChatPicker({ host, runControl, onError, show, openAgent }: Ch
         // always — lists its output.
         if (openAgent !== undefined && opensTaskView(host, entry.value)) openAgent(entry.value);
         else void showOutput(entry);
+        return;
+      }
+      // The help overlay answers nothing (US-003): every row closes it and hands the prompt
+      // back. Its rows name no host action at all, so nothing is run and nothing is resumed —
+      // a command row's command is US-004's, through its own callback.
+      if (kind === "help") {
+        openings.current += 1;
+        setState(undefined);
         return;
       }
       // A session another process holds is not resumed from here: the row warns instead, and

@@ -5,11 +5,15 @@
  * `/model`, `/resume`, `/mode` and `/effort` without arguments answer with a `picker` outcome
  * rather than sending anything (`slash-commands.ts`). The screen draws the host's models,
  * the two permission modes, the saved sessions, or the eight reasoning effort levels.
- * Model, mode and effort lists mark the session's own choice `(current)`.
+ * Model, mode and effort lists mark the session's own choice `(current)`. `/jobs` and `/help`
+ * are drawn by the same machinery: the jobs list, and the help overlay's block of built-ins
+ * and keys (US-003).
  *
  * The pure half is the list: `pickerModel` builds the rows a picker draws and `pickerLayout`
  * turns them into styled lines, windowed to `PICKER_MAX_ROWS` around the pointer and never
- * taller than the rows the screen can spare. `pickerRows` is the same arithmetic without a
+ * taller than the rows the screen can spare. The help overlay is the one kind not windowed to
+ * that cap — it is a block of text rather than a list to choose from, so only the rows the
+ * screen can spare bound it (`entryCap`). `pickerRows` is the same arithmetic without a
  * theme, because the screen measures the rows it reserves before it draws them — the entry
  * window is capped by that budget, so the footer stays on the screen's last row however many
  * models a catalogue holds. `measurePicker` reports that arithmetic as a measurement: the
@@ -93,9 +97,18 @@ function fixedRows(model: PickerModel): number {
   return FRAME_ROWS + (model.kind === "model" ? 1 : 0) + (model.note === undefined ? 0 : 1);
 }
 
+/**
+ * The most entries a kind of picker draws at once. Every list is windowed to
+ * `PICKER_MAX_ROWS`; the help overlay is not a list to choose from but a block of text, so its
+ * window is bounded by the rows the screen can spare and nothing else (US-003).
+ */
+function entryCap(model: PickerModel): number {
+  return model.kind === "help" ? model.entries.length : PICKER_MAX_ROWS;
+}
+
 /** How many entries the picker draws: the window's rows, never past the rows it was given. */
 function visibleEntries(model: PickerModel, budget: number): number {
-  return Math.min(model.entries.length, PICKER_MAX_ROWS, Math.max(0, budget - fixedRows(model)));
+  return Math.min(model.entries.length, entryCap(model), Math.max(0, budget - fixedRows(model)));
 }
 
 /**
@@ -122,7 +135,7 @@ export function measurePicker(model: PickerModel): PickerMeasurement {
   return {
     fixed,
     minimum: fixed + (model.entries.length === 0 ? 0 : 1),
-    desired: fixed + Math.min(model.entries.length, PICKER_MAX_ROWS),
+    desired: fixed + Math.min(model.entries.length, entryCap(model)),
   };
 }
 

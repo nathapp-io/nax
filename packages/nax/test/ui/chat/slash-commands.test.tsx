@@ -8,8 +8,22 @@ import { featureDir } from "@/config";
 import { buildChatFeatureMessage } from "@/prompts";
 import { buildResourceCatalog, formatPluginsListing, formatSkillsListing, type SkillResource } from "@/resources";
 import { ChatApp } from "@/tui/chat";
-import { COMMAND_DESCRIPTIONS, COMMANDS } from "@/tui/chat/slash-commands";
+import { COMMAND_DESCRIPTIONS, COMMANDS, type SlashCommandName } from "@/tui/chat/slash-commands";
 import { _imageAttachDeps } from "@/tui/chat/use-image-attach";
+
+/** The columns every help-overlay label is padded to, and the gap before its description. */
+const HELP_LABEL_COLUMNS = 9;
+const HELP_COLUMN_GAP = "  ";
+/** The overlay's pointer, and the blank that holds an unselected label in its column. */
+const HELP_POINTER = "❯ ";
+const HELP_BLANK = "  ";
+
+/** One built-in row as the help overlay draws it: the pointer, the padded label, the description. */
+function helpRow(name: SlashCommandName): string {
+  const at = COMMANDS.indexOf(name);
+  const prefix = at === 0 ? HELP_POINTER : HELP_BLANK;
+  return `${prefix}${`/${name}`.padEnd(HELP_LABEL_COLUMNS)}${HELP_COLUMN_GAP}${COMMAND_DESCRIPTIONS[name]}`;
+}
 
 afterEach(() => {
   cleanup();
@@ -74,6 +88,13 @@ function mount() {
     ]),
   };
   const ui = render(<ChatApp host={host} />);
+  /** The frame's rows as the terminal shows them: no escape codes, no trailing blanks. */
+  const rows = (): string[] =>
+    Bun.stripANSI(ui.lastFrame() ?? "")
+      .split("\n")
+      .map((row) => row.trimEnd());
+  /** The rows' index of one help-overlay row, or -1 when the overlay does not draw it. */
+  const helpRowAt = (name: SlashCommandName): number => rows().indexOf(helpRow(name));
   const type = (text: string) =>
     act(() => {
       ui.stdin.write(text);
@@ -96,7 +117,7 @@ function mount() {
       }),
     );
   };
-  return { ...ui, host, send, line, type, resize, finish: () => gate.resolve() };
+  return { ...ui, host, send, line, type, resize, rows, helpRowAt, finish: () => gate.resolve() };
 }
 describe("parseSlashCommand", () => {
   test("AC-1 returns name, arguments and raw rest", async () => {
@@ -204,31 +225,33 @@ describe("slash command routing", () => {
   });
   test("AC-16 US-024 AC-14 help lists every command with its description", async () => {
     const ui = mount();
-    // Tall enough for the whole listing: the eighteen-row listing outgrows the default frame,
-    // and the first row scrolls out of a viewport the test is not asking about.
+    // Tall enough for the whole overlay: its twenty-eight rows outgrow the default frame.
     await ui.resize(80, 40);
     await ui.line("/help");
     expect(ui.host.catalog).toBeUndefined();
     expect(ui.host.resourceNotice).toBeUndefined();
-    expect(ui.lastFrame()).toContain(COMMANDS.map((name) => `/${name}  ${COMMAND_DESCRIPTIONS[name]}`).join("\n"));
+    // US-003: one overlay row per built-in, each label padded to nine columns and its
+    // description two spaces after it, in COMMANDS order.
+    expect(ui.rows().join("\n")).toContain(COMMANDS.map((name) => helpRow(name)).join("\n"));
   });
   test("effort help appears between model and sessions", async () => {
     const ui = mount();
-    // Tall enough for the whole listing: one more built-in pushed the first row out of the
-    // default frame's viewport.
+    // Tall enough for the whole overlay: its rows are asserted in order.
     await ui.resize(80, 40);
     await ui.line("/help");
-    expect(ui.lastFrame()).toContain(
-      "/model  Switch model\n/effort  Switch reasoning effort\n/sessions  List saved sessions",
-    );
+    const model = ui.helpRowAt("model");
+    expect(model).toBeGreaterThanOrEqual(0);
+    expect(ui.helpRowAt("effort")).toBe(model + 1);
+    expect(ui.helpRowAt("sessions")).toBe(model + 2);
   });
   test("US-008 AC-21 US-024 AC-14 help lists /image and /mcp after /plugins", async () => {
     const ui = mount();
     await ui.resize(100, 50);
     await ui.line("/help");
-    expect(ui.lastFrame()).toContain(
-      "/plugins  List plugins and what they provide\n/image  Attach an image to the next message\n/mcp  List MCP servers",
-    );
+    const plugins = ui.helpRowAt("plugins");
+    expect(plugins).toBeGreaterThanOrEqual(0);
+    expect(ui.helpRowAt("image")).toBe(plugins + 1);
+    expect(ui.helpRowAt("mcp")).toBe(plugins + 2);
   });
   test("AC-17 closes and exits", async () => {
     const ui = mount();
@@ -242,15 +265,14 @@ describe("slash command routing", () => {
     await ui.line("/unknown");
     expect(ui.lastFrame()).toContain("unknown command /unknown");
   });
-  test("US-002 AC-5 /help renders exactly one listing titled Commands", async () => {
+  test("US-002 AC-5 /help renders exactly one overlay titled Help", async () => {
     const ui = mount();
-    // Tall enough for the whole listing: a sixteen-command listing outgrows the default frame,
-    // and the title row scrolls out of a viewport the test is not asking about.
+    // Tall enough for the whole overlay: its rows are read in order.
     await ui.resize(80, 40);
     await ui.line("/help");
-    const frame = ui.lastFrame() ?? "";
-    expect(frame.split("Commands").length - 1).toBe(1);
-    expect(frame).toContain("/help  ");
+    const rows = ui.rows();
+    expect(rows.filter((row) => row === "Help")).toHaveLength(1);
+    expect(ui.helpRowAt("help")).toBeGreaterThanOrEqual(0);
   });
   test("US-002 AC-6 /nope reports the unknown command notice", async () => {
     const ui = mount();
@@ -384,14 +406,15 @@ describe("agents command", () => {
 
   test("US-011 AC-15 US-024 AC-15 help lists /agents between /mcp and /quit", async () => {
     const ui = mount();
-    // A terminal tall enough for the whole listing: the rows are asserted in order, so a frame
+    // A terminal tall enough for the whole overlay: the rows are asserted in order, so a frame
     // that only shows the tail of the block would drop the first of them.
     await ui.resize(100, 60);
     await ui.line("/help");
-    // US-005 put `/compact` between `/agents` and `/jobs`.
-    expect(ui.lastFrame()).toContain(
-      "/mcp  List MCP servers\n/agents  List agents\n/compact  compact the conversation history\n/jobs  Show nax jobs and background tasks\n/memory  Show memory notes and sync status\n/quit  Quit nax chat",
-    );
+    // US-005 put `/compact` between `/agents` and `/jobs`; US-003 keeps that order in the overlay.
+    const chain = ["mcp", "agents", "compact", "jobs", "memory", "quit"] as const;
+    const first = ui.helpRowAt("mcp");
+    expect(first).toBeGreaterThanOrEqual(0);
+    expect(chain.map((name) => ui.helpRowAt(name))).toEqual(chain.map((_name, at) => first + at));
   });
 
   test("help summarizes catalog commands and points to search", async () => {

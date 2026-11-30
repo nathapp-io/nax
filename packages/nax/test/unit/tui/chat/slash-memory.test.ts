@@ -6,8 +6,9 @@
  * not one of the ACP-only features, so an ACP brain reaches its own memory through it too —
  * which is why the ACP case here asserts the same listing the native case shows.
  *
- * The help cases pin the built-in order word for word: `/memory` was inserted between `/jobs`
- * and `/quit`, and no other row moved.
+ * The help case pins the built-in order: `/memory` was inserted between `/jobs` and `/quit`,
+ * and no other row moved. Since US-003 `/help` draws an overlay instead of printing, so the
+ * rows are read from `helpPickerModel`, the model the overlay is built from.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -15,7 +16,7 @@ import type { MemorySyncResult, RenderedMemoryIndex } from "@nathapp/nax-agent";
 import { type ChatHost, type ChatHostState, createChatAskController } from "@/chat";
 import type { ChatCompactInput, ChatCompactReport } from "@/chat/chat-host-types";
 import { formatMemoryStatus, type MemoryHost, type MemoryStatus } from "@/memory";
-import { CHAT_KEYBOARD_HELP } from "@/tui/chat/help-text";
+import { helpPickerModel } from "@/tui/chat/help-picker";
 import {
   COMMAND_DESCRIPTIONS,
   COMMANDS,
@@ -48,28 +49,6 @@ const INDEX_TEXT = "# Memory\n- [project] staging-db — shared staging db";
 
 /** The one sync result `/memory sync` prints. */
 const SYNCED: MemorySyncResult = { outcome: "synced", pushed: 1, rejected: 0, pulled: 0, skipped: 0 };
-
-/** The built-in help rows as they stood before `/memory` existed, in their order. */
-const PREVIOUS_HELP_ROWS: readonly string[] = [
-  "/help  Show commands and skills",
-  "/mode  Switch permission mode",
-  "/model  Switch model",
-  "/effort  Switch reasoning effort",
-  "/sessions  List saved sessions",
-  "/resume  Resume a saved session",
-  "/clear  Clear the conversation",
-  "/cost  Show session cost",
-  "/feature  Load a feature spec into the conversation",
-  "/skills  List skills",
-  "/plugins  List plugins and what they provide",
-  "/image  Attach an image to the next message",
-  "/mcp  List MCP servers",
-  "/agents  List agents",
-  // US-005: the compaction command sits between `/agents` and `/jobs`.
-  "/compact  compact the conversation history",
-  "/jobs  Show nax jobs and background tasks",
-  "/quit  Quit nax chat",
-];
 
 /** The status the fake host reports, unless a case says otherwise. */
 interface MemoryOverrides {
@@ -329,18 +308,16 @@ describe("runSlashCommand for /memory compact", () => {
 });
 
 describe("runSlashCommand for /help with the memory built-in", () => {
-  test("AC-21 inserts only the memory row, between jobs and quit", async () => {
-    const { shown } = await run(makeHost({ memory: makeMemory() }), "/help");
-    const quitRow = PREVIOUS_HELP_ROWS.indexOf("/quit  Quit nax chat");
-    const expected = [
-      ...PREVIOUS_HELP_ROWS.slice(0, quitRow),
-      "/memory  Show memory notes and sync status",
-      ...PREVIOUS_HELP_ROWS.slice(quitRow),
-      // US-005: this host has no catalog, so no summary row is inserted at all — exactly one
-      // blank row separates the command rows from the keyboard block.
-      "",
-      CHAT_KEYBOARD_HELP,
-    ].join("\n");
-    expect(shown).toEqual([expected]);
+  test("AC-21 inserts only the memory row, between jobs and quit", () => {
+    // The rows the overlay draws, in order: `/memory` sits between `/jobs` and `/quit`, with
+    // its own description, and no other row moved.
+    const entries = helpPickerModel({}).entries;
+    const jobs = entries.findIndex((entry) => entry.value === "jobs");
+    expect(jobs).toBeGreaterThanOrEqual(0);
+    expect(entries.slice(jobs, jobs + 3).map((entry) => [entry.value, entry.detail])).toEqual([
+      ["jobs", "Show nax jobs and background tasks"],
+      ["memory", "Show memory notes and sync status"],
+      ["quit", "Quit nax chat"],
+    ]);
   });
 });
