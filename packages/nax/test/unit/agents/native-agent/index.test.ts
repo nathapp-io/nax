@@ -131,6 +131,37 @@ describe("NativeAgentAdapter shell", () => {
     expect(out.estimatedCostUsd).toBe(2);
   });
 
+  test("US-002 AC-3: complete() passes the client's stopReason through", async () => {
+    const model = {
+      id: "gpt-5.4-mini",
+      provider: "openai",
+      protocol: "openai-responses",
+      pricing: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+      contextWindow: 128_000,
+      supportsTools: true,
+      thinkingLevels: [],
+    } satisfies ResolvedModel;
+    _clientDeps.build = async () =>
+      ({
+        model: async () => model,
+        listModels: async () => [model],
+        pricing: () => model.pricing,
+        stream: async function* stream() {},
+        complete: async () => ({
+          text: "ok",
+          usage: { inputTokens: 0, outputTokens: 0 },
+          stopReason: "length",
+        }),
+        validate: () => {},
+      }) satisfies Client;
+    const out = await new NativeAgentAdapter().complete("hi", {
+      modelDef: { provider: "openai", model: "openai/gpt-5.4-mini" },
+      workdir: "/w",
+      resolvedPermissions: { mode: "approve-all", bashApproval: "raw" },
+    });
+    expect(out.stopReason).toBe("length");
+  });
+
   test("US-003 AC-8: forwards options.signal so a caller abort cancels the request in flight", async () => {
     const model = {
       id: "gpt-5.4-mini",

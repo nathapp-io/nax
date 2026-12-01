@@ -68,6 +68,7 @@ export type {
   BuildContext,
   CallContext,
   CompleteOperation,
+  CompleteReplyMeta,
   DeterministicOperation,
   HopBody,
   HopBodyContext,
