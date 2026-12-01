@@ -3,7 +3,7 @@ import type { SessionMeta } from "@nathapp/nax-agent";
 import type { SearchBackend, WebSearchBackendId } from "@nathapp/nax-agent/internal";
 import { assertDefined, type DeepPartial, firstCall, makeNaxConfig, makeSpawn } from "@test/helpers";
 import { DEFAULT_WEB_EXPOSED_DOMAINS } from "@/chat/web/settings";
-import { _chatWebDeps, type ChatWebResult, createChatWeb, searchAllowOrigins } from "@/chat/web/wiring";
+import { _chatWebDeps, type ChatWebResult, createChatWeb } from "@/chat/web/wiring";
 import type { NaxConfig } from "@/config";
 import { addSink, initLogger, type LogEntry, resetLogger } from "@/logger";
 import { _gitDeps } from "@/utils/git";
@@ -163,30 +163,6 @@ describe("createChatWeb — the search backend and its notice", () => {
     const result = await chatWeb({ config: enabledConfig() });
     expect(await toolNamesOf(result)).toEqual(["fetch"]);
     expect(result.notice).toBeUndefined();
-  });
-});
-
-describe("searchAllowOrigins", () => {
-  test("a searxng base URL exempts its own origin, with the path dropped", () => {
-    expect(searchAllowOrigins({ id: "searxng", baseUrl: "http://search.example.lan:8080/base" })).toEqual([
-      "http://search.example.lan:8080",
-    ]);
-  });
-
-  test("no search means nothing is exempt", () => {
-    expect(searchAllowOrigins(undefined)).toEqual([]);
-  });
-
-  test("a searxng search with no URL has no origin to exempt", () => {
-    expect(searchAllowOrigins({ id: "searxng" })).toEqual([]);
-  });
-
-  test("a hosted backend exempts nothing: its host is public", () => {
-    expect(searchAllowOrigins({ id: "tavily", apiKey: "k" })).toEqual([]);
-  });
-
-  test("a base URL that is not a URL exempts nothing", () => {
-    expect(searchAllowOrigins({ id: "searxng", baseUrl: "search.example.lan" })).toEqual([]);
   });
 });
 
