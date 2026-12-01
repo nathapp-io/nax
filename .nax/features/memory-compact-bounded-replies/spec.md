@@ -261,6 +261,15 @@ Workdir: `packages/nax`. Depends on US-004.
 
 ### Modifies
 
+**US-001**
+- `packages/nax-agent/test/unit/native/complete.test.ts` — the US-001 `stopReason` ACs are added beside its existing `nativeComplete` cases, whose nax-ai client stub gains a `stopReason` on the resolved result; the existing assertions stay as they are.
+
+**US-002**
+- `packages/nax/test/unit/agents/native-agent/index.test.ts` — the US-002 `NativeAgentAdapter.complete` pass-through AC is added beside its existing cases, which already stub the nax-ai client; the existing assertions stay as they are.
+
+**US-003**
+- `packages/nax/test/unit/operations/memory-compact.test.ts` — the US-003 `parseMemoryCompactSelection` ACs are added here; its existing `parseMemoryCompactionPlan` and `memoryCompactOp` cases stay unchanged in US-003, because the op switch and the parser removal are US-004's.
+
 **US-004**
 - `packages/nax/test/unit/operations/memory-compact.test.ts` — its cases call `parseMemoryCompactionPlan` and expect merges with `into.body`; the parser becomes `parseMemoryCompactSelection`, which reads merges without a body, and `memoryCompactOp.parse` answers `MemoryCompactReply` instead of a plan or `null`. Its barrel case (around line 150) asserts `parseMemoryCompactionPlan` is exported from the operations barrel; it now asserts `parseMemoryCompactSelection` and `memoryCompactMergeOp` are.
 - `packages/nax/test/unit/prompts/builders/memory-compact-builder.test.ts` — its reply-section expectations include `"body": "<Markdown>"` on merge entries; the reply section now asks for merge entries without a body.
