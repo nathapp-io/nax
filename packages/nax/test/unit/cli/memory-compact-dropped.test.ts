@@ -13,12 +13,12 @@ function previewWith(dropped: readonly MemoryCompactDroppedMerge[]): MemoryCompa
   return { plan: { retire: [], merge: [] }, dropped, fillBefore: 0.9, notesBefore: 10, notesAfter: 8 };
 }
 
-function applied(dropped: readonly MemoryCompactDroppedMerge[]): MemoryCompactOutcome {
+function applied(dropped: readonly MemoryCompactDroppedMerge[], fillAfter = 0.5): MemoryCompactOutcome {
   return {
     kind: "applied",
     preview: previewWith(dropped),
     result: { id: "ID-1", retired: ["a"], merged: [{ from: ["b", "c"], into: "bc" }], notesBefore: 10, notesAfter: 8 },
-    fillAfter: 0.5,
+    fillAfter,
   };
 }
 
@@ -89,6 +89,14 @@ describe("nax memory compact — truncation and dropped merges", () => {
     expect(compacted).toBe(0);
     expect(r.out[1]).toBe("Skipped 1 merge(s): bc (failed: boom)");
     expect(r.code).toBe(0);
+  });
+
+  test("B1: a dropped merge with fill above threshold does not claim the rest is ineligible", async () => {
+    const dropped = [{ from: ["a", "b"], into: "m", reason: "bad" }];
+    const r = await run(applied(dropped, 0.8));
+    expect(r.out.some((l) => l.startsWith("Skipped 1 merge(s)"))).toBe(true);
+    expect(r.out.some((l) => l.includes("Still at 80%") && l.includes("retry"))).toBe(true);
+    expect(r.out.some((l) => l.includes("not compaction candidates"))).toBe(false);
   });
 
   test("AC-6: a reason's line break collapses to one space", async () => {
