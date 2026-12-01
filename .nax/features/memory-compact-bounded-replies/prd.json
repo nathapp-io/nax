@@ -3,7 +3,7 @@
   "feature": "memory-compact-bounded-replies",
   "branchName": "feat/memory-compact-bounded-replies",
   "createdAt": "2026-12-01T09:34:56.000Z",
-  "updatedAt": "2026-12-01T10:11:24.637Z",
+  "updatedAt": "2026-12-01T10:24:00.866Z",
   "userStories": [
     {
       "id": "US-001",
@@ -211,14 +211,17 @@
       "dependencies": [
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd-lite",
-        "reasoning": "Cross-module op/prompt migration, sequential failure isolation, shared runtime cleanup, multiple validation stages and fixture migrations require integration-focused TDD; existing approval/security policy and session APIs are unchanged."
+        "reasoning": "Cross-module op/prompt migration, sequential failure isolation, shared runtime cleanup, multiple validation stages and fixture migrations require integration-focused TDD; existing approval/security policy and session APIs are unchanged.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/memory/compact-project.ts",
@@ -273,7 +276,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "0aa2390a4e9f373093b4b911a6d4fe6546b3b2ab"
     },
     {
       "id": "US-005",
