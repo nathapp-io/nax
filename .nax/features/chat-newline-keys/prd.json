@@ -3,7 +3,7 @@
   "feature": "chat-newline-keys",
   "branchName": "feat/chat-newline-keys",
   "createdAt": "2026-12-01T04:05:33.449Z",
-  "updatedAt": "2026-12-01T04:42:44.632Z",
+  "updatedAt": "2026-12-01T04:52:53.393Z",
   "userStories": [
     {
       "id": "US-001",
@@ -113,14 +113,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Two ordered writes extend the existing idempotent lifecycle and dependency seams. Pin existing kitty-key behavior before enabling modes, then test TTY, non-TTY, exit-hook and throw paths; no permission or session security behavior changes."
+        "reasoning": "Two ordered writes extend the existing idempotent lifecycle and dependency seams. Pin existing kitty-key behavior before enabling modes, then test TTY, non-TTY, exit-hook and throw paths; no permission or session security behavior changes.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/index.ts",
@@ -150,7 +153,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "b506a6117f813d2e76ab2636c35ae6bdb72620f6"
     },
     {
       "id": "US-003",
