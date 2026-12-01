@@ -1,0 +1,43 @@
+/**
+ * The memory compaction merge prompt: one call per merge group, answering with one note body.
+ *
+ * The select call names which notes merge and what the merged note is called; this call writes
+ * only that note's body from the group's sources, so the reply stays one note long however large
+ * the mirror is. The sources go in one fenced, labelled data block in the select prompt's record
+ * format, and the prompt carries no repository facts. Pure: no config, no file reads.
+ */
+import type { MemoryNote } from "@nathapp/nax-agent";
+import type { ConfiguredModel } from "@/config";
+import type { MemoryCompactSelectionInto } from "./memory-compact-builder";
+import { noteDataSection } from "./memory-compact-builder";
+
+/** What one merge call is given: the group's source notes and the note it writes. */
+export interface MemoryCompactMergeInput {
+  readonly sources: readonly MemoryNote[];
+  readonly into: MemoryCompactSelectionInto;
+  /** The model the op dispatches to, not prompt text. */
+  readonly model?: ConfiguredModel;
+}
+
+const REPLY_SECTION = [
+  "## Reply",
+  "Reply with only one JSON object and nothing else:",
+  '{"body": "<Markdown>"}',
+  "The body is the one note body that keeps what is still true in the source notes.",
+].join("\n");
+
+export function buildMemoryCompactMergePrompt(input: MemoryCompactMergeInput): string {
+  const { into } = input;
+  const target = [
+    "## Merged note",
+    `slug: ${into.slug}`,
+    `type: ${into.type}`,
+    `description: ${into.description}`,
+  ].join("\n");
+  return [
+    "Merge the source notes below into one note that keeps what is still true in them.",
+    noteDataSection(input.sources, "Source notes (recorded note data)"),
+    target,
+    REPLY_SECTION,
+  ].join("\n\n");
+}

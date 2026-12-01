@@ -19,6 +19,13 @@ import type { MemoryNote } from "@nathapp/nax-agent";
 import type { ConfiguredModel } from "@/config";
 import { markdownFence } from "@/utils/markdown-fence";
 
+/** A merge target as the select reply names it: the note a merge group becomes, minus its body. */
+export interface MemoryCompactSelectionInto {
+  readonly slug: string;
+  readonly type: "project" | "reference";
+  readonly description: string;
+}
+
 /** What a compaction is given: the candidates, the repository facts, and the scale it must reach. */
 export interface MemoryCompactInput {
   /** The notes a plan may name: what `memoryCompactionCandidates` returned. */
@@ -57,10 +64,13 @@ function noteRecord(note: MemoryNote): string {
 }
 
 /** The single fenced, labelled block every candidate's slug and body live in. */
-function noteDataSection(notes: readonly MemoryNote[]): string {
+export function noteDataSection(
+  notes: readonly MemoryNote[],
+  heading = "Candidate notes (recorded note data)",
+): string {
   const data = notes.map(noteRecord).join("\n\n");
   return [
-    "## Candidate notes (recorded note data)",
+    `## ${heading}`,
     NOTE_TEXT_RULE,
     "Each record starts at its `### note <slug>` line, and everything after its `body:` label is that note's body.",
     markdownFence(data),

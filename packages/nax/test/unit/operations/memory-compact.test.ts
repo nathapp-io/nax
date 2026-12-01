@@ -13,7 +13,7 @@ import type { MemoryCompactionPlan } from "@nathapp/nax-agent/internal";
 import { makeNaxConfig, makeTestRuntime, opSelector } from "@test/helpers";
 import { memoryCompactConfigSelector } from "@/config";
 import type { MemoryCompactInput } from "@/operations";
-import { memoryCompactOp, parseMemoryCompactionPlan } from "@/operations";
+import { memoryCompactOp, parseMemoryCompactionPlan, parseMemoryCompactSelection } from "@/operations";
 import { buildMemoryCompactPrompt } from "@/prompts";
 import type { NaxRuntime } from "@/runtime";
 
@@ -148,5 +148,40 @@ describe("memoryCompactOp", () => {
     const barrel = await import("@/operations");
     expect(barrel.memoryCompactOp.name).toBe("memory-compact");
     expect(typeof barrel.parseMemoryCompactionPlan).toBe("function");
+  });
+});
+
+describe("parseMemoryCompactSelection", () => {
+  const into = { slug: "bc", type: "project", description: "one line" } as const;
+  const reply = (value: unknown): string => JSON.stringify(value);
+
+  test("US-003 AC-1: reads retire and a body-free merge", () => {
+    const text =
+      '{"retire":[{"slug":"a","reason":"shipped"}],"merge":[{"from":["b","c"],"into":{"slug":"bc","type":"project","description":"one line"}}]}';
+    expect(parseMemoryCompactSelection(text)).toEqual({
+      retire: [{ slug: "a", reason: "shipped" }],
+      merge: [{ from: ["b", "c"], into }],
+    });
+  });
+
+  test("US-003 AC-2: drops an into.body the model added", () => {
+    const parsed = parseMemoryCompactSelection(reply({ merge: [{ from: ["b", "c"], into: { ...into, body: "x" } }] }));
+    expect(parsed?.merge[0]?.into).toEqual(into);
+    expect(Object.keys(parsed?.merge[0]?.into ?? {}).sort()).toEqual(["description", "slug", "type"]);
+  });
+
+  test("US-003 AC-3: returns null for into.type feedback", () => {
+    expect(
+      parseMemoryCompactSelection(reply({ merge: [{ from: ["b", "c"], into: { ...into, type: "feedback" } }] })),
+    ).toBeNull();
+  });
+
+  test("US-003 AC-4: returns null for non-JSON", () => {
+    expect(parseMemoryCompactSelection("not json")).toBeNull();
+  });
+
+  test("US-003 AC-15: memoryCompactOp.parse still returns the full plan with into.body", () => {
+    const plan = { retire: [retire], merge: [merge] };
+    expect(memoryCompactOp.parse(JSON.stringify(plan), input, buildCtx())).toEqual(plan);
   });
 });

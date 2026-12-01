@@ -74,6 +74,15 @@ function readMerge(entry: unknown): MemoryCompactionMerge | null {
   return { from: entry.from, into };
 }
 
+/** One merge entry of a selection: the sources and the target, with no body (a stray `body` is ignored). */
+function readSelectionMerge(entry: unknown): MemoryCompactSelection["merge"][number] | null {
+  if (!isRecord(entry) || !isStringArray(entry.from)) return null;
+  const into = entry.into;
+  if (!isRecord(into) || !isMergeType(into.type)) return null;
+  if (typeof into.slug !== "string" || typeof into.description !== "string") return null;
+  return { from: entry.from, into: { slug: into.slug, type: into.type, description: into.description } };
+}
+
 /** Read a list, treating an absent key as the empty list and a wrong-shaped one as malformed. */
 function readList<T>(value: unknown, read: (entry: unknown) => T | null): readonly T[] | null {
   if (value === undefined) return [];
@@ -85,6 +94,31 @@ function readList<T>(value: unknown, read: (entry: unknown) => T | null): readon
     items.push(item);
   }
   return items;
+}
+
+/** The tagged answer of a compaction call: a usable reply, one cut off at the output limit, or unreadable. */
+export type MemoryCompactReply<T> =
+  | { readonly kind: "reply"; readonly value: T }
+  | { readonly kind: "truncated" }
+  | { readonly kind: "unparseable" };
+
+/** What the select call answers: notes to retire and merge groups, with no merged bodies. */
+export interface MemoryCompactSelection {
+  readonly retire: readonly MemoryCompactionRetire[];
+  readonly merge: readonly {
+    readonly from: readonly string[];
+    readonly into: { readonly slug: string; readonly type: "project" | "reference"; readonly description: string };
+  }[];
+}
+
+/** Structural read of a select reply; an absent array is `[]`, a malformed one makes the reply `null`. */
+export function parseMemoryCompactSelection(output: string): MemoryCompactSelection | null {
+  const raw = tryParseLLMJson<unknown>(output);
+  if (!isRecord(raw)) return null;
+  const retire = readList(raw.retire, readRetire);
+  const merge = readList(raw.merge, readSelectionMerge);
+  if (retire === null || merge === null) return null;
+  return { retire, merge };
 }
 
 /**
