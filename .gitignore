@@ -45,6 +45,7 @@ orchestrator/
 
 # nax runtime
 nax.lock
+.nax/config.local.json
 .nax/features/*/runs/
 .nax/features/*/plan/
 .nax/features/*/fragments/

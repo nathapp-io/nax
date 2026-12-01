@@ -12,16 +12,31 @@ Config is layered — project overrides global:
 | `~/.nax/config.json` | Global (all projects) |
 | `~/.nax/config.local.json` | Global, this machine only — deep-merged over `~/.nax/config.json` |
 | `.nax/config.json` | Project-level override |
+| `.nax/config.local.json` | Project-level, this machine only — deep-merged over `.nax/config.json` |
 | `.nax/mono/<package>/config.json` | Per-package override (monorepos) |
 
 The authoritative source is the Zod schema (`packages/nax/src/config/schemas*.ts`); `DEFAULT_CONFIG` is `NaxConfigSchema.parse({})`. Most keys have a schema default. A few are unset until you add them (`project`, `plugins`, `disabledPlugins`, `generate`). Run `nax config --explain` to see the merged result with field descriptions.
 
 **Sharing `~/.nax` across machines.** If `~/.nax` is a synced repo, put per-machine settings (an `auth.exec.command` with absolute paths, local cost limits) in `~/.nax/config.local.json` and keep that file out of version control. The global dir is never treated as a project: running nax from a directory under `$HOME` with no nearer `.nax/config.json` loads `~/.nax` once, as the global layer.
 
+**Per-machine project settings.** A committed `.nax/config.json` has to work on every machine and in CI, so a setting true of only one of them belongs in `.nax/config.local.json` — the project-level counterpart of `~/.nax/config.local.json`, deep-merged over `.nax/config.json` for this checkout on this machine. nax gitignores it (`nax init` writes the entry into `.gitignore`, and every run reconciles it into the checkout's own `.git/info/exclude`, so an already-initialised repo is covered without a tracked diff), so never commit it — and nax only ever reads it, so write it by hand. Within the layer order it beats `.nax/config.json` and loses to the profile chain, CLI overrides and a per-package `.nax/mono/<package>/config.json` (merged on top of the root config, local file included). It is read only when `.nax/config.json` exists in the same `.nax/`, and a worktree reads only its own `.nax/`. It may also set `profile`: a local `profile` beats `.nax/config.json`'s, `--profile` and `NAX_PROFILE` still beat both, and `"default"` counts as unset and falls through. The case this exists for is an MCP server the repo commits as a portable stdio entry that one developer runs as a local daemon — a committed `url` would break every other machine and CI:
+
+```json
+// .nax/config.json — committed
+{ "mcp": { "servers": { "docs": { "command": "npx", "args": ["docs-mcp"] } } } }
+```
+
+```json
+// .nax/config.local.json — this machine only, never committed
+{ "mcp": { "servers": { "docs": { "command": null, "args": null, "url": "http://127.0.0.1:7419/mcp" } } } }
+```
+
+`null` deletes a key instead of merging it, so the second file turns the committed stdio server into an HTTP one (its `args` then falls back to the schema default `[]`, which an HTTP server ignores anyway). The two forms cannot be held at once: a server left with both a `command` and a `url` fails the load with `set exactly one of command or url`. `null` deletes the same way on any key, at any depth.
+
 Some blocks are restricted by layer:
 
 - **Root-only** (a package config or package profile that sets them is ignored, and the root value applies): `execution.mode`, `execution.bashApproval`, `execution.approvalTimeout`, `execution.sandbox`, `execution.commandSafety`, `advisor` and `workflow` ([ADR-031](../adr/ADR-031-root-scoped-command-safety-config.md)).
-- **Global-only** (`~/.nax/config.json` or `~/.nax/config.local.json` only; a project, profile or package value fails the load): `auth`. Profiles (`profile`, `--profile`, `NAX_PROFILE`) overlay on top — see `nax config profile` in the [CLI reference](cli-reference.md).
+- **Global-only** (`~/.nax/config.json` or `~/.nax/config.local.json` only; a `.nax/config.json`, `.nax/config.local.json`, profile or package value fails the load): `auth`. Profiles (`profile`, `--profile`, `NAX_PROFILE`) overlay on top — see `nax config profile` in the [CLI reference](cli-reference.md).
 
 **Key options:**
 
@@ -1298,7 +1313,7 @@ ignored, and the root config's value always applies
 |:----|:--------|:------------|
 | `enabled` | `true` | Master switch |
 | `backend` | `"srt"` | The only backend today |
-| `filesystem.allowWrite` | `[]` | Extra write roots (`~` expanded, relative paths resolve against the story root). Listing a top-level `.nax/` entry such as `.nax/rules` lets agents write it; `.nax/features`, `.nax/config.json` and `.nax/mono` stay closed |
+| `filesystem.allowWrite` | `[]` | Extra write roots (`~` expanded, relative paths resolve against the story root). Listing a top-level `.nax/` entry such as `.nax/rules` lets agents write it; `.nax/features`, `.nax/config.json`, `.nax/config.local.json` and `.nax/mono` stay closed |
 | `filesystem.allowSharedTmp` | `false` | By default temp writes are confined to this run's temp root (`/tmp/nax/<runId>/...`, where `$TMPDIR` points); `true` re-grants the system temp dir and `/tmp` |
 | `filesystem.denyRead` | `[]` | Extra read denies |
 | `network.allowedDomains` | unset | Unset = unrestricted network; `[]` = no network; a list = allow-list |

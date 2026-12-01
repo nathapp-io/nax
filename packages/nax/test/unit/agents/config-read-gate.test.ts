@@ -234,3 +234,27 @@ describe("US-003 createConfigReadGatePolicy — unchanged base fields", () => {
     expect(policy.writeOptIns(root, [])).toEqual(naxOwnedPathsPolicy.writeOptIns(root, []));
   });
 });
+
+describe("project-local config file through the read gate", () => {
+  const LOCAL = ".nax/config.local.json";
+
+  test("an open gate refuses a Write to the local config", async () => {
+    const policy = await gate(true);
+    expect(policy.writeRefusal("Write", LOCAL, NO_OPT_INS)).toEqual(expect.any(String));
+  });
+
+  test("an open gate lets Read open the local config", async () => {
+    const policy = await gate(true);
+    expect(policy.writeRefusal("Read", LOCAL, NO_OPT_INS)).toBeUndefined();
+  });
+
+  test("a closed gate refuses the local config path", async () => {
+    const policy = await gate(false);
+    expect(policy.configRefusal(root, join(root, ".nax", "config.local.json"))).toEqual(expect.any(String));
+  });
+
+  test("an open gate admits the local config path", async () => {
+    const policy = await gate(true);
+    expect(policy.configRefusal(root, join(root, ".nax", "config.local.json"))).toBeUndefined();
+  });
+});

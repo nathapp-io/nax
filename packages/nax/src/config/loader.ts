@@ -33,7 +33,7 @@ import { expandConfigModelAliases } from "./model-alias-expand";
 import { packageConfigCache } from "./package-config-cache";
 import { preparePackageLayer, resolveEnvVarsWarnOnFailure, validatePackageConfig } from "./package-layer";
 import { loadPackageProfileLayers } from "./package-profile";
-import { findProjectDir, globalConfigDir, PROJECT_NAX_DIR } from "./paths";
+import { findProjectDir, globalConfigDir, PROJECT_LOCAL_CONFIG_FILE, PROJECT_NAX_DIR } from "./paths";
 import { loadProfile, parseProfileList, resolveProfileEnvVars, resolveProfileNames } from "./profile";
 import { stripRemovedConfig } from "./removed-stage-names";
 import { pinRootOnlyKeysRaw } from "./root-only-keys";
@@ -126,6 +126,36 @@ async function applyProjectLayer(
   warnSecuritySensitiveOverrides(preProjectMergeConfig, merged, ctx.warnDedupe.warn, {
     layerName: "project",
     sourceLayerConf: globalLayerConf,
+  });
+  return merged;
+}
+
+/**
+ * Layer 2b: Project local config (.nax/config.local.json). Applied only when the same
+ * `.nax/` dir holds config.json. Same checks as the project file, own layer labels.
+ */
+async function applyProjectLocalLayer(
+  rawConfig: Record<string, unknown>,
+  projDir: string | null,
+  ctx: ConfigLoadCtx,
+): Promise<Record<string, unknown>> {
+  if (!projDir) return rawConfig;
+  if (!(await Bun.file(join(projDir, "config.json")).exists())) return rawConfig;
+  if (!(await Bun.file(join(projDir, PROJECT_LOCAL_CONFIG_FILE)).exists())) return rawConfig;
+  const localConf = await loadJsonFileStrict<Record<string, unknown>>(
+    join(projDir, PROJECT_LOCAL_CONFIG_FILE),
+    "config",
+  );
+  if (!localConf) return rawConfig;
+  const { profile: _lProfile, ...localStripped } = rejectGlobalOnlyKeys(localConf, "project local config");
+  const envResolved = resolveEnvVarsWarnOnFailure(localStripped, ctx.logger, "project local config");
+  const shimmed = applyConfigCompatShims(envResolved, ctx.logger, ctx.warnDedupe);
+  rejectPipelineModeKeys(shimmed, "project local config");
+  const merged = deepMergeConfig<Record<string, unknown>>(rawConfig, shimmed);
+  // SEC-2 — scoped to keys the local file itself set, like profiles.
+  warnSecuritySensitiveOverrides(rawConfig, merged, ctx.warnDedupe.warn, {
+    layerName: "project local",
+    sourceLayerConf: shimmed,
   });
   return merged;
 }
@@ -280,6 +310,8 @@ export async function loadConfig(startDir?: string, cliOverrides?: Record<string
   rawConfig = globalLayer.rawConfig;
 
   rawConfig = await applyProjectLayer(rawConfig, projDir, globalLayer.globalLayerConf, ctx);
+
+  rawConfig = await applyProjectLocalLayer(rawConfig, projDir, ctx);
 
   rawConfig = await applyProfileChainLayer(rawConfig, overlayChain, projectRoot, ctx);
 

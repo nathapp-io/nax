@@ -16,7 +16,7 @@ import { buildConfigRequirements, type ConfigRequirements } from "./config-requi
 export interface ConfigJsonReport {
   profile: string;
   profileChain: string[];
-  sources: { global: string | null; project: string | null };
+  sources: ReturnType<typeof determineConfigSources>;
   requirements: ConfigRequirements;
   /** Whether the resolved config's interaction plugin can start in this environment (koda #207). */
   interaction: InteractionCheckReport;

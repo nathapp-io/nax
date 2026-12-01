@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { DEFAULT_CONFIG } from "../config/defaults";
 import { globalConfigPath } from "../config/loader";
 import { deepMergeConfig } from "../config/merger";
-import { findProjectDir, GLOBAL_LOCAL_CONFIG_FILE, globalConfigDir } from "../config/paths";
+import { findProjectDir, GLOBAL_LOCAL_CONFIG_FILE, globalConfigDir, PROJECT_LOCAL_CONFIG_FILE } from "../config/paths";
 
 /**
  * Load and parse a JSON config file.
@@ -52,5 +52,8 @@ export async function loadProjectConfig(startDir?: string): Promise<Record<strin
   if (!projectDir) return null;
 
   const projectPath = join(projectDir, "config.json");
-  return await loadConfigFile(projectPath);
+  const base = await loadConfigFile(projectPath);
+  const local = await loadConfigFile(join(projectDir, PROJECT_LOCAL_CONFIG_FILE));
+  if (!local) return base;
+  return deepMergeConfig<Record<string, unknown>>(base ?? {}, local);
 }

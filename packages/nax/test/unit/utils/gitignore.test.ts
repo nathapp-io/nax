@@ -64,6 +64,19 @@ describe("NAX_GITIGNORE_ENTRIES", () => {
     }
   });
 
+  test("covers the project-local config file", () => {
+    expect(NAX_GITIGNORE_ENTRIES).toContain(".nax/config.local.json");
+  });
+
+  test("patchIgnoreFile writes the local config entry as its own line", async () => {
+    await withTempDir(async (dir) => {
+      const path = join(dir, ".gitignore");
+      await Bun.write(path, "node_modules/\n");
+      await patchIgnoreFile(path, NAX_GITIGNORE_ENTRIES);
+      expect((await Bun.file(path).text()).split("\n")).toContain(".nax/config.local.json");
+    });
+  });
+
   test("no duplicate entries", () => {
     expect(new Set(NAX_GITIGNORE_ENTRIES).size).toBe(NAX_GITIGNORE_ENTRIES.length);
   });

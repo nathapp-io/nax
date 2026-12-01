@@ -7,11 +7,11 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { globalConfigPath } from "../config/loader";
-import { findProjectDir, GLOBAL_LOCAL_CONFIG_FILE, globalConfigDir } from "../config/paths";
+import { findProjectDir, GLOBAL_LOCAL_CONFIG_FILE, globalConfigDir, PROJECT_LOCAL_CONFIG_FILE } from "../config/paths";
 import type { NaxConfig } from "../config/schema";
 import { FIELD_DESCRIPTIONS } from "./config-descriptions";
 import { deepDiffConfigs } from "./config-diff";
-import { loadGlobalConfig, loadProjectConfig } from "./config-get";
+import { loadConfigFile, loadGlobalConfig, loadProjectConfig } from "./config-get";
 import { maskProfileValues } from "./config-profile";
 
 export { FIELD_DESCRIPTIONS };
@@ -52,6 +52,7 @@ export async function configCommand(config: NaxConfig, options: ConfigCommandOpt
   }
   // Determine sources
   const sources = determineConfigSources(options.dir);
+  const localKeys = sources.projectLocal ? flattenLeafPaths(await loadConfigFile(sources.projectLocal)) : [];
 
   if (diff) {
     // Diff mode: show only fields where project overrides global
@@ -97,7 +98,7 @@ export async function configCommand(config: NaxConfig, options: ConfigCommandOpt
     console.log("# nax Configuration");
     console.log("#");
     console.log("# Resolution order: defaults → global → project → CLI overrides");
-    printConfigSources("#", sources);
+    printConfigSources("#", sources, localKeys);
     console.log();
 
     // SEC-05: mask resolved secrets before display — this branch was
@@ -108,7 +109,7 @@ export async function configCommand(config: NaxConfig, options: ConfigCommandOpt
     // Default view: JSON with header showing config sources
     console.log("// nax Configuration");
     console.log("// Resolution order: defaults → global → project → CLI overrides");
-    printConfigSources("//", sources);
+    printConfigSources("//", sources, localKeys);
     console.log();
     const masked = maskProfileValues(config as unknown as Record<string, unknown>);
     console.log(JSON.stringify(masked, null, 2));
@@ -116,10 +117,38 @@ export async function configCommand(config: NaxConfig, options: ConfigCommandOpt
 }
 
 /** Print the config-source header lines, each prefixed with the view's comment marker. */
-function printConfigSources(marker: string, sources: ReturnType<typeof determineConfigSources>): void {
+function printConfigSources(
+  marker: string,
+  sources: ReturnType<typeof determineConfigSources>,
+  localKeys: string[],
+): void {
   console.log(`${marker} Global config: ${sources.global ?? "(not found)"}`);
   if (sources.globalLocal) console.log(`${marker} Global local config: ${sources.globalLocal}`);
   console.log(`${marker} Project config: ${sources.project ?? "(not found)"}`);
+  if (sources.projectLocal) {
+    console.log(`${marker} Project local config: ${sources.projectLocal}`);
+    console.log(`${marker} Project local config sets: ${localKeys.join(", ")}`);
+  }
+}
+
+/** Leaf dotted key paths of a raw config object (non-plain-object values and empty objects are leaves), sorted by code point. */
+function flattenLeafPaths(value: unknown, prefix = ""): string[] {
+  const out: string[] = [];
+  collectLeafPaths(value, prefix, out);
+  return out.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+function collectLeafPaths(value: unknown, prefix: string, out: string[]): void {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    if (prefix) out.push(prefix);
+    return;
+  }
+  const entries = Object.entries(value);
+  if (entries.length === 0) {
+    if (prefix) out.push(prefix);
+    return;
+  }
+  for (const [key, child] of entries) collectLeafPaths(child, prefix ? `${prefix}.${key}` : key, out);
 }
 
 /**
@@ -132,16 +161,20 @@ export function determineConfigSources(startDir?: string): {
   global: string | null;
   globalLocal: string | null;
   project: string | null;
+  projectLocal: string | null;
 } {
   const globalPath = globalConfigPath();
   const globalLocalPath = join(globalConfigDir(), GLOBAL_LOCAL_CONFIG_FILE);
   const projectDir = findProjectDir(startDir ?? process.cwd());
   const projectPath = projectDir ? join(projectDir, "config.json") : null;
 
+  const projectLocalPath = projectDir ? join(projectDir, PROJECT_LOCAL_CONFIG_FILE) : null;
+
   return {
     global: fileExists(globalPath) ? globalPath : null,
     globalLocal: fileExists(globalLocalPath) ? globalLocalPath : null,
     project: projectPath && fileExists(projectPath) ? projectPath : null,
+    projectLocal: projectLocalPath && fileExists(projectLocalPath) ? projectLocalPath : null,
   };
 }
 

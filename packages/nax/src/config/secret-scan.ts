@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { redactSecrets } from "@nathapp/nax-agent/internal";
+import { PROJECT_LOCAL_CONFIG_FILE } from "./paths";
 
 export type ConfigSecretKind = "literal-header" | "secret-env" | "secret-key" | "token-shape" | "unscannable";
 
@@ -52,6 +53,9 @@ async function configPaths(repoRoot: string): Promise<string[]> {
   const paths: string[] = [];
   const rootConfig = join(repoRoot, ".nax", "config.json");
   if (await Bun.file(rootConfig).exists()) paths.push(".nax/config.json");
+  if (await Bun.file(join(repoRoot, ".nax", PROJECT_LOCAL_CONFIG_FILE)).exists()) {
+    paths.push(`.nax/${PROJECT_LOCAL_CONFIG_FILE}`);
+  }
   const monoRoot = join(repoRoot, ".nax", "mono");
   try {
     for await (const path of new Bun.Glob("**/config.json").scan({ cwd: monoRoot, onlyFiles: true })) {

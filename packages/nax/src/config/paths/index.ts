@@ -203,6 +203,12 @@ export function toolAuditDir(anchor: ToolAuditAnchor, featureId?: string): strin
  */
 export const GLOBAL_LOCAL_CONFIG_FILE = "config.local.json";
 
+/**
+ * Per-machine, unreviewed project layer, next to `.nax/config.json`. Merged over the
+ * project config and under the profile chain and CLI overrides.
+ */
+export const PROJECT_LOCAL_CONFIG_FILE = "config.local.json";
+
 /** `path` with symlinks resolved, or just absolutized when it does not exist. */
 function canonicalPath(path: string): string {
   try {

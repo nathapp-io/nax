@@ -195,3 +195,87 @@ describe("determineConfigSources — #2827: per-machine global config", () => {
     expect(determineConfigSources(globalDir).globalLocal).toBeNull();
   });
 });
+
+describe("project local config — sources and header", () => {
+  let globalDir: string;
+  let root: string;
+  let savedGlobalEnv: string | undefined;
+  let lines: string[];
+  let realLog: typeof console.log;
+
+  beforeEach(() => {
+    globalDir = makeTempDir("nax-config-plocal-global-");
+    root = realpathSync(makeTempDir("nax-config-plocal-root-"));
+    savedGlobalEnv = process.env.NAX_GLOBAL_CONFIG_DIR;
+    process.env.NAX_GLOBAL_CONFIG_DIR = globalDir;
+    mkdirSync(join(root, ".nax"), { recursive: true });
+    writeFileSync(join(root, ".nax", "config.json"), "{}", "utf8");
+    lines = [];
+    realLog = console.log;
+    console.log = (...args: unknown[]) => {
+      lines.push(args.join(" "));
+    };
+  });
+
+  afterEach(() => {
+    console.log = realLog;
+    cleanupTempDir(globalDir);
+    cleanupTempDir(root);
+    if (savedGlobalEnv === undefined) delete process.env.NAX_GLOBAL_CONFIG_DIR;
+    else process.env.NAX_GLOBAL_CONFIG_DIR = savedGlobalEnv;
+  });
+
+  function writeLocal(content: unknown): string {
+    const path = join(root, ".nax", "config.local.json");
+    writeFileSync(path, JSON.stringify(content), "utf8");
+    return path;
+  }
+
+  function header(): string[] {
+    const end = lines.indexOf("");
+    return end === -1 ? lines : lines.slice(0, end);
+  }
+
+  test("AC-1 reports projectLocal when the file exists", () => {
+    const local = writeLocal({});
+    expect(determineConfigSources(root).projectLocal).toBe(local);
+  });
+
+  test("AC-2 reports projectLocal null when the file is absent", () => {
+    expect(determineConfigSources(root).projectLocal).toBeNull();
+  });
+
+  test("AC-3 default view prints the local path after the project line", async () => {
+    const local = writeLocal({});
+    await configCommand(DEFAULT_CONFIG, { dir: root });
+    const projectIdx = lines.findIndex((l) => l.startsWith("// Project config:"));
+    expect(projectIdx).toBeGreaterThan(-1);
+    expect(lines[projectIdx + 1]).toBe(`// Project local config: ${local}`);
+  });
+
+  test("AC-4 prints sorted leaf key paths, naming null deletions", async () => {
+    writeLocal({ mcp: { servers: { docs: { command: null, args: null, url: "https://x" } } } });
+    await configCommand(DEFAULT_CONFIG, { dir: root });
+    expect(lines).toContain(
+      "// Project local config sets: mcp.servers.docs.args, mcp.servers.docs.command, mcp.servers.docs.url",
+    );
+  });
+
+  test("AC-5 does not leak values into the header", async () => {
+    writeLocal({ quality: { commands: { test: "bun test --secret-flag" } } });
+    await configCommand(DEFAULT_CONFIG, { dir: root });
+    expect(header().some((l) => l.includes("--secret-flag"))).toBe(false);
+    expect(header().some((l) => l.includes("quality.commands.test"))).toBe(true);
+  });
+
+  test("AC-6 prints no local line when the file is absent", async () => {
+    await configCommand(DEFAULT_CONFIG, { dir: root });
+    expect(lines.some((l) => l.includes("Project local config"))).toBe(false);
+  });
+
+  test("AC-7 explain view prints the local path with # marker", async () => {
+    const local = writeLocal({ execution: { costLimit: 1 } });
+    await configCommand(DEFAULT_CONFIG, { dir: root, explain: true });
+    expect(lines).toContain(`# Project local config: ${local}`);
+  });
+});

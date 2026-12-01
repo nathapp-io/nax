@@ -73,3 +73,35 @@ describe("loadGlobalConfig", () => {
     expect(costLimitOf(await loadGlobalConfig())).toBe(4);
   });
 });
+
+describe("loadProjectConfig — project local merge", () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = realpathSync(makeTempDir("nax-config-get-local-"));
+    mkdirSync(join(root, ".nax"), { recursive: true });
+  });
+
+  afterEach(() => {
+    cleanupTempDir(root);
+  });
+
+  test("AC-8 config.local.json overrides config.json", async () => {
+    writeFileSync(join(root, ".nax", "config.json"), JSON.stringify({ execution: { costLimit: 10 } }), "utf8");
+    writeFileSync(join(root, ".nax", "config.local.json"), JSON.stringify({ execution: { costLimit: 25 } }), "utf8");
+    const conf = await loadProjectConfig(root);
+    expect(conf && costLimitOf(conf)).toBe(25);
+  });
+
+  test("AC-9 keeps keys the local file does not set", async () => {
+    writeFileSync(
+      join(root, ".nax", "config.json"),
+      JSON.stringify({ execution: { costLimit: 10 }, tdd: { strategy: "auto" } }),
+      "utf8",
+    );
+    writeFileSync(join(root, ".nax", "config.local.json"), JSON.stringify({ execution: { costLimit: 25 } }), "utf8");
+    const conf = await loadProjectConfig(root);
+    const tdd = conf?.tdd;
+    expect(typeof tdd === "object" && tdd !== null ? Reflect.get(tdd, "strategy") : undefined).toBe("auto");
+  });
+});
