@@ -44,6 +44,16 @@ export interface NativeCompleteResult {
   pricingSource?: "catalog-rates" | "config-override";
   rates?: PricingRates;
   auth?: AuthStamp;
+  /**
+   * US-001: why the provider stopped generating, straight from nax-ai. `"length"`
+   * means the provider cut the reply at its own output cap, which is otherwise
+   * indistinguishable from a reply it finished: the text arrives as ordinary
+   * output either way.
+   *
+   * Absent on the protocol-error return, where no provider answered and there is
+   * no stop reason to report.
+   */
+  readonly stopReason?: "stop" | "length" | "tool_use" | "content_filter" | "error";
   adapterFailure?: AdapterFailure;
 }
 
@@ -100,6 +110,10 @@ export async function nativeComplete(
       output: result.text,
       tokenUsage,
       estimatedCostUsd,
+      // US-001: why the provider stopped. This is the only signal that a reply
+      // was cut at the provider's own output cap rather than finished, so a
+      // consumer deciding whether to trust the text needs it.
+      stopReason: result.stopReason,
       // exactCostUsd is deliberately unset: nax-ai supplies rates and
       // computes no cost, so nothing here is exact.
       // sessionId echoes the one we sent — US-002 lets downstream wiring

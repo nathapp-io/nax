@@ -70,6 +70,7 @@ const PREVIEW = {
       },
     ],
   },
+  dropped: [],
   fillBefore: 0.9,
   notesBefore: 115,
   notesAfter: 72,

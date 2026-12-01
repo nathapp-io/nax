@@ -1,6 +1,6 @@
 import type { CodingToolName } from "@nathapp/nax-agent";
 import type { RetryPreset, RetryStrategy } from "../agents/retry";
-import type { TurnResult } from "../agents/types";
+import type { CompleteStopReason, TurnResult } from "../agents/types";
 import type { ConfigSelector, ConfiguredModel, NaxConfig, TestStrategy } from "../config";
 import type { PipelineStage } from "../config/permissions";
 import { DEFAULT_CODING_TOOLS } from "../config/permissions";
@@ -11,6 +11,11 @@ import type { SessionRole } from "../session/types";
 /** Absent means the default read set; `[]` means none. The two differ. */
 export function resolveDeclaredTools(op: { tools?: readonly CodingToolName[] }): readonly CodingToolName[] {
   return op.tools ?? DEFAULT_CODING_TOOLS;
+}
+
+/** Result-side metadata of a complete-kind reply, passed as `parse`'s optional fourth argument. */
+export interface CompleteReplyMeta {
+  readonly stopReason?: CompleteStopReason;
 }
 
 export interface BuildContext<C> {
@@ -151,7 +156,7 @@ interface OperationBase<I, O, C> {
    * Widened from `(output) => O` post-Wave-1 (ADR-018 §4.1 amended) — see
    * Migration Anti-Patterns AP-3.
    */
-  readonly parse: (output: string, input: I, ctx: BuildContext<C>) => O;
+  readonly parse: (output: string, input: I, ctx: BuildContext<C>, reply?: CompleteReplyMeta) => O;
   /**
    * Optional operation-specific timeout resolver in milliseconds.
    * callOp uses this as the single timeout source and converts to seconds

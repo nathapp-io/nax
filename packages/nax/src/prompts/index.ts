@@ -70,6 +70,8 @@ export {
 // fenced data block, the repository facts that date them, and the retire/merge reply contract.
 export type { MemoryCompactInput } from "./builders/memory-compact-builder";
 export { buildMemoryCompactPrompt } from "./builders/memory-compact-builder";
+export type { MemoryCompactMergeInput } from "./builders/memory-compact-merge-builder";
+export { buildMemoryCompactMergePrompt } from "./builders/memory-compact-merge-builder";
 // One-line transcript summaries of the background notices the builders above write.
 export { summarizeBackgroundNotice } from "./builders/notice-summary";
 export type { OneShotRole } from "./builders/one-shot-builder";

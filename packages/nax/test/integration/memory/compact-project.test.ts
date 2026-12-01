@@ -14,33 +14,43 @@
  * recorded seams.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { createMemoryStore } from "@nathapp/nax-agent";
+import { mirrorCoordinationDir } from "@nathapp/nax-agent/internal";
 import {
+  assertDefined,
   COMPACT_CANDIDATES,
   COMPACT_FACTS,
   COMPACT_INDEX_AFTER,
   COMPACT_PLAN,
   COMPACT_PREVIEW,
   COMPACT_RESULT,
+  cleanupTempDir,
+  compactNote,
   makeCompactProjectHarness,
+  makeLogger,
+  makeMockAgentManager,
   makeNaxConfig,
+  makeTempDir,
+  makeTestRuntime,
   withDepsRestore,
 } from "@test/helpers";
-import { _compactProjectDeps, compactProjectMemory } from "@/memory";
+import { _compactProjectDeps, compactProjectMemory, createMemoryHost } from "@/memory";
 import { memoryCompactOp } from "@/operations";
+import type { NaxRuntime } from "@/runtime";
 
 describe("compactProjectMemory dispatch", () => {
   withDepsRestore(_compactProjectDeps);
 
   // AC-6
-  test("dispatches memoryCompactOp once, with the candidates as notes and the configured model", async () => {
+  test("dispatches memoryCompactOp first, with the candidates as notes and the configured model", async () => {
     const h = makeCompactProjectHarness({
       config: makeNaxConfig({ memory: { compact: { model: "powerful" } } }),
     });
 
     await compactProjectMemory(h.input);
 
-    expect(h.calls.dispatch).toHaveLength(1);
+    expect(h.calls.dispatch).toHaveLength(2);
     expect(h.calls.dispatch[0]?.op).toBe(memoryCompactOp);
     expect(h.calls.dispatch[0]?.input).toMatchObject({ notes: COMPACT_CANDIDATES, model: "powerful" });
   });
@@ -109,5 +119,77 @@ describe("compactProjectMemory dispatch", () => {
     expect(h.calls.apply).toEqual([
       { expectedCandidates: COMPACT_CANDIDATES, plan: COMPACT_PLAN, model: "balanced", fillBefore: 0.5 },
     ]);
+  });
+});
+
+describe("compactProjectMemory over a local host and the real callOp", () => {
+  withDepsRestore(_compactProjectDeps);
+  let globalDir: string;
+  let repoRoot: string;
+  let savedGlobalEnv: string | undefined;
+  let runtime: NaxRuntime | undefined;
+
+  beforeEach(() => {
+    globalDir = makeTempDir("nax-compact-trunc-global-");
+    repoRoot = makeTempDir("nax-compact-trunc-repo-");
+    savedGlobalEnv = process.env.NAX_GLOBAL_CONFIG_DIR;
+    process.env.NAX_GLOBAL_CONFIG_DIR = globalDir;
+  });
+
+  afterEach(async () => {
+    await runtime?.close();
+    if (savedGlobalEnv === undefined) delete process.env.NAX_GLOBAL_CONFIG_DIR;
+    else process.env.NAX_GLOBAL_CONFIG_DIR = savedGlobalEnv;
+    cleanupTempDir(globalDir);
+    cleanupTempDir(repoRoot);
+  });
+
+  // AC-24
+  test("a native select result with stopReason length answers truncated and leaves the mirror unchanged", async () => {
+    const config = makeNaxConfig();
+    const host = await createMemoryHost({ config, repoRoot, source: "nax-chat", logger: makeLogger() });
+    assertDefined(host, "the memory host");
+    const store = createMemoryStore({
+      projectDir: host.dirs.projectDir,
+      coordinationDir: mirrorCoordinationDir(host.dirs.projectDir),
+      userDir: host.dirs.userDir,
+      logger: makeLogger(),
+    });
+    await store.writeNote(compactNote("alpha"));
+    await store.writeNote(compactNote("beta"));
+    const before = (await host.notes("project")).map((note) => note.slug).sort();
+
+    // A syntactically complete selection, cut at the output limit: only the stop reason says so.
+    const output = JSON.stringify({ retire: [{ slug: "alpha", reason: "x" }], merge: [] });
+    const agentManager = makeMockAgentManager({
+      completeAsWithFallbackFn: async () => ({
+        result: {
+          output,
+          tokenUsage: { inputTokens: 0, outputTokens: 0 },
+          estimatedCostUsd: 0,
+          stopReason: "length",
+        },
+        fallbacks: [],
+        dispatchesCompleted: 1,
+      }),
+    });
+    const rt = makeTestRuntime({ agentManager });
+    runtime = rt;
+    _compactProjectDeps.readFacts = async () => COMPACT_FACTS;
+    _compactProjectDeps.buildCallContext = () => ({
+      ctx: { runtime: rt, packageView: rt.packages.repo(), packageDir: repoRoot, agentName: "claude" },
+      close: async () => {},
+    });
+
+    const outcome = await compactProjectMemory({
+      config,
+      repoRoot,
+      host,
+      dryRun: false,
+      confirm: async () => true,
+    });
+
+    expect(outcome).toEqual({ kind: "truncated" });
+    expect((await host.notes("project")).map((note) => note.slug).sort()).toEqual(before);
   });
 });

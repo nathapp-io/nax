@@ -7,6 +7,7 @@
 
 export type { MemoryCompactFacts } from "./compact-facts";
 export { _compactFactsDeps, readMemoryCompactFacts } from "./compact-facts";
+export type { MemoryCompactDroppedMerge } from "./compact-merges";
 export type {
   CompactProjectMemoryInput,
   MemoryCompactOutcome,

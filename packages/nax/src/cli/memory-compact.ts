@@ -71,6 +71,14 @@ const INVALID_LINE = "Error: the compaction plan was rejected; nothing was chang
 const UNSUPPORTED_LINE =
   'Error: memory compaction is not available with memory.writeMode "proposal"; nothing was changed';
 
+const TRUNCATED_LINE = "Error: the compaction model's reply stopped at its output limit; nothing was changed";
+const MERGES_FAILED_LINE = "Error: no merge of the compaction plan could be written; nothing was changed";
+
+/** A dropped merge's reason as one line: runs of whitespace, line breaks included, become one space. */
+function collapse(text: string): string {
+  return text.replace(/\s+/g, " ");
+}
+
 /** What `compact` takes on top of the group's flags: the two ways to run it unattended. */
 export interface MemoryCompactOptions extends MemoryCliOptions {
   /** Apply the plan without asking. */
@@ -119,7 +127,9 @@ function percent(fill: number): number {
 }
 
 /** Why a compaction stopped short of the target: everything left is not a candidate. */
-function stillAtLine(fill: number): string {
+function stillAtLine(fill: number, droppedMerges = false): string {
+  if (droppedMerges)
+    return `Still at ${percent(fill)}%: skipped merges above were not applied; a retry may compact them`;
   return `Still at ${percent(fill)}%: the remaining entries are not compaction candidates`;
 }
 
@@ -127,10 +137,14 @@ function stillAtLine(fill: number): string {
 function planLines(project: string, preview: MemoryCompactPreview): readonly string[] {
   const retires = preview.plan.retire.map((retire) => `  retire ${retire.slug} - ${retire.reason}`);
   const merges = preview.plan.merge.map((merge) => `  merge ${merge.from.join(", ")} -> ${merge.into.slug}`);
+  const skipped = preview.dropped.map(
+    (drop) => `  skipped merge ${drop.from.join(", ")} -> ${drop.into} - ${collapse(drop.reason)}`,
+  );
   return [
     `Compaction plan for ${project} (${percent(preview.fillBefore)}% full, ${preview.notesBefore} notes):`,
     ...retires,
     ...merges,
+    ...skipped,
     `Notes: ${preview.notesBefore} -> ${preview.notesAfter}`,
   ];
 }
@@ -152,7 +166,16 @@ function appliedLines(
     `Compacted memory: retired ${outcome.result.retired.length}, ` +
     `merged ${mergedNotes} into ${outcome.result.merged.length} ${counts}. ` +
     `Undo: nax memory undo ${outcome.result.id}`;
-  return outcome.fillAfter !== null && outcome.fillAfter >= threshold ? [line, stillAtLine(outcome.fillAfter)] : [line];
+  const dropped = outcome.preview.dropped;
+  const skipped =
+    dropped.length === 0
+      ? []
+      : [
+          `Skipped ${dropped.length} merge(s): ${dropped.map((drop) => `${drop.into} (${collapse(drop.reason)})`).join("; ")}`,
+        ];
+  return outcome.fillAfter !== null && outcome.fillAfter >= threshold
+    ? [line, ...skipped, stillAtLine(outcome.fillAfter, dropped.length > 0)]
+    : [line, ...skipped];
 }
 
 /** What one invocation is: its flags, its seam, and the two facts its lines are written from. */
@@ -202,6 +225,13 @@ function textReport(outcome: MemoryCompactOutcome, surface: CompactSurface): Out
       return refused([INVALID_LINE, ...outcome.reasons.map((reason) => `  - ${reason}`)]);
     case "unsupported":
       return refused([UNSUPPORTED_LINE]);
+    case "truncated":
+      return refused([TRUNCATED_LINE]);
+    case "merges-failed":
+      return refused([
+        MERGES_FAILED_LINE,
+        ...outcome.dropped.map((drop) => `  - ${drop.into}: ${collapse(drop.reason)}`),
+      ]);
   }
 }
 

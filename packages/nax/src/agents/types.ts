@@ -439,9 +439,13 @@ export type ResolvedCompleteOptions = CompleteOptions & { resolvedPermissions: R
 /**
  * Result for one-shot completion calls that include normalized cost metadata.
  */
+export type CompleteStopReason = "stop" | "length" | "tool_use" | "content_filter" | "error";
+
 export interface CompleteResult {
   /** Raw text output from the completion call */
   output: string;
+  /** Why the provider stopped. Native path only; absent on ACP. */
+  readonly stopReason?: CompleteStopReason;
   /** Accumulated token usage for this completion call. */
   tokenUsage: TokenUsage;
   /** Estimated cost from token usage × pricing rates (always present). */

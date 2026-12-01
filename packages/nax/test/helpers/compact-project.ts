@@ -27,6 +27,7 @@ import {
   type MemoryCompactPreview,
   type MemoryHost,
 } from "@/memory";
+import type { MemoryCompactReply, MemoryCompactSelection } from "@/operations";
 import { makeMockCallContext } from "./call-context";
 import { makeScriptedCallOp } from "./call-op";
 import { makeFakeMemoryHost } from "./fake-run-memory";
@@ -102,6 +103,7 @@ export const COMPACT_RESULT: MemoryCompactionResult = {
 /** The preview {@link COMPACT_PLAN} projects: three notes before, one after. */
 export const COMPACT_PREVIEW: MemoryCompactPreview = {
   plan: COMPACT_PLAN,
+  dropped: [],
   fillBefore: 0.5,
   notesBefore: 3,
   notesAfter: 1,
@@ -153,9 +155,19 @@ export interface CompactProjectOptions {
   /** `false` composes a host with no `compactionCandidates` member at all. */
   readonly capabilities?: boolean;
   readonly writeMode?: "direct" | "proposal";
-  /** What the op answers; `undefined` means {@link COMPACT_PLAN}, `null` an unusable reply. */
+  /**
+   * What the select op answers, as a plan: its merge bodies are what the merge calls answer.
+   * `undefined` means {@link COMPACT_PLAN}, `null` an unparseable select reply.
+   */
   readonly plan?: MemoryCompactionPlan | null;
-  /** When set, the dispatch rejects with it instead of answering a plan. */
+  /** A tagged reply that replaces the select answer outright (e.g. `{ kind: "truncated" }`). */
+  readonly selectReply?: MemoryCompactReply<MemoryCompactSelection>;
+  /**
+   * Scripted per-merge answers, by merge index: a tagged reply, or an `Error` to throw. A merge
+   * with no entry answers its plan body.
+   */
+  readonly mergeReplies?: readonly (MemoryCompactReply<string> | Error | undefined)[];
+  /** When set, the select dispatch rejects with it instead of answering. */
   readonly dispatchThrows?: Error;
   readonly dryRun?: boolean;
   /** What the person answers; `true` by default. */
@@ -202,6 +214,7 @@ function compactionHost(
     },
     applyCompaction: async (applyInput) => {
       markApplied();
+      calls.order.push("apply");
       calls.apply.push(applyInput);
       return COMPACT_RESULT;
     },
@@ -229,12 +242,34 @@ function stubDeps(options: CompactProjectOptions, calls: CompactProjectCalls): v
       },
     };
   };
+  const plan = options.plan === undefined ? COMPACT_PLAN : options.plan;
+  let mergeIndex = 0;
   _compactProjectDeps.callOp = makeScriptedCallOp((op, input) => {
     calls.order.push("dispatch");
     calls.dispatch.push({ op, input });
+    if (op.name === "memory-compact-merge") {
+      const index = mergeIndex++;
+      const scripted = options.mergeReplies?.[index];
+      if (scripted instanceof Error) throw scripted;
+      if (scripted !== undefined) return scripted;
+      return { kind: "reply", value: plan?.merge[index]?.into.body ?? "" };
+    }
     if (options.dispatchThrows) throw options.dispatchThrows;
-    return options.plan === undefined ? COMPACT_PLAN : options.plan;
+    if (options.selectReply !== undefined) return options.selectReply;
+    if (plan === null) return { kind: "unparseable" };
+    return { kind: "reply", value: selectionOf(plan) };
   });
+}
+
+/** A plan as the select reply names it: the same retires and merges, every body left out. */
+export function selectionOf(plan: MemoryCompactionPlan): MemoryCompactSelection {
+  return {
+    retire: plan.retire,
+    merge: plan.merge.map((m) => ({
+      from: m.from,
+      into: { slug: m.into.slug, type: m.into.type, description: m.into.description },
+    })),
+  };
 }
 
 /**

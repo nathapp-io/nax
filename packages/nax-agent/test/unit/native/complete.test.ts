@@ -370,3 +370,47 @@ describe("nativeComplete — caller cancellation (US-002)", () => {
     removals.mockRestore();
   });
 });
+
+/**
+ * US-001: the provider's stop reason survives the one-shot hop. A reply the
+ * provider cut at its own output cap arrives here as ordinary text — the only
+ * thing that distinguishes it from a finished reply is `stopReason`, so a
+ * consumer that never receives it has to guess from the content.
+ */
+describe("nativeComplete — stop reason (US-001)", () => {
+  test("US-001 AC-1: carries a length stop reason through from the provider", async () => {
+    _clientDeps.build = async () =>
+      fakeClient(async () => ({
+        text: "ok",
+        usage: { inputTokens: 1_000_000, outputTokens: 0 },
+        stopReason: "length",
+      }));
+
+    const out = await nativeComplete("hi", { model: SESSION_MODEL }, CONTEXT);
+
+    expect(out.stopReason).toBe("length");
+  });
+
+  test("US-001 AC-2: carries an ordinary stop stop reason through from the provider", async () => {
+    _clientDeps.build = async () => fakeClient(async () => OK_RESULT);
+
+    const out = await nativeComplete("hi", { model: SESSION_MODEL }, CONTEXT);
+
+    expect(out.stopReason).toBe("stop");
+  });
+
+  test("US-001 AC-3: a protocol fault reports an adapter failure and no stop reason", async () => {
+    _clientDeps.build = async () =>
+      fakeClient(async () => {
+        throw Object.assign(new Error("bad key"), { protocolError: { kind: "auth", message: "bad key" } });
+      });
+
+    const out = await nativeComplete("hi", { model: SESSION_MODEL }, CONTEXT);
+
+    expect(out.adapterFailure).toBeDefined();
+    // No provider ever answered, so there is no stop reason to report — and a
+    // consumer must be able to tell absent apart from a reported value with
+    // `"stopReason" in result`, not by comparing against a sentinel string.
+    expect("stopReason" in out).toBe(false);
+  });
+});

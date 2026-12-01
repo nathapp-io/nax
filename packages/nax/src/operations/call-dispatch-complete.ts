@@ -12,7 +12,7 @@
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import { computeAcpHandle } from "../agents";
 import type { RetryStrategy } from "../agents/retry";
-import type { CompleteOptions } from "../agents/types";
+import type { CompleteOptions, CompleteResult } from "../agents/types";
 import { resolveModelForAgent } from "../config";
 import type { AdapterFailure } from "../context/engine";
 import { NaxError } from "../errors";
@@ -27,7 +27,12 @@ import {
 } from "./call-dispatch-prologue";
 import { MAX_COMPLETE_RETRY_ATTEMPTS, recordDispatchOutcome, resolveOpRetry } from "./call-resolvers";
 import { runPostParse } from "./post-parse";
-import type { CallContext, CompleteOperation } from "./types";
+import type { CallContext, CompleteOperation, CompleteReplyMeta } from "./types";
+
+/** Result-side metadata for `op.parse`; the key is omitted when the adapter reported none. */
+function replyMetaOf(raw: CompleteResult): CompleteReplyMeta {
+  return raw.stopReason === undefined ? {} : { stopReason: raw.stopReason };
+}
 
 export interface CompleteDispatchParams<I, O, C> {
   readonly ctx: CallContext;
@@ -78,7 +83,7 @@ export async function dispatchCompleteOp<I, O, C>(params: CompleteDispatchParams
         throwNoDispatch(op, ctx.storyId, dispatchAgent);
       }
       const raw = completeOutcome.result;
-      const parsedComplete = op.parse(raw.output, input, buildCtx);
+      const parsedComplete = op.parse(raw.output, input, buildCtx, replyMetaOf(raw));
       return await runPostParse(op, parsedComplete, input, buildCtx);
     } catch (err) {
       // US-003: a cancellation is not a retryable failure. Rethrow it untouched

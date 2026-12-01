@@ -90,7 +90,7 @@ const SAVE_INPUT = { slug: "note-a", type: "project", description: "about note-a
 /** What a compaction comes to in this file: applied, which is what clears the announced levels. */
 const APPLIED: MemoryCompactOutcome = {
   kind: "applied",
-  preview: { plan: { retire: [], merge: [] }, fillBefore: 0.85, notesBefore: 3, notesAfter: 3 },
+  preview: { plan: { retire: [], merge: [] }, dropped: [], fillBefore: 0.85, notesBefore: 3, notesAfter: 3 },
   result: { id: "20261201T000000Z-aa11bb", retired: [], merged: [], notesBefore: 3, notesAfter: 3 },
   fillAfter: 0.85,
 };

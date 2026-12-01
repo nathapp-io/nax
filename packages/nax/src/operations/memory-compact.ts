@@ -14,7 +14,7 @@
  * for `null` (F7: `unparseable`, nothing applied). A null-returning `parse` is this op's
  * exhaustion path — `callOp` hands the caller `null`, never a raw turn.
  */
-import type { MemoryCompactionMerge, MemoryCompactionPlan, MemoryCompactionRetire } from "@nathapp/nax-agent/internal";
+import type { MemoryCompactionRetire } from "@nathapp/nax-agent/internal";
 import { memoryCompactConfigSelector } from "@/config";
 import type { MemoryCompactOpConfig } from "@/config/selectors";
 import type { MemoryCompactInput } from "@/prompts";
@@ -39,7 +39,7 @@ function isStringArray(value: unknown): value is readonly string[] {
 }
 
 /** The two note types a merge target may carry — the plan's `into.type`, checked structurally. */
-function isMergeType(value: unknown): value is MemoryCompactionMerge["into"]["type"] {
+function isMergeType(value: unknown): value is "project" | "reference" {
   return value === "project" || value === "reference";
 }
 
@@ -53,25 +53,13 @@ function readRetire(entry: unknown): MemoryCompactionRetire | null {
   return { slug: entry.slug, reason: entry.reason };
 }
 
-/**
- * One `merge[].into`, or `null` when its shape is wrong. `type` is narrowed to the two note
- * types here rather than left as a string: it is the one field whose declared type is a literal
- * union, so a reply that says anything else is a malformed entry, not a plan for the validator
- * to judge.
- */
-function readMergeInto(value: unknown): MemoryCompactionMerge["into"] | null {
-  if (!isRecord(value) || !isMergeType(value.type)) return null;
-  if (typeof value.slug !== "string" || typeof value.description !== "string") return null;
-  if (typeof value.body !== "string") return null;
-  return { slug: value.slug, type: value.type, description: value.description, body: value.body };
-}
-
-/** One `merge[]` entry, or `null` when its shape is wrong. */
-function readMerge(entry: unknown): MemoryCompactionMerge | null {
+/** One merge entry of a selection: the sources and the target, with no body (a stray `body` is ignored). */
+function readSelectionMerge(entry: unknown): MemoryCompactSelection["merge"][number] | null {
   if (!isRecord(entry) || !isStringArray(entry.from)) return null;
-  const into = readMergeInto(entry.into);
-  if (into === null) return null;
-  return { from: entry.from, into };
+  const into = entry.into;
+  if (!isRecord(into) || !isMergeType(into.type)) return null;
+  if (typeof into.slug !== "string" || typeof into.description !== "string") return null;
+  return { from: entry.from, into: { slug: into.slug, type: into.type, description: into.description } };
 }
 
 /** Read a list, treating an absent key as the empty list and a wrong-shaped one as malformed. */
@@ -87,18 +75,27 @@ function readList<T>(value: unknown, read: (entry: unknown) => T | null): readon
   return items;
 }
 
-/**
- * Read a model reply as a plan, or `null` when it is not one.
- *
- * Structural only: an absent `retire` or `merge` is `[]`, a present-but-malformed one makes the
- * whole reply `null`. Whether the named slugs exist, are candidates and share a type is
- * `validateMemoryCompactionPlan`'s question, asked under the mirror lock at apply time.
- */
-export function parseMemoryCompactionPlan(output: string): MemoryCompactionPlan | null {
+/** The tagged answer of a compaction call: a usable reply, one cut off at the output limit, or unreadable. */
+export type MemoryCompactReply<T> =
+  | { readonly kind: "reply"; readonly value: T }
+  | { readonly kind: "truncated" }
+  | { readonly kind: "unparseable" };
+
+/** What the select call answers: notes to retire and merge groups, with no merged bodies. */
+export interface MemoryCompactSelection {
+  readonly retire: readonly MemoryCompactionRetire[];
+  readonly merge: readonly {
+    readonly from: readonly string[];
+    readonly into: { readonly slug: string; readonly type: "project" | "reference"; readonly description: string };
+  }[];
+}
+
+/** Structural read of a select reply; an absent array is `[]`, a malformed one makes the reply `null`. */
+export function parseMemoryCompactSelection(output: string): MemoryCompactSelection | null {
   const raw = tryParseLLMJson<unknown>(output);
   if (!isRecord(raw)) return null;
   const retire = readList(raw.retire, readRetire);
-  const merge = readList(raw.merge, readMerge);
+  const merge = readList(raw.merge, readSelectionMerge);
   if (retire === null || merge === null) return null;
   return { retire, merge };
 }
@@ -113,7 +110,7 @@ export function parseMemoryCompactionPlan(output: string): MemoryCompactionPlan 
  */
 export const memoryCompactOp: CompleteOperation<
   MemoryCompactInput,
-  MemoryCompactionPlan | null,
+  MemoryCompactReply<MemoryCompactSelection>,
   MemoryCompactOpConfig
 > = {
   kind: "complete",
@@ -125,5 +122,9 @@ export const memoryCompactOp: CompleteOperation<
     role: { id: "role", content: "", overridable: false },
     task: { id: "task", content: buildMemoryCompactPrompt(input), overridable: false },
   }),
-  parse: (output) => parseMemoryCompactionPlan(output),
+  parse: (output, _input, _ctx, reply) => {
+    if (reply?.stopReason === "length") return { kind: "truncated" };
+    const value = parseMemoryCompactSelection(output);
+    return value === null ? { kind: "unparseable" } : { kind: "reply", value };
+  },
 };
