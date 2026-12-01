@@ -4,6 +4,21 @@ All notable changes to `@nathapp/nax-agent` are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While the version is `0.x`, a minor
 release may change the public API.
 
+## [Unreleased]
+
+### Added
+
+- `@nathapp/nax-agent/web`, a public entry for giving a native session web search and fetch.
+  `createSessionWeb` takes what the host has resolved (a search backend, fetch limits, the
+  repository's remote hosts, its sandbox config, a stored exposure snapshot) and returns the tool
+  provider, the exposure guard, the exposure state and the sandbox to open the session with. The
+  building blocks (`createWebToolProvider`, `createSearchBackend`, `createWebExposure`,
+  `createWebExposureGuard`, `extractWebUrls`, `remoteUrlHost`, `gitRemoteHostsOf`,
+  `DEFAULT_WEB_EXPOSED_DOMAINS`) are exported too.
+- A search backend's `apiKey` may be a function (`SearchKey`), called once per search. A function
+  that throws or answers nothing fails that search as a tool error naming only the backend, so a
+  host can revoke a key mid-session without the key reaching the model.
+
 ## [0.94.9] - 2026-11-30
 
 - No changes in this package. Released in lockstep with the other nax packages.

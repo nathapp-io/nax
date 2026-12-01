@@ -43,7 +43,10 @@ describe("the tools", () => {
   });
 
   test("a search backend: the provider advertises search and fetch", async () => {
-    expect((await toolNames(options({ search: STUB_SEARCH }))).sort()).toEqual(["fetch", "search"]);
+    expect((await toolNames(options({ search: STUB_SEARCH }))).sort((a, b) => a.localeCompare(b))).toEqual([
+      "fetch",
+      "search",
+    ]);
   });
 });
 
