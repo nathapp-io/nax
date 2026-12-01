@@ -9,11 +9,10 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { MemoryNote } from "@nathapp/nax-agent";
-import type { MemoryCompactionPlan } from "@nathapp/nax-agent/internal";
 import { makeNaxConfig, makeTestRuntime, opSelector } from "@test/helpers";
 import { memoryCompactConfigSelector } from "@/config";
 import type { MemoryCompactInput } from "@/operations";
-import { memoryCompactOp, parseMemoryCompactionPlan, parseMemoryCompactSelection } from "@/operations";
+import { memoryCompactOp, parseMemoryCompactSelection } from "@/operations";
 import { buildMemoryCompactPrompt } from "@/prompts";
 import type { NaxRuntime } from "@/runtime";
 
@@ -51,58 +50,6 @@ const input: MemoryCompactInput = {
   targetPercent: 80,
 };
 
-const retire = { slug: "old-note", reason: "its subject shipped" };
-const merge = {
-  from: ["a-note", "b-note"],
-  into: { slug: "merged-note", type: "project", description: "one line", body: "what is still true" },
-} satisfies MemoryCompactionPlan["merge"][number];
-
-const fenced = (value: unknown): string => `\`\`\`json\n${JSON.stringify(value)}\n\`\`\``;
-
-describe("parseMemoryCompactionPlan", () => {
-  test("AC-1: returns the plan for a fenced JSON reply with one retire and one merge", () => {
-    expect(parseMemoryCompactionPlan(fenced({ retire: [retire], merge: [merge] }))).toEqual({
-      retire: [retire],
-      merge: [merge],
-    });
-  });
-
-  test("AC-2: reads an absent merge array as []", () => {
-    expect(parseMemoryCompactionPlan(JSON.stringify({ retire: [retire] }))).toEqual({ retire: [retire], merge: [] });
-  });
-
-  test("AC-3: reads an absent retire array as []", () => {
-    expect(parseMemoryCompactionPlan(JSON.stringify({ merge: [merge] }))).toEqual({ retire: [], merge: [merge] });
-  });
-
-  test("AC-4: returns null for a reply that is not JSON", () => {
-    expect(parseMemoryCompactionPlan("I could not find anything worth retiring.")).toBeNull();
-  });
-
-  test("AC-5: returns null when retire is present but is not an array", () => {
-    expect(parseMemoryCompactionPlan(JSON.stringify({ retire }))).toBeNull();
-  });
-
-  test("AC-6: returns null when a retire entry's reason is not a string", () => {
-    expect(parseMemoryCompactionPlan(JSON.stringify({ retire: [{ slug: "old-note", reason: 7 }] }))).toBeNull();
-  });
-
-  test.each([["a string"], [["a-note", 7]], [["a-note", null]]])(
-    "AC-7: returns null when a merge's from is not an array of strings: %j",
-    (from) => {
-      expect(parseMemoryCompactionPlan(JSON.stringify({ merge: [{ from, into: merge.into }] }))).toBeNull();
-    },
-  );
-
-  test("AC-8: returns null when a merge's into lacks a string body", () => {
-    const noBody = { slug: merge.into.slug, type: merge.into.type, description: merge.into.description };
-    expect(parseMemoryCompactionPlan(JSON.stringify({ merge: [{ from: merge.from, into: noBody }] }))).toBeNull();
-    expect(
-      parseMemoryCompactionPlan(JSON.stringify({ merge: [{ from: merge.from, into: { ...merge.into, body: 1 } }] })),
-    ).toBeNull();
-  });
-});
-
 describe("memoryCompactOp", () => {
   test("AC-9: has kind complete and name memory-compact", () => {
     expect(memoryCompactOp.kind).toBe("complete");
@@ -137,17 +84,39 @@ describe("memoryCompactOp", () => {
     expect(built.task.content).toBe(buildMemoryCompactPrompt(input));
   });
 
-  test("AC-15: parse returns null rather than throwing for an unusable reply", () => {
-    const ctx = buildCtx();
-    expect(() => memoryCompactOp.parse("not a plan", input, ctx)).not.toThrow();
-    expect(memoryCompactOp.parse("not a plan", input, ctx)).toBeNull();
-    expect(memoryCompactOp.parse(JSON.stringify({ retire: "everything" }), input, ctx)).toBeNull();
+  const selectionText = JSON.stringify({
+    retire: [{ slug: "old-note", reason: "shipped" }],
+    merge: [{ from: ["a", "b"], into: { slug: "ab", type: "project", description: "one line" } }],
+  });
+  const selection = JSON.parse(selectionText);
+
+  test("AC-1: parse answers truncated for a valid selection when the stop reason is length", () => {
+    expect(memoryCompactOp.parse(selectionText, input, buildCtx(), { stopReason: "length" })).toEqual({
+      kind: "truncated",
+    });
   });
 
-  test("AC-16: memoryCompactOp and parseMemoryCompactionPlan are importable from @/operations", async () => {
+  test("AC-2: parse answers the selection when the stop reason is stop", () => {
+    expect(memoryCompactOp.parse(selectionText, input, buildCtx(), { stopReason: "stop" })).toEqual({
+      kind: "reply",
+      value: selection,
+    });
+  });
+
+  test("AC-3: parse answers unparseable, without throwing, for prose and no reply metadata", () => {
+    const ctx = buildCtx();
+    expect(memoryCompactOp.parse("I cannot help", input, ctx)).toEqual({ kind: "unparseable" });
+    expect(memoryCompactOp.parse(JSON.stringify({ retire: "everything" }), input, ctx)).toEqual({
+      kind: "unparseable",
+    });
+  });
+
+  test("AC-16: memoryCompactOp, the selection parser and the merge op are importable from @/operations", async () => {
     const barrel = await import("@/operations");
     expect(barrel.memoryCompactOp.name).toBe("memory-compact");
-    expect(typeof barrel.parseMemoryCompactionPlan).toBe("function");
+    expect(typeof barrel.parseMemoryCompactSelection).toBe("function");
+    expect(barrel.memoryCompactMergeOp.name).toBe("memory-compact-merge");
+    expect("parseMemoryCompactionPlan" in barrel).toBe(false);
   });
 });
 
@@ -178,10 +147,5 @@ describe("parseMemoryCompactSelection", () => {
 
   test("US-003 AC-4: returns null for non-JSON", () => {
     expect(parseMemoryCompactSelection("not json")).toBeNull();
-  });
-
-  test("US-003 AC-15: memoryCompactOp.parse still returns the full plan with into.body", () => {
-    const plan = { retire: [retire], merge: [merge] };
-    expect(memoryCompactOp.parse(JSON.stringify(plan), input, buildCtx())).toEqual(plan);
   });
 });

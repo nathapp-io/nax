@@ -102,10 +102,10 @@ const REPLY_SECTION = [
   "Reply with only one JSON object and nothing else:",
   "{",
   '  "retire": [{ "slug": "<listed slug>", "reason": "why it no longer matters" }],',
-  '  "merge": [{ "from": ["<listed slug>", "<listed slug>"], "into": { "slug": "<slug>", "type": "<shared type: project|reference>", "description": "<one line>", "body": "<Markdown>" } }]',
+  '  "merge": [{ "from": ["<listed slug>", "<listed slug>"], "into": { "slug": "<slug>", "type": "<shared type: project|reference>", "description": "<one line>" } }]',
   "}",
   "Name a note in one action at most, and leave it in neither array when it should stay as it is; an empty array is a valid answer for either key.",
-  "A merge folds at least two listed sources of one type into a note of that same type, and keeps what is still true in them.",
+  "A merge folds at least two listed sources of one type into a note of that same type. Do not write the merged body here: it is written in a later call, one merge at a time.",
 ].join("\n");
 
 /**

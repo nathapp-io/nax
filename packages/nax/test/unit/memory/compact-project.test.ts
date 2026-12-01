@@ -99,13 +99,13 @@ describe("compactProjectMemory", () => {
   });
 
   // AC-9
-  test("closes the runtime once, after the op resolves", async () => {
+  test("closes the runtime once, after the select and merge calls resolve", async () => {
     const h = makeCompactProjectHarness();
 
     await compactProjectMemory(h.input);
 
     expect(h.calls.closes).toBe(1);
-    expect(h.calls.order).toEqual(["dispatch", "close"]);
+    expect(h.calls.order).toEqual(["dispatch", "dispatch", "close"]);
   });
 
   // AC-10

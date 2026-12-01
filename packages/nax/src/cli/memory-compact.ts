@@ -202,6 +202,10 @@ function textReport(outcome: MemoryCompactOutcome, surface: CompactSurface): Out
       return refused([INVALID_LINE, ...outcome.reasons.map((reason) => `  - ${reason}`)]);
     case "unsupported":
       return refused([UNSUPPORTED_LINE]);
+    case "truncated":
+    case "merges-failed":
+      // Placeholder until US-005 words these.
+      return refused([`Error: compaction did not apply: ${outcome.kind}`]);
   }
 }
 

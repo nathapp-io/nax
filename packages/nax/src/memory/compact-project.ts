@@ -45,9 +45,16 @@ import {
   validateMemoryCompactionPlan,
 } from "@nathapp/nax-agent/internal";
 import { type ConfiguredModel, type MemoryConfig, memoryConfigOf, type NaxConfig } from "@/config";
-import { type CallContext, callOp, type MemoryCompactInput, memoryCompactOp } from "@/operations";
+import {
+  type CallContext,
+  callOp,
+  type MemoryCompactInput,
+  type MemoryCompactSelection,
+  memoryCompactOp,
+} from "@/operations";
 import { createRuntime } from "@/runtime";
 import { readMemoryCompactFacts } from "./compact-facts";
+import { type MemoryCompactDroppedMerge, type MemoryCompactMergeRun, runMemoryCompactMerges } from "./compact-merges";
 import { memoryIndexFill } from "./fill";
 import type { MemoryHost } from "./host";
 
@@ -60,6 +67,8 @@ import type { MemoryHost } from "./host";
  */
 export interface MemoryCompactPreview {
   readonly plan: MemoryCompactionPlan;
+  /** The merges that could not be written and are not in the plan; `[]` when none was dropped. */
+  readonly dropped: readonly MemoryCompactDroppedMerge[];
   readonly fillBefore: number;
   readonly notesBefore: number;
   readonly notesAfter: number;
@@ -83,6 +92,8 @@ export type MemoryCompactOutcome =
   | { readonly kind: "dry-run"; readonly preview: MemoryCompactPreview }
   | { readonly kind: "nothing-to-compact"; readonly fill: number }
   | { readonly kind: "unparseable" }
+  | { readonly kind: "truncated" }
+  | { readonly kind: "merges-failed"; readonly dropped: readonly MemoryCompactDroppedMerge[] }
   | { readonly kind: "invalid"; readonly reasons: readonly string[] }
   | { readonly kind: "unsupported" };
 
@@ -198,33 +209,47 @@ async function readMirror(
   return { projectNotes, candidates: candidates_, fillBefore: memoryIndexFill(index, indexBytes) };
 }
 
-/** Run the one billed call, closing the runtime it needed on both exits. */
-async function dispatchPlan(
-  input: CompactProjectMemoryInput,
-  planInput: MemoryCompactInput,
-): Promise<MemoryCompactionPlan | null> {
-  const { ctx, close } = _compactProjectDeps.buildCallContext(input.config, input.repoRoot);
-  try {
-    return await _compactProjectDeps.callOp(ctx, memoryCompactOp, planInput);
-  } finally {
-    await close();
-  }
-}
-
 /** What the model stage came to: a plan worth previewing, or the outcome in its place. */
 type PlannedCompaction =
-  | { readonly kind: "planned"; readonly plan: MemoryCompactionPlan }
+  | {
+      readonly kind: "planned";
+      readonly plan: MemoryCompactionPlan;
+      readonly dropped: readonly MemoryCompactDroppedMerge[];
+    }
   | { readonly kind: "failed"; readonly outcome: MemoryCompactOutcome };
 
+/** The select call, read as a selection or as the outcome that stops the compaction. */
+async function selectCompaction(
+  ctx: CallContext,
+  planInput: MemoryCompactInput,
+  reads: CompactReads,
+): Promise<{ readonly selection: MemoryCompactSelection } | { readonly outcome: MemoryCompactOutcome }> {
+  const reply = await _compactProjectDeps.callOp(ctx, memoryCompactOp, planInput);
+  if (reply.kind === "truncated") return { outcome: { kind: "truncated" } };
+  if (reply.kind === "unparseable") return { outcome: { kind: "unparseable" } };
+  const selection = reply.value;
+  // The planner's own answer that no note overlaps or is stale: there is nothing to compact,
+  // not a plan to reject. The validator still refuses an empty plan at apply time (#3091).
+  if (selection.retire.length === 0 && selection.merge.length === 0) {
+    return { outcome: { kind: "nothing-to-compact", fill: reads.fillBefore } };
+  }
+  // The skeleton check: each merge stands in with its description as its body.
+  const skeleton: MemoryCompactionPlan = {
+    retire: selection.retire,
+    merge: selection.merge.map((m) => ({ from: m.from, into: { ...m.into, body: m.into.description } })),
+  };
+  const existing = new Set(reads.projectNotes.map((note) => note.slug));
+  const check = validateMemoryCompactionPlan(skeleton, reads.candidates, existing);
+  if (!check.ok) return { outcome: { kind: "invalid", reasons: check.reasons } };
+  return { selection };
+}
+
 /**
- * The billed half: the facts, the prompt's input, the one call, and the check.
+ * The billed half: the facts, the select call, one merge call per group, and the checks.
  *
- * The check is not a formality — it is the only thing between a model's reply and
- * a person's archive. It reads the same candidates the prompt listed and the
- * project notes whose slugs a merge target may not take (the mirror's own slugs
- * plus the repository's, since `host.notes("project")` merges them; the apply
- * re-checks the same question under its lock). Every reason it returns reaches
- * the surface, so one revision can answer all of them.
+ * Every call shares one CallContext, closed exactly once on every exit and before the caller
+ * previews anything. The check is not a formality — it is the only thing between a model's reply
+ * and a person's archive. Every reason it returns reaches the surface.
  */
 async function planCompaction(
   input: CompactProjectMemoryInput,
@@ -232,6 +257,7 @@ async function planCompaction(
   memory: MemoryConfig,
 ): Promise<PlannedCompaction> {
   const facts = await _compactProjectDeps.readFacts(input.repoRoot);
+  const model = compactionModelOf(input, memory);
   const planInput: MemoryCompactInput = {
     notes: reads.candidates,
     features: facts.features,
@@ -239,19 +265,33 @@ async function planCompaction(
     commits: facts.commits,
     fillPercent: percent(reads.fillBefore),
     targetPercent: percent(memory.compact.threshold),
-    model: compactionModelOf(input, memory),
+    model,
   };
-  const plan = await dispatchPlan(input, planInput);
-  if (plan === null) return { kind: "failed", outcome: { kind: "unparseable" } };
-  // The planner's own answer that no note overlaps or is stale: there is nothing to compact,
-  // not a plan to reject. The validator still refuses an empty plan at apply time (#3091).
+  const { ctx, close } = _compactProjectDeps.buildCallContext(input.config, input.repoRoot);
+  let selected: Awaited<ReturnType<typeof selectCompaction>>;
+  let run: MemoryCompactMergeRun;
+  try {
+    selected = await selectCompaction(ctx, planInput, reads);
+    if ("outcome" in selected) return { kind: "failed", outcome: selected.outcome };
+    run = await runMemoryCompactMerges({
+      ctx,
+      callOp: _compactProjectDeps.callOp,
+      merges: selected.selection.merge,
+      candidates: reads.candidates,
+      existingSlugs: new Set(reads.projectNotes.map((note) => note.slug)),
+      model,
+    });
+  } finally {
+    await close();
+  }
+  const plan: MemoryCompactionPlan = { retire: selected.selection.retire, merge: run.written };
   if (plan.retire.length === 0 && plan.merge.length === 0) {
-    return { kind: "failed", outcome: { kind: "nothing-to-compact", fill: reads.fillBefore } };
+    return { kind: "failed", outcome: { kind: "merges-failed", dropped: run.dropped } };
   }
   const existingSlugs = new Set(reads.projectNotes.map((note) => note.slug));
   const check = validateMemoryCompactionPlan(plan, reads.candidates, existingSlugs);
   if (!check.ok) return { kind: "failed", outcome: { kind: "invalid", reasons: check.reasons } };
-  return { kind: "planned", plan };
+  return { kind: "planned", plan, dropped: run.dropped };
 }
 
 /**
@@ -278,6 +318,7 @@ export async function compactProjectMemory(input: CompactProjectMemoryInput): Pr
 
   const preview: MemoryCompactPreview = {
     plan: planned.plan,
+    dropped: planned.dropped,
     fillBefore: reads.fillBefore,
     notesBefore: reads.projectNotes.length,
     notesAfter: notesAfterOf(planned.plan, reads.projectNotes.length, (await host.repositorySlugs?.()) ?? new Set()),

@@ -57,6 +57,7 @@ const NOTES_115: readonly MemoryNote[] = Array.from({ length: 115 }, (_, index) 
 /** The preview a compaction reaches once the person has approved it. */
 const PREVIEW: MemoryCompactPreview = {
   plan: { retire: [{ slug: "alpha", reason: "it shipped" }], merge: [] },
+  dropped: [],
   fillBefore: 0.85,
   notesBefore: 3,
   notesAfter: 2,

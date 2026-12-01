@@ -176,6 +176,16 @@ describe("buildMemoryCompactPrompt", () => {
     expect(prompt).toContain('"into": {');
   });
 
+  test("US-004 AC-4: the merge entry asks for no body, while every candidate body stays in the prompt", () => {
+    const prompt = buildMemoryCompactPrompt(input());
+    const reply = prompt.slice(prompt.indexOf("## Reply"));
+    expect(reply).toContain(
+      '"into": { "slug": "<slug>", "type": "<shared type: project|reference>", "description": "<one line>" }',
+    );
+    expect(reply).not.toContain('"body"');
+    for (const note of NOTES) expect(prompt).toContain(note.body);
+  });
+
   test("AC-11: only listed slugs may be retired or merged from, while a merge target may be new", () => {
     const prompt = buildMemoryCompactPrompt(input());
     expect(prompt).toContain("Feedback and user notes are never compaction candidates");
