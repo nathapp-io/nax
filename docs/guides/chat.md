@@ -77,7 +77,7 @@ See [Permissions](permissions.md) for the rule syntax and
 
 | Input | Effect |
 |:------|:-------|
-| `enter` | Send. `shift+enter` or `alt+enter` adds a newline. |
+| `enter` | Send. `shift+enter`, `alt+enter` and `ctrl+j` add a newline. `shift+enter` requires a terminal supporting the kitty keyboard protocol or xterm's `modifyOtherKeys`; `ctrl+j`, `alt+enter` or `\` then `enter` work in any terminal. If neither protocol is supported, `shift+enter` can submit instead of adding a newline. |
 | `@path` | Mention a file. Its contents go with the message, and the `@` menu completes paths. |
 | `ctrl+v` or `/image [path]` | Attach an image from the clipboard or a file. Images reach models that read images; a text-only model receives the path only. |
 | `/feature <name> [message]` | Load a feature's `spec.md` (and `prd.json`, when present) into the conversation. |
