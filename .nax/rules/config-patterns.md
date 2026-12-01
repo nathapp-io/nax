@@ -33,8 +33,11 @@ Later overrides earlier:
 
 1. `DEFAULT_CONFIG` (schema-derived)
 2. Global — `~/.nax/config.json`, then the per-machine `~/.nax/config.local.json` over it (#2827)
-3. Project — `<workdir>/.nax/config.json`
-4. CLI overrides
+3. Project — `<workdir>/.nax/config.json`, then the per-machine `<workdir>/.nax/config.local.json` over it (#3105; applied only when `config.json` exists in the same `.nax/` dir)
+4. Profile chain overlays
+5. CLI overrides
+
+Profile selection: `--profile` > `NAX_PROFILE` > project `config.local.json` > project `config.json` > global `config.json` (`resolveProfileNames`).
 
 Merge via `deepMergeConfig`, then `safeParse` once at the end.
 
