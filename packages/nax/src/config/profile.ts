@@ -10,7 +10,7 @@ import { NaxError } from "../errors";
 import { parseDotenv, resolveEnvVars, UnresolvedEnvVarError } from "./dotenv";
 import { rejectGlobalOnlyKeys } from "./global-only-keys";
 import { deepMergeConfig } from "./merger";
-import { globalConfigDir, projectConfigDir } from "./paths";
+import { globalConfigDir, PROJECT_LOCAL_CONFIG_FILE, projectConfigDir } from "./paths";
 
 interface ProfileEntry {
   name: string;
@@ -229,8 +229,8 @@ export function profileOverrideFromConfig(config: {
  * chain here; the strict layer loader that runs moments later raises the
  * real, path-named NaxError.
  */
-async function readProfileChainFromConfig(dir: string): Promise<string[]> {
-  const configFile = Bun.file(join(dir, "config.json"));
+async function readProfileChainFromConfig(dir: string, fileName = "config.json"): Promise<string[]> {
+  const configFile = Bun.file(join(dir, fileName));
   if (!(await configFile.exists())) return [];
   try {
     const config = await configFile.json();
@@ -247,7 +247,7 @@ function isDefaultOnlyChain(chain: string[]): boolean {
 
 /**
  * Resolves the active profile chain using priority:
- * CLI option > NAX_PROFILE env var > project config.json > global config.json > ["default"]
+ * CLI option > NAX_PROFILE env var > project config.local.json > project config.json > global config.json > ["default"]
  *
  * Every source accepts the comma form (and the CLI also the array form). The
  * config.json fallback applies project before global — consistent with the
@@ -265,8 +265,16 @@ export async function resolveProfileNames(
   const fromEnv = parseProfileList(env.NAX_PROFILE);
   if (fromEnv.length) return fromEnv;
 
+  // Project-local config.local.json beats project config.json; read only when
+  // config.json exists in the same dir (mirrors applyProjectLocalLayer).
+  const projDir = projectConfigDir(projectRoot);
+  if (await Bun.file(join(projDir, "config.json")).exists()) {
+    const localChain = await readProfileChainFromConfig(projDir, PROJECT_LOCAL_CONFIG_FILE);
+    if (!isDefaultOnlyChain(localChain)) return localChain;
+  }
+
   // Project config.json takes precedence over global config.json
-  const projectChain = await readProfileChainFromConfig(projectConfigDir(projectRoot));
+  const projectChain = await readProfileChainFromConfig(projDir);
   if (!isDefaultOnlyChain(projectChain)) return projectChain;
 
   // Fall back to global config.json

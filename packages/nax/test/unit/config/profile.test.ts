@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { cleanupTempDir, makeTempDir } from "@test/helpers";
-import { DEFAULT_CONFIG, NaxConfigSchema } from "@/config";
+import { DEFAULT_CONFIG, loadConfig, NaxConfigSchema } from "@/config";
 import {
   _profileDeps,
   listProfiles,
@@ -390,6 +390,62 @@ describe("config/profile", () => {
 
       const result = await resolveProfileNames({}, {}, projectDir);
       expect(result).toEqual(["default"]);
+    });
+
+    describe("project-local config.local.json profile", () => {
+      const writeNax = async (files: Record<string, unknown>) => {
+        const dir = join(projectDir, ".nax");
+        mkdirSync(dir, { recursive: true });
+        for (const [name, body] of Object.entries(files)) {
+          await Bun.write(join(dir, name), JSON.stringify(body));
+        }
+      };
+
+      test("AC-1: local profile beats project config profile", async () => {
+        await writeNax({ "config.json": { profile: "team" }, "config.local.json": { profile: "mine" } });
+        expect(await resolveProfileNames({}, {}, projectDir)).toEqual(["mine"]);
+      });
+
+      test('AC-2: local "default" falls through to project profile', async () => {
+        await writeNax({ "config.json": { profile: "team" }, "config.local.json": { profile: "default" } });
+        expect(await resolveProfileNames({}, {}, projectDir)).toEqual(["team"]);
+      });
+
+      test("AC-3: no local file keeps the project profile", async () => {
+        await writeNax({ "config.json": { profile: "team" } });
+        expect(await resolveProfileNames({}, {}, projectDir)).toEqual(["team"]);
+      });
+
+      test("AC-4: NAX_PROFILE beats the local profile", async () => {
+        await writeNax({ "config.json": {}, "config.local.json": { profile: "mine" } });
+        expect(await resolveProfileNames({}, { NAX_PROFILE: "envp" }, projectDir)).toEqual(["envp"]);
+      });
+
+      test("AC-5: CLI profile beats the local profile", async () => {
+        await writeNax({ "config.json": {}, "config.local.json": { profile: "mine" } });
+        expect(await resolveProfileNames({ profile: "clip" }, {}, projectDir)).toEqual(["clip"]);
+      });
+
+      test("AC-6: local profile comma form yields a chain", async () => {
+        await writeNax({ "config.json": {}, "config.local.json": { profile: "a,b" } });
+        expect(await resolveProfileNames({}, {}, projectDir)).toEqual(["a", "b"]);
+      });
+
+      test("AC-7/AC-8: loadConfig applies the local profile's overlay and reports its name", async () => {
+        await writeNax({
+          "config.json": {},
+          "config.local.json": { profile: "mine" },
+          "profiles/mine.json": { execution: { costLimit: 40 } },
+        });
+        const config = await loadConfig(projectDir);
+        expect(config.execution.costLimit).toBe(40);
+        expect(config.profile).toBe("mine");
+      });
+
+      test("AC-9: local profile is ignored when config.json does not exist", async () => {
+        await writeNax({ "config.local.json": { profile: "mine" } });
+        expect(await resolveProfileNames({}, {}, projectDir)).toEqual(["default"]);
+      });
     });
 
     test("resolveProfileName (singular) returns the last meaningful name for back-compat", async () => {
