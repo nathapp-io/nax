@@ -368,3 +368,14 @@ describe("configJsonCommand — interaction (koda #207)", () => {
     expect(document().interaction).toBeUndefined();
   });
 });
+
+describe("configJsonCommand — project local source", () => {
+  test("AC-10 sources.projectLocal is the local file's path", async () => {
+    const local = join(tempProject, ".nax", "config.local.json");
+    writeJsonFile(local, {});
+
+    await configJsonCommand({ dir: tempProject });
+
+    expect(document().sources?.projectLocal).toBe(local);
+  });
+});
