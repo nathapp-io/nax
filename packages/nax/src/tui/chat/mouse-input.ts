@@ -1,5 +1,6 @@
 import { PassThrough } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
+import { translateNewlineKeys } from "./newline-keys";
 
 export const ENABLE_MOUSE = "\u001b[?1003h\u001b[?1006h";
 export const DISABLE_MOUSE = "\u001b[?1006l\u001b[?1003l";
@@ -39,7 +40,7 @@ export interface MouseEvents {
   subscribe(listener: (event: MouseEvent) => void): () => void;
 }
 export interface MouseInput {
-  /** What Ink reads: the source with every complete SGR mouse report removed. */
+  /** What Ink reads: the source with every complete SGR mouse report removed and its newline keys translated. */
   readonly stdin: NodeJS.ReadStream;
   readonly events: MouseEvents;
   dispose(): void;
@@ -174,7 +175,7 @@ export function createMouseInput(source: MouseSource): MouseInput {
     pending = result.pending;
     held = hold;
     const forward = hold ? result.keys.slice(0, result.keys.length - hold.length) : result.keys;
-    if (forward) stdin.write(forward);
+    if (forward) stdin.write(translateNewlineKeys(forward));
     if (hold) flushHandle = _mouseInputDeps.setTimeout(flushHeld, ESC_FLUSH_MS);
   };
   source.on("data", onData);

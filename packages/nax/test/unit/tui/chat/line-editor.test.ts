@@ -221,6 +221,22 @@ describe("editLine — movement", () => {
   });
 });
 
+describe("editLine — ctrl+j newline", () => {
+  test("AC-13 ctrl+j inserts a newline at the cursor, exactly as shift+return does", () => {
+    expect(editLine(at("ab", 1), press("j", { ctrl: true }))).toEqual({
+      kind: "edit",
+      state: { text: "a\nb", cursor: 2 },
+    });
+  });
+
+  test("AC-14 ctrl+j on an empty prompt inserts a newline instead of submitting", () => {
+    expect(editLine(EMPTY_EDITOR, press("j", { ctrl: true }))).toEqual({
+      kind: "edit",
+      state: { text: "\n", cursor: 1 },
+    });
+  });
+});
+
 describe("editLine — line and word deletes", () => {
   test("ctrl+w deletes the word before the cursor", () => {
     // AC-11
