@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { CLEAR_ALT_SCREEN, ENTER_ALT_SCREEN, LEAVE_ALT_SCREEN } from "./alt-screen";
 import { ChatApp, type ChatAppProps } from "./ChatApp";
 import { createMouseInput, DISABLE_MOUSE, ENABLE_MOUSE } from "./mouse-input";
+import { DISABLE_KEY_MODES, ENABLE_KEY_MODES } from "./newline-keys";
 import {
   chatTitle,
   chatTitleFrame,
@@ -71,6 +72,14 @@ function projectName(props: ChatAppProps): string {
  * `exit` handler when the process leaves without unmounting (an uncaught error). A renderer
  * that throws restores before the error escapes, so a broken screen does not strand the
  * user's terminal in the alternate buffer.
+ *
+ * On a TTY the mount also asks the terminal for its richer keyboard reporting — the kitty
+ * keyboard protocol (flag 1, disambiguate) and xterm's modifyOtherKeys — so shift+enter and
+ * alt+enter reach the prompt as a newline instead of a submit (US-002). Both requests ride
+ * beside the mouse modes and are given back beside them, on every path the mouse is: once,
+ * on a TTY, including the restore a renderer that threw leaves behind. A terminal that
+ * supports neither ignores the requests, which are private-mode sequences, and keeps sending
+ * today's bytes.
  *
  * On a TTY the mount also takes the terminal title (US-008): it saves the title the user had,
  * writes the project's name, and keeps it current as `ChatApp` reports its turns starting and
@@ -151,6 +160,9 @@ export function renderChat(props: ChatAppProps): Instance {
     stopRepaint();
     removeResize?.();
     removeExit?.();
+    // The key modes are given back before the mouse, on the same paths and once only, like
+    // the mouse itself — including the restore of a mount that threw before it asked for them.
+    if (isTTY) _renderChatDeps.write(DISABLE_KEY_MODES);
     if (isTTY) _renderChatDeps.write(DISABLE_MOUSE);
     _renderChatDeps.write(LEAVE_ALT_SCREEN);
     if (titleSaved) _renderChatDeps.write(POP_TITLE);
@@ -192,6 +204,11 @@ export function renderChat(props: ChatAppProps): Instance {
     });
     if (isTTY) {
       _renderChatDeps.write(ENABLE_MOUSE);
+      // The key modes ride beside the mouse modes, in the same write order the restore undoes:
+      // the kitty protocol asks for richer Enter reporting and xterm's modifyOtherKeys reports
+      // its own; the prompt's newline keys need both. A terminal that supports neither ignores
+      // the private-mode requests and keeps sending today's bytes.
+      _renderChatDeps.write(ENABLE_KEY_MODES);
       _renderChatDeps.write(PUSH_TITLE);
       titleSaved = true;
       showTitle(false);

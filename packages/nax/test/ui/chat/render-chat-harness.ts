@@ -15,14 +15,15 @@ import { isValidElement, type ReactNode } from "react";
 import { type ChatHost, createChatHost, createChatStorage } from "@/chat";
 import { _renderChatDeps, ENTER_ALT_SCREEN, LEAVE_ALT_SCREEN } from "@/tui/chat";
 import { createMouseInput, DISABLE_MOUSE, ENABLE_MOUSE } from "@/tui/chat/mouse-input";
+import { DISABLE_KEY_MODES, ENABLE_KEY_MODES } from "@/tui/chat/newline-keys";
 import { POP_TITLE, PUSH_TITLE } from "@/tui/chat/terminal-title";
 
 /** The title a TTY mount writes for the host's own project, idle — no turn has started yet. */
 export const IDLE_TITLE = "\u001b]0;nax · repo\u0007";
-/** What a TTY mount writes after the first frame: the mouse, then the title it saved. */
-export const MOUNT_WRITES = [ENTER_ALT_SCREEN, ENABLE_MOUSE, PUSH_TITLE, IDLE_TITLE];
-/** What a restore adds after the unmount: mouse off, leave the screen, then the title back. */
-export const RESTORE_WRITES = [DISABLE_MOUSE, LEAVE_ALT_SCREEN, POP_TITLE];
+/** What a TTY mount writes after the first frame: the mouse and key modes, then the saved title. */
+export const MOUNT_WRITES = [ENTER_ALT_SCREEN, ENABLE_MOUSE, ENABLE_KEY_MODES, PUSH_TITLE, IDLE_TITLE];
+/** What a restore adds after the unmount: key modes and mouse off, leave the screen, title back. */
+export const RESTORE_WRITES = [DISABLE_KEY_MODES, DISABLE_MOUSE, LEAVE_ALT_SCREEN, POP_TITLE];
 
 /** The seams as the module shipped them, for the `afterEach` restore each test file runs. */
 export const originalDeps = { ..._renderChatDeps };
