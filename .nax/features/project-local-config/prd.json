@@ -3,7 +3,7 @@
   "feature": "project-local-config",
   "branchName": "feat/project-local-config",
   "createdAt": "2026-12-01T13:34:12.563Z",
-  "updatedAt": "2026-12-01T13:58:12.360Z",
+  "updatedAt": "2026-12-01T14:04:52.972Z",
   "userStories": [
     {
       "id": "US-001",
@@ -253,14 +253,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Three established CLI modules add source metadata, key-path enumeration and an existing deep merge without changing credential handling or masking; ordinary failing-test-first output assertions cover the key-only header and backward compatibility."
+        "reasoning": "Three established CLI modules add source metadata, key-path enumeration and an existing deep merge without changing credential handling or masking; ordinary failing-test-first output assertions cover the key-only header and backward compatibility.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/cli/config-display.ts",
@@ -296,7 +299,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "5809049f1bc8340d4d0b412e6b8bcf2e346852c3"
     },
     {
       "id": "US-005",
