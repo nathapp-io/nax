@@ -47,6 +47,7 @@ describe("buildStagedManifest", () => {
         ".": { types: "./dist/index.d.ts", import: "./dist/index.js" },
         "./internal": { types: "./dist/internal.d.ts", import: "./dist/internal.js" },
         "./mcp": { types: "./dist/mcp/index.d.ts", import: "./dist/mcp/index.js" },
+        "./web": { types: "./dist/web/public.d.ts", import: "./dist/web/public.js" },
         "./credentials": { types: "./dist/light/credentials.d.ts", import: "./dist/light/credentials.js" },
         "./runtime": { types: "./dist/light/runtime.d.ts", import: "./dist/light/runtime.js" },
         "./redact": { types: "./dist/light/redact.d.ts", import: "./dist/light/redact.js" },
@@ -72,6 +73,7 @@ describe("buildStagedManifest", () => {
       "dist/index.d.ts",
       "dist/internal.d.ts",
       "dist/mcp/index.d.ts",
+      "dist/web/public.d.ts",
       "dist/light/credentials.d.ts",
       "dist/light/runtime.d.ts",
       "dist/light/redact.d.ts",
@@ -81,12 +83,13 @@ describe("buildStagedManifest", () => {
     }
   });
 
-  test("maps the ./mcp subpath and the light subpaths to dist", () => {
+  test("maps the ./mcp and ./web subpaths and the light subpaths to dist", () => {
     const staged = buildStagedManifest(source, OPTS);
     expect(staged.exports).toEqual({
       ".": { types: "./dist/index.d.ts", import: "./dist/index.js" },
       "./internal": { types: "./dist/internal.d.ts", import: "./dist/internal.js" },
       "./mcp": { types: "./dist/mcp/index.d.ts", import: "./dist/mcp/index.js" },
+      "./web": { types: "./dist/web/public.d.ts", import: "./dist/web/public.js" },
       "./credentials": { types: "./dist/light/credentials.d.ts", import: "./dist/light/credentials.js" },
       "./runtime": { types: "./dist/light/runtime.d.ts", import: "./dist/light/runtime.js" },
       "./redact": { types: "./dist/light/redact.d.ts", import: "./dist/light/redact.js" },

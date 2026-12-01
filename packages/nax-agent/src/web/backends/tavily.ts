@@ -12,6 +12,7 @@ import {
   fetchSearchJson,
   malformedAnswer,
   recordOf,
+  resolveSearchKey,
   type SearchRequest,
   searchBaseUrl,
   toSearchResults,
@@ -36,9 +37,11 @@ export function createTavilyBackend(opts: TavilyOptions): SearchBackend {
   return {
     id: BACKEND,
     search: async (query, searchOpts): Promise<readonly WebSearchResult[]> => {
+      const key = opts.apiKey;
+      const apiKey = typeof key === "function" ? await resolveSearchKey(BACKEND, key, searchOpts.signal) : key;
       const body = await fetchSearchJson({
         backend: BACKEND,
-        request: tavilyRequest({ url, apiKey: opts.apiKey, query, limit: searchOpts.limit }),
+        request: tavilyRequest({ url, apiKey, query, limit: searchOpts.limit }),
         ...(searchOpts.signal !== undefined ? { signal: searchOpts.signal } : {}),
       });
       return toSearchResults({

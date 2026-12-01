@@ -33,3 +33,12 @@ export interface WebExposureSnapshot {
  * a long session holds a bounded amount of state rather than every link a page ever named.
  */
 export const WEB_SEEN_URL_CAP = 2000;
+
+/**
+ * A search backend's key: the key itself, or a function the backend calls once per search.
+ *
+ * The function form lets a host read the key from its own store on every search, so a key it
+ * revokes stops working at the next search rather than when the session ends. The backend never
+ * caches what the function answers.
+ */
+export type SearchKey = string | (() => Promise<string | undefined>);

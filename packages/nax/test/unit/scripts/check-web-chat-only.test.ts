@@ -147,6 +147,41 @@ describe("check-web-chat-only", () => {
     expect(findWebChatOnlyViolations(root).map((v) => v.names)).toEqual([["createSearchBackend"]]);
   });
 
+  test("createSessionWeb from the public web entry outside the wiring file fails and is named", () => {
+    writeFixture(
+      "src/workflow/x.ts",
+      'import { createSessionWeb } from "@nathapp/nax-agent/web";\n\nexport const w = createSessionWeb;\n',
+    );
+
+    const result = runWebChatOnlyGate(root);
+
+    expect(result.exitCode).toBe(1);
+    expect(findWebChatOnlyViolations(root)).toMatchObject([
+      { file: "src/workflow/x.ts", line: 1, names: ["createSessionWeb"] },
+    ]);
+  });
+
+  test("a factory from the public web entry is fenced like the internal one", () => {
+    writeFixture("src/bot/x.ts", 'import { createWebToolProvider } from "@nathapp/nax-agent/web";\n');
+
+    expect(findWebChatOnlyViolations(root).map((v) => v.names)).toEqual([["createWebToolProvider"]]);
+  });
+
+  test("the wiring file may import createSessionWeb", () => {
+    writeFixture(
+      ALLOWED_WEB_FILE,
+      'import { createSessionWeb } from "@nathapp/nax-agent/internal";\n\nexport const w = createSessionWeb;\n',
+    );
+
+    expect(runWebChatOnlyGate(root).exitCode).toBe(0);
+  });
+
+  test("a type-only import from the public web entry is not a violation", () => {
+    writeFixture("src/bot/x.ts", 'import type { SessionWeb } from "@nathapp/nax-agent/web";\n');
+
+    expect(findWebChatOnlyViolations(root)).toEqual([]);
+  });
+
   test("a name imported from somewhere other than the internal entry is not a violation", () => {
     writeFixture("src/bot/x.ts", 'import { createWebToolProvider } from "./local-web";\n');
 
@@ -230,9 +265,10 @@ describe("check-web-chat-only", () => {
     expect(stderr).toContain("src/workflow/x.ts");
   });
 
-  test("the four factory names are exactly the fenced set", () => {
+  test("the factory names are exactly the fenced set", () => {
     expect([...WEB_FACTORY_NAMES].sort()).toEqual([
       "createSearchBackend",
+      "createSessionWeb",
       "createWebExposure",
       "createWebExposureGuard",
       "createWebToolProvider",

@@ -125,6 +125,39 @@ export function searchFailure(
 }
 
 /**
+ * The key one search is sent with, from a host's key function, called now for this search only.
+ *
+ * The lookup runs under the same budget and cancellation as the request it precedes, so a host
+ * store that never answers cannot stall the search past `SEARCH_TIMEOUT_MS`. A function that
+ * throws, answers nothing or runs out of time fails the search with `WEB_SEARCH_FAILED` naming
+ * only the backend: the key and the host's own error never reach the message, which the model
+ * reads. A caller's abort fails it as an aborted search. A string key never comes here: the
+ * backends use it as it is, without an `await`, so a search's deadline is armed in the same tick
+ * it starts.
+ */
+export async function resolveSearchKey(
+  backend: WebSearchBackendId,
+  key: () => Promise<string | undefined>,
+  signal?: AbortSignal,
+): Promise<string> {
+  const deadline = startDeadline({ backend, signal });
+  let resolved: string | undefined;
+  try {
+    resolved = await untilAborted(key(), deadline);
+  } catch {
+    // Only the backend reaches the message: the host's own failure may carry anything.
+    if (signal?.aborted === true) throw searchFailure("the search was aborted", { backend });
+    resolved = undefined;
+  } finally {
+    deadline.release();
+  }
+  if (resolved === undefined || resolved === "") {
+    throw searchFailure(`${backend} search key is unavailable`, { backend });
+  }
+  return resolved;
+}
+
+/**
  * The failure an answer of the wrong shape raises. `detail` says what was missing, because a
  * model reading the message cannot inspect the body it came from.
  */

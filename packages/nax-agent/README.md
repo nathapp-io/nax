@@ -17,6 +17,7 @@ Requires **Node.js >= 22.19.0**. The package is ESM only and ships no Bun code: 
 - **`@nathapp/nax-agent`** is the supported entry. Every export is named, and none starts with `_`. Its exact names are pinned in [`api/nax-agent.api.txt`](api/nax-agent.api.txt), which CI compares with the built declarations.
 - **`@nathapp/nax-agent/internal`** is **nax-only and outside semver.** nax bundles this package and reaches below the public entry for shared helpers, `NaxError`, deep modules and the `_*Deps` test seams. Names, shapes and behaviour there can change in any release, patch included, and a change there is not a breaking change. Do not import it from another project.
 - **`@nathapp/nax-agent/mcp`** — the shared MCP connection layer; see below.
+- **`@nathapp/nax-agent/web`** — web search and fetch for a native session; see [Web tools](#web-tools-nathappnax-agentweb).
 - **`@nathapp/nax-agent/credentials`**, **`/runtime`** and **`/redact`** are light entries; see [Light entries](#light-entries).
 
 ## Process-wide slots
@@ -148,6 +149,46 @@ await connection.close();                           // waits for the process; SI
 - `onClose` reports a stdio server that exits on its own; HTTP has no such signal.
 - The facade (`createAgentSession`) has no `mcpServers` option: wrap MCP tools as
   `EmbedderTool`s yourself.
+
+## Web tools (`@nathapp/nax-agent/web`)
+
+Web search and fetch for a native session, with the posture `nax chat` uses: once the session has
+read the web it is *exposed*, and from then on it asks before a `git push`, a command outside the
+sandbox or with full network access, and a fetch of a URL the session was not shown. The root
+entry never loads it.
+
+```ts
+import { nativeBackend } from "@nathapp/nax-agent";
+import { createSearchBackend, createSessionWeb, extractWebUrls } from "@nathapp/nax-agent/web";
+
+const web = createSessionWeb({
+  search: createSearchBackend({ id: "tavily", apiKey: () => myVault.get("tavily") }), // per search
+  maxResults: 8,
+  fetch: { maxBytes: 200_000, timeoutMs: 15_000 },
+  remoteHosts: ["github.com"],          // your repository's git hosts, kept after exposure
+  snapshot: await loadSnapshot(id),     // a stored exposure, on resume
+});
+web.exposure.onChange((snapshot) => saveSnapshot(id, snapshot)); // persist on every change
+const backend = nativeBackend({
+  model: "openai/gpt-5.4-mini",
+  toolProviders: [web.provider],
+  sandbox: web.sandbox,
+  hostPorts: { webExposure: web.guard },
+});
+web.exposure.recordUrls(extractWebUrls(userMessage)); // URLs the person typed need no ask
+```
+
+- `myVault`, `loadSnapshot` and `saveSnapshot` stand for your host's own key store and session
+  storage: nax-agent persists neither.
+- Omit `search` for fetch only; fetch needs no key. A key function runs under the search's own
+  15 s budget and the turn's cancellation; one that throws, answers nothing or runs out of time
+  fails that one search as a tool error.
+- With no `sandbox` (or one with no `allowedDomains`), the session opens with every host routed
+  through the sandbox proxy (`["*"]`), so the guard can narrow it after exposure to
+  `exposedAllowedDomains` (default `DEFAULT_WEB_EXPOSED_DOMAINS`: package registries and GitHub
+  content hosts) plus `remoteHosts`. A configured list is used as it is and intersects the exposed one.
+- Record only text a person typed with `recordUrls`; never text the model or your host composed.
+- `searchBaseUrl` (a self-hosted searxng) exempts that one origin from the private-address check.
 
 ## Status and roadmap
 

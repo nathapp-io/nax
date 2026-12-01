@@ -20,5 +20,4 @@ export {
   type ChatWebResult,
   createChatWeb,
   gitRemoteHostsOf,
-  searchAllowOrigins,
 } from "./wiring";

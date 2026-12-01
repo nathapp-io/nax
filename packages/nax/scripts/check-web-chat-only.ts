@@ -3,8 +3,8 @@
  * CI gate: the web tool factories are `nax chat`'s alone.
  *
  * `createWebToolProvider`, `createWebExposureGuard`, `createWebExposure` and `createSearchBackend`
- * are the four pieces of a session that may read the web. They are only coherent together, and
- * only inside a chat session: the provider records what the session read into the exposure, the
+ * (and `createSessionWeb`, which builds the first three together) are the pieces of a session
+ * that may read the web. They are only coherent together, and only inside a chat session: the provider records what the session read into the exposure, the
  * guard decides what an exposed session may then do, and `openChatSession` is the one place that
  * persist that state, publishes it to the footer and hands the guard to chat subagents.
  *
@@ -13,8 +13,8 @@
  * and whose network swap would be process-wide. So the factories are fenced to the one file that
  * wires a chat session: `src/chat/web/wiring.ts` (US-020).
  *
- * What counts as a violation: a named import (or re-export) of one of the four factories from
- * `@nathapp/nax-agent/internal`, anywhere under `src/` other than the wiring file. Multi-line
+ * What counts as a violation: a named import (or re-export) of one of the fenced factories from
+ * `@nathapp/nax-agent/internal` or `@nathapp/nax-agent/web`, anywhere under `src/` other than the wiring file. Multi-line
  * import lists and aliased imports match; a factory named only in a comment does not — comments are
  * stripped before scanning, so the prose in a dozen modules explaining what it deliberately does
  * not do stays legal.
@@ -38,13 +38,15 @@ export const WEB_FACTORY_NAMES = [
   "createSearchBackend",
   "createWebToolProvider",
   "createWebExposureGuard",
+  "createSessionWeb",
 ] as const;
 
 /**
- * The entry the factories come from. A deeper path under it is matched too: `internal/web` would
- * otherwise be an unguarded way to reach the same barrel.
+ * The entries the factories come from: nax's own `/internal`, and the public `/web` entry an
+ * embedder uses. A deeper path under either is matched too: `internal/web` would otherwise be an
+ * unguarded way to reach the same barrel.
  */
-const INTERNAL_ENTRY = String.raw`@nathapp\/nax-agent\/internal(?:\/[^"']*)?`;
+const INTERNAL_ENTRY = String.raw`@nathapp\/nax-agent\/(?:internal|web)(?:\/[^"']*)?`;
 
 /**
  * One `import … from "@nathapp/nax-agent/internal"` or `export … from` statement, with its clause
@@ -57,7 +59,7 @@ const INTERNAL_IMPORT_RE = new RegExp(
   "g",
 );
 
-/** Any of the four factory names, on word boundaries so `createWebExposureGuard` is not read as `createWebExposure`. */
+/** Any of the fenced factory names, on word boundaries so `createWebExposureGuard` is not read as `createWebExposure`. */
 const FACTORY_NAME_RE = new RegExp(String.raw`\b(?:${WEB_FACTORY_NAMES.join("|")})\b`, "g");
 
 /** One file importing a fenced factory, with the names it takes and where the statement starts. */
