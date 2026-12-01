@@ -15,6 +15,7 @@ import {
   fetchSearchJson,
   malformedAnswer,
   recordOf,
+  resolveSearchKey,
   type SearchRequest,
   searchBaseUrl,
   toSearchResults,
@@ -39,9 +40,11 @@ export function createBraveBackend(opts: BraveOptions): SearchBackend {
   return {
     id: BACKEND,
     search: async (query, searchOpts): Promise<readonly WebSearchResult[]> => {
+      const key = opts.apiKey;
+      const apiKey = typeof key === "function" ? await resolveSearchKey(BACKEND, key) : key;
       const body = await fetchSearchJson({
         backend: BACKEND,
-        request: braveRequest({ base, apiKey: opts.apiKey, query, limit: searchOpts.limit }),
+        request: braveRequest({ base, apiKey, query, limit: searchOpts.limit }),
         ...(searchOpts.signal !== undefined ? { signal: searchOpts.signal } : {}),
       });
       return toSearchResults({

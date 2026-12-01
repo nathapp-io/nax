@@ -20,6 +20,7 @@ import {
   fetchSearchJson,
   malformedAnswer,
   recordOf,
+  resolveSearchKey,
   type SearchRequest,
   SNIPPET_MAX_CHARS,
   searchBaseUrl,
@@ -45,9 +46,11 @@ export function createExaBackend(opts: ExaOptions): SearchBackend {
   return {
     id: BACKEND,
     search: async (query, searchOpts): Promise<readonly WebSearchResult[]> => {
+      const key = opts.apiKey;
+      const apiKey = typeof key === "function" ? await resolveSearchKey(BACKEND, key) : key;
       const body = await fetchSearchJson({
         backend: BACKEND,
-        request: exaRequest({ url, apiKey: opts.apiKey, query, limit: searchOpts.limit }),
+        request: exaRequest({ url, apiKey, query, limit: searchOpts.limit }),
         ...(searchOpts.signal !== undefined ? { signal: searchOpts.signal } : {}),
       });
       return toSearchResults({

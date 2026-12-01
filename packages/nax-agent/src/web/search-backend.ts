@@ -16,11 +16,12 @@ import { createBraveBackend } from "./backends/brave.ts";
 import { createExaBackend } from "./backends/exa.ts";
 import { createSearxngBackend } from "./backends/searxng.ts";
 import { createTavilyBackend } from "./backends/tavily.ts";
-import type { WebSearchBackendId, WebSearchResult } from "./types.ts";
+import type { SearchKey, WebSearchBackendId, WebSearchResult } from "./types.ts";
 
 // The transport's seam belongs to the transport, but a test of any backend reaches for it
 // here: one import path for the machinery a search is made through.
 export { _webSearchDeps } from "./search-request.ts";
+export type { SearchKey } from "./types.ts";
 
 /** One search service, as the web tool sees it: an id to report and one call to make. */
 export interface SearchBackend {
@@ -37,7 +38,8 @@ export interface SearchOptions {
 /** What a backend is built from: which service, its key, and any base URL that overrides it. */
 export interface SearchBackendOptions {
   readonly id: WebSearchBackendId;
-  readonly apiKey?: string;
+  /** The key, or a function called once per search for it (see `SearchKey`). */
+  readonly apiKey?: SearchKey;
   readonly baseUrl?: string;
 }
 
