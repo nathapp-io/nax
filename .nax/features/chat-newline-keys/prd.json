@@ -3,7 +3,7 @@
   "feature": "chat-newline-keys",
   "branchName": "feat/chat-newline-keys",
   "createdAt": "2026-12-01T04:05:33.449Z",
-  "updatedAt": "2026-12-01T04:30:50.256Z",
+  "updatedAt": "2026-12-01T04:42:44.632Z",
   "userStories": [
     {
       "id": "US-001",
@@ -38,8 +38,8 @@
         "keyboard"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
