@@ -53,7 +53,7 @@ export interface NativeCompleteResult {
    * Absent on the protocol-error return, where no provider answered and there is
    * no stop reason to report.
    */
-  stopReason?: "stop" | "length" | "tool_use" | "content_filter" | "error";
+  readonly stopReason?: "stop" | "length" | "tool_use" | "content_filter" | "error";
   adapterFailure?: AdapterFailure;
 }
 
