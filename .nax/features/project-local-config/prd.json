@@ -3,7 +3,7 @@
   "feature": "project-local-config",
   "branchName": "feat/project-local-config",
   "createdAt": "2026-12-01T13:34:12.563Z",
-  "updatedAt": "2026-12-01T13:49:37.635Z",
+  "updatedAt": "2026-12-01T13:53:32.229Z",
   "userStories": [
     {
       "id": "US-001",
@@ -100,14 +100,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "One existing resolver and its tests gain a standard, existence-gated profile source; profile-name validation, permission resolution and global-only guards remain unchanged, so single-session failing-test-first implementation is sufficient."
+        "reasoning": "One existing resolver and its tests gain a standard, existence-gated profile source; profile-name validation, permission resolution and global-only guards remain unchanged, so single-session failing-test-first implementation is sufficient.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/config/profile.ts",
@@ -131,7 +134,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "5c8e5f771c372545bc51a4381af179e057069ede"
     },
     {
       "id": "US-003",
