@@ -247,7 +247,7 @@ describe("project local config — sources and header", () => {
 
   test("AC-3 default view prints the local path after the project line", async () => {
     const local = writeLocal({});
-    await configCommand(DEFAULT_CONFIG as NaxConfig, { dir: root });
+    await configCommand(DEFAULT_CONFIG, { dir: root });
     const projectIdx = lines.findIndex((l) => l.startsWith("// Project config:"));
     expect(projectIdx).toBeGreaterThan(-1);
     expect(lines[projectIdx + 1]).toBe(`// Project local config: ${local}`);
@@ -255,7 +255,7 @@ describe("project local config — sources and header", () => {
 
   test("AC-4 prints sorted leaf key paths, naming null deletions", async () => {
     writeLocal({ mcp: { servers: { docs: { command: null, args: null, url: "https://x" } } } });
-    await configCommand(DEFAULT_CONFIG as NaxConfig, { dir: root });
+    await configCommand(DEFAULT_CONFIG, { dir: root });
     expect(lines).toContain(
       "// Project local config sets: mcp.servers.docs.args, mcp.servers.docs.command, mcp.servers.docs.url",
     );
@@ -263,19 +263,19 @@ describe("project local config — sources and header", () => {
 
   test("AC-5 does not leak values into the header", async () => {
     writeLocal({ quality: { commands: { test: "bun test --secret-flag" } } });
-    await configCommand(DEFAULT_CONFIG as NaxConfig, { dir: root });
+    await configCommand(DEFAULT_CONFIG, { dir: root });
     expect(header().some((l) => l.includes("--secret-flag"))).toBe(false);
     expect(header().some((l) => l.includes("quality.commands.test"))).toBe(true);
   });
 
   test("AC-6 prints no local line when the file is absent", async () => {
-    await configCommand(DEFAULT_CONFIG as NaxConfig, { dir: root });
+    await configCommand(DEFAULT_CONFIG, { dir: root });
     expect(lines.some((l) => l.includes("Project local config"))).toBe(false);
   });
 
   test("AC-7 explain view prints the local path with # marker", async () => {
     const local = writeLocal({ execution: { costLimit: 1 } });
-    await configCommand(DEFAULT_CONFIG as NaxConfig, { dir: root, explain: true });
+    await configCommand(DEFAULT_CONFIG, { dir: root, explain: true });
     expect(lines).toContain(`# Project local config: ${local}`);
   });
 });
