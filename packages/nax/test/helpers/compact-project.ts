@@ -214,6 +214,7 @@ function compactionHost(
     },
     applyCompaction: async (applyInput) => {
       markApplied();
+      calls.order.push("apply");
       calls.apply.push(applyInput);
       return COMPACT_RESULT;
     },

@@ -177,7 +177,7 @@ describe("compactProjectMemory — select then merge", () => {
     await compactProjectMemory(input);
 
     expect(h.calls.buildCallContext).toHaveLength(1);
-    expect(order).toEqual(["dispatch", "dispatch", "dispatch", "close", "confirm"]);
+    expect(order).toEqual(["dispatch", "dispatch", "dispatch", "close", "confirm", "apply"]);
     expect(h.calls.apply).toHaveLength(1);
   });
 

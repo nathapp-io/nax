@@ -105,7 +105,7 @@ describe("compactProjectMemory", () => {
     await compactProjectMemory(h.input);
 
     expect(h.calls.closes).toBe(1);
-    expect(h.calls.order).toEqual(["dispatch", "dispatch", "close"]);
+    expect(h.calls.order).toEqual(["dispatch", "dispatch", "close", "apply"]);
   });
 
   // AC-10
