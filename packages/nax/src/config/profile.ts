@@ -10,7 +10,7 @@ import { NaxError } from "../errors";
 import { parseDotenv, resolveEnvVars, UnresolvedEnvVarError } from "./dotenv";
 import { rejectGlobalOnlyKeys } from "./global-only-keys";
 import { deepMergeConfig } from "./merger";
-import { globalConfigDir, PROJECT_LOCAL_CONFIG_FILE, projectConfigDir } from "./paths";
+import { globalConfigDir, isGlobalConfigDir, PROJECT_LOCAL_CONFIG_FILE, projectConfigDir } from "./paths";
 
 interface ProfileEntry {
   name: string;
@@ -268,7 +268,8 @@ export async function resolveProfileNames(
   // Project-local config.local.json beats project config.json; read only when
   // config.json exists in the same dir (mirrors applyProjectLocalLayer).
   const projDir = projectConfigDir(projectRoot);
-  if (await Bun.file(join(projDir, "config.json")).exists()) {
+  // The global dir is never a project: its config.local.json must not select a profile.
+  if (!isGlobalConfigDir(projDir) && (await Bun.file(join(projDir, "config.json")).exists())) {
     const localChain = await readProfileChainFromConfig(projDir, PROJECT_LOCAL_CONFIG_FILE);
     if (!isDefaultOnlyChain(localChain)) return localChain;
   }

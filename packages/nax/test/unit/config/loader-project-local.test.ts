@@ -17,6 +17,8 @@ describe("loadConfig — project local layer (.nax/config.local.json)", () => {
   const extraDirs: string[] = [];
   let originalGlobalDir: string | undefined;
   let originalProfile: string | undefined;
+  let originalCmd: string | undefined;
+  let originalUnset: string | undefined;
 
   beforeEach(() => {
     dir = makeTempDir("nax-loader-project-local-");
@@ -24,6 +26,8 @@ describe("loadConfig — project local layer (.nax/config.local.json)", () => {
     originalGlobalDir = process.env.NAX_GLOBAL_CONFIG_DIR;
     originalProfile = process.env.NAX_PROFILE;
     process.env.NAX_GLOBAL_CONFIG_DIR = join(dir, ".global-nax");
+    originalCmd = process.env.NAX_TEST_LOCAL_CMD;
+    originalUnset = process.env.NAX_TEST_LOCAL_UNSET;
     delete process.env.NAX_PROFILE;
     delete process.env.NAX_TEST_LOCAL_CMD;
     delete process.env.NAX_TEST_LOCAL_UNSET;
@@ -38,8 +42,10 @@ describe("loadConfig — project local layer (.nax/config.local.json)", () => {
     else process.env.NAX_GLOBAL_CONFIG_DIR = originalGlobalDir;
     if (originalProfile === undefined) delete process.env.NAX_PROFILE;
     else process.env.NAX_PROFILE = originalProfile;
-    delete process.env.NAX_TEST_LOCAL_CMD;
-    delete process.env.NAX_TEST_LOCAL_UNSET;
+    if (originalCmd === undefined) delete process.env.NAX_TEST_LOCAL_CMD;
+    else process.env.NAX_TEST_LOCAL_CMD = originalCmd;
+    if (originalUnset === undefined) delete process.env.NAX_TEST_LOCAL_UNSET;
+    else process.env.NAX_TEST_LOCAL_UNSET = originalUnset;
     _clearRootConfigCache();
     _clearPackageConfigCache();
   });

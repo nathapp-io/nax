@@ -437,9 +437,29 @@ describe("config/profile", () => {
           "config.local.json": { profile: "mine" },
           "profiles/mine.json": { execution: { costLimit: 40 } },
         });
-        const config = await loadConfig(projectDir);
-        expect(config.execution.costLimit).toBe(40);
-        expect(config.profile).toBe("mine");
+        const savedProfile = process.env.NAX_PROFILE;
+        delete process.env.NAX_PROFILE;
+        try {
+          const config = await loadConfig(projectDir);
+          expect(config.execution.costLimit).toBe(40);
+          expect(config.profile).toBe("mine");
+        } finally {
+          if (savedProfile !== undefined) process.env.NAX_PROFILE = savedProfile;
+        }
+      });
+
+      test("global-local profile is ignored when projectRoot is the global dir's parent", async () => {
+        process.env.NAX_GLOBAL_CONFIG_DIR = join(projectDir, ".nax");
+        await writeNax({ "config.json": {}, "config.local.json": { profile: "machine" } });
+        expect(await resolveProfileNames({}, {}, projectDir)).toEqual(["default"]);
+        const savedProfile = process.env.NAX_PROFILE;
+        delete process.env.NAX_PROFILE;
+        try {
+          const config = await loadConfig(projectDir);
+          expect(config.profile).not.toBe("machine");
+        } finally {
+          if (savedProfile !== undefined) process.env.NAX_PROFILE = savedProfile;
+        }
       });
 
       test("AC-9: local profile is ignored when config.json does not exist", async () => {
