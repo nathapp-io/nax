@@ -367,6 +367,7 @@ function pinnedDenyWrite(): string[] {
     join(nax, "features"),
     join(nax, "rules"),
     join(nax, "cache"),
+    join(nax, "config.local.json"),
     join(nax, "mono"),
     join(nax, "context.md"),
     join(nax, "hooks.json"),

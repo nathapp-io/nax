@@ -488,3 +488,34 @@ describe("scanConfigSecrets — key-aware scan outside env/headers (#2552)", () 
     });
   });
 });
+
+describe("scanConfigSecrets — project-local config", () => {
+  const LOCAL_CONFIG = ".nax/config.local.json";
+
+  test("lists both root files, sorted", async () => {
+    await withTempDir(async (root) => {
+      writeJsonConfig(root, ROOT_CONFIG, {});
+      writeJsonConfig(root, LOCAL_CONFIG, {});
+      expect((await scanConfigSecrets(root)).files).toEqual([ROOT_CONFIG, LOCAL_CONFIG]);
+    });
+  });
+
+  test("a literal API key in the local file is not clean and names that file", async () => {
+    await withTempDir(async (root) => {
+      writeJsonConfig(root, ROOT_CONFIG, {});
+      writeJsonConfig(root, LOCAL_CONFIG, {
+        reporters: { webhook: { headers: { Authorization: "sk-abcdefghijklmnopqrstu" } } },
+      });
+      const scan = await scanConfigSecrets(root);
+      expect(scan.clean).toBe(false);
+      expect(scan.findings.some((f) => f.file === LOCAL_CONFIG)).toBe(true);
+    });
+  });
+
+  test("only the root config present lists only it", async () => {
+    await withTempDir(async (root) => {
+      writeJsonConfig(root, ROOT_CONFIG, {});
+      expect((await scanConfigSecrets(root)).files).toEqual([ROOT_CONFIG]);
+    });
+  });
+});

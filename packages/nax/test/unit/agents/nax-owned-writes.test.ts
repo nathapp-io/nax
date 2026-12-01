@@ -477,3 +477,29 @@ describe("naxOwnedPathsPolicy (the OwnedPathsPolicy adapter over this module)", 
     expect([...p.writeOptIns(root, [".nax/rules"])]).toEqual([...naxWriteOptIns(root, [".nax/rules"])]);
   });
 });
+
+describe("project-local config file (.nax/config.local.json)", () => {
+  const LOCAL = join(ROOT, ".nax", "config.local.json");
+
+  test("isNaxConfigFile matches the root local config", () => {
+    expect(isNaxConfigFile(ROOT, LOCAL)).toBe(true);
+  });
+
+  test("isNaxConfigFile does not match a per-package local config", () => {
+    expect(isNaxConfigFile(ROOT, join(ROOT, ".nax", "mono", "packages", "api", "config.local.json"))).toBe(false);
+  });
+
+  test("naxOwnedPathsPolicy.configRefusal refuses the local config", () => {
+    expect(naxOwnedPathsPolicy.configRefusal(ROOT, LOCAL)).toBeDefined();
+  });
+
+  test("NAX_ALWAYS_DENIED_ENTRIES lists config.local.json directly after config.json", () => {
+    expect(NAX_ALWAYS_DENIED_ENTRIES.indexOf("config.local.json")).toBe(
+      NAX_ALWAYS_DENIED_ENTRIES.indexOf("config.json") + 1,
+    );
+  });
+
+  test("the local config can never be opted in", () => {
+    expect(naxWriteOptIns(ROOT, [".nax/config.local.json"]).size).toBe(0);
+  });
+});

@@ -39,7 +39,7 @@ export const NAX_SCRATCHPAD_ENTRY = "scratchpad";
  * config is the trust anchor for ungated commands, `mono` holds package
  * configs, and `features` holds every PRD plus the running feature's state.
  */
-const NAX_NEVER_OPT_IN: ReadonlySet<string> = new Set(["config.json", "mono", "features"]);
+const NAX_NEVER_OPT_IN: ReadonlySet<string> = new Set(["config.json", "config.local.json", "mono", "features"]);
 
 /**
  * Entries nax loads as human-authored input. The sandbox denies these even
@@ -51,6 +51,7 @@ const NAX_NEVER_OPT_IN: ReadonlySet<string> = new Set(["config.json", "mono", "f
  */
 export const NAX_ALWAYS_DENIED_ENTRIES: readonly string[] = [
   "config.json",
+  "config.local.json",
   "mono",
   "rules",
   "context.md",
@@ -108,7 +109,9 @@ export function isNaxConfigSegments(segments: readonly string[], foldCase = fals
   const matches = foldCase ? sameIgnoringCase : sameCase;
   const first = segments[0] ?? "";
   const last = segments[segments.length - 1] ?? "";
-  if (!matches(first, ".nax") || !matches(last, "config.json")) return false;
+  if (!matches(first, ".nax")) return false;
+  if (segments.length === 2 && matches(last, "config.local.json")) return true;
+  if (!matches(last, "config.json")) return false;
   return segments.length === 2 || (segments.length >= 4 && matches(segments[1] ?? "", "mono"));
 }
 
