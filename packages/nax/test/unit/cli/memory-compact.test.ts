@@ -330,6 +330,16 @@ describe("nax memory compact — the applied outcome", () => {
     },
   );
 
+  test("B1: a dropped merge with fill above threshold does not claim the rest is ineligible", async () => {
+    const dropped = [{ from: ["a", "b"], into: "m", reason: "bad" }];
+    const outcome = applied(0.8);
+    const h = harness({ outcome: { ...outcome, preview: { ...PREVIEW, dropped } } as MemoryCompactOutcome });
+    await run(h, { yes: true });
+    expect(h.out.some((l) => l.startsWith("Skipped 1 merge(s)"))).toBe(true);
+    expect(h.out.some((l) => l.includes("Still at 80%") && l.includes("retry"))).toBe(true);
+    expect(h.out.some((l) => l.includes("not compaction candidates"))).toBe(false);
+  });
+
   test("AC-10: no Still at line when the fill after is below the threshold", async () => {
     const h = harness({ outcome: applied(0.414) });
 

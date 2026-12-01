@@ -127,7 +127,9 @@ function percent(fill: number): number {
 }
 
 /** Why a compaction stopped short of the target: everything left is not a candidate. */
-function stillAtLine(fill: number): string {
+function stillAtLine(fill: number, droppedMerges = false): string {
+  if (droppedMerges)
+    return `Still at ${percent(fill)}%: skipped merges above were not applied; a retry may compact them`;
   return `Still at ${percent(fill)}%: the remaining entries are not compaction candidates`;
 }
 
@@ -172,7 +174,7 @@ function appliedLines(
           `Skipped ${dropped.length} merge(s): ${dropped.map((drop) => `${drop.into} (${collapse(drop.reason)})`).join("; ")}`,
         ];
   return outcome.fillAfter !== null && outcome.fillAfter >= threshold
-    ? [line, ...skipped, stillAtLine(outcome.fillAfter)]
+    ? [line, ...skipped, stillAtLine(outcome.fillAfter, dropped.length > 0)]
     : [line, ...skipped];
 }
 
