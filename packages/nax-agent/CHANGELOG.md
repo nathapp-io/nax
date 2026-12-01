@@ -15,8 +15,9 @@ release may change the public API.
   building blocks (`createWebToolProvider`, `createSearchBackend`, `createWebExposure`,
   `createWebExposureGuard`, `extractWebUrls`, `remoteUrlHost`, `gitRemoteHostsOf`,
   `DEFAULT_WEB_EXPOSED_DOMAINS`) are exported too.
-- A search backend's `apiKey` may be a function (`SearchKey`), called once per search. A function
-  that throws or answers nothing fails that search as a tool error naming only the backend, so a
+- A search backend's `apiKey` may be a function (`SearchKey`), called once per search under the search's
+  own deadline and cancellation. A function that throws, answers nothing or runs out of time fails
+  that search as a tool error naming only the backend, so a
   host can revoke a key mid-session without the key reaching the model.
 
 ## [0.94.9] - 2026-11-30

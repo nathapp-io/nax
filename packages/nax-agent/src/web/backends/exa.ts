@@ -47,7 +47,7 @@ export function createExaBackend(opts: ExaOptions): SearchBackend {
     id: BACKEND,
     search: async (query, searchOpts): Promise<readonly WebSearchResult[]> => {
       const key = opts.apiKey;
-      const apiKey = typeof key === "function" ? await resolveSearchKey(BACKEND, key) : key;
+      const apiKey = typeof key === "function" ? await resolveSearchKey(BACKEND, key, searchOpts.signal) : key;
       const body = await fetchSearchJson({
         backend: BACKEND,
         request: exaRequest({ url, apiKey, query, limit: searchOpts.limit }),

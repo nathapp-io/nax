@@ -11,12 +11,16 @@ import { createWebExposure } from "#src/web/exposure";
 import { createWebToolProvider } from "#src/web/provider";
 import { _webSearchDeps, createSearchBackend, type SearchKey } from "#src/web/search-backend";
 import type { WebSearchBackendId } from "#src/web/types";
-import { assertDefined, assertNaxError } from "#test/helpers/index";
+import { assertDefined, assertNaxError, makeFakeClock } from "#test/helpers/index";
 
 const realFetch = _webSearchDeps.fetch;
+const realSetTimeout = _webSearchDeps.setTimeout;
+const realClearTimeout = _webSearchDeps.clearTimeout;
 
 afterEach(() => {
   _webSearchDeps.fetch = realFetch;
+  _webSearchDeps.setTimeout = realSetTimeout;
+  _webSearchDeps.clearTimeout = realClearTimeout;
 });
 
 /** The header each keyed backend sends its key in, and how the value is written. */
@@ -119,6 +123,38 @@ describe("a function key", () => {
     assertNaxError(error, "WEB_SEARCH_FAILED");
     expect(error.message).toBe("exa search key is unavailable");
     expect(JSON.stringify(error.context)).not.toContain("secret-ish");
+    expect(sent).toHaveLength(0);
+  });
+});
+
+describe("a key function that does not answer", () => {
+  test("is bounded by the search deadline and fails as an unavailable key", async () => {
+    const clock = makeFakeClock();
+    _webSearchDeps.setTimeout = (fn, ms) => clock.setTimeout(fn, ms);
+    _webSearchDeps.clearTimeout = (handle) => {
+      if (typeof handle === "number") clock.clearTimeout(handle);
+    };
+    const sent = stubSearch(EMPTY_ANSWERS.tavily);
+    const backend = createSearchBackend({ id: "tavily", apiKey: () => new Promise<string>(() => {}) });
+    const search = rejectionOf(backend.search("q", { limit: 3 }));
+    await Promise.resolve();
+    await clock.advance(15_000);
+    const error = await search;
+    assertNaxError(error, "WEB_SEARCH_FAILED");
+    expect(error.message).toBe("tavily search key is unavailable");
+    expect(sent).toHaveLength(0);
+    expect(clock.pending()).toBe(0);
+  });
+
+  test("is abandoned when the caller aborts", async () => {
+    const sent = stubSearch(EMPTY_ANSWERS.brave);
+    const controller = new AbortController();
+    const backend = createSearchBackend({ id: "brave", apiKey: () => new Promise<string>(() => {}) });
+    const search = rejectionOf(backend.search("q", { limit: 3, signal: controller.signal }));
+    controller.abort();
+    const error = await search;
+    assertNaxError(error, "WEB_SEARCH_FAILED");
+    expect(error.message).toBe("the search was aborted");
     expect(sent).toHaveLength(0);
   });
 });

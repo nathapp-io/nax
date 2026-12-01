@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import type { SessionMeta } from "@nathapp/nax-agent";
-import type { SearchBackend, WebSearchBackendId } from "@nathapp/nax-agent/internal";
+import { _webProviderDeps, type SearchBackend, type WebSearchBackendId } from "@nathapp/nax-agent/internal";
 import { assertDefined, type DeepPartial, firstCall, makeNaxConfig, makeSpawn } from "@test/helpers";
 import { DEFAULT_WEB_EXPOSED_DOMAINS } from "@/chat/web/settings";
 import { _chatWebDeps, type ChatWebResult, createChatWeb } from "@/chat/web/wiring";
@@ -163,6 +163,39 @@ describe("createChatWeb — the search backend and its notice", () => {
     const result = await chatWeb({ config: enabledConfig() });
     expect(await toolNamesOf(result)).toEqual(["fetch"]);
     expect(result.notice).toBeUndefined();
+  });
+});
+
+describe("createChatWeb — the searxng origin", () => {
+  const realFetchWebPage = _webProviderDeps.fetchWebPage;
+  afterEach(() => {
+    _webProviderDeps.fetchWebPage = realFetchWebPage;
+  });
+
+  test("a configured searxng URL's origin is exempt from the fetch address check", async () => {
+    stubCreateSearchBackend();
+    let allowOrigins: readonly string[] | undefined;
+    _webProviderDeps.fetchWebPage = async (url, opts) => {
+      allowOrigins = opts.allowOrigins;
+      return {
+        url,
+        status: 200,
+        contentType: "text/plain",
+        text: "ok",
+        links: [],
+        truncated: false,
+        unsupported: false,
+      };
+    };
+    const result = await chatWeb({ config: searchConfig("searxng", "http://search.example.lan:8080/base") });
+    assertDefined(result.web, "web");
+    const fetch = (await result.web.provider.tools(REPO_ROOT)).find((tool) => tool.localName === "fetch");
+    assertDefined(fetch, "the fetch tool");
+    await fetch.run(
+      { url: "http://search.example.lan:8080/page" },
+      { root: REPO_ROOT, resolvedPaths: [], maxBytes: 40_000, maxFileBytes: 2_000_000 },
+    );
+    expect(allowOrigins).toEqual(["http://search.example.lan:8080"]);
   });
 });
 

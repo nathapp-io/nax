@@ -170,6 +170,7 @@ const web = createSessionWeb({
 });
 web.exposure.onChange((snapshot) => saveSnapshot(id, snapshot)); // persist on every change
 const backend = nativeBackend({
+  model: "openai/gpt-5.4-mini",
   toolProviders: [web.provider],
   sandbox: web.sandbox,
   hostPorts: { webExposure: web.guard },
@@ -177,7 +178,10 @@ const backend = nativeBackend({
 web.exposure.recordUrls(extractWebUrls(userMessage)); // URLs the person typed need no ask
 ```
 
-- Omit `search` for fetch only; fetch needs no key. A key function that throws or answers nothing
+- `myVault`, `loadSnapshot` and `saveSnapshot` stand for your host's own key store and session
+  storage: nax-agent persists neither.
+- Omit `search` for fetch only; fetch needs no key. A key function runs under the search's own
+  15 s budget and the turn's cancellation; one that throws, answers nothing or runs out of time
   fails that one search as a tool error.
 - With no `sandbox` (or one with no `allowedDomains`), the session opens with every host routed
   through the sandbox proxy (`["*"]`), so the guard can narrow it after exposure to
