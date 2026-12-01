@@ -3,13 +3,7 @@ import type { SessionMeta } from "@nathapp/nax-agent";
 import type { SearchBackend, WebSearchBackendId } from "@nathapp/nax-agent/internal";
 import { assertDefined, type DeepPartial, firstCall, makeNaxConfig, makeSpawn } from "@test/helpers";
 import { DEFAULT_WEB_EXPOSED_DOMAINS } from "@/chat/web/settings";
-import {
-  _chatWebDeps,
-  type ChatWebResult,
-  createChatWeb,
-  gitRemoteHostsOf,
-  searchAllowOrigins,
-} from "@/chat/web/wiring";
+import { _chatWebDeps, type ChatWebResult, createChatWeb, searchAllowOrigins } from "@/chat/web/wiring";
 import type { NaxConfig } from "@/config";
 import { addSink, initLogger, type LogEntry, resetLogger } from "@/logger";
 import { _gitDeps } from "@/utils/git";
@@ -95,48 +89,6 @@ async function toolNamesOf(result: ChatWebResult): Promise<readonly string[]> {
   assertDefined(result.web, "web");
   return (await result.web.provider.tools(REPO_ROOT)).map((tool) => tool.localName);
 }
-
-describe("gitRemoteHostsOf", () => {
-  test("AC-1: an https remote and an SCP-style remote resolve to their hosts", () => {
-    expect(
-      gitRemoteHostsOf(`origin\thttps://github.com/o/r.git (fetch)\nup\tgit@gitlab.example.com:o/r.git (push)\n`),
-    ).toEqual(["github.com", "gitlab.example.com"]);
-  });
-
-  test("AC-2: an ssh URL keeps its host and drops its port", () => {
-    expect(gitRemoteHostsOf("origin\tssh://git@host.example:2222/o/r.git (fetch)\n")).toEqual(["host.example"]);
-  });
-
-  test("the same host reached by two remotes is listed once", () => {
-    expect(
-      gitRemoteHostsOf(`origin\thttps://github.com/o/r.git (fetch)\norigin\thttps://github.com/o/r.git (push)\n`),
-    ).toEqual(["github.com"]);
-  });
-
-  test("hosts are compared lowercased, and reported lowercased", () => {
-    expect(
-      gitRemoteHostsOf(`origin\thttps://GitHub.com/o/r.git (fetch)\nup\tgit@github.com:o/r2.git (push)\n`),
-    ).toEqual(["github.com"]);
-  });
-
-  test("a local path or a file:// remote names no host", () => {
-    expect(
-      gitRemoteHostsOf(`local\t/srv/git/r.git (fetch)\nfile\tfile:///srv/git/r.git (push)\nnone\t../r.git (push)\n`),
-    ).toEqual([]);
-  });
-
-  test("a URL with a port keeps the host without the port", () => {
-    expect(gitRemoteHostsOf("origin\thttps://git.example:8443/o/r.git (fetch)\n")).toEqual(["git.example"]);
-  });
-
-  test("empty output lists no hosts", () => {
-    expect(gitRemoteHostsOf("")).toEqual([]);
-  });
-
-  test("a line with no URL field is skipped", () => {
-    expect(gitRemoteHostsOf("origin\n")).toEqual([]);
-  });
-});
 
 describe("createChatWeb — the two switches", () => {
   test("AC-3: chat.web disabled resolves to no web at all", async () => {

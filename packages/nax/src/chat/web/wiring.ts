@@ -26,6 +26,7 @@ import {
   createWebExposureGuard,
   createWebToolProvider,
   errorMessage,
+  gitRemoteHostsOf,
   type SearchBackend,
   type WebExposure,
   type WebExposureGuard,
@@ -36,6 +37,9 @@ import { getLogger } from "@/logger";
 import { gitWithTimeout } from "@/utils/git";
 import { type ChatWebSettings, resolveChatWebSettings } from "./settings";
 
+/** Re-exported so nax callers keep one import site for the chat web wiring. */
+export { gitRemoteHostsOf };
+
 /** The stage every line this module logs carries. */
 const LOG_STAGE = "chat";
 
@@ -44,15 +48,6 @@ const ACP_NOTICE = "web tools need the native agent; they are off in this sessio
 
 /** srt's pattern for "every host": the session reaches the network, just not a restricted part of it. */
 const EVERY_HOST = "*";
-
-/** A git remote URL's scheme prefix (`https://`, `ssh://`, `git://`, `file://`). */
-const REMOTE_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
-
-/**
- * An SCP-style remote: `[user@]host:path`. The colon must be followed by a path, so a bare
- * `host:` is not read as one, and the host field excludes `/` so a local path never matches.
- */
-const SCP_REMOTE = /^(?:[^@/\s]+@)?([^:/\s]+):\S+$/;
 
 /** What the wiring needs, all of it resolved by the caller before the session opens. */
 export interface ChatWebOptions {
@@ -92,52 +87,6 @@ export const _chatWebDeps: {
   gitRemoteHosts: (repoRoot) => readGitRemoteHosts(repoRoot),
   createSearchBackend: (p) => createSearchBackend(p),
 };
-
-/** The host one remote URL names, lowercased, or `null` when it names none. */
-function hostOfRemoteUrl(text: string): string | null {
-  const url = text.trim();
-  if (REMOTE_SCHEME.test(url)) {
-    try {
-      return hostOrNull(new URL(url).hostname);
-    } catch {
-      // Text that looks like a URL but does not parse names no host we can trust.
-      return null;
-    }
-  }
-  const scp = SCP_REMOTE.exec(url);
-  return scp === null ? null : hostOrNull(scp[1]);
-}
-
-/** A hostname lowercased, or `null` for the empty one a `file://` remote carries. */
-function hostOrNull(hostname: string | undefined): string | null {
-  const lower = (hostname ?? "").toLowerCase();
-  return lower === "" ? null : lower;
-}
-
-/** The URL field of one `git remote -v` line (`<name>\t<url> (fetch|push)`), if it has one. */
-function remoteUrlOf(line: string): string | undefined {
-  return line.trim().split(/\s+/)[1];
-}
-
-/**
- * The hosts a repository's remotes name, from the output of `git remote -v`.
- *
- * `(fetch)` and `(push)` lines for one remote repeat its URL, so the result is deduplicated —
- * lowercased, because srt matches a hostname case-insensitively and two spellings of one host
- * would otherwise occupy two entries. Ports and paths are dropped: the allowlist holds hosts.
- */
-export function gitRemoteHostsOf(remoteVerboseOutput: string): readonly string[] {
-  const hosts: string[] = [];
-  const seen = new Set<string>();
-  for (const line of remoteVerboseOutput.split("\n")) {
-    const url = remoteUrlOf(line);
-    const host = url === undefined ? null : hostOfRemoteUrl(url);
-    if (host === null || seen.has(host)) continue;
-    seen.add(host);
-    hosts.push(host);
-  }
-  return hosts;
-}
 
 /**
  * The hosts `git remote -v` reports in `repoRoot`.
