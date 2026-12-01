@@ -16,7 +16,7 @@ import { CHAT_KEYBOARD_HELP, resourceHelp } from "@/tui/chat/help-text";
  */
 const TARGET_KEYBOARD_HELP = [
   "Keyboard",
-  "enter  send · shift+enter / alt+enter  newline",
+  "enter  send · shift+enter / alt+enter / ctrl+j  newline",
   "pgup/pgdn  scroll page · shift+up/down  scroll line · home/end  top/latest",
   "ctrl+o  expand/collapse details · ctrl+g  jobs",
   "shift+tab  cycle mode · ctrl+t  cycle reasoning effort",

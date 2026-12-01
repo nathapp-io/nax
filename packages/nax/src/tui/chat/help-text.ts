@@ -1,7 +1,7 @@
 /** Terminal controls, kept together so help stays useful with a large resource catalog. */
 export const CHAT_KEYBOARD_HELP = [
   "Keyboard",
-  "enter  send · shift+enter / alt+enter  newline",
+  "enter  send · shift+enter / alt+enter / ctrl+j  newline",
   "pgup/pgdn  scroll page · shift+up/down  scroll line · home/end  top/latest",
   "ctrl+o  expand/collapse details · ctrl+g  jobs",
   "shift+tab  cycle mode · ctrl+t  cycle reasoning effort",

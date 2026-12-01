@@ -182,7 +182,7 @@ function moveTo(state: EditorState, position: number): EditorResult {
   return edited(state.text, position);
 }
 
-/** ctrl+a / ctrl+e / ctrl+u / ctrl+k / ctrl+w; any other ctrl chord belongs to the host. */
+/** ctrl+a / ctrl+e / ctrl+j / ctrl+u / ctrl+k / ctrl+w; any other ctrl chord belongs to the host. */
 function ctrlResult(state: EditorState, input: string): EditorResult {
   const { chars, cursor } = read(state);
   switch (input) {
@@ -190,6 +190,8 @@ function ctrlResult(state: EditorState, input: string): EditorResult {
       return moveTo(state, lineStart(chars, cursor));
     case "e":
       return moveTo(state, lineEnd(chars, cursor));
+    case "j":
+      return insert(state, NEWLINE);
     case "u":
       return splice(state, lineStart(chars, cursor), cursor, []);
     case "k":
