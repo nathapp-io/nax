@@ -20,6 +20,12 @@ export { _webProviderDeps, createWebToolProvider, type WebToolProviderOptions } 
 export { gitRemoteHostsOf, remoteUrlHost } from "./remote-hosts.ts";
 export { createSearchBackend, type SearchBackend, WEB_SEARCH_KEY_ENV } from "./search-backend.ts";
 export {
+  createSessionWeb,
+  DEFAULT_WEB_EXPOSED_DOMAINS,
+  type SessionWeb,
+  type SessionWebOptions,
+} from "./session-web.ts";
+export {
   WEB_SEEN_URL_CAP,
   type WebExposureSnapshot,
   type WebSearchBackendId,

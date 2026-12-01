@@ -16,7 +16,7 @@
  * one would offer a search that cannot work.
  */
 
-import { WEB_SEARCH_KEY_ENV, type WebSearchBackendId } from "@nathapp/nax-agent/internal";
+import { DEFAULT_WEB_EXPOSED_DOMAINS, WEB_SEARCH_KEY_ENV, type WebSearchBackendId } from "@nathapp/nax-agent/internal";
 import {
   type ChatWebConfig,
   DEFAULT_CHAT_WEB_FETCH_MAX_BYTES,
@@ -27,29 +27,10 @@ import {
 
 /**
  * The hosts a sandboxed command may reach once the chat session is exposed, when
- * `chat.web.exposedAllowedDomains` is not configured.
- *
- * The order is part of the contract: the guard hands this list to srt as the network allowlist,
- * and a configured list replaces it whole (an explicitly empty list included). The reading is
- * "what a build or package install needs" — the registries and content hosts of the languages
- * nax orchestrates, plus the two GitHub content hosts a clone or tarball fetch lands on.
+ * `chat.web.exposedAllowedDomains` is not configured. One list for every host that embeds a web
+ * session; it lives in nax-agent beside `createSessionWeb`.
  */
-export const DEFAULT_WEB_EXPOSED_DOMAINS: readonly string[] = [
-  "registry.npmjs.org",
-  "registry.yarnpkg.com",
-  "pypi.org",
-  "files.pythonhosted.org",
-  "crates.io",
-  "index.crates.io",
-  "static.crates.io",
-  "proxy.golang.org",
-  "sum.golang.org",
-  "bun.sh",
-  "nodejs.org",
-  "github.com",
-  "codeload.github.com",
-  "objects.githubusercontent.com",
-];
+export { DEFAULT_WEB_EXPOSED_DOMAINS };
 
 /** The environment the settings are resolved against; `undefined` means "not set". */
 export type ChatWebEnv = Readonly<Record<string, string | undefined>>;
