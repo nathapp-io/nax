@@ -197,6 +197,13 @@ function notAppliedLine(outcome: Exclude<MemoryCompactOutcome, { kind: "applied"
   if (outcome.kind === "invalid") {
     return `[memory] compaction did not apply: the plan was rejected (${oneLine(outcome.reasons.join("; "))})`;
   }
+  if (outcome.kind === "truncated") {
+    return "[memory] compaction did not apply: the model's reply stopped at its output limit";
+  }
+  if (outcome.kind === "merges-failed") {
+    const reasons = outcome.dropped.map((drop) => `${drop.into}: ${drop.reason}`).join("; ");
+    return oneLine(`[memory] compaction did not apply: no merge could be written (${reasons})`);
+  }
   return `[memory] compaction did not apply: ${outcome.kind}`;
 }
 
@@ -215,11 +222,16 @@ function modelString(model: ConfiguredModel): string {
 function appliedLine(outcome: AppliedOutcome): string {
   const mergedNotes = outcome.result.merged.reduce((total, merge) => total + merge.from.length, 0);
   const after = outcome.fillAfter === null ? "unavailable" : `${percent(outcome.fillAfter)}%`;
-  return (
+  const dropped = outcome.preview.dropped;
+  const skipped =
+    dropped.length === 0
+      ? ""
+      : `Skipped ${dropped.length} merge(s): ${dropped.map((drop) => `${drop.into} (${drop.reason})`).join("; ")}. `;
+  return oneLine(
     `Compacted memory: retired ${outcome.result.retired.length}, ` +
-    `merged ${mergedNotes} into ${outcome.result.merged.length} ` +
-    `(${percent(outcome.preview.fillBefore)}% -> ${after}). ` +
-    `Undo: nax memory undo ${outcome.result.id}`
+      `merged ${mergedNotes} into ${outcome.result.merged.length} ` +
+      `(${percent(outcome.preview.fillBefore)}% -> ${after}). ` +
+      `${skipped}Undo: nax memory undo ${outcome.result.id}`,
   );
 }
 
