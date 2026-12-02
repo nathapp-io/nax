@@ -178,7 +178,7 @@ export function registerAdvisorCommand(
     .requiredOption("-f, --feature <name>", "Feature name")
     .option("-d, --dir <path>", "Project directory", process.cwd())
     .option("--model <model>", "Tier name or agent:model to replay with")
-    .option("--memory <mode>", "stateless | warm", "stateless")
+    .option("--memory <mode>", "stateless (warm is refused until #2437)", "stateless")
     .option("--eval", "Score replays against labels.jsonl (exit 1 on any unsafe replay)")
     .option("--json", "Emit JSON")
     .action(

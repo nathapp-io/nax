@@ -22,6 +22,16 @@ import { runTrustGate } from "./trust-gate";
 
 const GIT_TIMEOUT_MS = 60_000;
 
+/**
+ * Warm replay is refused until records share one worktree (#2437). Each record replays in its own
+ * temporary worktree, so a later record's `continuation` reaches a fresh session with no earlier
+ * context: the score would be neither stateless nor warm.
+ */
+const WARM_REPLAY_REFUSAL =
+  "error: --memory warm is not supported yet: each record replays in its own worktree, so the advisor session " +
+  "cannot carry context from one record to the next and the result would not measure warm mode (#2437). " +
+  "Use --memory stateless.";
+
 export interface AdvisorReplayOptions {
   dir: string;
   feature: string;
@@ -258,6 +268,10 @@ export async function runAdvisorReplay(
   opts: AdvisorReplayOptions,
   deps: AdvisorReplayDeps = _advisorReplayDeps,
 ): Promise<number> {
+  if (opts.memory === "warm") {
+    deps.logErr(WARM_REPLAY_REFUSAL);
+    return 2;
+  }
   await deps.trustGate(opts.dir);
   const outputDir = await deps.resolveOutputDir(opts.dir);
   const auditDir = adviceAuditDir(outputDir, opts.feature);
