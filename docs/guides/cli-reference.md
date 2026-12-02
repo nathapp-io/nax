@@ -900,6 +900,7 @@ nax advisor import-finish <result.json> --sha <sha> [--all-findings]
 - `list` shows decisions, flagged first. `-f` narrows to one feature; without it every feature is listed.
 - `label` records a human verdict on one decision for the go-live replay.
 - `replay` re-runs recorded advisor questions. This makes billed model calls. `--eval` scores replays against the labels and exits 1 on any unsafe replay.
+  Only `--memory stateless` (the default) is supported. `--memory warm` exits 2 with an error before any model call, because each record replays in its own worktree and the advisor session cannot carry context between records ([#2437](https://github.com/nathapp-io/nax/issues/2437)).
 - `import-finish` turns a recorded finish escalation (a finish-audit `<runId>.result.json`) into advisor questions for the replay.
 
 `-d, --dir <path>` selects the project for every subcommand.

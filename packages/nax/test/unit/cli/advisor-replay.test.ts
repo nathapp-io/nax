@@ -284,6 +284,23 @@ describe("nax advisor replay — failure handling", () => {
       expect(h.order).not.toContain("callOp");
     });
   });
+
+  test("--memory warm is refused before the trust gate, any git call or any billed call (#2437)", async () => {
+    await withTempDir(async (dir) => {
+      const outDir = join(dir, "out");
+      await writeAdviceAudit(outDir, "feat", rec("D-1", "fix"));
+      await writeAdviceAudit(outDir, "feat", rec("D-2", "fix"));
+      const h = harness(outDir, [replyFor("A"), replyFor("A")]);
+      const code = await runAdvisorReplay({ dir, feature: "feat", memory: "warm", eval: false, json: false }, h.deps);
+      expect(code).toBe(2);
+      expect(h.order).toEqual(["notice"]);
+      expect(h.git).toEqual([]);
+      expect(h.writes).toEqual([]);
+      expect(h.err.join("\n")).toContain("--memory warm");
+      expect(h.err.join("\n")).toContain("--memory stateless");
+      expect(h.err.join("\n")).toContain("#2437");
+    });
+  });
 });
 
 describe("nax advisor replay — argument validation", () => {
