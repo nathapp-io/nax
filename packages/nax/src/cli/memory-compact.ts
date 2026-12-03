@@ -77,9 +77,11 @@ const UNSUPPORTED_LINE =
 const TRUNCATED_LINE = "Error: the compaction model's reply stopped at its output limit; nothing was changed";
 const MERGES_FAILED_LINE = "Error: no merge of the compaction plan could be written; nothing was changed";
 
-/** A dropped merge's reason as one line: runs of whitespace, line breaks included, become one space. */
+/** A dropped merge's reason as one line: runs of whitespace, line breaks included, become one space and terminal control characters are escaped. */
 function collapse(text: string): string {
-  return text.replace(/\s+/g, " ");
+  return text
+    .replace(/\s+/g, " ")
+    .replace(/\p{Cc}/gu, (c) => `\\x${(c.codePointAt(0) ?? 0).toString(16).padStart(2, "0")}`);
 }
 
 /** The head of an unreadable reply as one line: trimmed, whitespace collapsed, cut with `...`. */

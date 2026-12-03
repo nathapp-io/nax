@@ -24,6 +24,7 @@ describe("parseMemoryCompactMergeBody", () => {
     ["AC-1", '# Title\n- keeps "quotes" and C:\\paths', '# Title\n- keeps "quotes" and C:\\paths'],
     ["AC-2", "  \n# T\n- a\n\n", "# T\n- a"],
     ["AC-3", "```markdown\n# T\n- a\n```", "# T\n- a"],
+    ["spaced info", "``` markdown\nhello\n```", "hello"],
     ["AC-4", "~~~\n# T\n~~~", "# T"],
     ["AC-5", "```ts\na\n```\ntext\n```sh\nb\n```", "```ts\na\n```\ntext\n```sh\nb\n```"],
     ["AC-6", "intro\n```ts\na\n```", "intro\n```ts\na\n```"],
@@ -33,7 +34,7 @@ describe("parseMemoryCompactMergeBody", () => {
     expect(parseMemoryCompactMergeBody(text)).toBe(expected);
   });
 
-  test.each([["   \n "], ["```\n\n```"]])("AC-7/8: returns null for %j", (text) => {
+  test.each([["   \n "], ["```\n\n```"], ["``` markdown\n\n```"]])("AC-7/8: returns null for %j", (text) => {
     expect(parseMemoryCompactMergeBody(text)).toBeNull();
   });
 });

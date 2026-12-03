@@ -24,6 +24,12 @@ describe("readMemoryCompactSelectionLines", () => {
     expect(slugs("- retire `a` | done\n2. RETIRE b | done\n**RETIRE:** c | done")).toEqual(["a", "b", "c"]);
   });
 
+  test("a keyword glued to digits is not an action; spaced is", () => {
+    const notes = [compactNote("2026")];
+    expect(read("RETIRE2026 | label", notes)).toBeNull();
+    expect(read("RETIRE 2026 | label", notes)?.retire.map((r) => r.slug)).toEqual(["2026"]);
+  });
+
   test("AC-3: tolerates CRLF", () => {
     const result = read("RETIRE a | done\r\nRETIRE b | done\r\n");
     expect(result?.retire.map((r) => r.reason)).toEqual(["done", "done"]);

@@ -90,6 +90,20 @@ describe("nax memory compact — skipped lines", () => {
     expect(r.out[notes - 1]).toBe('  skipped line 3: RETIRE zz | x - "zz" is not a candidate note');
   });
 
+  test("skipped text and reason have terminal control characters escaped", async () => {
+    const bad = { line: 5, text: "RETIRE \u001b[2J x", reason: "bad \u0007 bell" };
+    const r = await run({ kind: "dry-run", preview: previewWith({ skipped: [bad] }) }, { dryRun: true });
+    const all = r.out.join("\n");
+    expect(all).not.toContain("\u001b");
+    expect(all).not.toContain("\u0007");
+    expect(all).toContain("\\x1b[2J");
+  });
+
+  test("an unreadable-reply excerpt has control characters escaped", async () => {
+    const r = await run({ kind: "unparseable", reply: "hi \u001b[31m" });
+    expect(r.err[1]).toBe("  reply began: hi \\x1b[31m");
+  });
+
   test("AC-10: applied prints the unreadable count right after the compacted line", async () => {
     const r = await run(applied(previewWith({ skipped: [ZZ, ZZ2] })));
     expect(r.out[0]?.startsWith("Compacted memory:")).toBe(true);

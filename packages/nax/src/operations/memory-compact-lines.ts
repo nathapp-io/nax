@@ -27,7 +27,7 @@ type Merge = MemoryCompactSelection["merge"][number];
 
 const LIST_MARKER_RE = /^(?:[-*+]|\d+[.)])\s*/;
 const NONE_RE = /^NONE\.?$/i;
-const KEYWORD_RE = /^([A-Za-z]+)(?![A-Za-z])/;
+const KEYWORD_RE = /^([A-Za-z]+)(?![A-Za-z0-9_])/;
 const KEYWORD_PUNCTUATION_RE = /^[*`:]+/;
 const SLUG_QUOTES_RE = /^[`"']+|[`"']+$/g;
 const LEADING_EMPHASIS_RE = /^[`*]+/;

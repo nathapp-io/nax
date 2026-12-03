@@ -17,7 +17,7 @@ import type { CompleteOperation } from "./types";
 
 export type { MemoryCompactMergeInput };
 
-const FENCE_OPEN = /^(`{3,}|~{3,})[^`\s]*$/;
+const FENCE_OPEN = /^(`{3,}|~{3,})[ \t]*[^`\s]*$/;
 
 /** The body inside one fence wrapping the whole trimmed reply, or the reply itself. */
 function unwrapFence(text: string): string {
