@@ -3,7 +3,7 @@
   "feature": "classifier-models",
   "branchName": "feat/classifier-models",
   "createdAt": "2026-12-03T10:42:25.354Z",
-  "updatedAt": "2026-12-03T11:12:57.167Z",
+  "updatedAt": "2026-12-03T11:17:33.799Z",
   "userStories": [
     {
       "id": "US-001",
@@ -282,14 +282,17 @@
       "dependencies": [
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Standard additive builder selection across a small set of files, but it chooses the classifier used by a security review guard and must preserve credentialed URL behavior, requiring strict three-session TDD."
+        "reasoning": "Standard additive builder selection across a small set of files, but it chooses the classifier used by a security review guard and must preserve credentialed URL behavior, requiring strict three-session TDD.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax-agent/src/command-safety/build.ts",
@@ -305,7 +308,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "a9e0682b0815a54baa402daaf97efd3eeb055c93"
     },
     {
       "id": "US-006",
