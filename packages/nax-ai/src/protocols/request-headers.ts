@@ -70,6 +70,26 @@ export function assertValidSessionId(sessionId: string | undefined): void {
   assertHeaderValue("sessionId", sessionId);
 }
 
+/** Printable ASCII: what a `User-Agent` can carry through every provider SDK's `Headers`. */
+const PRINTABLE_ASCII = /^[\x20-\x7E]+$/;
+
+/**
+ * The `User-Agent` built from the consumer's application name. It reaches the
+ * wire through pi-ai's `identity` option rather than the header map, so nothing
+ * above sees it. Stricter than a header value in general: a character outside
+ * Latin-1 passes `assertHeaderValue` and then throws a `ByteString` TypeError
+ * from inside a provider SDK, on every provider, naming neither the header nor
+ * the application name that caused it.
+ */
+export function assertValidUserAgent(userAgent: string | undefined): void {
+  if (userAgent === undefined) return;
+  if (!PRINTABLE_ASCII.test(userAgent)) {
+    throw new ProtocolSetupError(
+      `Invalid User-Agent ${JSON.stringify(userAgent)}: the application name and version may only use printable ASCII.`,
+    );
+  }
+}
+
 /** `{}` collapsed to undefined, so an empty map never reaches the wire as one. */
 export function withoutEmpty<T>(headers: Readonly<Record<string, T>>): Readonly<Record<string, T>> | undefined {
   return Object.keys(headers).length === 0 ? undefined : headers;

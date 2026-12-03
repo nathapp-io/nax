@@ -85,10 +85,11 @@ describe("buildNativeClient", () => {
     }
 
     // nax-ai owns which vendor spells this in which header (HTTP-Referer and
-    // X-Title for OpenRouter); nax owns only the identity. Without it every
-    // request carries pi-ai's hardcoded "pi (<platform> ...)" User-Agent and
-    // nothing else, so nax traffic is indistinguishable from any other pi-ai
-    // consumer's in the provider account paying for it.
+    // X-Title for OpenRouter, and the User-Agent); nax owns only
+    // the identity. Without it every request carries pi-ai's own
+    // "pi/<version> (<platform>; ...)" User-Agent and nothing else, so nax
+    // traffic is indistinguishable from any other pi-ai consumer's in the
+    // provider account paying for it.
     expect(seenClientApp).toEqual({ name: "nax", url: "https://github.com/nathapp-io/nax" });
   });
 
