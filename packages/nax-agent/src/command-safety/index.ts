@@ -2,7 +2,13 @@ export type { BuildCommandShadowOptions } from "./build.ts";
 export { buildCommandShadow, COMMAND_SAFETY_DIR } from "./build.ts";
 export { createCommandGuard, scoreGuard } from "./guard.ts";
 export type { SystemOneQuestion, SystemOneRequest } from "./questions.ts";
-export { buildRequest, HARM_QUESTION_ID, QUESTION_SET_VERSION, SYSTEMONE_MODEL_LABEL } from "./questions.ts";
+export {
+  buildRequest,
+  CLASSIFY_QUESTIONS,
+  HARM_QUESTION_ID,
+  QUESTION_SET_VERSION,
+  SYSTEMONE_MODEL_LABEL,
+} from "./questions.ts";
 export { appendCommandSafetyRow } from "./row.ts";
 export { RULE_SET_VERSION, type RuleContext, scoreRules } from "./rule-scorer.ts";
 export type { CommandShadowOptions } from "./shadow.ts";

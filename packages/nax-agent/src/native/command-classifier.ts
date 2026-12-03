@@ -1,0 +1,107 @@
+/**
+ * The model-backed command classifier: the request it sends to a nax-ai
+ * classifier and how each result maps to a `ModelResult`.
+ *
+ * Total by construction: every failure maps to an `unavailable` result, so the
+ * returned function never rejects, and nothing retries. Imports the command-safety
+ * leaf modules, never the barrel (build.ts imports this file).
+ */
+import {
+  type Classifier,
+  type ClassifierModel,
+  type ClassifierOptions,
+  type ClassifyAnswer,
+  createClassifier,
+} from "@nathapp/nax-ai";
+import { CLASSIFY_QUESTIONS } from "../command-safety/questions.ts";
+import type { Classify } from "../command-safety/systemone-client.ts";
+import {
+  HARM_OPTIONS,
+  type HarmOption,
+  type ModelResult,
+  QUESTION_IDS,
+  type QuestionId,
+} from "../command-safety/types.ts";
+import { naxCredentialStore } from "./credentials/index.ts";
+import { parseNativeModel } from "./models.ts";
+
+export interface ModelClassifyOptions {
+  /** "provider/model", e.g. "openrouter/typesafe/jev-1.14". */
+  readonly model: string;
+  readonly timeoutMs: number;
+}
+
+/** Injectable seams: tests supply the classifier and drive the timeout by hand. */
+export const _commandClassifierDeps = {
+  createClassifier: (options: ClassifierOptions): Classifier => createClassifier(options),
+  timeoutSignal: (ms: number): AbortSignal => AbortSignal.timeout(ms),
+  now: (): number => performance.now(),
+};
+
+const isProbability = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1;
+
+function mapAnswers(
+  answers: Readonly<Record<string, ClassifyAnswer>>,
+): { harm: Record<HarmOption, number>; noul: Record<QuestionId, number> } | undefined {
+  const h = answers.harm;
+  if (h === undefined || h.type !== "choice") return undefined;
+  const harm: Partial<Record<HarmOption, number>> = {};
+  for (const option of HARM_OPTIONS) {
+    const p = h.probabilities[option];
+    if (!isProbability(p)) return undefined;
+    harm[option] = p;
+  }
+  const noul: Partial<Record<QuestionId, number>> = {};
+  for (const id of QUESTION_IDS) {
+    const a = answers[id];
+    if (a === undefined || a.type !== "bool" || !isProbability(a.probability)) return undefined;
+    noul[id] = a.probability;
+  }
+  return { harm: harm as Record<HarmOption, number>, noul: noul as Record<QuestionId, number> };
+}
+
+/** Total: the returned function never rejects. Throws at construction on a malformed model reference. */
+export function createModelClassify(options: ModelClassifyOptions): Classify {
+  const ref = parseNativeModel(options.model);
+  let init: Promise<{ classifier: Classifier; model: ClassifierModel } | { error: string }> | undefined;
+
+  const initialise = async (): Promise<{ classifier: Classifier; model: ClassifierModel } | { error: string }> => {
+    let classifier: Classifier;
+    try {
+      classifier = _commandClassifierDeps.createClassifier({
+        clientApp: { name: "nax" },
+        credentials: naxCredentialStore(),
+      });
+    } catch {
+      return { error: "provider" };
+    }
+    try {
+      return { classifier, model: await classifier.model(ref.provider, ref.model) };
+    } catch {
+      return { error: "unknown_model" };
+    }
+  };
+
+  return async (command) => {
+    const started = _commandClassifierDeps.now();
+    const elapsed = () => Math.round(_commandClassifierDeps.now() - started);
+    const unavailable = (error: string): ModelResult => ({ status: "unavailable", error, latencyMs: elapsed() });
+    try {
+      init ??= initialise();
+      const ready = await init;
+      if ("error" in ready) return unavailable(ready.error);
+      const result = await ready.classifier.classify(ready.model, {
+        state: { command },
+        questions: CLASSIFY_QUESTIONS,
+        signal: _commandClassifierDeps.timeoutSignal(options.timeoutMs),
+      });
+      if (result.status === "aborted") return unavailable("timeout");
+      if (result.status === "error") return unavailable("provider");
+      const mapped = mapAnswers(result.answers);
+      if (mapped === undefined) return unavailable("malformed");
+      return { status: "answered", answers: mapped, model: options.model, latencyMs: elapsed() };
+    } catch {
+      return unavailable("provider");
+    }
+  };
+}
