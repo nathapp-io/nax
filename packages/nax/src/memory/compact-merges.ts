@@ -41,7 +41,7 @@ export interface MemoryCompactMergeRunInput {
 }
 
 const TRUNCATED_REASON = "the reply stopped at the model's output limit";
-const UNPARSEABLE_REASON = "the reply was not a note body";
+const UNPARSEABLE_REASON = "the reply was empty";
 
 type SelectedMerge = MemoryCompactSelection["merge"][number];
 

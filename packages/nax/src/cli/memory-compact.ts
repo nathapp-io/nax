@@ -66,7 +66,10 @@ const OK_CODE = 0;
 const APPLY_QUESTION = "Apply? [y/N]";
 
 /** The three fixed refusals, each naming the mirror as it was left: unchanged. */
-const UNPARSEABLE_LINE = "Error: the compaction model returned no usable plan; nothing was changed";
+const UNPARSEABLE_LINE = "Error: the compaction model's reply held no RETIRE, MERGE or NONE line; nothing was changed";
+
+/** The longest stretch of an unreadable reply a line quotes. */
+const REPLY_EXCERPT_MAX = 200;
 const INVALID_LINE = "Error: the compaction plan was rejected; nothing was changed";
 const UNSUPPORTED_LINE =
   'Error: memory compaction is not available with memory.writeMode "proposal"; nothing was changed';
@@ -74,9 +77,24 @@ const UNSUPPORTED_LINE =
 const TRUNCATED_LINE = "Error: the compaction model's reply stopped at its output limit; nothing was changed";
 const MERGES_FAILED_LINE = "Error: no merge of the compaction plan could be written; nothing was changed";
 
-/** A dropped merge's reason as one line: runs of whitespace, line breaks included, become one space. */
+/** A dropped merge's reason as one line: runs of whitespace, line breaks included, become one space and terminal control characters are escaped. */
 function collapse(text: string): string {
-  return text.replace(/\s+/g, " ");
+  return text
+    .replace(/\s+/g, " ")
+    .replace(/\p{Cc}/gu, (c) => `\\x${(c.codePointAt(0) ?? 0).toString(16).padStart(2, "0")}`);
+}
+
+/** The normalized reply's head, cut with `...` before escaping controls so an escape stays whole. */
+function excerptOf(reply: string): string {
+  const text = reply.trim().replace(/\s+/g, " ");
+  const excerpt = text.length > REPLY_EXCERPT_MAX ? `${text.slice(0, REPLY_EXCERPT_MAX)}...` : text;
+  return collapse(excerpt);
+}
+
+/** The refusal for a reply with no readable line, quoting its start when it was kept. */
+function unparseableLines(reply: string | undefined): readonly string[] {
+  if (reply === undefined || reply.trim() === "") return [UNPARSEABLE_LINE];
+  return [UNPARSEABLE_LINE, `  reply began: ${excerptOf(reply)}`];
 }
 
 /** What `compact` takes on top of the group's flags: the two ways to run it unattended. */
@@ -145,6 +163,9 @@ function planLines(project: string, preview: MemoryCompactPreview): readonly str
     ...retires,
     ...merges,
     ...skipped,
+    ...(preview.skipped ?? []).map(
+      (line) => `  skipped line ${line.line}: ${collapse(line.text)} - ${collapse(line.reason)}`,
+    ),
     `Notes: ${preview.notesBefore} -> ${preview.notesAfter}`,
   ];
 }
@@ -173,9 +194,11 @@ function appliedLines(
       : [
           `Skipped ${dropped.length} merge(s): ${dropped.map((drop) => `${drop.into} (${collapse(drop.reason)})`).join("; ")}`,
         ];
+  const unreadable = outcome.preview.skipped ?? [];
+  const unreadableLines = unreadable.length === 0 ? [] : [`Skipped ${unreadable.length} unreadable line(s)`];
   return outcome.fillAfter !== null && outcome.fillAfter >= threshold
-    ? [line, ...skipped, stillAtLine(outcome.fillAfter, dropped.length > 0)]
-    : [line, ...skipped];
+    ? [line, ...skipped, ...unreadableLines, stillAtLine(outcome.fillAfter, dropped.length > 0)]
+    : [line, ...skipped, ...unreadableLines];
 }
 
 /** What one invocation is: its flags, its seam, and the two facts its lines are written from. */
@@ -220,9 +243,9 @@ function textReport(outcome: MemoryCompactOutcome, surface: CompactSurface): Out
     case "declined":
       return aborted();
     case "unparseable":
-      return refused([UNPARSEABLE_LINE]);
+      return refused(unparseableLines(outcome.reply));
     case "invalid":
-      return refused([INVALID_LINE, ...outcome.reasons.map((reason) => `  - ${reason}`)]);
+      return refused([INVALID_LINE, ...outcome.reasons.map((reason) => `  - ${collapse(reason)}`)]);
     case "unsupported":
       return refused([UNSUPPORTED_LINE]);
     case "truncated":

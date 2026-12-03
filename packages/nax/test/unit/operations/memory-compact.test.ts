@@ -11,8 +11,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { MemoryNote } from "@nathapp/nax-agent";
 import { makeNaxConfig, makeTestRuntime, opSelector } from "@test/helpers";
 import { memoryCompactConfigSelector } from "@/config";
-import type { MemoryCompactInput } from "@/operations";
-import { memoryCompactOp, parseMemoryCompactSelection } from "@/operations";
+import type { MemoryCompactInput, MemoryCompactSelection } from "@/operations";
+import { memoryCompactOp } from "@/operations";
 import { buildMemoryCompactPrompt } from "@/prompts";
 import type { NaxRuntime } from "@/runtime";
 
@@ -42,7 +42,12 @@ const note: MemoryNote = {
 };
 
 const input: MemoryCompactInput = {
-  notes: [note],
+  notes: [
+    note,
+    { ...note, id: "note-b", slug: "b" },
+    { ...note, id: "note-c", slug: "c" },
+    { ...note, id: "note-old", slug: "old-note" },
+  ],
   features: [{ name: "memory-compaction", passed: 11, total: 21 }],
   branches: ["main"],
   commits: ["feat: something"],
@@ -84,68 +89,41 @@ describe("memoryCompactOp", () => {
     expect(built.task.content).toBe(buildMemoryCompactPrompt(input));
   });
 
-  const selectionText = JSON.stringify({
+  const selectionText = "RETIRE old-note | shipped\nMERGE b, c -> bc | one line";
+  const selection: MemoryCompactSelection = {
     retire: [{ slug: "old-note", reason: "shipped" }],
-    merge: [{ from: ["a", "b"], into: { slug: "ab", type: "project", description: "one line" } }],
-  });
-  const selection = JSON.parse(selectionText);
+    merge: [{ from: ["b", "c"], into: { slug: "bc", type: "project", description: "one line" } }],
+    skipped: [],
+  };
 
-  test("AC-1: parse answers truncated for a valid selection when the stop reason is length", () => {
+  test("AC-3: parse answers truncated for a valid selection when the stop reason is length", () => {
     expect(memoryCompactOp.parse(selectionText, input, buildCtx(), { stopReason: "length" })).toEqual({
       kind: "truncated",
     });
   });
 
-  test("AC-2: parse answers the selection when the stop reason is stop", () => {
+  test("AC-1: parse answers the selection when the stop reason is stop", () => {
     expect(memoryCompactOp.parse(selectionText, input, buildCtx(), { stopReason: "stop" })).toEqual({
       kind: "reply",
       value: selection,
     });
+    expect(memoryCompactOp.parse("RETIRE old-note | done", input, buildCtx())).toEqual({
+      kind: "reply",
+      value: { retire: [{ slug: "old-note", reason: "done" }], merge: [], skipped: [] },
+    });
   });
 
-  test("AC-3: parse answers unparseable, without throwing, for prose and no reply metadata", () => {
-    const ctx = buildCtx();
-    expect(memoryCompactOp.parse("I cannot help", input, ctx)).toEqual({ kind: "unparseable" });
-    expect(memoryCompactOp.parse(JSON.stringify({ retire: "everything" }), input, ctx)).toEqual({
-      kind: "unparseable",
-    });
+  test("AC-2: parse keeps the first 4000 characters of a reply with no action line", () => {
+    const text = "x".repeat(5000);
+    expect(memoryCompactOp.parse(text, input, buildCtx())).toEqual({ kind: "unparseable", reply: text.slice(0, 4000) });
   });
 
   test("AC-16: memoryCompactOp, the selection parser and the merge op are importable from @/operations", async () => {
     const barrel = await import("@/operations");
     expect(barrel.memoryCompactOp.name).toBe("memory-compact");
-    expect(typeof barrel.parseMemoryCompactSelection).toBe("function");
+    expect("parseMemoryCompactSelection" in barrel).toBe(false);
+    expect(typeof barrel.readMemoryCompactSelectionLines).toBe("function");
     expect(barrel.memoryCompactMergeOp.name).toBe("memory-compact-merge");
     expect("parseMemoryCompactionPlan" in barrel).toBe(false);
-  });
-});
-
-describe("parseMemoryCompactSelection", () => {
-  const into = { slug: "bc", type: "project", description: "one line" } as const;
-  const reply = (value: unknown): string => JSON.stringify(value);
-
-  test("US-003 AC-1: reads retire and a body-free merge", () => {
-    const text =
-      '{"retire":[{"slug":"a","reason":"shipped"}],"merge":[{"from":["b","c"],"into":{"slug":"bc","type":"project","description":"one line"}}]}';
-    expect(parseMemoryCompactSelection(text)).toEqual({
-      retire: [{ slug: "a", reason: "shipped" }],
-      merge: [{ from: ["b", "c"], into }],
-    });
-  });
-
-  test("US-003 AC-2: drops an into.body the model added", () => {
-    const parsed = parseMemoryCompactSelection(reply({ merge: [{ from: ["b", "c"], into: { ...into, body: "x" } }] }));
-    expect(parsed?.merge[0]?.into).toEqual(into);
-    expect(Object.keys(parsed?.merge[0]?.into ?? {}).sort()).toEqual(["description", "slug", "type"]);
-  });
-
-  test("US-003 AC-3: returns null for into.type feedback", () => {
-    expect(
-      parseMemoryCompactSelection(reply({ merge: [{ from: ["b", "c"], into: { ...into, type: "feedback" } }] })),
-    ).toBeNull();
-  });
-
-  test("US-003 AC-4: returns null for non-JSON", () => {
-    expect(parseMemoryCompactSelection("not json")).toBeNull();
   });
 });

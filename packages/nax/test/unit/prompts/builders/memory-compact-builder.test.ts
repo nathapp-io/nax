@@ -165,32 +165,32 @@ describe("buildMemoryCompactPrompt", () => {
     expect(prompt).toMatch(/main\b/);
   });
 
-  test("AC-10: the prompt describes the JSON reply shape with retire and merge arrays", () => {
+  test("AC-10: the prompt describes the plain-text line reply", () => {
     const prompt = buildMemoryCompactPrompt(input());
-    expect(prompt).toContain("one JSON object");
-    expect(prompt).toContain('"retire": [');
-    expect(prompt).toContain('"merge": [');
-    expect(prompt).toContain('"slug"');
-    expect(prompt).toContain('"reason"');
-    expect(prompt).toContain('"from": [');
-    expect(prompt).toContain('"into": {');
+    expect(prompt).toContain("Reply with plain text lines only, one action per line, and nothing else:");
+    expect(prompt).toContain("RETIRE <listed slug> | <why it no longer matters>");
+    expect(prompt).toContain(
+      "MERGE <listed slug>, <listed slug> -> <slug> | <one-line description of the merged note>",
+    );
+    expect(prompt).toContain("Write NONE on a line by itself when no note should be retired or merged.");
+    expect(prompt).not.toContain("JSON");
   });
 
-  test("US-004 AC-4: the merge entry asks for no body, while every candidate body stays in the prompt", () => {
+  test("US-004 AC-4: the merge line asks for no body, while every candidate body stays in the prompt", () => {
     const prompt = buildMemoryCompactPrompt(input());
     const reply = prompt.slice(prompt.indexOf("## Reply"));
-    expect(reply).toContain(
-      '"into": { "slug": "<slug>", "type": "<shared type: project|reference>", "description": "<one line>" }',
-    );
-    expect(reply).not.toContain('"body"');
+    expect(reply).toContain("Do not write the merged body here");
+    expect(reply).not.toContain("{");
     for (const note of NOTES) expect(prompt).toContain(note.body);
   });
 
   test("AC-11: only listed slugs may be retired or merged from, while a merge target may be new", () => {
     const prompt = buildMemoryCompactPrompt(input());
     expect(prompt).toContain("Feedback and user notes are never compaction candidates");
-    expect(prompt).toContain("Only listed slugs may be named in `retire[].slug` or `merge[].from`");
-    expect(prompt).toContain("`merge[].into.slug` may be a new slug");
+    expect(prompt).toContain(
+      "Only listed slugs may be named on a RETIRE line or as the sources of a MERGE line: a slug the block does not hold is refused.",
+    );
+    expect(prompt).toContain("The target after `->` may be a new slug that no other note holds");
   });
 
   test("AC-12: the builder and its input type are reachable from the prompts barrel", async () => {

@@ -670,7 +670,7 @@ describe("createHostMemoryCompact", () => {
 
   // AC-37
   test.each([
-    ["unparseable", { kind: "unparseable" }],
+    ["the model's reply held no RETIRE, MERGE or NONE line", { kind: "unparseable" }],
     ["dry-run", { kind: "dry-run", preview: PREVIEW }],
     ["declined", { kind: "declined", preview: PREVIEW }],
     ["unsupported", { kind: "unsupported" }],

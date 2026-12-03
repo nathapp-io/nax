@@ -20,33 +20,44 @@ function buildCtx() {
 const into = { slug: "bc", type: "project", description: "one line" } as const;
 
 describe("parseMemoryCompactMergeBody", () => {
-  test("AC-5: returns the body", () => {
-    expect(parseMemoryCompactMergeBody('{"body":"merged text"}')).toBe("merged text");
+  test.each([
+    ["AC-1", '# Title\n- keeps "quotes" and C:\\paths', '# Title\n- keeps "quotes" and C:\\paths'],
+    ["AC-2", "  \n# T\n- a\n\n", "# T\n- a"],
+    ["AC-3", "```markdown\n# T\n- a\n```", "# T\n- a"],
+    ["spaced info", "``` markdown\nhello\n```", "hello"],
+    ["AC-4", "~~~\n# T\n~~~", "# T"],
+    ["AC-5", "```ts\na\n```\ntext\n```sh\nb\n```", "```ts\na\n```\ntext\n```sh\nb\n```"],
+    ["AC-6", "intro\n```ts\na\n```", "intro\n```ts\na\n```"],
+    ["AC-16 json", '{"body":"x"}', '{"body":"x"}'],
+    ["AC-16 prose", "Here you go:\n# T", "Here you go:\n# T"],
+  ])("%s: returns the body", (_name, text, expected) => {
+    expect(parseMemoryCompactMergeBody(text)).toBe(expected);
   });
 
-  test.each([['{"body":""}'], ['{"text":"x"}'], ['{"body":"   "}'], ["not json"], ['{"body":3}']])(
-    "AC-6/7/8: returns null for %s",
-    (text) => {
-      expect(parseMemoryCompactMergeBody(text)).toBeNull();
-    },
-  );
+  test.each([["   \n "], ["```\n\n```"], ["``` markdown\n\n```"]])("AC-7/8: returns null for %j", (text) => {
+    expect(parseMemoryCompactMergeBody(text)).toBeNull();
+  });
 });
 
 describe("memoryCompactMergeOp", () => {
   const input = { sources: [], into };
 
-  test("AC-9: a length stop reason is truncated whatever the text holds", () => {
-    expect(memoryCompactMergeOp.parse('{"body":"x"}', input, buildCtx(), { stopReason: "length" })).toEqual({
+  test("AC-10: a length stop reason is truncated whatever the text holds", () => {
+    expect(memoryCompactMergeOp.parse("merged text", input, buildCtx(), { stopReason: "length" })).toEqual({
       kind: "truncated",
     });
   });
 
-  test("AC-10: a readable reply without a stop reason is a reply", () => {
-    expect(memoryCompactMergeOp.parse('{"body":"x"}', input, buildCtx())).toEqual({ kind: "reply", value: "x" });
+  test("AC-9: a reply without a stop reason is a reply", () => {
+    expect(memoryCompactMergeOp.parse("merged text", input, buildCtx())).toEqual({
+      kind: "reply",
+      value: "merged text",
+    });
   });
 
-  test("unreadable text is unparseable", () => {
-    expect(memoryCompactMergeOp.parse("nope", input, buildCtx())).toEqual({ kind: "unparseable" });
+  test("plain text is a body; blank output is unparseable", () => {
+    expect(memoryCompactMergeOp.parse("nope", input, buildCtx())).toEqual({ kind: "reply", value: "nope" });
+    expect(memoryCompactMergeOp.parse("  \n", input, buildCtx())).toEqual({ kind: "unparseable" });
   });
 
   test("AC-11: name, stage and default model", () => {

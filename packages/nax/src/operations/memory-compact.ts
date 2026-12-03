@@ -1,25 +1,29 @@
 /**
  * The memory compaction operation: one one-shot model call that answers with a plan.
  *
- * A compaction is planned, then checked, then applied — and only the first of those is a model
- * call. This module owns that call and the structural read of its reply; `validateMemoryCompactionPlan`
- * (`@nathapp/nax-agent/internal`) owns the semantic check against the mirror, and
- * `compactProjectMemory` (US-014) owns the apply. Keeping the two apart is what lets the
- * validator be the only place a plan is judged: the parser answers "is this the shape a plan
- * has?" and nothing more, so a well-formed plan naming a note that does not exist is `invalid`
- * (with reasons) rather than `unparseable`.
+ * This module owns the select call and its candidate-aware line reader: accepted RETIRE and
+ * MERGE lines form a selection, while malformed actions, unknown candidates and conflicting
+ * lines are skipped individually with reasons. `compactProjectMemory` checks the accepted
+ * selection's skeleton with `validateMemoryCompactionPlan` (`@nathapp/nax-agent/internal`)
+ * before requesting merge bodies. That whole-plan check still owns mirror-level constraints,
+ * including a merge target colliding with an existing note outside its own sources. The
+ * orchestration validates the completed plan before previewing or applying it.
  *
- * Nothing here throws on a bad reply, and the op declares no retry: the model answers in prose
- * often enough that a thrown error would be the normal path, while the caller has an outcome
- * for `null` (F7: `unparseable`, nothing applied). A null-returning `parse` is this op's
- * exhaustion path — `callOp` hands the caller `null`, never a raw turn.
+ * Nothing here throws on a bad reply, and the op declares no retry. Parsing returns a tagged
+ * `reply`, `truncated` or `unparseable` outcome, retaining the start of an unreadable reply for
+ * diagnostics. A selection with only skipped actions is still a `reply`; the caller reports
+ * it as `invalid` with those reasons. A reply with no action or NONE line is `unparseable`.
  */
 import type { MemoryCompactionRetire } from "@nathapp/nax-agent/internal";
 import { memoryCompactConfigSelector } from "@/config";
 import type { MemoryCompactOpConfig } from "@/config/selectors";
 import type { MemoryCompactInput } from "@/prompts";
 import { buildMemoryCompactPrompt } from "@/prompts";
-import { tryParseLLMJson } from "@/utils/llm-json";
+import {
+  MEMORY_COMPACT_REPLY_KEEP_MAX,
+  type MemoryCompactSkippedLine,
+  readMemoryCompactSelectionLines,
+} from "./memory-compact-lines";
 import type { CompleteOperation } from "./types";
 
 /**
@@ -29,57 +33,11 @@ import type { CompleteOperation } from "./types";
  */
 export type { MemoryCompactInput };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** Every element a string; an absent array is `[]`, which is how the prompt says "leave it". */
-function isStringArray(value: unknown): value is readonly string[] {
-  return Array.isArray(value) && value.every((entry) => typeof entry === "string");
-}
-
-/** The two note types a merge target may carry — the plan's `into.type`, checked structurally. */
-function isMergeType(value: unknown): value is "project" | "reference" {
-  return value === "project" || value === "reference";
-}
-
-/**
- * One `retire[]` entry, or `null` when its shape is wrong. The reason is required because it is
- * the justification the retire's forget is delivered with — a retire nobody can justify is not
- * a plan this feature accepts.
- */
-function readRetire(entry: unknown): MemoryCompactionRetire | null {
-  if (!isRecord(entry) || typeof entry.slug !== "string" || typeof entry.reason !== "string") return null;
-  return { slug: entry.slug, reason: entry.reason };
-}
-
-/** One merge entry of a selection: the sources and the target, with no body (a stray `body` is ignored). */
-function readSelectionMerge(entry: unknown): MemoryCompactSelection["merge"][number] | null {
-  if (!isRecord(entry) || !isStringArray(entry.from)) return null;
-  const into = entry.into;
-  if (!isRecord(into) || !isMergeType(into.type)) return null;
-  if (typeof into.slug !== "string" || typeof into.description !== "string") return null;
-  return { from: entry.from, into: { slug: into.slug, type: into.type, description: into.description } };
-}
-
-/** Read a list, treating an absent key as the empty list and a wrong-shaped one as malformed. */
-function readList<T>(value: unknown, read: (entry: unknown) => T | null): readonly T[] | null {
-  if (value === undefined) return [];
-  if (!Array.isArray(value)) return null;
-  const items: T[] = [];
-  for (const entry of value) {
-    const item = read(entry);
-    if (item === null) return null;
-    items.push(item);
-  }
-  return items;
-}
-
 /** The tagged answer of a compaction call: a usable reply, one cut off at the output limit, or unreadable. */
 export type MemoryCompactReply<T> =
   | { readonly kind: "reply"; readonly value: T }
   | { readonly kind: "truncated" }
-  | { readonly kind: "unparseable" };
+  | { readonly kind: "unparseable"; readonly reply?: string };
 
 /** What the select call answers: notes to retire and merge groups, with no merged bodies. */
 export interface MemoryCompactSelection {
@@ -88,16 +46,7 @@ export interface MemoryCompactSelection {
     readonly from: readonly string[];
     readonly into: { readonly slug: string; readonly type: "project" | "reference"; readonly description: string };
   }[];
-}
-
-/** Structural read of a select reply; an absent array is `[]`, a malformed one makes the reply `null`. */
-export function parseMemoryCompactSelection(output: string): MemoryCompactSelection | null {
-  const raw = tryParseLLMJson<unknown>(output);
-  if (!isRecord(raw)) return null;
-  const retire = readList(raw.retire, readRetire);
-  const merge = readList(raw.merge, readSelectionMerge);
-  if (retire === null || merge === null) return null;
-  return { retire, merge };
+  readonly skipped: readonly MemoryCompactSkippedLine[];
 }
 
 /**
@@ -122,9 +71,10 @@ export const memoryCompactOp: CompleteOperation<
     role: { id: "role", content: "", overridable: false },
     task: { id: "task", content: buildMemoryCompactPrompt(input), overridable: false },
   }),
-  parse: (output, _input, _ctx, reply) => {
+  parse: (output, input, _ctx, reply) => {
     if (reply?.stopReason === "length") return { kind: "truncated" };
-    const value = parseMemoryCompactSelection(output);
-    return value === null ? { kind: "unparseable" } : { kind: "reply", value };
+    const value = readMemoryCompactSelectionLines(output, input.notes);
+    if (value === null) return { kind: "unparseable", reply: output.slice(0, MEMORY_COMPACT_REPLY_KEEP_MAX) };
+    return { kind: "reply", value };
   },
 };

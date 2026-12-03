@@ -104,6 +104,7 @@ export const COMPACT_RESULT: MemoryCompactionResult = {
 export const COMPACT_PREVIEW: MemoryCompactPreview = {
   plan: COMPACT_PLAN,
   dropped: [],
+  skipped: [],
   fillBefore: 0.5,
   notesBefore: 3,
   notesAfter: 1,
@@ -269,6 +270,7 @@ export function selectionOf(plan: MemoryCompactionPlan): MemoryCompactSelection 
       from: m.from,
       into: { slug: m.into.slug, type: m.into.type, description: m.into.description },
     })),
+    skipped: [],
   };
 }
 

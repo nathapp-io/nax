@@ -50,6 +50,7 @@ import {
   callOp,
   type MemoryCompactInput,
   type MemoryCompactSelection,
+  type MemoryCompactSkippedLine,
   memoryCompactOp,
 } from "@/operations";
 import { createRuntime } from "@/runtime";
@@ -69,6 +70,8 @@ export interface MemoryCompactPreview {
   readonly plan: MemoryCompactionPlan;
   /** The merges that could not be written and are not in the plan; `[]` when none was dropped. */
   readonly dropped: readonly MemoryCompactDroppedMerge[];
+  /** The select-reply lines that were not used; `[]` when none was skipped. Optional for older previews. */
+  readonly skipped?: readonly MemoryCompactSkippedLine[];
   readonly fillBefore: number;
   readonly notesBefore: number;
   readonly notesAfter: number;
@@ -91,7 +94,7 @@ export type MemoryCompactOutcome =
   | { readonly kind: "declined"; readonly preview: MemoryCompactPreview }
   | { readonly kind: "dry-run"; readonly preview: MemoryCompactPreview }
   | { readonly kind: "nothing-to-compact"; readonly fill: number }
-  | { readonly kind: "unparseable" }
+  | { readonly kind: "unparseable"; readonly reply?: string }
   | { readonly kind: "truncated" }
   | { readonly kind: "merges-failed"; readonly dropped: readonly MemoryCompactDroppedMerge[] }
   | { readonly kind: "invalid"; readonly reasons: readonly string[] }
@@ -215,6 +218,7 @@ type PlannedCompaction =
       readonly kind: "planned";
       readonly plan: MemoryCompactionPlan;
       readonly dropped: readonly MemoryCompactDroppedMerge[];
+      readonly skipped: readonly MemoryCompactSkippedLine[];
     }
   | { readonly kind: "failed"; readonly outcome: MemoryCompactOutcome };
 
@@ -226,11 +230,18 @@ async function selectCompaction(
 ): Promise<{ readonly selection: MemoryCompactSelection } | { readonly outcome: MemoryCompactOutcome }> {
   const reply = await _compactProjectDeps.callOp(ctx, memoryCompactOp, planInput);
   if (reply.kind === "truncated") return { outcome: { kind: "truncated" } };
-  if (reply.kind === "unparseable") return { outcome: { kind: "unparseable" } };
+  if (reply.kind === "unparseable") {
+    const kept = reply.reply === undefined || reply.reply === "" ? {} : { reply: reply.reply };
+    return { outcome: { kind: "unparseable", ...kept } };
+  }
   const selection = reply.value;
   // The planner's own answer that no note overlaps or is stale: there is nothing to compact,
   // not a plan to reject. The validator still refuses an empty plan at apply time (#3091).
   if (selection.retire.length === 0 && selection.merge.length === 0) {
+    if (selection.skipped.length > 0) {
+      const reasons = selection.skipped.map((s) => `line ${s.line}: ${s.reason}`);
+      return { outcome: { kind: "invalid", reasons } };
+    }
     return { outcome: { kind: "nothing-to-compact", fill: reads.fillBefore } };
   }
   // The skeleton check: each merge stands in with its description as its body.
@@ -291,7 +302,7 @@ async function planCompaction(
   const existingSlugs = new Set(reads.projectNotes.map((note) => note.slug));
   const check = validateMemoryCompactionPlan(plan, reads.candidates, existingSlugs);
   if (!check.ok) return { kind: "failed", outcome: { kind: "invalid", reasons: check.reasons } };
-  return { kind: "planned", plan, dropped: run.dropped };
+  return { kind: "planned", plan, dropped: run.dropped, skipped: selected.selection.skipped };
 }
 
 /**
@@ -319,6 +330,7 @@ export async function compactProjectMemory(input: CompactProjectMemoryInput): Pr
   const preview: MemoryCompactPreview = {
     plan: planned.plan,
     dropped: planned.dropped,
+    skipped: planned.skipped,
     fillBefore: reads.fillBefore,
     notesBefore: reads.projectNotes.length,
     notesAfter: notesAfterOf(planned.plan, reads.projectNotes.length, (await host.repositorySlugs?.()) ?? new Set()),

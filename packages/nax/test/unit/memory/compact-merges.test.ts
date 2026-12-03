@@ -91,11 +91,48 @@ describe("compactProjectMemory — select then merge", () => {
     });
   });
 
-  test("AC-11: an unparseable merge reply is dropped as not a note body", async () => {
+  test("AC-11: an unparseable merge reply is dropped as an empty reply", async () => {
     const h = harness({ dryRun: true, mergeReplies: [{ kind: "unparseable" }] });
 
     expect(await compactProjectMemory(h.input)).toMatchObject({
-      preview: { dropped: [{ reason: "the reply was not a note body" }] },
+      preview: { dropped: [{ reason: "the reply was empty" }] },
+    });
+  });
+
+  test("AC-15: an empty first merge is dropped as empty and the second merge is still written", async () => {
+    const h = harness({ dryRun: true, mergeReplies: [{ kind: "unparseable" }] });
+
+    const outcome = await compactProjectMemory(h.input);
+
+    expect(h.calls.dispatch).toHaveLength(3);
+    expect(outcome).toMatchObject({
+      kind: "dry-run",
+      preview: {
+        dropped: [{ from: FIRST.from, into: FIRST.into.slug, reason: "the reply was empty" }],
+        plan: { merge: [SECOND] },
+      },
+    });
+  });
+
+  test.each([
+    ["literal JSON", `{"body":"${"x".repeat(8200)}"}`],
+    ["prose-wrapped", `Here is the note:\n${"x".repeat(8200)}`],
+  ])("AC-17: an over-cap %s body is dropped with the byte-cap reason", async (_name, value) => {
+    const h = harness({ dryRun: true, mergeReplies: [{ kind: "reply", value }] });
+
+    const outcome = await compactProjectMemory(h.input);
+
+    expect(outcome).toMatchObject({
+      kind: "dry-run",
+      preview: {
+        dropped: [
+          {
+            from: FIRST.from,
+            into: FIRST.into.slug,
+            reason: `rejected: merge target "${FIRST.into.slug}": body must be at most 8192 bytes`,
+          },
+        ],
+      },
     });
   });
 

@@ -134,6 +134,8 @@ interface Fixture {
   /** Composes no host at all: `createMemoryHost` answers `null`, as a disabled mirror does. */
   readonly disabled?: boolean;
   readonly config?: NaxConfig;
+  /** The preview the confirm-driven path shows instead of PREVIEW. */
+  readonly preview?: MemoryCompactPreview;
 }
 
 /** Everything a case measures: the two output channels and every seam the run reached. */
@@ -193,7 +195,7 @@ function harness(fixture: Fixture = {}): Harness {
       if (fixture.reject !== undefined) throw fixture.reject;
       if (fixture.outcome !== undefined) return fixture.outcome;
       if (input.dryRun) return { kind: "dry-run", preview: PREVIEW };
-      const answer = await input.confirm(PREVIEW);
+      const answer = await input.confirm(fixture.preview ?? PREVIEW);
       events.push(`answered:${answer}`);
       return answer ? applied(0.414) : DECLINED;
     },
@@ -375,7 +377,9 @@ describe("nax memory compact — the outcomes", () => {
     const h = harness({ outcome: { kind: "unparseable" } });
 
     expect(await run(h, { yes: true })).toBe(1);
-    expect(h.err).toEqual(["Error: the compaction model returned no usable plan; nothing was changed"]);
+    expect(h.err).toEqual([
+      "Error: the compaction model's reply held no RETIRE, MERGE or NONE line; nothing was changed",
+    ]);
     expect(h.out).toEqual([]);
   });
 
@@ -393,6 +397,28 @@ describe("nax memory compact — the outcomes", () => {
       `  - ${reasons[1]}`,
     ]);
     expect(h.out).toEqual([]);
+  });
+
+  test("the skipped action line is escaped and printed before the confirmation prompt", async () => {
+    const preview = {
+      ...PREVIEW,
+      skipped: [{ line: 3, text: "RETIRE \u001b[2J zz | x", reason: "bad\u0007\nreason" }],
+    };
+    const h = harness({ preview });
+
+    await run(h);
+
+    const event = "out:  skipped line 3: RETIRE \\x1b[2J zz | x - bad\\x07 reason";
+    expect(h.events).toContain(event);
+    expect(h.events).toContain(`ask:${APPLY_QUESTION}`);
+    expect(h.events.indexOf(event)).toBeLessThan(h.events.indexOf(`ask:${APPLY_QUESTION}`));
+  });
+
+  test("invalid reasons are collapsed to one line without terminal controls", async () => {
+    const h = harness({ outcome: { kind: "invalid", reasons: ["bad\u001b[31m\nreason"] } });
+
+    expect(await run(h, { yes: true })).toBe(1);
+    expect(h.err).toEqual(["Error: the compaction plan was rejected; nothing was changed", "  - bad\\x1b[31m reason"]);
   });
 
   test("AC-16: proposal write mode is unsupported, named on stderr", async () => {
