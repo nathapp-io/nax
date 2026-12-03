@@ -269,6 +269,7 @@ export function selectionOf(plan: MemoryCompactionPlan): MemoryCompactSelection 
       from: m.from,
       into: { slug: m.into.slug, type: m.into.type, description: m.into.description },
     })),
+    skipped: [],
   };
 }
 

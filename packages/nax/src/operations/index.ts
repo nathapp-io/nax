@@ -43,6 +43,12 @@ export type { LintCheckDeps, LintCheckInput, LintCheckOutput } from "./lint-chec
 export { _lintCheckDeps, lintCheckOp } from "./lint-check";
 export type { MemoryCompactInput, MemoryCompactReply, MemoryCompactSelection } from "./memory-compact";
 export { memoryCompactOp, parseMemoryCompactSelection } from "./memory-compact";
+export type { MemoryCompactSkippedLine } from "./memory-compact-lines";
+export {
+  MEMORY_COMPACT_REPLY_KEEP_MAX,
+  MEMORY_COMPACT_SKIPPED_TEXT_MAX,
+  readMemoryCompactSelectionLines,
+} from "./memory-compact-lines";
 export type { MemoryCompactMergeInput } from "./memory-compact-merge";
 export { memoryCompactMergeOp, parseMemoryCompactMergeBody } from "./memory-compact-merge";
 export type { OpModelPreview } from "./op-model-preview";

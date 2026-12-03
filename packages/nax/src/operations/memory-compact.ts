@@ -20,6 +20,7 @@ import type { MemoryCompactOpConfig } from "@/config/selectors";
 import type { MemoryCompactInput } from "@/prompts";
 import { buildMemoryCompactPrompt } from "@/prompts";
 import { tryParseLLMJson } from "@/utils/llm-json";
+import type { MemoryCompactSkippedLine } from "./memory-compact-lines";
 import type { CompleteOperation } from "./types";
 
 /**
@@ -88,6 +89,7 @@ export interface MemoryCompactSelection {
     readonly from: readonly string[];
     readonly into: { readonly slug: string; readonly type: "project" | "reference"; readonly description: string };
   }[];
+  readonly skipped: readonly MemoryCompactSkippedLine[];
 }
 
 /** Structural read of a select reply; an absent array is `[]`, a malformed one makes the reply `null`. */
@@ -97,7 +99,7 @@ export function parseMemoryCompactSelection(output: string): MemoryCompactSelect
   const retire = readList(raw.retire, readRetire);
   const merge = readList(raw.merge, readSelectionMerge);
   if (retire === null || merge === null) return null;
-  return { retire, merge };
+  return { retire, merge, skipped: [] };
 }
 
 /**

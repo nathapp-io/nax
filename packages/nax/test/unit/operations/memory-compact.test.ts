@@ -88,7 +88,7 @@ describe("memoryCompactOp", () => {
     retire: [{ slug: "old-note", reason: "shipped" }],
     merge: [{ from: ["a", "b"], into: { slug: "ab", type: "project", description: "one line" } }],
   });
-  const selection = JSON.parse(selectionText);
+  const selection = { ...JSON.parse(selectionText), skipped: [] };
 
   test("AC-1: parse answers truncated for a valid selection when the stop reason is length", () => {
     expect(memoryCompactOp.parse(selectionText, input, buildCtx(), { stopReason: "length" })).toEqual({
@@ -130,6 +130,17 @@ describe("parseMemoryCompactSelection", () => {
     expect(parseMemoryCompactSelection(text)).toEqual({
       retire: [{ slug: "a", reason: "shipped" }],
       merge: [{ from: ["b", "c"], into }],
+      skipped: [],
+    });
+  });
+
+  test("AC-23/24: the JSON reply keeps answering through parser and op with skipped: []", () => {
+    const json = '{"retire":[{"slug":"a","reason":"shipped"}],"merge":[]}';
+    const expected = { retire: [{ slug: "a", reason: "shipped" }], merge: [], skipped: [] };
+    expect(parseMemoryCompactSelection(json)).toEqual(expected);
+    expect(memoryCompactOp.parse(json, input, buildCtx(), { stopReason: "stop" })).toEqual({
+      kind: "reply",
+      value: expected,
     });
   });
 
