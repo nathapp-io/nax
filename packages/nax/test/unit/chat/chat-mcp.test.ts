@@ -257,7 +257,14 @@ describe("createChatMcp", () => {
     const onWithheld = createMcpProviders.mock.calls[0]?.[0].onWithheld;
     assertDefined(onWithheld, "onWithheld");
     expect(createMcpProviders.mock.calls[0]?.[0].pool).toBe(f.pool);
-    const entry = { serverId: "docs", name: "t", reason: "absent-from-lock", lockSource: "project" } as const;
+    const entry = {
+      serverId: "docs",
+      name: "t",
+      reason: "absent-from-lock",
+      lockSource: "project",
+      schemaHash: "0123456789abcdef",
+      description: "a tool",
+    } as const;
     onWithheld(entry);
     expect(chat.state.withheld()).toEqual([entry]);
     onWithheld({ ...entry });

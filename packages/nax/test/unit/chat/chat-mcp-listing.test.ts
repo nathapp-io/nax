@@ -36,6 +36,8 @@ const withheldEntry = (serverId: string, name: string): McpWithheldEntry => ({
   name,
   reason: "absent-from-lock",
   lockSource: "project",
+  schemaHash: "0123456789abcdef",
+  description: "a tool",
 });
 
 function state(

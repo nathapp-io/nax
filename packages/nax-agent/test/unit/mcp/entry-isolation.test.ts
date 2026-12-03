@@ -44,6 +44,13 @@ describe("entry isolation", () => {
     });
   }
 
+  test("the ./mcp-config entry never reaches the MCP SDK", () => {
+    // nax's config loader imports it on every CLI path; the SDK must stay off that path.
+    const { files, packages } = reach(join(SRC, "mcp/config-public.ts"));
+    expect(files.size).toBeGreaterThanOrEqual(2);
+    expect([...packages].filter((p) => p.startsWith("@modelcontextprotocol/"))).toEqual([]);
+  });
+
   test("the ./mcp entry does reach the SDK (the walker sees it)", () => {
     // Guards against a walker that silently resolves nothing: after Task 2 the
     // mcp entry imports connect.ts, which imports the SDK.

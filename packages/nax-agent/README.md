@@ -150,6 +150,40 @@ await connection.close();                           // waits for the process; SI
 - The facade (`createAgentSession`) has no `mcpServers` option: wrap MCP tools as
   `EmbedderTool`s yourself.
 
+### MCP servers as session tools
+
+The same entry carries nax's MCP server layer, so a host gives a native session MCP tools the way
+nax does: one connection pool keyed by (server, workdir), one `ToolProvider` per server, and the
+lock check that withholds any tool whose input schema no lock pins.
+
+```ts
+import { createMcpPool, createMcpProviders, parseMcpConfig } from "@nathapp/nax-agent/mcp";
+
+const parsed = parseMcpConfig(repoConfig.mcp);       // the `mcp` block of a .nax/config.json
+if (!parsed.ok) throw new Error(parsed.error);
+const pool = createMcpPool({ servers: parsed.config.servers, clientName: "my-app", fetch: guardedFetch });
+const toolProviders = createMcpProviders({
+  config: parsed.config,
+  pool,
+  projectRoot: "/repo",
+  readLock: async () => lock,                        // an McpLockFile you read or built (readMcpLockAt)
+  lockRefreshHint: "approve the tools in settings",  // what the withheld warning tells a person
+  onWithheld: (entry) => pending.push(entry),        // name, reason, schemaHash, description
+});
+// nativeBackend({ toolProviders }) ... then, when the session ends:
+await pool.close();
+```
+
+- `stages` is nax's: pass `["*"]` to attach a server to every session.
+- The lock is read once per `createMcpProviders` call (a failed read is retried on the next listing).
+  A tool approved later is advertised once the host builds the providers again, e.g. at the next session.
+- `beforeConnect(workdir)` runs before a server is first opened in a workdir; a rejection fails the
+  listing (nax uses it for its folder-trust check). stdio servers run as host processes.
+- `fetch` is used for every request of every HTTP server: how a host limits which addresses a
+  server may reach. stdio servers ignore it.
+- `@nathapp/nax-agent/mcp-config` exports only the config schema, for a config loader that must not
+  load the MCP SDK.
+
 ## Web tools (`@nathapp/nax-agent/web`)
 
 Web search and fetch for a native session, with the posture `nax chat` uses: once the session has

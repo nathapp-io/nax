@@ -1,66 +1,13 @@
 /**
  * `mcp` config block — external MCP servers the native agent may call tools on.
  *
- * `.strict()` throughout: a typo'd key must fail loudly. A silently stripped
- * `stage:` (for `stages:`) would leave a server attached to nothing, which
- * reads at runtime as "MCP is broken" rather than "the config has a typo".
- *
- * Server ids are PROVIDER ids (packages/nax-agent/src/tools/provider-types.ts): the id is the tool
- * name's namespace, so the two charsets must agree or a config that parses
- * would throw at adaptation time instead.
+ * The schema lives in `@nathapp/nax-agent/mcp-config` (`src/mcp/config-schema.ts`) so an embedder parses a
+ * repository's `mcp` block exactly as nax does; nax re-exports it here for its config loader.
  */
-import { z } from "zod";
-
-/** Mirrors PROVIDER_ID_RE; `__` is additionally excluded below (it is the namespace separator). */
-export const MCP_SERVER_ID_RE = /^[a-z0-9][a-z0-9_-]*$/;
-
-/**
- * Per-call ceiling. Not a measured value: nax's own bounds are GIT_TIMEOUT_MS
- * 10s (src/utils/git.ts) and EXEC_TIMEOUT_MS 300s (packages/nax-agent/src/tools/run-command-exec.ts),
- * and MCP calls span both extremes — a graph search is milliseconds, an index
- * rebuild is minutes. 60s is long enough for any interactive query and short
- * enough that a wedged server does not consume a hop. A server with genuinely
- * long operations raises its own `timeoutMs`.
- */
-export const MCP_DEFAULT_TIMEOUT_MS = 60_000;
-
-/**
- * The `PipelineStage` union (`src/config/permissions.ts`) plus `"*"`. Spelled
- * out rather than derived so an unknown stage is a schema error at load, not a
- * server that silently attaches to nothing. There is no `implement` stage.
- */
-export const McpStageSchema = z.enum(["plan", "run", "setup", "verify", "review", "complete", "*"]);
-
-export const McpServerSchema = z
-  .object({
-    /** stdio form: the executable to spawn. Exactly one of `command` and `url` is set. */
-    command: z.string().min(1).optional(),
-    /** HTTP form: a streamable-HTTP MCP endpoint. `args` and `env` are ignored for it. */
-    url: z.string().url().optional(),
-    /** Static request headers for an HTTP server; carried literally (no `${VAR}` expansion, no OAuth). */
-    headers: z.record(z.string(), z.string()).default({}),
-    instructions: z.string().min(1).optional(),
-    args: z.array(z.string()).default([]),
-    env: z.record(z.string(), z.string()).default({}),
-    stages: z.array(McpStageSchema).default([]),
-    /** Omitted => every locked tool is grantable. */
-    allowedTools: z.array(z.string().min(1)).optional(),
-    timeoutMs: z.number().int().positive().default(MCP_DEFAULT_TIMEOUT_MS),
-    /** Kill switch that needs no lock entry and invalidates no lock. */
-    enabled: z.boolean().default(true),
-  })
-  .strict()
-  .refine((server) => (server.command === undefined) !== (server.url === undefined), {
-    message: "set exactly one of command or url",
-  });
-
-const McpServerIdSchema = z
-  .string()
-  .regex(MCP_SERVER_ID_RE)
-  .refine((id) => !id.includes("__"), { message: "server id may not contain '__' (the tool-name separator)" });
-
-export const McpConfigSchema = z
-  .object({
-    servers: z.record(McpServerIdSchema, McpServerSchema).default({}),
-  })
-  .strict();
+export {
+  MCP_DEFAULT_TIMEOUT_MS,
+  MCP_SERVER_ID_RE,
+  McpConfigSchema,
+  McpServerSchema,
+  McpStageSchema,
+} from "@nathapp/nax-agent/mcp-config";

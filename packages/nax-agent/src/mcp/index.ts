@@ -3,9 +3,44 @@
  * Never imported from the root entry, so `@nathapp/nax-agent` alone never loads
  * the MCP SDK.
  */
+
+export type { McpConfig, McpServerConfig, McpStage } from "#src/mcp/config-public";
+export {
+  MCP_DEFAULT_TIMEOUT_MS,
+  MCP_SERVER_ID_RE,
+  McpConfigSchema,
+  McpServerSchema,
+  McpStageSchema,
+  parseMcpConfig,
+} from "#src/mcp/config-public";
 export { connectMcp, DEFAULT_CLOSE_GRACE_MS } from "#src/mcp/connect";
 export { McpCallError, McpConnectError } from "#src/mcp/errors";
+export {
+  applyLock,
+  lockedReadOnlyTools,
+  type McpLockFile,
+  parseMcpLock,
+  readMcpLockAt,
+  schemaHash,
+  type WithheldTool,
+  wellFormedReadOnly,
+} from "#src/mcp/lock";
+export {
+  createMcpPool,
+  MCP_CONNECT_TIMEOUT_MS,
+  MCP_DEFAULT_REPLAY_SAFETY,
+  MCP_DEFAULT_RETRY,
+  MCP_MAX_RECONNECTS,
+  type McpPool,
+  type McpPoolCallOptions,
+  type McpReplaySafety,
+  type McpServerEvent,
+} from "#src/mcp/pool";
+export { createMcpProviders, type McpWithheldEntry } from "#src/mcp/provider";
+export { redactMcpReason, redactMcpUrl } from "#src/mcp/redact";
 export { resultText } from "#src/mcp/result-text";
+export { connectMcpServer, type McpServerConnectDeps } from "#src/mcp/server-connect";
+export type { McpServerCallResult, McpServerConnection, McpToolDescriptor } from "#src/mcp/server-types";
 export type {
   ConnectMcpOptions,
   McpCallOptions,

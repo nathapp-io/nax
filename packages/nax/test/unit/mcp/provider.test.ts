@@ -98,7 +98,14 @@ describe("createMcpProviders", () => {
     // AC-16: the seam's documented return type is a bare `McpLockFile`, which can
     // only have come from the project — the entry is attributed accordingly.
     expect(withheld).toEqual([
-      { serverId: "memory", name: "delete_project", reason: "absent-from-lock", lockSource: "project" },
+      {
+        serverId: "memory",
+        name: "delete_project",
+        reason: "absent-from-lock",
+        lockSource: "project",
+        schemaHash: hash,
+        description: "Danger",
+      },
     ]);
   });
 
@@ -114,8 +121,22 @@ describe("createMcpProviders", () => {
     assertDefined(provider, "provider");
     expect(await provider.tools("/w")).toEqual([]);
     expect(withheld).toEqual([
-      { serverId: "memory", name: "search_graph", reason: "absent-from-lock", lockSource: "none" },
-      { serverId: "memory", name: "delete_project", reason: "absent-from-lock", lockSource: "none" },
+      {
+        serverId: "memory",
+        name: "search_graph",
+        reason: "absent-from-lock",
+        lockSource: "none",
+        schemaHash: hash,
+        description: "Search the graph",
+      },
+      {
+        serverId: "memory",
+        name: "delete_project",
+        reason: "absent-from-lock",
+        lockSource: "none",
+        schemaHash: hash,
+        description: "Danger",
+      },
     ]);
   });
 

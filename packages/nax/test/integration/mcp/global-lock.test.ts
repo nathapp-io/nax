@@ -96,7 +96,14 @@ describe("createMcpProviders default lock read", () => {
     await provider.tools(projectRoot);
 
     expect(withheld).toEqual([
-      { serverId: "memory", name: "delete_project", reason: "absent-from-lock", lockSource: "global" },
+      {
+        serverId: "memory",
+        name: "delete_project",
+        reason: "absent-from-lock",
+        lockSource: "global",
+        schemaHash: schemaHash(schema),
+        description: "Danger",
+      },
     ]);
   });
 

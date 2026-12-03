@@ -4,6 +4,21 @@ All notable changes to `@nathapp/nax-agent` are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While the version is `0.x`, a minor
 release may change the public API.
 
+## [Unreleased]
+
+### Added
+
+- nax's MCP server layer is public in `@nathapp/nax-agent/mcp`: the config schema
+  (`parseMcpConfig`, `McpConfigSchema`, `McpServerSchema`), the lock check (`schemaHash`,
+  `applyLock`, `parseMcpLock`, `readMcpLockAt`, `lockedReadOnlyTools`), the connection pool
+  (`createMcpPool`, `connectMcpServer`) and the tool providers (`createMcpProviders`). The host
+  supplies the lock (`readLock`), the refresh hint, a pre-connect check (`beforeConnect`), its
+  client name and, for HTTP servers, its own `fetch`.
+- `@nathapp/nax-agent/mcp-config`, a light entry with only the MCP config schema and types; it
+  never loads the MCP SDK.
+- An HTTP `McpTransportConfig` takes an optional `fetch`, used for every request of the connection.
+- A withheld tool (`WithheldTool`, `McpWithheldEntry`) carries its schema hash and description.
+
 ## [0.95.1] - 2026-12-01
 
 - No changes in this package. Released in lockstep with the other nax packages.

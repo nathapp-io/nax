@@ -16,28 +16,26 @@
  * operator who configures servers once does not have to lock in every project.
  */
 
-import { createHash } from "node:crypto";
-import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { lockedReadOnlyTools, type McpLockFile, readMcpLockAt, wellFormedReadOnly } from "@nathapp/nax-agent/mcp";
 import { globalConfigDir, PROJECT_NAX_DIR } from "@/config";
-import type { McpToolDescriptor } from "./types";
-
-export interface McpLockFile {
-  readonly version: 1;
-  /** server id -> tool name -> input-schema hash */
-  readonly servers: Record<string, Record<string, string>>;
-  /**
-   * server id -> tool names an operator vouches are read-only. A server's own
-   * `readOnlyHint` is untrusted; it takes effect only for a tool listed here.
-   * A malformed value reads as none.
-   */
-  readonly readOnly?: Record<string, string[]>;
-}
 
 /**
- * A lock plus the file it was read from. `source` is a read-side annotation
- * only — `writeMcpLockAt` serialises `version` and `servers`, never this.
+ * The lock check itself (`schemaHash`, `applyLock`, `parseMcpLock`, `readMcpLockAt`) lives in
+ * `@nathapp/nax-agent/mcp` so an embedder applies the same rules; this file keeps where nax's locks
+ * live, the global fallback and the writer behind `nax mcp lock`.
  */
+export {
+  applyLock,
+  lockedReadOnlyTools,
+  type McpLockFile,
+  parseMcpLock,
+  readMcpLockAt,
+  schemaHash,
+  type WithheldTool,
+} from "@nathapp/nax-agent/mcp";
+
 export interface ResolvedMcpLock extends McpLockFile {
   /** Which file the lock was read from. Never written to disk. */
   readonly source: "project" | "global";
@@ -53,45 +51,6 @@ export function mcpLockPath(projectRoot: string): string {
 /** The global lock lives beside `config.json`, not inside a project. */
 export function globalMcpLockPath(globalDir?: string): string {
   return join(globalDir ?? globalConfigDir(), MCP_LOCK_FILENAME);
-}
-
-/** Key-sorted JSON, so a hash depends on the schema's content and not its serialisation order. */
-function canonical(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value === null || typeof value !== "object") return value;
-  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return Object.fromEntries(entries.map(([k, v]) => [k, canonical(v)]));
-}
-
-export function schemaHash(schema: unknown): string {
-  return createHash("sha256")
-    .update(JSON.stringify(canonical(schema) ?? null))
-    .digest("hex")
-    .slice(0, 16);
-}
-
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === "string");
-}
-
-/**
- * The `readOnly` map when it is wholly `Record<string, string[]>`; anything else
- * (a string, an array, one bad entry) is none. Fail closed: a read-only grant
- * exists to skip an approval, so a file that is half wrong grants nothing.
- */
-function wellFormedReadOnly(value: unknown): Record<string, string[]> | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const entries = Object.entries(value);
-  if (entries.length === 0 || !entries.every((entry) => isStringArray(entry[1]))) return undefined;
-  return value as Record<string, string[]>;
-}
-
-/** Tool names the lock lists as read-only for `serverId`; empty for a missing or malformed entry. */
-export function lockedReadOnlyTools(lock: McpLockFile | undefined, serverId: string): ReadonlySet<string> {
-  const map = wellFormedReadOnly(lock?.readOnly);
-  // Own property only: a server id such as `constructor` is a legal id and must not reach Object.prototype.
-  const names = map !== undefined && Object.hasOwn(map, serverId) ? map[serverId] : undefined;
-  return new Set(isStringArray(names) ? names : []);
 }
 
 /**
@@ -117,30 +76,8 @@ export function carryReadOnlyGrants(
   return Object.keys(carried).length === 0 ? undefined : carried;
 }
 
-/**
- * Parse a lock file. Missing and malformed both read as "nothing is pinned",
- * which withholds every tool. Failing closed is the point; a throw here would
- * abort a run over a file the operator may simply not have created yet.
- */
-async function parseLockFile(path: string): Promise<McpLockFile | undefined> {
-  try {
-    const parsed = JSON.parse(await readFile(path, "utf8")) as McpLockFile;
-    if (parsed?.version !== 1 || typeof parsed.servers !== "object" || parsed.servers === null) return undefined;
-    const { readOnly: rawReadOnly, ...rest } = parsed;
-    const readOnly = wellFormedReadOnly(rawReadOnly);
-    return readOnly === undefined ? rest : { ...rest, readOnly };
-  } catch {
-    return undefined;
-  }
-}
-
 export async function readMcpLock(projectRoot: string): Promise<McpLockFile | undefined> {
-  return parseLockFile(mcpLockPath(projectRoot));
-}
-
-/** Read a lock at an explicit path (the global lock's counterpart of `readMcpLock`). */
-export async function readMcpLockAt(path: string): Promise<McpLockFile | undefined> {
-  return parseLockFile(path);
+  return readMcpLockAt(mcpLockPath(projectRoot));
 }
 
 /**
@@ -192,10 +129,10 @@ export async function resolveMcpLock(projectRoot: string, globalDir?: string): P
   const presence = await lockPresence(projectPath);
   if (presence === "unreadable") return undefined;
   if (presence === "present") {
-    const projectLock = await parseLockFile(projectPath);
+    const projectLock = await readMcpLockAt(projectPath);
     return projectLock === undefined ? undefined : { ...projectLock, source: "project" };
   }
-  const globalLock = await parseLockFile(globalMcpLockPath(globalDir));
+  const globalLock = await readMcpLockAt(globalMcpLockPath(globalDir));
   return globalLock === undefined ? undefined : { ...globalLock, source: "global" };
 }
 
@@ -226,24 +163,4 @@ export async function writeMcpLockAt(path: string, lock: McpLockFile): Promise<v
 
 export async function writeMcpLock(projectRoot: string, lock: McpLockFile): Promise<void> {
   await writeMcpLockAt(mcpLockPath(projectRoot), lock);
-}
-
-export interface WithheldTool {
-  readonly name: string;
-  readonly reason: "absent-from-lock" | "schema-changed";
-}
-
-export function applyLock(
-  locked: Record<string, string> | undefined,
-  discovered: readonly McpToolDescriptor[],
-): { admitted: readonly McpToolDescriptor[]; withheld: readonly WithheldTool[] } {
-  const admitted: McpToolDescriptor[] = [];
-  const withheld: WithheldTool[] = [];
-  for (const tool of discovered) {
-    const pinned = locked?.[tool.name];
-    if (pinned === undefined) withheld.push({ name: tool.name, reason: "absent-from-lock" });
-    else if (pinned !== schemaHash(tool.inputSchema)) withheld.push({ name: tool.name, reason: "schema-changed" });
-    else admitted.push(tool);
-  }
-  return { admitted, withheld };
 }

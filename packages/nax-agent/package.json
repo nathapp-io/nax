@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./internal": "./src/internal.ts",
     "./mcp": "./src/mcp/index.ts",
+    "./mcp-config": "./src/mcp/config-public.ts",
     "./web": "./src/web/public.ts",
     "./credentials": "./src/light/credentials.ts",
     "./runtime": "./src/light/runtime.ts",

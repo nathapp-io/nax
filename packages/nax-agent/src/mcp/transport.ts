@@ -40,6 +40,7 @@ function stdioHandle(config: Extract<McpTransportConfig, { kind: "stdio" }>): Tr
 function httpHandle(config: Extract<McpTransportConfig, { kind: "http" }>): TransportHandle {
   const transport = new StreamableHTTPClientTransport(new URL(config.url), {
     requestInit: { headers: { ...config.headers } },
+    ...(config.fetch === undefined ? {} : { fetch: config.fetch }),
   });
   return {
     transport,
