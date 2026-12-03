@@ -1,0 +1,317 @@
+{
+  "project": "nax-monorepo",
+  "feature": "memory-compact-plain-replies",
+  "branchName": "feat/memory-compact-plain-replies",
+  "createdAt": "2026-12-03T06:09:28.702Z",
+  "updatedAt": "2026-12-03T06:09:28.702Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Add a tolerant line reader for compaction selections",
+      "description": "**Goal** — Add the candidate-aware plain-text selection reader and diagnostic types without switching the running operation away from JSON yet.\n\n**Motivation** — One wrong entry sinks the whole reply.\n\n**Approach** — Additive, so that every caller still typechecks: add `readMemoryCompactSelectionLines`, `MemoryCompactSkippedLine` and the two constants in the new `operations/memory-compact-lines.ts`, exported from the `@/operations` barrel. `MemoryCompactSelection` gains `skipped`. `memoryCompactOp` and the JSON reader `parseMemoryCompactSelection` stay in use in this story; `parseMemoryCompactSelection` answers `skipped: []`.\n\nThe reader works on the reply split into lines at `\\n`, with a trailing `\\r` removed from each line. For each line it first removes leading whitespace, one leading list marker (`-`, `*`, `+`, or digits followed by `.` or `)`) with the whitespace after it, and any leading `` ` `` or `*` characters. Then:\n\n- A line that is exactly `NONE` (any letter case, an optional trailing `.`) is the model's statement that nothing should change. It has no effect when the reply also holds an action line.\n- A line whose first word is `RETIRE` or `MERGE` in capitals is an **action line**. The same word in any other letter case makes an action line only when the line also holds a `|`, so a prose sentence that starts with \"Merge\" or \"Retire\" is not one. `*`, `` ` `` and `:` characters directly after the keyword are dropped.\n- Every other line (prose, blank lines, code-fence lines) is ignored and is not reported.\n\nAn action line is split at its first `|`. The text after it is the reason (RETIRE) or the description (MERGE), trimmed; a later `|` belongs to that text. Slugs are trimmed and lose surrounding `` ` ``, `\"` and `'` characters.\n\n- `RETIRE <slug> | <reason>`: one slug.\n- `MERGE <slug>, <slug>[, <slug>...] -> <slug> | <description>`: the sources are separated by commas, the target follows `->`. The merge's `into.type` is the type its sources share; the model does not state it.\n\nAn action line is **skipped**, with the first reason below that applies, and every other line is still read:\n\n| Fault | Reason text |\n|---|---|\n| no `\\|`, or nothing after it | `no reason after \"\\|\"` (RETIRE), `no description after \"\\|\"` (MERGE) |\n| MERGE without `->`, or nothing after it | `no \"->\" target` |\n| MERGE with fewer than two sources | `a merge needs at least 2 sources` |\n| a RETIRE slug or MERGE source that is not a candidate | `\"<slug>\" is not a candidate note` |\n| a MERGE source listed twice in the same line | `\"<slug>\" is named twice in this line` |\n| a RETIRE slug or MERGE source an earlier accepted line already names | `\"<slug>\" is already named by an earlier line` |\n| MERGE sources of more than one type | `the sources are of different types` |\n| a MERGE target that fails `MEMORY_SLUG_RE` | `\"<target>\" is not a valid slug` |\n| a MERGE target that an earlier accepted MERGE line already uses as its target | `\"<target>\" is already the target of an earlier line` |\n\nLines are read top to bottom, so \"an earlier accepted line\" is well defined: a skipped line names nothing. A MERGE target equal to one of its own sources is allowed, as today.\n\nA skipped line is recorded as `{ line, text, reason }`: `line` is the 1-based line number in the reply, and `text` is the line as written, cut to `MEMORY_COMPACT_SKIPPED_TEXT_MAX` (160) characters.\n\nThe reader's result:\n\n- No action line and no `NONE` line: `null`. The reply is `unparseable`.\n- Otherwise a `MemoryCompactSelection`: the accepted retires and merges in reply order, and `skipped`.\n\n`memory-compact-lines.ts` imports the `MemoryCompactSelection` type from `./memory-compact` with `import type`, and `memory-compact.ts` imports the reader as a value, so there is no runtime import cycle. The value import is needed at the US-002 switchover, not to change dispatch in this additive story. Use `MEMORY_SLUG_RE` (`/^[a-z0-9][a-z0-9-]{0,63}$/`) and `MemoryNote` from `@nathapp/nax-agent`.\n\n**Scope** — In: the new reader, types/constants/barrel exports, the required `readonly skipped: readonly MemoryCompactSkippedLine[]` selection field, legacy JSON parser returning `skipped: []`, and `selectionOf` returning `skipped: []`. Update the existing operation test's exact JSON-selection expectations and assert the new barrel export; leave its other behavior intact. Out: switching `memoryCompactOp.parse`, removing the JSON parser, retaining unreadable replies, changing prompts or orchestration (US-002); merge-body changes (US-003); CLI/chat reporting (US-004). A MERGE target equal to the slug of an existing note that is not one of its own sources is not skipped per line: skeleton validation refuses it and the outcome is `invalid` for the whole selection, as today.\n\n**Interface** — New symbols in `packages/nax/src/operations/memory-compact-lines.ts`:\n```ts\nexport const MEMORY_COMPACT_SKIPPED_TEXT_MAX = 160;\nexport const MEMORY_COMPACT_REPLY_KEEP_MAX = 4000;\n\n/** One action line of a select reply that was not used, and why. */\nexport interface MemoryCompactSkippedLine {\n  readonly line: number; // 1-based line number in the reply\n  readonly text: string; // the line as written, cut to MEMORY_COMPACT_SKIPPED_TEXT_MAX characters\n  readonly reason: string;\n}\n\n/** Read a select reply line by line; `null` when it holds no action line and no NONE line. */\nexport function readMemoryCompactSelectionLines(\n  output: string,\n  candidates: readonly MemoryNote[],\n): MemoryCompactSelection | null;\n```\n`MemoryCompactSelection`: `{ retire, merge, skipped }`, with `readonly skipped: readonly MemoryCompactSkippedLine[]`. `retire` and `merge` keep their shapes. Create the reader unit file; reuse compact-note fixtures. Candidates for the criteria below are project notes `a`, `b`, `c` and a reference note `r`.",
+      "acceptanceCriteria": [
+        "[unit] readMemoryCompactSelectionLines(\"RETIRE a | shipped in v2\\nMERGE b, c -> bc | one line\", candidates) returns { retire: [{ slug: \"a\", reason: \"shipped in v2\" }], merge: [{ from: [\"b\", \"c\"], into: { slug: \"bc\", type: \"project\", description: \"one line\" } }], skipped: [] }.",
+        "[unit] readMemoryCompactSelectionLines on the three lines '- retire `a` | done', '2. RETIRE b | done' and '**RETIRE:** c | done' returns retires of a, b and c in that order.",
+        "[unit] readMemoryCompactSelectionLines(\"RETIRE a | done\\r\\nRETIRE b | done\\r\\n\", candidates) returns two retires whose reasons are both done.",
+        "[unit] readMemoryCompactSelectionLines(\"RETIRE a | uses a | b pipe\", candidates) returns a retire whose reason is \"uses a | b pipe\".",
+        "[unit] readMemoryCompactSelectionLines on 'RETIRE a | the \"nax run\" flow shipped, see C:\\work' returns a retire whose reason is 'the \"nax run\" flow shipped, see C:\\work' unchanged.",
+        "[unit] readMemoryCompactSelectionLines(\"Here is the plan:\\n\\nRETIRE a | done\\nThat is all.\", candidates) returns one retire and skipped: [].",
+        "[unit] readMemoryCompactSelectionLines(\"Merge these notes when ready\\nRETIRE a | done\", candidates) returns one retire and skipped: [], because the first line holds no |.",
+        "[unit] readMemoryCompactSelectionLines(\"NONE\", candidates) returns { retire: [], merge: [], skipped: [] }.",
+        "[unit] readMemoryCompactSelectionLines(\"NONE\\nRETIRE a | done\", candidates) returns the retire of a.",
+        "[unit] readMemoryCompactSelectionLines(\"I cannot help\", candidates) returns null.",
+        "[unit] readMemoryCompactSelectionLines(\"RETIRE a\\nRETIRE b | done\", candidates) returns the retire of b and skipped equal to [{ line: 1, text: \"RETIRE a\", reason: 'no reason after \"|\"' }].",
+        "[unit] readMemoryCompactSelectionLines(\"RETIRE zz | done\\nRETIRE a | done\", candidates) returns the retire of a and one skipped line with reason '\"zz\" is not a candidate note'.",
+        "[unit] readMemoryCompactSelectionLines(\"RETIRE a | done\\nMERGE a, b -> ab | d\", candidates) returns the retire of a and one skipped line, line 2, with reason '\"a\" is already named by an earlier line'.",
+        "[unit] readMemoryCompactSelectionLines(\"MERGE a, a -> x | d\\nRETIRE c | done\", candidates) skips line 1 with reason '\"a\" is named twice in this line'.",
+        "[unit] readMemoryCompactSelectionLines(\"MERGE a, r -> ar | d\\nRETIRE c | done\", candidates) returns the retire of c and one skipped line with reason 'the sources are of different types'.",
+        "[unit] readMemoryCompactSelectionLines(\"MERGE a -> x | d\\nRETIRE c | done\", candidates) skips line 1 with reason 'a merge needs at least 2 sources'.",
+        "[unit] readMemoryCompactSelectionLines(\"MERGE a, b | d\\nRETIRE c | done\", candidates) skips line 1 with reason 'no \"->\" target'.",
+        "[unit] readMemoryCompactSelectionLines(\"MERGE a, b -> Bad_Slug | d\\nRETIRE c | done\", candidates) skips line 1 with reason '\"Bad_Slug\" is not a valid slug'.",
+        "[unit] Given a fourth project candidate d, readMemoryCompactSelectionLines(\"MERGE a, b -> x | d1\\nMERGE c, d -> x | d2\", candidates) returns the first merge and skips line 2 with reason '\"x\" is already the target of an earlier line'.",
+        "[unit] readMemoryCompactSelectionLines(\"MERGE a, b -> a | d\", candidates) returns one merge whose into.slug is a and skipped: [].",
+        "[unit] When a skipped action line is longer than 160 characters, readMemoryCompactSelectionLines records text holding its first 160 characters.",
+        "[unit] Importing readMemoryCompactSelectionLines from the @/operations barrel returns a function.",
+        "[unit] parseMemoryCompactSelection on the existing JSON reply {\"retire\":[{\"slug\":\"a\",\"reason\":\"shipped\"}],\"merge\":[]} returns { retire: [{ slug: \"a\", reason: \"shipped\" }], merge: [], skipped: [] }, preserving the legacy JSON reader during this additive story.",
+        "[unit] memoryCompactOp.parse on the JSON reply {\"retire\":[{\"slug\":\"a\",\"reason\":\"shipped\"}],\"merge\":[]} with stopReason stop returns { kind: \"reply\", value: { retire: [{ slug: \"a\", reason: \"shipped\" }], merge: [], skipped: [] } }, preserving the existing JSON operation contract until US-002."
+      ],
+      "tags": [
+        "feature",
+        "memory",
+        "parser",
+        "operations"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "A pure deterministic reader plus additive type, barrel and fixture changes; ordered validation is detailed but uses standard parsing and set/map patterns without new runtime integrations."
+      },
+      "contextFiles": [
+        "packages/nax/src/operations/memory-compact.ts",
+        "packages/nax/src/operations/index.ts",
+        "packages/nax-agent/src/memory/types.ts",
+        "packages/nax/test/helpers/compact-project.ts",
+        "packages/nax/test/unit/operations/memory-compact.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/operations/memory-compact-lines.ts",
+        "packages/nax/test/unit/operations/memory-compact-lines.test.ts"
+      ],
+      "suggestedCriteria": [
+        "readMemoryCompactSelectionLines returns an empty selection for each of NONE, none and None., ignoring blank and code-fence lines.",
+        "readMemoryCompactSelectionLines on 'MERGE a, b -> Bad_Slug | d\\nRETIRE a | done' accepts the retire of a because the skipped merge reserves no source slug.",
+        "readMemoryCompactSelectionLines on 'MERGE a, b -> x | \\nRETIRE c | done' skips line 1 with reason 'no description after \"|\"' before evaluating its other fields.",
+        "readMemoryCompactSelectionLines accepts quoted source and target slugs after removing surrounding backticks, double quotes and single quotes."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/operations/memory-compact.test.ts",
+          "reason": "its `parseMemoryCompactSelection` case \"US-003 AC-1\" expects exactly `{ retire, merge }`; `MemoryCompactSelection` now carries `skipped`, so the expected value gains `skipped: []`. Its `memoryCompactOp.parse` case \"AC-2: parse answers the selection when the stop reason is stop\" expects `value` to equal the parsed JSON selection exactly; it now expects that selection with `skipped: []` added. Its barrel case additionally asserts `readMemoryCompactSelectionLines` is exported. The other cases stay as they are in US-001."
+        },
+        {
+          "path": "packages/nax/test/helpers/compact-project.ts",
+          "reason": "`selectionOf` builds a `MemoryCompactSelection` without `skipped`; the type now requires it, so `selectionOf` returns `skipped: []`."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-002",
+      "title": "Switch selection compaction to plain-text lines",
+      "description": "**Goal** — Wire the line reader into selection dispatch, update the select prompt, and propagate skipped lines and retained unreadable text through compactProjectMemory.\n\n**Motivation** — The reply text was not kept, so the exact fault could not be read back.\n\n**Approach** —\n```\nselect call (one)            -> text lines: RETIRE ... | ...   MERGE ..., ... -> ... | ...   NONE\nline reader                  -> selection (retire[], merge[]) + skipped lines (line number, text, reason)\nskeleton validation          -> as today\nmerge call (one per group)   -> the reply text is the merged note body\nper-merge validation         -> as today\npreview -> confirm -> apply  -> as today, plus the skipped lines listed\n```\nThe merge reply conversion in this overall flow belongs to US-003 and reporting belongs to US-004; this story implements the select and propagation stages.\n\n`MemoryCompactReply<T>`: the `unparseable` arm becomes `{ readonly kind: \"unparseable\"; readonly reply?: string }`. `reply` is the reply text cut to `MEMORY_COMPACT_REPLY_KEEP_MAX` (4000) characters.\n\n`memoryCompactOp.parse`: `reply?.stopReason === \"length\"` still answers `{ kind: \"truncated\" }` first. Otherwise it calls `readMemoryCompactSelectionLines(output, input.notes)`: a selection answers `{ kind: \"reply\", value }`, `null` answers `{ kind: \"unparseable\", reply: <output cut to 4000 characters> }`.\n\n`parseMemoryCompactSelection`, `readRetire`, `readSelectionMerge`, `readList` and the `tryParseLLMJson` import (same file): removed by US-002. `packages/nax/src/operations/index.ts` stops exporting `parseMemoryCompactSelection` and exports `readMemoryCompactSelectionLines`, `MemoryCompactSkippedLine`, `MEMORY_COMPACT_SKIPPED_TEXT_MAX` and `MEMORY_COMPACT_REPLY_KEEP_MAX` from `./memory-compact-lines`.\n\n`buildMemoryCompactPrompt`: the same sections in the same order. The reply section becomes:\n```\n## Reply\nReply with plain text lines only, one action per line, and nothing else:\nRETIRE <listed slug> | <why it no longer matters>\nMERGE <listed slug>, <listed slug> -> <slug> | <one-line description of the merged note>\nWrite NONE on a line by itself when no note should be retired or merged.\nName a note in one action at most, and leave out a note that should stay as it is.\nA merge folds at least two listed sources of one type into one note. Do not write the merged body here: it is written in a later call, one merge at a time.\n```\nThe three naming lines keep their rules and stop using JSON paths: \"Only listed slugs may be named on a RETIRE line or as the sources of a MERGE line: a slug the block does not hold is refused.\" and \"The target after `->` may be a new slug that no other note holds, or the slug of one of its own sources: lowercase letters, digits and hyphens, starting with a letter or digit, at most 64 characters.\" Keep the existing first naming line excluding feedback, user and unlisted notes. Keep noteDataSection, markdownFence, every candidate's full body, repository facts, section order and the recorded-data boundary unchanged.\n\n`MemoryCompactPreview` gains `readonly skipped?: readonly MemoryCompactSkippedLine[]`. `planCompaction` always sets it (`[]` when no line was skipped); it is optional only so previews built before this feature stay valid. The outcome's `unparseable` arm becomes `{ readonly kind: \"unparseable\"; readonly reply?: string }`.\n\n`selectCompaction`: an `unparseable` reply's `reply` is copied to the outcome; when the reply carries no `reply`, the outcome has no `reply` key (never an empty string). A selection with no retire and no merge answers `nothing-to-compact` only when `skipped` is empty; when `skipped` is not empty it answers `{ kind: \"invalid\", reasons }` with one reason per skipped line, `line <n>: <reason>`. The selection's `skipped` reaches the preview.\n\n`validateMemoryCompactionPlan(plan, candidates, existingSlugs)` from `@nathapp/nax-agent/internal` is unchanged. It still runs on the selection (skeleton) and on the final plan. An accepted selection that fails skeleton validation answers `invalid` with the validator's reasons, as today. No action/NONE returns unparseable with kept text, no merge call and nothing written; NONE only returns nothing-to-compact. Some skipped actions plus accepted actions preview only the accepted plan and diagnostics. Every action skipped returns invalid before merges. Output-limit stop returns truncated, whatever lines it holds.\n\n**Scope** — In: operation/parser switchover, removal of obsolete JSON parser and export, select-prompt wording, selection-to-preview propagation, optional unparseable reply propagation, all-skipped refusal, updated harness and unit/integration tests. `selectionOf` already has skipped: [] from US-001; add skipped: [] to COMPACT_PREVIEW now. Replace old JSON parser tests and JSON-success inputs with line inputs backed by candidates; keep stop-length behavior and add unreadable-text expectations. Update prompt tests AC-10, US-004 AC-4 and AC-11 to the line contract, retaining full-body assertions. Add the real-callOp local-host dry-run integration case beside the existing truncation integration case without changing it. Parser removal is verified by package typecheck as part of validation, not an acceptance criterion. Out: implementing the reader itself (US-001), merge-body parser/prompt/reason changes (US-003), and CLI/chat wording or logging (US-004). The nested-fragment fault in `packages/nax/src/utils/llm-json.ts` (nax issue #3115) is not fixed here; the compaction ops stop using that module. No retry is added to either compaction op: a select reply with no readable line still ends the compaction.\n\n**Interface** — Preserve the existing retire/merge shapes in `MemoryCompactSelection` and the US-001 reader signature. Update these discriminated-union arms and preview field:\n```ts\n{ readonly kind: \"unparseable\"; readonly reply?: string }\nreadonly skipped?: readonly MemoryCompactSkippedLine[];\n```\nThe operation-to-reader seam is `readMemoryCompactSelectionLines(output, input.notes)`. The downstream seam for US-004 is `preview.skipped` and the unparseable outcome's optional `reply`.",
+      "acceptanceCriteria": [
+        "[unit] memoryCompactOp.parse(\"RETIRE a | done\", input, ctx), with input.notes holding note a, returns { kind: \"reply\", value: { retire: [{ slug: \"a\", reason: \"done\" }], merge: [], skipped: [] } }.",
+        "[unit] memoryCompactOp.parse with a reply of 5000 characters holding no action line and no NONE line returns { kind: \"unparseable\", reply } where reply is the first 4000 characters.",
+        "[unit] memoryCompactOp.parse(\"RETIRE a | done\", input, ctx, { stopReason: \"length\" }) returns { kind: \"truncated\" }.",
+        "[unit] buildMemoryCompactPrompt returns a prompt whose reply section holds 'RETIRE <listed slug> | <why it no longer matters>'.",
+        "[unit] buildMemoryCompactPrompt returns a prompt whose reply section holds 'Write NONE on a line by itself when no note should be retired or merged.'.",
+        "[unit] buildMemoryCompactPrompt returns a prompt whose reply section, the text from ## Reply to the end, holds no { character.",
+        "[unit] Given the RETIRE and MERGE example lines from buildMemoryCompactPrompt's reply section, when the three <listed slug> placeholders are replaced with three distinct project candidate slugs and <slug> with bc, readMemoryCompactSelectionLines returns one retire, one merge into bc and skipped: [].",
+        "[unit] A dry-run compactProjectMemory whose select selection has one retire and skipped equal to [{ line: 2, text: \"RETIRE zz | x\", reason: '\"zz\" is not a candidate note' }] returns a preview whose skipped equals that array and whose plan holds the retire.",
+        "[unit] A dry-run compactProjectMemory whose select selection has skipped: [] returns a preview whose skipped is [].",
+        "[unit] compactProjectMemory whose select selection has no retire, no merge and one skipped line with line: 1 and reason 'no reason after \"|\"' returns { kind: \"invalid\", reasons: ['line 1: no reason after \"|\"'] }.",
+        "[unit] compactProjectMemory makes no merge dispatch when every action line in its select reply is skipped.",
+        "[unit] compactProjectMemory whose select reply is { kind: \"unparseable\", reply: \"I cannot help\" } returns { kind: \"unparseable\", reply: \"I cannot help\" }.",
+        "[unit] compactProjectMemory whose select reply is { kind: \"unparseable\" } with no reply returns an outcome deep-equal to { kind: \"unparseable\" }, with no reply key.",
+        "[unit] compactProjectMemory whose select selection is { retire: [], merge: [], skipped: [] }, which is what a NONE reply reads as, returns { kind: \"nothing-to-compact\", fill }.",
+        "[unit] compactProjectMemory makes no merge dispatch when its select selection is { retire: [], merge: [], skipped: [] }, which is what a NONE reply reads as.",
+        "[integration] compactProjectMemory with dryRun: true on a local memory host holding project notes alpha and beta, with callOp going through a scripted agent manager whose complete result for the select call is 'RETIRE alpha | shipped\\nRETIRE not-a-note | x', returns a dry-run outcome whose plan retires alpha only and whose preview.skipped holds one entry with line: 2.",
+        "[unit] When a select reply holds no action line and no NONE line, compactProjectMemory makes no merge call.",
+        "[unit] When a select reply holds no action line and no NONE line, compactProjectMemory writes nothing to the memory host.",
+        "[unit] Given accepted sources beta and gamma and an existing project note delta that is not one of those sources, when the selection merges beta and gamma into delta, compactProjectMemory returns { kind: \"invalid\", reasons: [\"merge target \\\"delta\\\": the slug already exists and is not one of the merge's own sources\"] }, preserving the skeleton validator's reasons, as today.",
+        "[unit] When the select reply stops at the output limit, compactProjectMemory returns { kind: \"truncated\" }, as today, whatever lines it holds."
+      ],
+      "tags": [
+        "feature",
+        "memory",
+        "operations",
+        "prompts",
+        "integration"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "The upstream reader supplies the only new parsing abstraction; this story makes bounded changes to the existing operation, prompt, outcome propagation and fixtures, with the local-host and real-callOp harness already available for failing-first tests."
+      },
+      "contextFiles": [
+        "packages/nax/src/operations/memory-compact.ts",
+        "packages/nax/src/operations/memory-compact-lines.ts",
+        "packages/nax/src/prompts/builders/memory-compact-builder.ts",
+        "packages/nax/src/memory/compact-project.ts",
+        "packages/nax/test/helpers/compact-project.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/memory/compact-skipped-lines.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/operations/memory-compact.test.ts",
+          "reason": "its `parseMemoryCompactSelection` cases feed JSON text and its barrel case asserts `parseMemoryCompactSelection` is exported; that function is removed, so those cases are deleted and the barrel case asserts only `memoryCompactOp` and `readMemoryCompactSelectionLines`. Its `memoryCompactOp.parse` cases feed a JSON selection and expect `{ kind: \"unparseable\" }` for `\"I cannot help\"`; they now feed `RETIRE`/`MERGE` lines with the candidates in `input.notes`. Its case \"AC-3\" expects `{ kind: \"unparseable\" }` for both `\"I cannot help\"` and the JSON text `{\"retire\":\"everything\"}`; each now answers `{ kind: \"unparseable\", reply: <that same text> }`."
+        },
+        {
+          "path": "packages/nax/test/unit/prompts/builders/memory-compact-builder.test.ts",
+          "reason": "three cases pin the JSON contract. \"AC-10\" expects `one JSON object` and the `\"retire\": [` / `\"merge\": [` keys; it now expects the `RETIRE`, `MERGE` and `NONE` line formats. \"US-004 AC-4\" expects the JSON `\"into\": { \"slug\": ... }` line in the reply section; it now expects the reply section to hold the sentence `Do not write the merged body here`, and still expects every candidate body in the prompt. \"AC-11\" expects the wording ``Only listed slugs may be named in `retire[].slug` or `merge[].from` `` and `` `merge[].into.slug` may be a new slug ``; it now expects `Only listed slugs may be named on a RETIRE line or as the sources of a MERGE line` and ``The target after `->` may be a new slug``."
+        },
+        {
+          "path": "packages/nax/test/helpers/compact-project.ts",
+          "reason": "`COMPACT_PREVIEW` has no `skipped` key, and `planCompaction` now always sets `skipped`; `COMPACT_PREVIEW` gains `skipped: []`, so the existing unit and integration cases that compare a whole preview with `COMPACT_PREVIEW` by exact equality stay unchanged."
+        },
+        {
+          "path": "packages/nax/test/integration/memory/compact-project.test.ts",
+          "reason": "the US-002 integration AC is added beside its existing real-`callOp` case, reusing that case's host, store and scripted agent manager setup; the existing cases stay as they are, because a reply with `stopReason: \"length\"` still answers `truncated` whatever its text holds."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-003",
+      "title": "Read merge replies as Markdown note bodies",
+      "description": "**Goal** — Replace the merge JSON wrapper with a raw Markdown body reply and conservative whole-reply fence removal.\n\n**Motivation** — The merge call asks for Markdown inside a JSON string.\n\n**Approach** — `parseMemoryCompactMergeBody`: `(output: string) => string | null`, with no JSON read. The reply is trimmed. When the whole trimmed reply is one fenced block, the fence is removed: the first line is a run of three or more `` ` `` or `~` with an optional info word, the last line is a run of the same character at least as long with nothing else, and no line between them is such a closing run. The result is trimmed again; a blank result is `null`.\n\n`buildMemoryCompactMergePrompt`: the same sections. The reply section becomes:\n```\n## Reply\nReply with the merged note's body as Markdown and nothing else: no JSON, no code fence around it, no heading that repeats the slug, no sentence before or after it.\nThe body is the one note body that keeps what is still true in the source notes.\n```\n`UNPARSEABLE_REASON`: `\"the reply was empty\"`.\n\nA merge reply is blank after trimming and unwrapping: that merge dropped with `the reply was empty`, others continue. A merge reply is JSON or carries a sentence around the body: the text is taken as the body as written; the validator's body rules still apply. Preserve `reply?.stopReason === \"length\"` priority: truncated whatever the text holds. Per-merge validation, sequential calls, failure isolation and other dropped reasons stay unchanged. The header comment of `operations/memory-compact-merge.ts`, which speaks of a JSON repair, is rewritten for the plain-text reply. Remove its tryParseLLMJson import; do not change the shared JSON utility. Preserve noteDataSection and markdownFence protections around source data and target fields, and keep prompt section order.\n\n**Scope** — In: raw-body parser and its existing exported operation, conservative optional fence unwrapping, merge reply instructions, empty-body dropped reason, header correction and associated unit tests. Update the operation's tests so plain 'nope' is a body and only blank output is unparseable; update prompt AC-13 without removing its other assertions, and the dropped-merge reason expectation. Out: selection reader/type changes (US-001), select op/prompt/orchestration propagation (US-002), CLI/chat formatting and logging (US-004). A merge reply that is JSON, or that carries a sentence before or after the body, is not detected: the reply text is the body. `validateMemoryCompactionPlan`, `applyMemoryCompaction`, the archive, `nax memory undo` and the candidate rules are unchanged.\n\n**Interface** — `parseMemoryCompactMergeBody`: `(output: string) => string | null`. `memoryCompactMergeOp.parse` keeps the existing tagged `MemoryCompactReply<string>` return contract: nonblank body yields `{ kind: \"reply\", value: body }`, blank body yields `{ kind: \"unparseable\" }`, and an output-limit stop yields `{ kind: \"truncated\" }`. This story is independent and must not require US-002's optional reply field.",
+      "acceptanceCriteria": [
+        "[unit] parseMemoryCompactMergeBody('# Title\\n- keeps \"quotes\" and C:\\paths') returns that text unchanged.",
+        "[unit] parseMemoryCompactMergeBody(\"  \\n# T\\n- a\\n\\n\") returns \"# T\\n- a\".",
+        "[unit] parseMemoryCompactMergeBody(\"```markdown\\n# T\\n- a\\n```\") returns \"# T\\n- a\".",
+        "[unit] parseMemoryCompactMergeBody(\"~~~\\n# T\\n~~~\") returns \"# T\".",
+        "[unit] parseMemoryCompactMergeBody(\"```ts\\na\\n```\\ntext\\n```sh\\nb\\n```\") returns that text unchanged, because a closing fence line sits between the first and the last line.",
+        "[unit] parseMemoryCompactMergeBody(\"intro\\n```ts\\na\\n```\") returns that text unchanged.",
+        "[unit] parseMemoryCompactMergeBody(\"   \\n \") returns null.",
+        "[unit] parseMemoryCompactMergeBody(\"```\\n\\n```\") returns null.",
+        "[unit] memoryCompactMergeOp.parse(\"merged text\", input, ctx) returns { kind: \"reply\", value: \"merged text\" }.",
+        "[unit] memoryCompactMergeOp.parse(\"merged text\", input, ctx, { stopReason: \"length\" }) returns { kind: \"truncated\" }.",
+        "[unit] buildMemoryCompactMergePrompt returns a prompt whose reply section holds 'Reply with the merged note's body as Markdown and nothing else'.",
+        "[unit] buildMemoryCompactMergePrompt returns a prompt whose reply section holds the words 'no JSON'.",
+        "[unit] buildMemoryCompactMergePrompt returns a prompt whose reply section holds no '{\"body\"' text.",
+        "[unit] A compactProjectMemory compaction with one retire and one merge whose merge dispatch answers { kind: \"unparseable\" } returns a dry-run preview whose dropped holds that merge with reason 'the reply was empty'.",
+        "[unit] Given two valid merge groups, when the first merge callOp dispatch answers { kind: \"unparseable\" } for a reply blank after trimming and unwrapping and the second dispatch answers a valid body, runMemoryCompactMerges returns the first group in dropped with reason 'the reply was empty' and the second group in written, preserving continuation after a failed merge.",
+        "[unit] When a merge reply is JSON or carries a sentence around the body, parseMemoryCompactMergeBody returns the trimmed reply as the body as written.",
+        "[unit] Given otherwise valid project sources b and c and target bc, when the merge callOp dispatch returns { kind: \"reply\", value } with value holding the literal JSON or prose-wrapped body exceeding MEMORY_NOTE_BODY_MAX_BYTES (8192), runMemoryCompactMerges returns { written: [], dropped: [{ from: [\"b\", \"c\"], into: \"bc\", reason: 'rejected: merge target \"bc\": body must be at most 8192 bytes' }] }, preserving validateMemoryCompactionPlan's unchanged body rules."
+      ],
+      "tags": [
+        "feature",
+        "memory",
+        "parser",
+        "prompts"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "A bounded parser/prompt/reason change using existing operation and validation seams; fence recognition requires regressions but introduces no new integration or stateful abstraction."
+      },
+      "contextFiles": [
+        "packages/nax/src/operations/memory-compact-merge.ts",
+        "packages/nax/src/prompts/builders/memory-compact-merge-builder.ts",
+        "packages/nax/src/memory/compact-merges.ts",
+        "packages/nax/test/unit/operations/memory-compact-merge.test.ts",
+        "packages/nax/test/unit/memory/compact-merges.test.ts"
+      ],
+      "suggestedCriteria": [
+        "parseMemoryCompactMergeBody leaves a reply with a backtick opening fence and tilde closing fence unchanged.",
+        "parseMemoryCompactMergeBody leaves a reply unchanged when its final same-character fence is shorter than the opening fence.",
+        "parseMemoryCompactMergeBody removes a whole-reply fence when the matching final run is longer than the opening run."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/operations/memory-compact-merge.test.ts",
+          "reason": "its cases feed `{\"body\": \"...\"}` JSON and expect `\"nope\"` to be `unparseable`; the reply text is now the body, so `parseMemoryCompactMergeBody(\"nope\")` is `\"nope\"` and only a blank reply is `null`."
+        },
+        {
+          "path": "packages/nax/test/unit/prompts/builders/memory-compact-merge-builder.test.ts",
+          "reason": "its \"AC-13\" case expects the prompt to hold `{\"body\": \"<Markdown>\"}`; that assertion is replaced by one expecting the reply section's sentence `Reply with the merged note's body as Markdown and nothing else`, and the case's other assertions stay as they are."
+        },
+        {
+          "path": "packages/nax/test/unit/memory/compact-merges.test.ts",
+          "reason": "its dropped-merge case for an `unparseable` merge reply expects the reason `the reply was not a note body`; the reason is now `the reply was empty`."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-004",
+      "title": "Report skipped actions and diagnose unreadable replies",
+      "description": "**Goal** — Show skipped-action diagnostics and unreadable-reply excerpts in CLI/chat, and log the kept unreadable reply once in chat.\n\n**Motivation** — The reply text was not kept, so the exact fault could not be read back.\n\n**Approach** — `<excerpt>` below is the outcome's `reply`, trimmed, with runs of whitespace collapsed to one space, cut to 200 characters, with `...` appended when it was cut.\n\nCLI (`packages/nax/src/cli/memory-compact.ts`):\n- `unparseable`: stderr `Error: the compaction model's reply held no RETIRE, MERGE or NONE line; nothing was changed`, then, when the outcome has a non-blank `reply`, the line `  reply began: <excerpt>`. Exit 1.\n- The plan lines (dry run and confirmation) gain one line per skipped line, `  skipped line <n>: <text> - <reason>`, after the skipped-merge lines and before the `Notes:` line.\n- An applied outcome whose preview has skipped lines gains the line `Skipped <n> unreadable line(s)`, after the `Skipped <n> merge(s)` line when there is one and otherwise immediately after the compacted line, before any `Still at N%` line.\n- `--json` documents carry `reply` and `preview.skipped` through the existing `documentOf` spread.\n\nChat (`packages/nax/src/chat/host-memory-compact.ts`):\n- `unparseable` with a non-blank `reply`: `[memory] compaction did not apply: the model's reply held no RETIRE, MERGE or NONE line (reply began: <excerpt>)`. Without one: the same line with no parenthesis.\n- `unparseable` with a non-blank `reply` also logs once: `compact()` calls `input.logger.warn(STAGE, \"memory compaction reply was unreadable\", { reply })` before it returns the not-applied line, where `STAGE` is the module's existing constant and `reply` is the kept text, up to 4000 characters. `notAppliedLine` stays a pure function.\n- Applied with skipped lines: the applied line carries `Skipped <n> unreadable line(s). ` after the skipped-merges sentence and before `Undo:`, so the undo stays last.\n\nUse the existing `collapse`, `refused`, `planLines`, `appliedLines` helpers in CLI and `oneLine` and factory `logger: Pick<Logger, \"warn\">` in chat. Treat an absent preview.skipped as empty for previews built before this feature. Preserve kept reply text in the log payload rather than logging the collapsed excerpt. Preserve current JSON document count, exit codes, channel separation, dropped-merge text, and fill/undo reporting.\n\n**Scope** — In: user-visible diagnostics and chat warning, new CLI/chat skipped-line test files based on the existing dropped-merge fixtures, and the two existing unreadable-reply expectation updates. In packages/nax/test/unit/cli/memory-compact.test.ts update AC-14 from the old no-usable-plan error to the new Error line. In packages/nax/test/unit/chat/host-memory-compact.test.ts update only the unparseable AC-37 table row from the raw kind to the new explanation. Keep other table rows unchanged. Out: adding the reader (US-001), selecting/propagating reply and skipped values (US-002), changing merge-body parsing or dropped-body reasons (US-003). The CLI writes no log record for an unreadable reply; it prints the excerpt, and `--json` carries the kept text. The chat approval card's text and the `nax-memory-compact__compact` tool's schema and instructions are unchanged.\n\n**Interface** — Consume the US-002 `MemoryCompactOutcome` arm `{ readonly kind: \"unparseable\"; readonly reply?: string }` and `MemoryCompactPreview` field `readonly skipped?: readonly MemoryCompactSkippedLine[]`. The warning call is exactly `input.logger.warn(STAGE, \"memory compaction reply was unreadable\", { reply })`, with the existing `STAGE` equal to `\"chat\"`. Do not introduce a second logger or a second approval path.",
+      "acceptanceCriteria": [
+        "[unit] nax memory compact on outcome { kind: \"unparseable\", reply: \"  I  cannot\\nhelp\" } writes 'Error: the compaction model's reply held no RETIRE, MERGE or NONE line; nothing was changed' and then '  reply began: I cannot help' to stderr.",
+        "[unit] nax memory compact on outcome { kind: \"unparseable\", reply: \"  I  cannot\\nhelp\" } exits 1.",
+        "[unit] nax memory compact on outcome { kind: \"unparseable\" } writes only 'Error: the compaction model's reply held no RETIRE, MERGE or NONE line; nothing was changed' to stderr.",
+        "[unit] nax memory compact on outcome { kind: \"unparseable\" } exits 1.",
+        "[unit] nax memory compact on an unparseable outcome whose reply is 300 x characters writes a '  reply began: ' line holding 200 x characters followed by '...'.",
+        "[unit] nax memory compact --json on outcome { kind: \"unparseable\", reply: \"I cannot help\" } prints one JSON document with outcome \"unparseable\" and reply \"I cannot help\".",
+        "[unit] nax memory compact --json on outcome { kind: \"unparseable\", reply: \"I cannot help\" } exits 1.",
+        "[unit] nax memory compact --dry-run --json on a preview with one skipped line prints one JSON document whose preview.skipped equals that one-entry array.",
+        "[unit] nax memory compact --dry-run on a preview with skipped equal to [{ line: 3, text: \"RETIRE zz | x\", reason: '\"zz\" is not a candidate note' }] prints '  skipped line 3: RETIRE zz | x - \"zz\" is not a candidate note' immediately before the Notes: line.",
+        "[unit] nax memory compact on an applied outcome whose preview has two skipped lines and no dropped merge prints 'Skipped 2 unreadable line(s)' immediately after the compacted line.",
+        "[unit] nax memory compact on an applied outcome whose preview has one dropped merge and one skipped line prints the 'Skipped 1 merge(s)' line and then 'Skipped 1 unreadable line(s)'.",
+        "[unit] nax memory compact on an applied outcome whose preview has no skipped key prints no line holding 'unreadable line'.",
+        "[unit] The chat compact tool on outcome { kind: \"unparseable\", reply: \"I  cannot\\nhelp\" } reports '[memory] compaction did not apply: the model's reply held no RETIRE, MERGE or NONE line (reply began: I cannot help)'.",
+        "[unit] The chat compact tool on outcome { kind: \"unparseable\" } reports '[memory] compaction did not apply: the model's reply held no RETIRE, MERGE or NONE line'.",
+        "[unit] The chat compact tool on outcome { kind: \"unparseable\", reply: \"I cannot help\" } calls logger.warn once, with arguments \"chat\", \"memory compaction reply was unreadable\" and { reply: \"I cannot help\" }.",
+        "[unit] The chat compact tool on outcome { kind: \"unparseable\" } does not call logger.warn.",
+        "[unit] The chat compact tool on an applied outcome whose preview has two skipped lines reports one line in which 'Skipped 2 unreadable line(s).' sits after the fill and before 'Undo: nax memory undo <id>', which ends the line."
+      ],
+      "tags": [
+        "feature",
+        "memory",
+        "cli",
+        "chat",
+        "diagnostics"
+      ],
+      "dependencies": [
+        "US-002"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Two existing reporting surfaces consume an established outcome contract using existing formatting and logger seams; no approval, session lifecycle or permission logic changes."
+      },
+      "contextFiles": [
+        "packages/nax/src/cli/memory-compact.ts",
+        "packages/nax/src/chat/host-memory-compact.ts",
+        "packages/nax/src/memory/compact-project.ts",
+        "packages/nax/test/unit/cli/memory-compact-dropped.test.ts",
+        "packages/nax/test/unit/chat/host-memory-compact-dropped.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/cli/memory-compact-skipped.test.ts",
+        "packages/nax/test/unit/chat/host-memory-compact-skipped.test.ts"
+      ],
+      "suggestedCriteria": [
+        "nax memory compact on an unparseable outcome with a whitespace-only reply emits no 'reply began:' line.",
+        "The chat compact tool on an unparseable outcome with a whitespace-only reply emits no excerpt and does not call logger.warn.",
+        "The chat compact tool on an unparseable outcome with 300 x characters in reply reports 200 x characters followed by ... in its excerpt while logger.warn receives the original 300-character reply.",
+        "The chat compact tool on an applied outcome with a dropped merge and a skipped action reports the skipped-merge sentence before the unreadable-line sentence and ends with the undo command.",
+        "nax memory compact on an applied outcome above the threshold prints its unreadable-line count before the Still at line.",
+        "When a CLI confirmation preview includes both dropped merges and skipped actions, plan output places the skipped-action lines after skipped-merge lines and before Notes:."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/cli/memory-compact.test.ts",
+          "reason": "its case \"AC-14: an unusable reply is an error on stderr and exit 1\" expects stderr `Error: the compaction model returned no usable plan; nothing was changed`; the line is now `Error: the compaction model's reply held no RETIRE, MERGE or NONE line; nothing was changed`."
+        },
+        {
+          "path": "packages/nax/test/unit/chat/host-memory-compact.test.ts",
+          "reason": "its AC-37 table expects an `unparseable` outcome to report `[memory] compaction did not apply: unparseable`; that row now expects `[memory] compaction did not apply: the model's reply held no RETIRE, MERGE or NONE line`, and the other rows stay as they are."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    }
+  ],
+  "analysis": "This is an enhancement of the existing memory-compaction flow, not a new subsystem. Discovery used direct reads and text search because the codebase-memory MCP tools were unavailable. All implementation changes belong to packages/nax; packages/nax-agent is reference-only. The binding sequence is US-001 -> US-002 -> US-004, with US-003 independent. No dependency, release, configuration, storage-schema or public nax-agent API change is required.\n\nCurrent select boundary: packages/nax/src/operations/memory-compact.ts:21 imports tryParseLLMJson; readRetire, readSelectionMerge and readList perform structural JSON reads, with readList returning null on the first bad element (memory-compact.ts:66). MemoryCompactReply currently discards unreadable text (memory-compact.ts:79), MemoryCompactSelection contains only retire and merge (memory-compact.ts:85), parseMemoryCompactSelection reads the object (memory-compact.ts:94), and the operation checks stopReason length before parsing (memory-compact.ts:125). Its long header describes structural-only parsing and needs to reflect the new candidate-aware line reader when US-002 switches contracts. The operations barrel exports the old parser at packages/nax/src/operations/index.ts:44-47. Search found no production callers of parseMemoryCompactSelection outside its own operation and barrel; its remaining direct consumer is packages/nax/test/unit/operations/memory-compact.test.ts:15. The new reader must use MemoryNote and MEMORY_SLUG_RE from @nathapp/nax-agent, not deep package imports; the note interface and regex are at packages/nax-agent/src/memory/types.ts:23 and :93. Use an import type from memory-compact-lines to MemoryCompactSelection and a value import in the opposite direction to avoid a runtime cycle.\n\nReader design and risks: split by newline, retain original line numbers and original text for diagnostics, normalize only for recognition and parsing, and use the first pipe as the separator. No escaping or JSON fallback is needed. Preserve keyword-case/prose discrimination, one list-marker removal, Markdown decoration handling, the ordered first-fault precedence, same-type inference, accepted-line-only reservations for source slugs and merge targets, and source-slug reuse as its own merge target. A skipped line must reserve nothing. Distinguish no recognized action/NONE (null), recognized but all skipped (selection with diagnostics), and NONE (empty successful selection). Preserve ordering within retire and merge arrays as actions are encountered. Cut skipped original text at 160 characters and retained unreadable replies at 4000 characters, without truncating reasons or otherwise limiting the model output. Existing-target conflicts outside a merge's own sources remain whole-selection skeleton validation failures rather than line skips.\n\nPrompt boundary: packages/nax/src/prompts/builders/memory-compact-builder.ts:23 declares target metadata, :30 declares MemoryCompactInput including full candidate notes, :69 exposes noteDataSection, :96 contains NAMING_LINES, :103 contains the JSON REPLY_SECTION, and :141 composes sections in order. Only naming wording and reply instructions change; all candidate bodies, content-aware fences, recorded-data instruction, repository facts and section ordering stay. The source/target data fences are existing safety boundaries, not a reason to modify approval or permission behavior. packages/nax/test/unit/prompts/builders/memory-compact-builder.test.ts:165-195 pins the old reply and naming wording and must be updated in US-002 while its other prompt regressions stay intact. Add a prompt-to-reader round-trip assertion using actual example lines, so the two interfaces cannot drift.\n\nOrchestration: packages/nax/src/memory/compact-project.ts:68 defines MemoryCompactPreview and :84 defines MemoryCompactOutcome. selectCompaction (:222) currently loses unreadable output and treats every empty selection as nothing-to-compact. planCompaction (:254) dispatches selection, sequential merge calls and final validation using one context closed in finally; compactProjectMemory (:306) assembles the preview, returns dry-run before confirmation, asks once, then applies and measures actual fill. US-002 must carry skipped through the planned intermediate result into the preview, always materializing [] on generated previews, while keeping the preview property optional for existing hand-built callers. Copy reply only when supplied, preserving object-key absence rather than manufacturing an empty string or an undefined-valued key. All-skipped selections become invalid with one line-numbered reason each, before merge dispatch. Unrecognized replies and truncation must also return before merges or writes. Keep both skeleton and final validateMemoryCompactionPlan calls; the validator at packages/nax-agent/src/memory/compaction-plan.ts:210 remains unchanged, including existing-target refusal (:160) and write-rule validation (:177). Do not weaken validation because the reader now accepts partial selections.\n\nMerge boundary: packages/nax/src/operations/memory-compact-merge.ts:18 currently parses JSON and :42 checks length first. Its header refers to JSON repair and must change with the new raw-body contract. packages/nax/src/prompts/builders/memory-compact-merge-builder.ts:23 contains the JSON reply section; keep its source records and separately fenced target fields unchanged. packages/nax/src/memory/compact-merges.ts:44 contains the old unreadable-body reason, :55 writes one merge and :72 validates the returned body; its loop isolates failures and continues sequentially. US-003 trims raw text and unwraps only a single whole-reply fence with matching character, sufficient closing length, and no interior closing run. Do not greedily unwrap several code blocks or surrounding prose. JSON-looking text and prose-wrapped Markdown become literal bodies subject to the unchanged validator; this intentional contract break is not a compatibility parser. Only blank results are unparseable; truncation still wins over any readable content. This story has no dependency on the select switchover and must not rely on US-002's reply field.\n\nSurface boundary: packages/nax/src/cli/memory-compact.ts:69 contains the old unreadable error; collapse (:78), planLines (:137), appliedLines (:159), textReport (:212) and documentOf (:245) own terminal text, ordering, channels, exit codes and JSON spread respectively. US-004 adds excerpts only for nonblank replies; trim then collapse whitespace then cut to 200 characters and append ... only when cut. Add skipped-action detail after skipped merges and before Notes, and applied counts after dropped-merge counts but before any Still at line. documentOf already spreads outcome fields, so do not introduce a parallel JSON schema. packages/nax/src/chat/host-memory-compact.ts:64 has STAGE=chat, :149 already accepts a warn logger, :185 has oneLine, :193 notAppliedLine is pure, :222 formats applied text and :423 runs the approved compaction. Log one unreadable kept reply in compact before returning the not-applied report, not in formatting; preserve the uncollapsed kept text in the warn payload while using a collapsed excerpt in the report. Existing exception logging at :456 stays separate. Do not modify approval cards, tool schema, parent/subagent provider visibility, concurrency or conversation state. Optional skipped on old previews must be consumed as empty. Undo must remain the final text of the applied chat line.\n\nTests and staged migration: packages/nax/test/helpers/compact-project.ts:265 selectionOf builds the typed body-free selection and must gain skipped: [] in US-001; COMPACT_PREVIEW (:103) gains skipped: [] in US-002 to preserve whole-preview equality assertions. makeCompactProjectHarness (:283) records dispatch, confirmation, apply and close calls through _compactProjectDeps, and accepts tagged selectReply and per-merge scripted replies; reuse it rather than replacing external calls or monkey-patching globals. The operation tests at packages/nax/test/unit/operations/memory-compact.test.ts:87-149 hard-code old JSON and exact equality. In US-001 retain the JSON parser and dispatch, add skipped: [] to exact expectations and assert the new barrel export. In US-002 remove only obsolete parser cases/exports, switch successful op replies to lines with real candidates and expect kept unreadable text. The integration fixture at packages/nax/test/integration/memory/compact-project.test.ts:120-195 already creates a local host/store and a scripted agent manager using real callOp; add the two-note dry-run case there without changing the existing length-stop case. Existing orchestration regressions cover unparseable, collision validation, empty selection and dry-run at packages/nax/test/unit/memory/compact-project.test.ts:120-162. New unit files isolate the reader, skipped orchestration, and CLI/chat reporting. Follow the existing CLI harness at packages/nax/test/unit/cli/memory-compact-dropped.test.ts:26 and chat fixture at packages/nax/test/unit/chat/host-memory-compact-dropped.test.ts:45, extending shared helpers when necessary rather than introducing redundant reusable infrastructure. Existing large CLI/chat test files receive only their specified old-expectation updates. Merge parser tests at packages/nax/test/unit/operations/memory-compact-merge.test.ts:22-49, prompt tests at packages/nax/test/unit/prompts/builders/memory-compact-merge-builder.test.ts:22-36, and dropped-merge tests in packages/nax/test/unit/memory/compact-merges.test.ts must switch to the body contract and empty-reply reason.\n\nImplementation discipline: read docs/architecture/ARCHITECTURE.md and applicable .nax/rules before implementation; use TypeScript strict, Bun-native package conventions, named constants, small pure parser helpers, barrel exports and existing _deps seams. Unit and integration tests use bun:test. All stories change runtime behavior and require failing tests before implementation. All four stories use medium complexity and tdd-simple: the reader is a bounded pure parser, and selection integration reuses existing operations, _deps seams and the real-callOp local-host harness rather than introducing a new abstraction. No authentication, permission, credential, session lifecycle or authorization behavior changes are in scope. Run package-scoped checks via the pipeline, never bare bun test; US-002 parser removal is additionally caught by the package typecheck, not a behavioral acceptance criterion. Never run coverage in a NAX_SANDBOXED=1 agent session. Planning did not run tests or modify implementation files. The migration is deliberately additive first, then select switch, with the independent merge switch and downstream reporting last; there is no archive/data migration and no need to change undo or the shared JSON utility.\n\nRefine-pass adversarial audit: reread the complete on-disk spec and the operation, selection/orchestration, merge-loop, CLI/chat reporting and shared selection fixture code. Enumerated all 60 explicitly listed spec ACs and retained their assertions in their binding stories. The following mapping uses 1-based positions in each story's acceptanceCriteria, so split assertions are auditable. US-001 spec -> PRD: 1 basic retire+merge -> 1; 2 decorated/list lines -> 2; 3 CRLF -> 3; 4 embedded pipe -> 4; 5 quotes/backslash unchanged -> 5; 6 surrounding prose -> 6; 7 prose Merge without pipe -> 7; 8 NONE -> 8; 9 NONE with action -> 9; 10 unreadable -> 10; 11 missing reason partial selection -> 11; 12 unknown candidate -> 12; 13 previously named source -> 13; 14 same-line duplicate -> 14; 15 mixed types -> 15; 16 too few sources -> 16; 17 missing target arrow -> 17; 18 bad target slug -> 18; 19 duplicate merge target with fourth candidate -> 19; 20 own-source target reuse -> 20; 21 diagnostic text cap -> 21; 22 barrel function -> 22. PRD US-001 positions 23-25 additionally protect the spec's explicitly required additive JSON operation/parser and selectionOf compatibility; they do not switch the operation early.\n\nUS-002 spec -> PRD: 1 operation-to-reader seam -> 1; 2 4000-character retained reply -> 2; 3 length-stop precedence -> 3; 4 prompt formats/no brace -> 4-6; 5 prompt-reader round trip -> 7; 6 partial-selection preview -> 8; 7 explicit empty skipped array -> 9; 8 all-skipped invalid/no merge -> 10-11; 9 retained reply propagation -> 12; 10 absent reply key -> 13; 11 NONE outcome/no merge -> 14-15; 12 real-callOp local-host integration -> 16. Positions 17-20 enumerate the remaining select failure-table side-effect, skeleton-validator and truncation guarantees. The skeleton failure criterion is now concrete: an existing delta target outside beta/gamma sources yields the unchanged validator reason.\n\nUS-003 spec -> PRD: 1 Markdown quotes/path unchanged -> 1; 2 trim -> 2; 3 backtick fence -> 3; 4 tilde fence -> 4; 5 multiple blocks unchanged because of interior closing run -> 5; 6 prose outside fence unchanged -> 6; 7 whitespace blank -> 7; 8 fenced blank -> 8; 9 raw-text operation reply -> 9; 10 length-stop precedence -> 10; 11 prompt sentence/no JSON/no wrapper -> 11-13; 12 empty-body dropped merge in dry-run -> 14. Positions 15-17 preserve the two merge failure-table rows: continue after an empty merge, treat JSON/prose literally, and enforce the unchanged body validator. Replaced the unobservable wording 'subjects that body to validation' with an exact dropped result for an oversized literal body; the 8192-byte limit is existing at packages/nax-agent/src/memory/types.ts:98 and the refusal text comes from packages/nax-agent/src/memory/validate.ts:73-76 and compaction-plan.ts:177-180, surfaced by packages/nax/src/memory/compact-merges.ts:72-73. This does not add JSON detection or change body validation.\n\nUS-004 spec -> PRD: 1 CLI excerpt/stderr/exit -> 1-2; 2 no-reply CLI stderr/exit -> 3-4; 3 excerpt cap -> 5; 4 JSON retained reply/exit -> 6-7; 5 JSON skipped preview -> 8; 6 dry-run skipped ordering -> 9; 7 applied count without dropped merge -> 10; 8 applied count after dropped merge -> 11; 9 old preview missing skipped -> 12; 10 chat excerpt -> 13; 11 chat without reply -> 14; 12 exact once-only warn -> 15; 13 no warn without reply -> 16; 14 one-line applied count and undo last -> 17. All unchanged, because, as-today, NONE-interpretation, missing-key, existing-candidate and undo-last qualifying clauses remain with their assertions. No deprecated file-content AC tags occur. Every story has negative-path criteria, and the additive JSON regressions now explicitly guard the staged contract.\n\nAll eight Failure Handling rows map respectively to US-002 2/12/17/18, US-002 14-15, US-002 8, US-002 10-11, US-002 3/20, US-002 19, US-003 14-15, and US-003 16-17. All ten feature-level exclusions remain verbatim in outOfScope: shared JSON-parser fault, no retry, no constrained response mechanism, full candidate bodies/unlimited select output, no JSON/prose-body detection, no skipped-line repair, existing-target whole-plan refusal, unchanged validator/apply/archive/undo/candidates, unchanged chat approval/tool contract, and no CLI unreadable-reply log. Story scopes echo adjacent exclusions and leave upstream/downstream work with its owning story. All spec-recommended context files are retained (3/3 for US-001, 5/5 for US-002, 3/3 for US-003, 5/5 for US-004), within five total entries per story. The only not-yet-existing context file is US-002's reader, produced by its binding US-001 dependency; all newly authored files remain only in expectedFiles. Binding ids, workdirs and dependency arrays are unchanged. Downgraded US-002 to medium/tdd-simple because it reuses existing dispatch, validator and integration harnesses; the earlier complex classification reflected file count rather than architectural risk. No implementation or test execution was performed during this audit.",
+  "outOfScope": [
+    "The nested-fragment fault in `packages/nax/src/utils/llm-json.ts` (nax issue #3115) is not fixed here; the compaction ops stop using that module.",
+    "No retry is added to either compaction op: a select reply with no readable line still ends the compaction.",
+    "No constrained decoding, response format or tool call is used for either reply.",
+    "The select call still receives every candidate's full body, and nothing limits how long a select reply may be.",
+    "A merge reply that is JSON, or that carries a sentence before or after the body, is not detected: the reply text is the body.",
+    "A skipped line is not retried and the model is not asked to correct it.",
+    "A MERGE target equal to the slug of an existing note that is not one of its own sources is not skipped per line: skeleton validation refuses it and the outcome is `invalid` for the whole selection, as today.",
+    "`validateMemoryCompactionPlan`, `applyMemoryCompaction`, the archive, `nax memory undo` and the candidate rules are unchanged.",
+    "The chat approval card's text and the `nax-memory-compact__compact` tool's schema and instructions are unchanged.",
+    "The CLI writes no log record for an unreadable reply; it prints the excerpt, and `--json` carries the kept text."
+  ],
+  "routingProfile": "native-claude-opus"
+}
