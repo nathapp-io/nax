@@ -46,7 +46,7 @@ import type {
 } from "../providers/types.ts";
 import type { CredentialStore, StopReason } from "../types.ts";
 import { toTokenUsage, totalTokens } from "../usage.ts";
-import { vendorAppHeaders } from "./client-app.ts";
+import { clientUserAgent, vendorAppHeaders } from "./client-app.ts";
 import { observeErrorResponses } from "./error-response-fetch.ts";
 import {
   classifyProviderError,
@@ -56,7 +56,13 @@ import {
   statusFromSdkMessage,
 } from "./errors.ts";
 import type { PiProtocolOptions } from "./pi-protocols.ts";
-import { assertValidHeaders, assertValidSessionId, mergeRequestHeaders, withoutEmpty } from "./request-headers.ts";
+import {
+  assertValidHeaders,
+  assertValidSessionId,
+  assertValidUserAgent,
+  mergeRequestHeaders,
+  withoutEmpty,
+} from "./request-headers.ts";
 import { vendorSessionHeaders } from "./session-id.ts";
 import { createToolArgAccumulator, parseToolArgs } from "./tool-args.ts";
 import type {
@@ -1388,12 +1394,21 @@ export function createPiDeps(
       // / x-session-affinity — so without this the id is unchecked precisely
       // where it does the most work.
       assertValidSessionId(options_?.sessionId);
+      // pi-ai fills `User-Agent` with its own product name unless handed a
+      // replacement, and it takes one through `identity`, not through headers,
+      // so the value bypasses the map checked above and is checked here.
+      const userAgent = clientUserAgent(options.clientApp);
+      assertValidUserAgent(userAgent);
       const mergedHeaders = mergeRequestHeaders(requestHeaders, auth.headers);
       const stream = streamSimple ?? models.streamSimple.bind(models);
       yield* stream(model, context, {
         // Construction-time first, so a per-request option could still override
         // it later without this line having to move.
         transport: options.transport ?? DEFAULT_TRANSPORT,
+        // Below `options_` like `transport`. Nothing sets a per-request
+        // identity today; one would replace this object whole, not field by
+        // field.
+        ...(userAgent !== undefined ? { identity: { userAgent: { custom: userAgent } } } : {}),
         ...options_,
         ...(auth.apiKey !== undefined ? { apiKey: auth.apiKey } : {}),
         // Merged, not overwritten. Spreading auth.headers alone discarded any

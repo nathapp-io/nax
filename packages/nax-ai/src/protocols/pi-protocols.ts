@@ -70,8 +70,12 @@ export interface ProtocolOptions {
    * header carries it — and for which vendor — is this package's business; see
    * client-app.ts.
    *
-   * Omitted means nothing extra is sent, and the request is identified only by
-   * pi-ai's own `User-Agent`.
+   * A name also replaces pi-ai's own `User-Agent` with the application's,
+   * wherever pi-ai applies a client identity. Two paths differ: Anthropic with
+   * an OAuth token always goes out under pi-ai's own client name, and on
+   * Bedrock the value is appended to the AWS SDK's `User-Agent`. Omitted means
+   * nothing extra is sent, and the request is identified only by pi-ai's own
+   * `User-Agent`.
    */
   readonly clientApp?: ClientApp;
   /**

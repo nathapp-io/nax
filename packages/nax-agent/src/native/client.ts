@@ -25,16 +25,18 @@ export type NativeCatalogOverrides = readonly ProviderCatalogOverride[];
  *
  * nax-ai owns which vendor spells this in which header — OpenRouter reads
  * `HTTP-Referer` and `X-Title` into the `app_id`, `origin` and `http_referer`
- * fields of every generation record — and nax owns only the identity. Without
- * it, the sole identifying header on the wire is pi-ai's hardcoded
- * `User-Agent: pi (<platform> <release>; <arch>)`, which every pi-ai consumer
- * sends, so nax traffic cannot be told apart from anything else in the provider
- * account paying for it.
+ * fields of every generation record — and nax owns only the identity. The name
+ * also replaces pi-ai's own `User-Agent` on the providers nax runs: without it
+ * each request reads `pi/<version> (<platform>; <runtime>; <arch>)`, which every
+ * pi-ai consumer sends, so nax traffic cannot be told apart from anything else
+ * in the provider account paying for it.
  *
- * A literal rather than a read of package.json: the bundle is built with
- * `bun build --target bun` and does not carry a package.json to read at
- * runtime. No version in the name — a display name that changed every release
- * would split one application into many rows on a provider's dashboard.
+ * A literal rather than a read of package.json: this package is compiled with
+ * `rootDir: src`, so its own manifest is out of reach of an import. That is
+ * also why no `version` is passed, and the `User-Agent` reads
+ * `nax (<platform>; <runtime>; <arch>)`. No version in the name either — a
+ * display name that changed every release would split one application into
+ * many rows on a provider's dashboard.
  */
 const NAX_CLIENT_APP = { name: "nax", url: "https://github.com/nathapp-io/nax" } as const;
 

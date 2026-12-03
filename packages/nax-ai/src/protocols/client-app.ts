@@ -11,25 +11,61 @@
  * provider's own attribution API asks for, and they end up in that provider's
  * records rather than in ours.
  *
- * pi-ai touches neither header at any version, and sets no per-model table for
- * them, so this is the only place they can come from. Without it every request
- * from every pi-ai consumer looks alike on a provider's dashboard: the sole
- * identifying header on the wire is pi-ai's own `User-Agent`, which reads
- * "pi (<platform> <release>; <arch>)" whatever is calling it.
+ * Two things identify the caller, and they travel differently:
+ *
+ * - The vendor attribution headers (`vendorAppHeaders`) are spelled here and go
+ *   out as ordinary request headers.
+ * - The `User-Agent` (`clientUserAgent`) is the header every provider records,
+ *   and pi-ai fills it with its own product name unless told otherwise:
+ *   "pi/<version> (<platform>; <runtime>; <arch>)" whatever is calling it. pi-ai
+ *   takes a replacement through its `identity.userAgent` request option, so the
+ *   value is built here and handed over in pi-client.ts.
+ *
+ * pi-ai's `identity.attribution` can also spell vendor attribution headers. It
+ * is left unused: it needs a name and a URL together, where the table below
+ * sends whichever the caller supplied, and using both would put two title
+ * headers on every OpenRouter request.
  */
 
 /**
  * How the calling application identifies itself upstream.
  *
- * Both fields are optional and independent: a consumer with no public URL can
+ * Every field is optional and independent: a consumer with no public URL can
  * still send a name. Construction-time rather than per-request — this is a
  * constant of the process, unlike a session id, which changes with the work.
  */
 export interface ClientApp {
-  /** Display name, e.g. "nax". */
+  /** Display name, e.g. "nax". Also the product name in the `User-Agent`. */
   readonly name?: string;
   /** Public URL of the application. */
   readonly url?: string;
+  /**
+   * Version of the application, e.g. "0.95.3". Used in the `User-Agent` only:
+   * a display name that changed every release would split one application into
+   * many rows on a provider's dashboard.
+   */
+  readonly version?: string;
+}
+
+/** "bun/<version>" or "node/<version>", matching the runtime detail pi-ai's own `User-Agent` reports. */
+function runtimeDescription(): string {
+  const bun = process.versions.bun;
+  return bun !== undefined ? `bun/${bun}` : `node/${process.version}`;
+}
+
+/**
+ * The `User-Agent` that names the calling application instead of pi-ai:
+ * "<name>/<version> (<platform>; <runtime>; <arch>)", with "/<version>" left
+ * out when the caller supplied none.
+ *
+ * Returns undefined without a name, so pi-ai's own value stays in place rather
+ * than being replaced by a product-less string. The shape follows pi-ai's
+ * default so a provider's records keep the same detail, under the right name.
+ */
+export function clientUserAgent(app: ClientApp | undefined): string | undefined {
+  if (app?.name === undefined || app.name === "") return undefined;
+  const product = app.version !== undefined && app.version !== "" ? `${app.name}/${app.version}` : app.name;
+  return `${product} (${process.platform}; ${runtimeDescription()}; ${process.arch})`;
 }
 
 /**
