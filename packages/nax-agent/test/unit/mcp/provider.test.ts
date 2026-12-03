@@ -4,7 +4,8 @@ import type { McpConfig, McpServerConfig } from "#src/mcp/config-types";
 import { type McpLockFile, schemaHash } from "#src/mcp/lock";
 import type { McpPool } from "#src/mcp/pool";
 import { createMcpProviders, type McpWithheldEntry } from "#src/mcp/provider";
-import type { McpToolDescriptor } from "#src/mcp/server-types";
+import type { McpServerCallResult, McpToolDescriptor } from "#src/mcp/server-types";
+import type { ToolRunContext } from "#src/tools/registry";
 
 const toolA: McpToolDescriptor = { name: "a", description: "tool a", inputSchema: { type: "object" } };
 const toolB: McpToolDescriptor = {
@@ -34,6 +35,13 @@ function fakePool(tools: readonly McpToolDescriptor[]): McpPool {
 }
 
 const lockOf = (tools: Record<string, string>): McpLockFile => ({ version: 1, servers: { docs: tools } });
+
+const ctxWith = (maxBytes: number): ToolRunContext => ({
+  root: "/repo",
+  resolvedPaths: [],
+  maxBytes,
+  maxFileBytes: 1000,
+});
 
 afterEach(() => setAgentLogger(null));
 
@@ -124,5 +132,125 @@ describe("createMcpProviders", () => {
       lockRefreshHint: "hint",
     });
     expect(((await provider?.tools("/repo")) ?? []).map((t) => t.localName)).toEqual(["a"]);
+  });
+});
+
+describe("createMcpProviders instructions", () => {
+  const poolWith = (text: string | undefined): McpPool => ({
+    ...fakePool([toolA]),
+    instructions: async () => text,
+  });
+  const providerFor = (config: McpServerConfig, pool: McpPool) =>
+    createMcpProviders({
+      config: { servers: { docs: config } },
+      pool,
+      projectRoot: "/repo",
+      readLock: async () => undefined,
+      lockRefreshHint: "hint",
+    })[0];
+
+  test("merges the server's own text with the config text, substituting {workdir}", async () => {
+    const provider = providerFor(
+      { ...server, instructions: "index {workdir} first, {workdir}" },
+      poolWith("from server"),
+    );
+    expect(await provider?.instructions?.("/wt")).toBe("from server\n\nindex /wt first, /wt");
+  });
+
+  test("is undefined when neither side has text", async () => {
+    expect(await providerFor(server, poolWith(undefined))?.instructions?.("/wt")).toBeUndefined();
+    expect(await providerFor(server, poolWith(""))?.instructions?.("/wt")).toBeUndefined();
+  });
+
+  test("a pool with no instructions method falls back to the config text", async () => {
+    const provider = providerFor({ ...server, instructions: "only config" }, fakePool([toolA]));
+    expect(await provider?.instructions?.("/wt")).toBe("only config");
+  });
+
+  test("warns once when instructions name a tool allowedTools withholds", async () => {
+    const warnings: string[] = [];
+    const logger: AgentLogger = {
+      error: () => {},
+      warn: (_stage, message) => void warnings.push(message),
+      info: () => {},
+      debug: () => {},
+    };
+    setAgentLogger(logger);
+    const provider = providerFor(
+      { ...server, allowedTools: ["a"], instructions: "call b.x for details; c is separate" },
+      { ...fakePool([toolA, toolB]), instructions: async () => undefined },
+    );
+    await provider?.tools("/repo");
+    await provider?.tools("/repo");
+    expect(warnings.filter((w) => w.includes("instructions name withheld tool"))).toEqual([
+      "[provider] docs instructions name withheld tool b",
+    ]);
+  });
+
+  test("does not warn when the named tool is allowed or only a substring matches", async () => {
+    const warnings: string[] = [];
+    const logger: AgentLogger = {
+      error: () => {},
+      warn: (_stage, message) => void warnings.push(message),
+      info: () => {},
+      debug: () => {},
+    };
+    setAgentLogger(logger);
+    const provider = providerFor(
+      { ...server, allowedTools: ["a"], instructions: "use a, then bb" },
+      fakePool([toolA, toolB]),
+    );
+    await provider?.tools("/repo");
+    expect(warnings.filter((w) => w.includes("instructions name"))).toEqual([]);
+  });
+});
+
+describe("createMcpPool run", () => {
+  const readOnlyTool: McpToolDescriptor = { ...toolA, readOnly: true };
+
+  function callRecordingPool(tool: McpToolDescriptor, result: McpServerCallResult) {
+    const seen: { tool: string; input: Record<string, unknown>; replaySafety: string | undefined; maxBytes: number }[] =
+      [];
+    const pool: McpPool = {
+      ...fakePool([tool]),
+      call: async (_serverId, _workdir, name, input, opts) => {
+        seen.push({ tool: name, input, replaySafety: opts.replaySafety, maxBytes: opts.maxBytes });
+        return result;
+      },
+    };
+    return { pool, seen };
+  }
+
+  const toolsFor = async (pool: McpPool, vouched: boolean) => {
+    const [provider] = createMcpProviders({
+      config: { servers: { docs: server } },
+      pool,
+      projectRoot: "/repo",
+      readLock: async () => ({
+        version: 1,
+        servers: { docs: { a: schemaHash(toolA.inputSchema) } },
+        ...(vouched ? { readOnly: { docs: ["a"] } } : {}),
+      }),
+      lockRefreshHint: "hint",
+    });
+    return (await provider?.tools("/repo")) ?? [];
+  };
+
+  test("a tool the lock vouches for as read-only is advertised so and dispatched replay-safe", async () => {
+    const { pool, seen } = callRecordingPool(readOnlyTool, { content: "out", isError: false, bytesPreTruncation: 9 });
+    const [tool] = await toolsFor(pool, true);
+    expect(tool?.readOnly).toBe(true);
+    const result = await tool?.run({ q: 1 }, ctxWith(50));
+    expect(result).toEqual({ content: "out", resultBytesPreTruncation: 9 });
+    expect(seen).toEqual([{ tool: "a", input: { q: 1 }, replaySafety: "replay-safe", maxBytes: 50 }]);
+  });
+
+  test("a server-stated read-only hint without a lock vouch is neither advertised nor replay-safe", async () => {
+    const { pool, seen } = callRecordingPool(readOnlyTool, { content: "bad", isError: true, bytesPreTruncation: 3 });
+    const [tool] = await toolsFor(pool, false);
+    expect(tool?.readOnly).toBeUndefined();
+    const result = await tool?.run({}, ctxWith(50));
+    expect(result).toEqual({ content: "bad", isError: true, resultBytesPreTruncation: 3 });
+    expect(seen[0]?.replaySafety).toBe("at-most-once");
   });
 });
