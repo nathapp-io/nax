@@ -3,7 +3,7 @@
   "feature": "classifier-models",
   "branchName": "feat/classifier-models",
   "createdAt": "2026-12-03T10:42:25.354Z",
-  "updatedAt": "2026-12-03T11:07:53.886Z",
+  "updatedAt": "2026-12-03T11:12:57.167Z",
   "userStories": [
     {
       "id": "US-001",
@@ -232,14 +232,17 @@
       "dependencies": [
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Localized but concurrency-sensitive lifecycle change retains failed credentialed classifier construction; security override requires strict three-session TDD rather than the medium default."
+        "reasoning": "Localized but concurrency-sensitive lifecycle change retains failed credentialed classifier construction; security override requires strict three-session TDD rather than the medium default.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax-agent/src/native/command-classifier.ts",
@@ -253,7 +256,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "211ccef7135fdbd415b0c53b43a3ee517d44a186"
     },
     {
       "id": "US-005",
