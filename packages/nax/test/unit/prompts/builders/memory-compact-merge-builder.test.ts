@@ -32,7 +32,10 @@ describe("buildMemoryCompactMergePrompt", () => {
     expect(prompt).toContain("target-note");
     expect(prompt).toContain("reference");
     expect(prompt).toContain("the target line");
-    expect(prompt).toContain('{"body": "<Markdown>"}');
+    const reply = prompt.slice(prompt.indexOf("## Reply"));
+    expect(reply).toContain("Reply with the merged note's body as Markdown and nothing else");
+    expect(reply).toContain("no JSON");
+    expect(reply).not.toContain('{"body"');
     expect(prompt.match(/^`{3,}$/gm)).toHaveLength(4);
   });
 

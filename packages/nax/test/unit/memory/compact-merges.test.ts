@@ -91,11 +91,11 @@ describe("compactProjectMemory — select then merge", () => {
     });
   });
 
-  test("AC-11: an unparseable merge reply is dropped as not a note body", async () => {
+  test("AC-11: an unparseable merge reply is dropped as an empty reply", async () => {
     const h = harness({ dryRun: true, mergeReplies: [{ kind: "unparseable" }] });
 
     expect(await compactProjectMemory(h.input)).toMatchObject({
-      preview: { dropped: [{ reason: "the reply was not a note body" }] },
+      preview: { dropped: [{ reason: "the reply was empty" }] },
     });
   });
 

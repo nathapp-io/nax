@@ -22,8 +22,7 @@ export interface MemoryCompactMergeInput {
 
 const REPLY_SECTION = [
   "## Reply",
-  "Reply with only one JSON object and nothing else:",
-  '{"body": "<Markdown>"}',
+  "Reply with the merged note's body as Markdown and nothing else: no JSON, no code fence around it, no heading that repeats the slug, no sentence before or after it.",
   "The body is the one note body that keeps what is still true in the source notes.",
 ].join("\n");
 
