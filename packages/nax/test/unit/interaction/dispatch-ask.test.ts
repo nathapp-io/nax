@@ -189,6 +189,31 @@ describe("buildDispatchAskWiring — shadow and lifetime", () => {
     await wiring.dispose();
   });
 
+  test("AC-10: a model-backed commandSafety config reaches buildCommandShadow", async () => {
+    const MODEL = "openrouter/typesafe/jev-1.14";
+    const config = makeNaxConfig({
+      execution: {
+        commandSafety: {
+          shadow: { model: MODEL, timeoutMs: 3000, authEnv: "NAX_COMMAND_SAFETY_AUTH", allowRemote: true },
+          guard: { threshold: 0.6 },
+        },
+      },
+    });
+    const spy = spyShadow();
+    const seen: Array<{ config?: { shadow?: { model?: string } } }> = [];
+    const wiring = await buildDispatchAskWiring(
+      opts({ config }),
+      deps({
+        buildCommandShadow: (o) => {
+          seen.push(o);
+          return spy.shadow;
+        },
+      }),
+    );
+    expect(seen[0]?.config?.shadow?.model).toBe(MODEL);
+    await wiring.dispose();
+  });
+
   test("the built shadow is exposed with the run and story ids, and drained by dispose", async () => {
     const spy = spyShadow();
     const seen: unknown[] = [];

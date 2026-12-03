@@ -33,6 +33,14 @@ function keyPaths(prefix: string, schema: z.ZodTypeAny): string[] {
   return [prefix, ...Object.entries(shape).flatMap(([k, v]) => keyPaths(`${prefix}.${k}`, v))];
 }
 
+describe("FIELD_DESCRIPTIONS commandSafety shadow.model", () => {
+  test("AC-9 describes the model key", () => {
+    const description = FIELD_DESCRIPTIONS["execution.commandSafety.shadow.model"];
+    expect(typeof description).toBe("string");
+    expect(description.length).toBeGreaterThan(0);
+  });
+});
+
 describe("FIELD_DESCRIPTIONS routing coherence with RoutingConfigSchema", () => {
   test("documents no routing key the schema does not define", () => {
     const schemaKeys = Object.keys(RoutingConfigSchema.shape);
