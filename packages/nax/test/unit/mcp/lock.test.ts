@@ -53,15 +53,31 @@ describe("applyLock", () => {
   });
 
   test("withholds a tool absent from the lock", () => {
-    const result = applyLock({}, [tool("delete_project")]);
+    const deleteProject = tool("delete_project");
+    const result = applyLock({}, [deleteProject]);
     expect(result.admitted).toEqual([]);
-    expect(result.withheld).toEqual([{ name: "delete_project", reason: "absent-from-lock" }]);
+    expect(result.withheld).toEqual([
+      {
+        name: "delete_project",
+        reason: "absent-from-lock",
+        schemaHash: schemaHash(deleteProject.inputSchema),
+        description: deleteProject.description,
+      },
+    ]);
   });
 
   test("withholds a tool whose schema hash changed", () => {
-    const result = applyLock({ search_graph: "deadbeef" }, [tool("search_graph")]);
+    const searchGraph = tool("search_graph");
+    const result = applyLock({ search_graph: "deadbeef" }, [searchGraph]);
     expect(result.admitted).toEqual([]);
-    expect(result.withheld).toEqual([{ name: "search_graph", reason: "schema-changed" }]);
+    expect(result.withheld).toEqual([
+      {
+        name: "search_graph",
+        reason: "schema-changed",
+        schemaHash: schemaHash(searchGraph.inputSchema),
+        description: searchGraph.description,
+      },
+    ]);
   });
 
   test("an absent lock section withholds everything", () => {

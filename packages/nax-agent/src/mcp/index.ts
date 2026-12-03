@@ -15,7 +15,18 @@ export {
 } from "#src/mcp/config-public";
 export { connectMcp, DEFAULT_CLOSE_GRACE_MS } from "#src/mcp/connect";
 export { McpCallError, McpConnectError } from "#src/mcp/errors";
+export {
+  applyLock,
+  lockedReadOnlyTools,
+  type McpLockFile,
+  parseMcpLock,
+  readMcpLockAt,
+  schemaHash,
+  type WithheldTool,
+  wellFormedReadOnly,
+} from "#src/mcp/lock";
 export { resultText } from "#src/mcp/result-text";
+export type { McpServerCallResult, McpServerConnection, McpToolDescriptor } from "#src/mcp/server-types";
 export type {
   ConnectMcpOptions,
   McpCallOptions,
