@@ -84,10 +84,11 @@ function collapse(text: string): string {
     .replace(/\p{Cc}/gu, (c) => `\\x${(c.codePointAt(0) ?? 0).toString(16).padStart(2, "0")}`);
 }
 
-/** The head of an unreadable reply as one line: trimmed, whitespace collapsed, cut with `...`. */
+/** The normalized reply's head, cut with `...` before escaping controls so an escape stays whole. */
 function excerptOf(reply: string): string {
-  const text = collapse(reply.trim());
-  return text.length > REPLY_EXCERPT_MAX ? `${text.slice(0, REPLY_EXCERPT_MAX)}...` : text;
+  const text = reply.trim().replace(/\s+/g, " ");
+  const excerpt = text.length > REPLY_EXCERPT_MAX ? `${text.slice(0, REPLY_EXCERPT_MAX)}...` : text;
+  return collapse(excerpt);
 }
 
 /** The refusal for a reply with no readable line, quoting its start when it was kept. */

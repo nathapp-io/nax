@@ -64,6 +64,24 @@ describe("nax memory compact — unreadable reply", () => {
     expect(r.err[1]).toBe(`  reply began: ${"x".repeat(200)}...`);
   });
 
+  test.each([
+    { label: "at the limit", reply: `${"x".repeat(199)}\u001b`, excerpt: `${"x".repeat(199)}\\x1b` },
+    {
+      label: "beyond the limit",
+      reply: `${"x".repeat(199)}\u001bdiscarded`,
+      excerpt: `${"x".repeat(199)}\\x1b...`,
+    },
+    {
+      label: "before the limit",
+      reply: `${"x".repeat(198)}\u001bydiscarded`,
+      excerpt: `${"x".repeat(198)}\\x1by...`,
+    },
+  ])("an escaped control $label counts as one normalized reply character", async ({ reply, excerpt }) => {
+    const r = await run({ kind: "unparseable", reply: `  \n${reply}\n  ` });
+    expect(r.err).toEqual([ERROR_LINE, `  reply began: ${excerpt}`]);
+    expect(r.code).toBe(1);
+  });
+
   test("AC-6/AC-7: --json carries the reply and exits 1", async () => {
     const r = await run({ kind: "unparseable", reply: "I cannot help" }, { json: true });
     expect(r.out).toHaveLength(1);

@@ -1,18 +1,18 @@
 /**
  * The memory compaction operation: one one-shot model call that answers with a plan.
  *
- * A compaction is planned, then checked, then applied — and only the first of those is a model
- * call. This module owns that call and the structural read of its reply; `validateMemoryCompactionPlan`
- * (`@nathapp/nax-agent/internal`) owns the semantic check against the mirror, and
- * `compactProjectMemory` (US-014) owns the apply. Keeping the two apart is what lets the
- * validator be the only place a plan is judged: the parser answers "is this the shape a plan
- * has?" and nothing more, so a well-formed plan naming a note that does not exist is `invalid`
- * (with reasons) rather than `unparseable`.
+ * This module owns the select call and its candidate-aware line reader: accepted RETIRE and
+ * MERGE lines form a selection, while malformed actions, unknown candidates and conflicting
+ * lines are skipped individually with reasons. `compactProjectMemory` checks the accepted
+ * selection's skeleton with `validateMemoryCompactionPlan` (`@nathapp/nax-agent/internal`)
+ * before requesting merge bodies. That whole-plan check still owns mirror-level constraints,
+ * including a merge target colliding with an existing note outside its own sources. The
+ * orchestration validates the completed plan before previewing or applying it.
  *
- * Nothing here throws on a bad reply, and the op declares no retry: the model answers in prose
- * often enough that a thrown error would be the normal path, while the caller has an outcome
- * for `null` (F7: `unparseable`, nothing applied). A null-returning `parse` is this op's
- * exhaustion path — `callOp` hands the caller `null`, never a raw turn.
+ * Nothing here throws on a bad reply, and the op declares no retry. Parsing returns a tagged
+ * `reply`, `truncated` or `unparseable` outcome, retaining the start of an unreadable reply for
+ * diagnostics. A selection with only skipped actions is still a `reply`; the caller reports
+ * it as `invalid` with those reasons. A reply with no action or NONE line is `unparseable`.
  */
 import type { MemoryCompactionRetire } from "@nathapp/nax-agent/internal";
 import { memoryCompactConfigSelector } from "@/config";

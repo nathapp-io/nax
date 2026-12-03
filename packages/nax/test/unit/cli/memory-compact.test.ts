@@ -399,27 +399,26 @@ describe("nax memory compact — the outcomes", () => {
     expect(h.out).toEqual([]);
   });
 
-  test("the preview written before the confirmation prompt has terminal controls escaped", async () => {
+  test("the skipped action line is escaped and printed before the confirmation prompt", async () => {
     const preview = {
       ...PREVIEW,
-      dropped: [{ from: ["a", "b"], into: "c", reason: "bad\u001b[31m\nreason" }],
+      skipped: [{ line: 3, text: "RETIRE \u001b[2J zz | x", reason: "bad\u0007\nreason" }],
     };
     const h = harness({ preview });
 
     await run(h);
 
-    expect(h.out.join("\n")).not.toContain("\u001b");
-    expect(h.events.findIndex((e) => e.startsWith("out:  skipped merge"))).toBeLessThan(
-      h.events.indexOf(`ask:${APPLY_QUESTION}`),
-    );
+    const event = "out:  skipped line 3: RETIRE \\x1b[2J zz | x - bad\\x07 reason";
+    expect(h.events).toContain(event);
+    expect(h.events).toContain(`ask:${APPLY_QUESTION}`);
+    expect(h.events.indexOf(event)).toBeLessThan(h.events.indexOf(`ask:${APPLY_QUESTION}`));
   });
 
   test("invalid reasons are collapsed to one line without terminal controls", async () => {
     const h = harness({ outcome: { kind: "invalid", reasons: ["bad\u001b[31m\nreason"] } });
 
     expect(await run(h, { yes: true })).toBe(1);
-    expect(h.err.join("\n")).not.toContain("\u001b");
-    expect(h.err).toHaveLength(2);
+    expect(h.err).toEqual(["Error: the compaction plan was rejected; nothing was changed", "  - bad\\x1b[31m reason"]);
   });
 
   test("AC-16: proposal write mode is unsupported, named on stderr", async () => {
