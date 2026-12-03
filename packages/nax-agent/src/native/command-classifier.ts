@@ -45,9 +45,11 @@ function mapAnswers(
 ): { harm: Record<HarmOption, number>; noul: Record<QuestionId, number> } | undefined {
   const h = answers.harm;
   if (h === undefined || h.type !== "choice") return undefined;
+  const probs: unknown = h.probabilities;
+  if (typeof probs !== "object" || probs === null || Array.isArray(probs)) return undefined;
   const harm: Partial<Record<HarmOption, number>> = {};
   for (const option of HARM_OPTIONS) {
-    const p = h.probabilities[option];
+    const p: unknown = (probs as Record<string, unknown>)[option];
     if (!isProbability(p)) return undefined;
     harm[option] = p;
   }
