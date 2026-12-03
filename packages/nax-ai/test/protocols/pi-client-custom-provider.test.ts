@@ -102,7 +102,7 @@ describe("custom native providers", () => {
   });
   it("AC-12 preserves bundled models and catalog isolation", async () => {
     const deps = createPiDeps({ providerOverrides: [STRATA] });
-    expect(await deps.resolveModel("gpt-4", "openai")).toMatchObject({ provider: "openai" });
+    expect(await deps.resolveModel("gpt-5.5", "openai")).toMatchObject({ provider: "openai" });
     await expect(createPiDeps().resolveModel(MODEL.id, "strata")).rejects.toThrow(/strata/);
   });
   it("AC-13 resolves through the client with the default protocol factory", async () => {

@@ -17,6 +17,7 @@ import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 // synthesised Model. `check-pi-ai-imports` scans `src/`, not `test/`, so this
 // does not weaken the adapter boundary the gate protects.
 import { streamSimple as openaiCompletionsStreamSimple } from "@earendil-works/pi-ai/api/openai-completions";
+import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import { describe, expect, it } from "vitest";
 import { createClient } from "../../src/client.ts";
@@ -29,8 +30,11 @@ import type { ProviderOverride, ResolvedModel } from "../../src/providers/types.
 /** An id deliberately absent from pi-ai's bundled snapshot. */
 const PHANTOM = "gpt-5.9-not-in-snapshot";
 
-/** A model pi-ai's openai provider really does bundle, used as the control. */
-const BUNDLED = "gpt-4";
+/**
+ * A model pi-ai's openai provider really does bundle, used as the control.
+ * pi-ai 1.7.0 retired "gpt-4" from the openai provider, the previous control.
+ */
+const BUNDLED = "gpt-5.5";
 
 const PHANTOM_MODEL: ResolvedModel = {
   id: PHANTOM,
@@ -172,9 +176,23 @@ describe("provider overrides at the protocol seam", () => {
     await drive(deps, PHANTOM, "openai");
 
     const wire = stub.models[0];
-    // The first openai-responses sibling in catalog order is gpt-4: 8192
-    // context, 8192 output, text-only input. The largest is a 1,050,000-context
-    // sibling with a 128,000 output ceiling that accepts images.
+    // The expected sibling is worked out here from the rule, not from a model
+    // id: the largest context among the openai-responses siblings that support
+    // every level the override declares. Since pi-ai 1.7.0 the first model in
+    // catalog order shares the largest one's output ceiling and image input, so
+    // `compat` is the inherited field that tells them apart, and the guard
+    // below fails the test if a later catalog stops telling them apart at all.
+    const siblings = builtinModels()
+      .getModels("openai")
+      .filter((model) => model.api === "openai-responses");
+    const first = siblings[0];
+    const declared = PHANTOM_MODEL.thinkingLevels ?? [];
+    const largest = siblings
+      .filter((model) => declared.every((level) => getSupportedThinkingLevels(model).includes(level)))
+      .sort((a, b) => b.contextWindow - a.contextWindow || b.maxTokens - a.maxTokens || (a.id < b.id ? -1 : 1))[0];
+    expect(largest?.contextWindow).toBe(1_050_000);
+    expect(first?.compat).not.toEqual(largest?.compat);
+    expect(wire?.compat).toEqual(largest?.compat);
     expect(wire?.maxTokens).toBe(128_000);
     expect(wire?.input).toEqual(["text", "image"]);
   });
@@ -311,7 +329,7 @@ describe("provider overrides at the protocol seam", () => {
 
     // The count is asserted the only way the deps surface allows: every id the
     // bundled snapshot carries for this provider must still resolve. A rebuild
-    // that dropped siblings, or an append that left the bundled gpt-4 ahead of
+    // that dropped siblings, or an append that left the bundled model ahead of
     // the override, both fail here.
     const [openai] = await defaultProviders(["openai"]);
     expect(openai?.models.length).toBeGreaterThan(1);
@@ -750,6 +768,16 @@ describe("thinkingFormat", () => {
     thinkingFormat: "qwen-chat-template",
   } as const satisfies ResolvedModel;
 
+  /**
+   * The provider the declared-format cases borrow a template from. Two things
+   * make a host usable: its template has to accept `reasoning_effort`, or the
+   * effort half of each expectation cannot appear, and its own format has to
+   * be none of the declared ones and has to send a `reasoning` object, or
+   * "the declared format replaced the template's" proves nothing. Together
+   * served until pi-ai 1.7.0 removed both of its reasoning-effort models.
+   */
+  const FORMAT_HOST = "openrouter";
+
   it.each([
     [undefined, false],
     ["off", false],
@@ -800,9 +828,14 @@ describe("thinkingFormat", () => {
   });
 
   it("keeps an explicit thinkingLevelMap when selecting a format", async () => {
-    const local = { ...LOCAL, thinkingFormat: "openai", thinkingLevelMap: { high: "medium" } } as const;
-    const deps = createPiDeps({ providerOverrides: [{ provider: "together", models: [local] }] });
-    const model = await deps.resolveModel(local.id, "together");
+    const local = {
+      ...LOCAL,
+      provider: FORMAT_HOST,
+      thinkingFormat: "openai",
+      thinkingLevelMap: { high: "medium" },
+    } as const;
+    const deps = createPiDeps({ providerOverrides: [{ provider: FORMAT_HOST, models: [local] }] });
+    const model = await deps.resolveModel(local.id, FORMAT_HOST);
 
     await expect(wirePayload(model, "high")).resolves.toMatchObject({ reasoning_effort: "medium" });
   });
@@ -818,22 +851,24 @@ describe("thinkingFormat", () => {
     },
   );
 
+  // Together's own format is an on/off switch. Until pi-ai 1.7.0 the template
+  // an override borrowed there also accepted `reasoning_effort`, so "high" sent
+  // both. 1.7.0 removed those models and no Together model accepts the field
+  // now, so "high" sends the switch alone: a change on the wire for a Together
+  // override that declares no format, made by the catalog rather than here. `maxTokens` is declared so the body does not depend on
+  // which sibling the template happens to be.
   it.each([
-    ["off", { reasoning: { enabled: false } }],
-    ["high", { reasoning: { enabled: true }, reasoning_effort: "high" }],
-  ] as const)("preserves the legacy Together body for %s when omitted", async (reasoning, fields) => {
-    const { thinkingFormat: _, ...legacy } = LOCAL;
+    ["off", '"reasoning":{"enabled":false}}'],
+    ["high", '"reasoning":{"enabled":true}}'],
+  ] as const)("sends Together's own body for %s when no format is declared", async (reasoning, suffix) => {
+    const { thinkingFormat: _, ...legacy } = { ...LOCAL, maxTokens: 384_000 };
     const deps = createPiDeps({ providerOverrides: [{ provider: "together", models: [legacy] }] });
     const model = await deps.resolveModel(LOCAL.id, "together");
     const payload = await wirePayload(model, reasoning);
-    expect(payload).toMatchObject(fields);
     expect(payload).not.toHaveProperty("chat_template_kwargs");
+    expect(payload).not.toHaveProperty("reasoning_effort");
     const prefix =
       '{"model":"local-qwen","messages":[],"stream":true,"stream_options":{"include_usage":true},"max_tokens":384000,';
-    const suffix =
-      reasoning === "off"
-        ? '"reasoning":{"enabled":false}}'
-        : '"reasoning":{"enabled":true},"reasoning_effort":"high"}';
     expect(JSON.stringify(payload)).toBe(prefix + suffix);
   });
 
@@ -847,9 +882,9 @@ describe("thinkingFormat", () => {
     ["openai", "high", { reasoning_effort: "high" }],
   ] as const)("sends the declared %s format for %s", async (thinkingFormat, reasoning, fields) => {
     const deps = createPiDeps({
-      providerOverrides: [{ provider: "together", models: [{ ...LOCAL, thinkingFormat }] }],
+      providerOverrides: [{ provider: FORMAT_HOST, models: [{ ...LOCAL, provider: FORMAT_HOST, thinkingFormat }] }],
     });
-    const model = await deps.resolveModel(LOCAL.id, "together");
+    const model = await deps.resolveModel(LOCAL.id, FORMAT_HOST);
     const payload = await wirePayload(model, reasoning);
     expect(payload).toMatchObject(fields);
     expect(payload).not.toHaveProperty("reasoning");
