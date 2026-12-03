@@ -16,6 +16,7 @@ import { toPiCredentialStore } from "../auth/pi-auth.ts";
 import { clientUserAgent } from "../protocols/client-app.ts";
 import { assertValidUserAgent } from "../protocols/request-headers.ts";
 import type { Pricing } from "../providers/types.ts";
+import { toTokenUsage } from "../usage.ts";
 import type { Classifier, ClassifierModel, ClassifierOptions, ClassifyResult } from "./types.ts";
 
 /** The shape of pi-ai's `Models.classify`. */
@@ -64,9 +65,7 @@ export function createClassifier(options?: ClassifierOptions, piClassify?: PiCla
     options?.credentials === undefined
       ? builtinModels()
       : builtinModels({ credentials: toPiCredentialStore(options.credentials) });
-  // Completed by US-002, which uses both.
-  void piClassify;
-  void identity;
+  const run: PiClassify = piClassify ?? ((m, c, o) => models.classify(m, c, o));
 
   return {
     async model(provider, id) {
@@ -77,8 +76,37 @@ export function createClassifier(options?: ClassifierOptions, piClassify?: PiCla
     async listModels(provider) {
       return models.getModelsOfType("classifier", provider).map(toClassifierModel);
     },
-    async classify(): Promise<ClassifyResult> {
-      return { status: "error", message: "classify is not implemented." };
+    async classify(model, request): Promise<ClassifyResult> {
+      const piModel = models.getModelOfType("classifier", model.provider, model.id);
+      if (piModel === undefined) {
+        return { status: "error", message: `Unknown classifier model "${model.id}" for provider "${model.provider}".` };
+      }
+      const context = {
+        state: request.state,
+        questions: request.questions,
+        ...(request.images !== undefined
+          ? { images: request.images.map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mimeType })) }
+          : {}),
+      } as ClassifierContext;
+      const piOptions: PiClassifierOptions = {
+        maxRetries: 0,
+        ...(request.signal !== undefined ? { signal: request.signal } : {}),
+        ...(identity !== undefined ? { identity } : {}),
+      };
+      try {
+        const result = await run(piModel, context, piOptions);
+        if (result.stopReason === "aborted") return { status: "aborted" };
+        if (result.stopReason === "error") {
+          return { status: "error", message: result.errorMessage ?? "Classification failed." };
+        }
+        return {
+          status: "answered",
+          answers: result.answers,
+          ...(result.usage !== undefined ? { usage: toTokenUsage(result.usage) } : {}),
+        };
+      } catch (err) {
+        return { status: "error", message: err instanceof Error ? err.message : String(err) };
+      }
     },
   };
 }
