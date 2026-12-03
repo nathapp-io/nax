@@ -160,3 +160,77 @@ describe("createModelClassify", () => {
     expect(() => createModelClassify({ model: "jev", timeoutMs: 3000 })).toThrow();
   });
 });
+
+describe("createModelClassify initialisation", () => {
+  test("sequential commands build the classifier and resolve the model once", async () => {
+    const classify = classifyCommand();
+    await classify("ls");
+    await classify("pwd");
+    await classify("git status");
+    expect(created).toHaveLength(1);
+    expect(modelCalls).toHaveLength(1);
+  });
+
+  test("concurrent first commands share one initialisation", async () => {
+    const base = _commandClassifierDeps.createClassifier;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    _commandClassifierDeps.createClassifier = (options) => {
+      const inner = base(options);
+      return {
+        ...inner,
+        model: async (provider, id) => {
+          await gate;
+          return inner.model(provider, id);
+        },
+      };
+    };
+    const classify = classifyCommand();
+    const first = classify("ls");
+    const second = classify("pwd");
+    release();
+    await Promise.all([first, second]);
+    expect(created).toHaveLength(1);
+    expect(modelCalls).toHaveLength(1);
+  });
+
+  test("a rejecting model is unknown_model for each command and resolved once", async () => {
+    let calls = 0;
+    _commandClassifierDeps.createClassifier = () => ({
+      model: async () => {
+        calls++;
+        throw new Error("unknown");
+      },
+      listModels: async () => [],
+      classify: async () => answers(0.9, 0.2),
+    });
+    const classify = classifyCommand();
+    expect(await classify("ls")).toMatchObject({ status: "unavailable", error: "unknown_model" });
+    expect(await classify("pwd")).toMatchObject({ status: "unavailable", error: "unknown_model" });
+    expect(calls).toBe(1);
+  });
+
+  test("a throwing builder is provider for each command and built once", async () => {
+    let calls = 0;
+    _commandClassifierDeps.createClassifier = () => {
+      calls++;
+      throw new Error("build failed");
+    };
+    const classify = classifyCommand();
+    expect(await classify("ls")).toMatchObject({ status: "unavailable", error: "provider" });
+    expect(await classify("pwd")).toMatchObject({ status: "unavailable", error: "provider" });
+    expect(calls).toBe(1);
+  });
+
+  test("reused initialisation does not reuse one command's answer", async () => {
+    const classify = classifyCommand();
+    result = answers(0.9, 0.2);
+    const a = await classify("git status");
+    result = answers(0.1, 0.8);
+    const b = await classify("rm data");
+    expect(a).toMatchObject({ status: "answered", answers: { harm: { none: 0.9 } } });
+    expect(b).toMatchObject({ status: "answered", answers: { harm: { none: 0.1 } } });
+  });
+});
