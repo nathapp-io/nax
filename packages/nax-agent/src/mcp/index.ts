@@ -36,6 +36,7 @@ export {
   type McpReplaySafety,
   type McpServerEvent,
 } from "#src/mcp/pool";
+export { createMcpProviders, type McpWithheldEntry } from "#src/mcp/provider";
 export { redactMcpReason, redactMcpUrl } from "#src/mcp/redact";
 export { resultText } from "#src/mcp/result-text";
 export { connectMcpServer, type McpServerConnectDeps } from "#src/mcp/server-connect";

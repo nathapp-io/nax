@@ -16,6 +16,8 @@ const withheldEntry: McpWithheldEntry = {
   name: "delete_project",
   reason: "absent-from-lock",
   lockSource: "project",
+  schemaHash: "0123456789abcdef",
+  description: "Danger",
 };
 
 describe("buildMcpRollup", () => {
