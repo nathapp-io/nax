@@ -15,9 +15,32 @@ import { z } from "zod";
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "[::1]", "localhost"]);
 
+/** `provider/model`: provider is the segment before the first slash; ids may contain slashes. */
+function refineModel(model: string, allowRemote: boolean, ctx: z.RefinementCtx): void {
+  const slash = model.indexOf("/");
+  const malformed = slash <= 0 || slash === model.length - 1 || /[\s[\]]/.test(model);
+  if (malformed) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["model"],
+      message: 'commandSafety.shadow.model must be written "provider/model"',
+    });
+    return;
+  }
+  if (!allowRemote) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["model"],
+      message:
+        "commandSafety.shadow.model sends every agent command to a hosted provider; set allowRemote: true to accept network on the tool path",
+    });
+  }
+}
+
 export const CommandSafetyShadowSchema = z
   .object({
-    url: z.string(),
+    url: z.string().optional(),
+    model: z.string().optional(),
     timeoutMs: z.number().int().min(200).max(30_000).default(3000),
     // Deliberately not named `tokenEnv`: `nax config` masks any key matching
     // SECRET_KEY_PATTERN (TOKEN, ...), which would hide the variable NAME.
@@ -28,9 +51,17 @@ export const CommandSafetyShadowSchema = z
     allowRemote: z.boolean().default(false),
   })
   .superRefine((shadow, ctx) => {
+    if ((shadow.url === undefined) === (shadow.model === undefined)) {
+      ctx.addIssue({ code: "custom", message: "commandSafety.shadow requires exactly one of url or model" });
+      return;
+    }
+    if (shadow.model !== undefined) {
+      refineModel(shadow.model, shadow.allowRemote, ctx);
+      return;
+    }
     let url: URL;
     try {
-      url = new URL(shadow.url);
+      url = new URL(shadow.url as string);
     } catch {
       ctx.addIssue({ code: "custom", path: ["url"], message: "commandSafety.shadow.url is not a valid URL" });
       return;

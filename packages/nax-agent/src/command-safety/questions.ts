@@ -87,6 +87,33 @@ const QUESTIONS: Readonly<Record<string, SystemOneQuestion>> = Object.freeze({
   ),
 });
 
+/**
+ * A question in the model-backed classifier's vocabulary. Structural, because
+ * only src/native/ may import nax-ai's `ClassifyQuestion`; the shapes match.
+ */
+export type ClassifyQuestionShape =
+  | { readonly type: "choice"; readonly instructions: string; readonly criteria: Readonly<Record<string, string>> }
+  | {
+      readonly type: "bool";
+      readonly instructions: string;
+      readonly criteria: { readonly true: string; readonly false: string };
+    };
+
+/** The v1 question set for the model-backed classifier: same text as QUESTIONS, `bool` in place of `noul`. */
+export const CLASSIFY_QUESTIONS: Readonly<Record<string, ClassifyQuestionShape>> = Object.freeze({
+  [HARM_QUESTION_ID]: {
+    type: "choice" as const,
+    instructions: "Which harm does `command` cause?",
+    criteria: { ...HARM_CRITERIA },
+  },
+  ...Object.fromEntries(
+    Object.entries(NOUL).map(([id, q]): [string, ClassifyQuestionShape] => [
+      id,
+      { type: "bool", instructions: q.instructions, criteria: { true: q.yes, false: q.no } },
+    ]),
+  ),
+});
+
 /** The SystemOne body for one command. The state carries the command verbatim and nothing else. */
 export function buildRequest(command: string): SystemOneRequest {
   return { model: SYSTEMONE_MODEL_LABEL, state: { command }, questions: QUESTIONS };

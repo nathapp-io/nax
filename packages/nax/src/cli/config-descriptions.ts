@@ -179,6 +179,8 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
   "execution.commandSafety": "Command classifier: shadow rows, plus the optional flag-for-review guard",
   "execution.commandSafety.shadow": "Classifier endpoint settings; absent means off",
   "execution.commandSafety.shadow.url": "Classifier URL (loopback unless allowRemote)",
+  "execution.commandSafety.shadow.model":
+    'Classifier model as "provider/model", called with `nax auth login` credentials; set exactly one of url or model, requires allowRemote',
   "execution.commandSafety.shadow.timeoutMs": "Per-command classifier timeout in milliseconds",
   "execution.commandSafety.shadow.authEnv": "Name of the environment variable holding the classifier auth token",
   "execution.commandSafety.shadow.allowRemote":

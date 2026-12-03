@@ -44,6 +44,17 @@ export {
 } from "./auth/oauth-policy.ts";
 export { ambientAuthAvailable, registerBundledOAuthFlows } from "./auth/pi-auth.ts";
 export type { AuthResolver, ResolvedAuth } from "./auth/resolver.ts";
+export { createClassifier } from "./classify/pi-classifier.ts";
+export type {
+  Classifier,
+  ClassifierModel,
+  ClassifierOptions,
+  ClassifyAnswer,
+  ClassifyImage,
+  ClassifyQuestion,
+  ClassifyRequest,
+  ClassifyResult,
+} from "./classify/types.ts";
 export {
   type Client,
   type ClientOptions,

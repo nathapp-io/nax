@@ -7,7 +7,7 @@
  * in a shared module and the migration turns from a swap into a rewrite.
  *
  * Allowed: src/protocols/pi-client.ts, src/providers/pi-catalog.ts,
- * src/auth/pi-auth.ts.
+ * src/auth/pi-auth.ts, src/classify/pi-classifier.ts.
  */
 
 import { readdir, readFile } from "node:fs/promises";
@@ -20,7 +20,12 @@ const SCAN_DIR = join(ROOT, "src");
 // imports. The latter still couples a shared module to pi-ai and must remain
 // outside the adapter boundary.
 const PI_IMPORT = /(?:from\s+|import\s*(?:\(\s*)?)["']@earendil-works\/pi-ai/;
-const ALLOWED = [/^src\/protocols\/pi-client\.ts$/, /^src\/providers\/pi-catalog\.ts$/, /^src\/auth\/pi-auth\.ts$/];
+const ALLOWED = [
+  /^src\/protocols\/pi-client\.ts$/,
+  /^src\/providers\/pi-catalog\.ts$/,
+  /^src\/auth\/pi-auth\.ts$/,
+  /^src\/classify\/pi-classifier\.ts$/,
+];
 
 async function* walk(dir: string): AsyncGenerator<string> {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -48,7 +53,7 @@ if (violations.length > 0) {
   console.error(`pi-ai imported outside an adapter (${violations.length}):\n`);
   for (const v of violations) console.error(`  ${v.file}:${v.line}  ${v.text}`);
   console.error(
-    "\npi-ai may only be imported in src/protocols/pi-client.ts, src/providers/pi-catalog.ts, or src/auth/pi-auth.ts.",
+    "\npi-ai may only be imported in src/protocols/pi-client.ts, src/providers/pi-catalog.ts, src/auth/pi-auth.ts, or src/classify/pi-classifier.ts.",
   );
   process.exit(1);
 }
