@@ -260,6 +260,7 @@ interface CandidateScan<T> {
   readonly value: T | undefined;
   /** Index of a truncated payload's opener that stopped the scan, or -1. */
   readonly truncatedAt: number;
+  readonly invalidSpans: ReadonlyArray<readonly [number, number]>;
 }
 
 /**
@@ -275,23 +276,44 @@ interface CandidateScan<T> {
  * its inner `tests` object). An unmatched prose brace is skipped as before.
  * Only openers before `limit` are considered.
  */
-function parseFirstBalancedJsonCandidate<T>(text: string, openChar: "{" | "[", limit = text.length): CandidateScan<T> {
+function parseFirstBalancedJsonCandidate<T>(
+  text: string,
+  openChar: "{" | "[",
+  limit = text.length,
+  excluded: ReadonlyArray<readonly [number, number]> = [],
+): CandidateScan<T> {
   let candidates = 0;
+  const invalidSpans: Array<readonly [number, number]> = [];
   for (let i = 0; i < limit; i++) {
     if (text[i] !== openChar) continue;
-    if (candidates++ >= MAX_JSON_CANDIDATES) return { value: undefined, truncatedAt: -1 };
-    const end = findBalancedSpanEnd(text, i);
-    if (end === -1) {
-      if (isTruncatedJsonPayload(text, i)) return { value: undefined, truncatedAt: i };
+    const containing = excluded.find(([start, end]) => i > start && i <= end);
+    if (containing) {
+      i = containing[1];
       continue;
     }
+    if (candidates++ >= MAX_JSON_CANDIDATES) return { value: undefined, truncatedAt: -1, invalidSpans };
+    const end = findBalancedSpanEnd(text, i);
+    if (end === -1) {
+      if (isTruncatedJsonPayload(text, i)) return { value: undefined, truncatedAt: i, invalidSpans };
+      continue;
+    }
+    const candidate = stripTrailingCommas(text.slice(i, end + 1));
     try {
-      return { value: JSON.parse(stripTrailingCommas(text.slice(i, end + 1))) as T, truncatedAt: -1 };
+      return { value: JSON.parse(candidate) as T, truncatedAt: -1, invalidSpans };
     } catch {
-      /* this candidate's span isn't valid JSON — try the next one */
+      const repaired = escapeRawControlChars(candidate);
+      if (repaired !== candidate) {
+        try {
+          return { value: JSON.parse(repaired) as T, truncatedAt: -1, invalidSpans };
+        } catch {
+          /* Try later independent candidates. */
+        }
+      }
+      invalidSpans.push([i, end]);
+      i = end;
     }
   }
-  return { value: undefined, truncatedAt: -1 };
+  return { value: undefined, truncatedAt: -1, invalidSpans };
 }
 
 /** JSON's named escapes for the control characters that have one. */
@@ -390,13 +412,27 @@ function parseJsonTiers<T>(trimmed: string): T | undefined {
 
   // Tier 3a: bare JSON object — brace-balanced scan for { … }, trying each
   // `{` candidate in order (handles prose braces before the real payload).
-  const objScan = parseFirstBalancedJsonCandidate<T>(trimmed, "{");
+  const arraySpans: Array<readonly [number, number]> = [];
+  let arrayCandidates = 0;
+  const lastObject = trimmed.lastIndexOf("{");
+  for (let i = 0; i < lastObject; i++) {
+    if (trimmed[i] !== "[") continue;
+    if (arrayCandidates++ >= MAX_JSON_CANDIDATES) return undefined;
+    const end = findBalancedSpanEnd(trimmed, i);
+    if (end === -1) {
+      if (isTruncatedJsonPayload(trimmed, i)) arraySpans.push([i, trimmed.length]);
+      continue;
+    }
+    arraySpans.push([i, end]);
+    i = end;
+  }
+  const objScan = parseFirstBalancedJsonCandidate<T>(trimmed, "{", trimmed.length, arraySpans);
   if (objScan.value !== undefined) return objScan.value;
 
   // Tier 3b: bare JSON array — fallback to a bracket-balanced [ … ] scan.
   // An array after a truncated `{` payload is nested inside it, so out of reach.
   const arrayLimit = objScan.truncatedAt === -1 ? trimmed.length : objScan.truncatedAt;
-  return parseFirstBalancedJsonCandidate<T>(trimmed, "[", arrayLimit).value;
+  return parseFirstBalancedJsonCandidate<T>(trimmed, "[", arrayLimit, objScan.invalidSpans).value;
 }
 
 /**

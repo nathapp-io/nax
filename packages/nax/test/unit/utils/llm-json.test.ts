@@ -150,6 +150,42 @@ describe("extractJsonObject", () => {
 describe("parseLLMJson", () => {
   type Obj = Record<string, unknown>;
 
+  test.each([
+    '{"retire":[{"slug":"a"},{"reason":"the "nax run" flow"}],"merge":[]}',
+    '{"retire":[{"slug":"a"}{"slug":"b"}],"merge":[]}',
+    '{"passed":false,"note":"says "ok"","findings":[{"severity":"low"}]}',
+  ])("rejects a balanced invalid outer payload instead of a nested fragment: %s", (input) => {
+    expect(() => parseLLMJson(input)).toThrow(SyntaxError);
+  });
+
+  test("repairs the whole outer payload before considering nested arrays", () => {
+    const input = '{"retire":[],"merge":[{"body":"line one\nline two"}]}';
+    expect(parseLLMJson<{ retire: unknown[]; merge: Array<{ body: string }> }>(input)).toEqual({
+      retire: [],
+      merge: [{ body: "line one\nline two" }],
+    });
+  });
+
+  test("does not extract an object nested in an invalid outer array", () => {
+    expect(() => parseLLMJson('[{"ok":true}{"ok":false}]')).toThrow(SyntaxError);
+    expect(() => parseLLMJson('Result: [{"ok":true}{"ok":false}]')).toThrow(SyntaxError);
+    expect(() => parseLLMJson('Result: [1,{"ok":true}{"ok":false}]')).toThrow(SyntaxError);
+    expect(() => parseLLMJson('See {note}, result [1,{"ok":true}{"ok":false}]')).toThrow(SyntaxError);
+  });
+
+  test("repairs an outer array before extracting its nested object", () => {
+    expect(parseLLMJson<Array<{ body: string }>>('[{"body":"line one\nline two"}]')).toEqual([
+      { body: "line one\nline two" },
+    ]);
+  });
+
+  test.each<[string, Obj | number[]]>([
+    ['Narration has {"bad":} before the answer: {"ok":1}', { ok: 1 }],
+    ['Narration has {"bad": [} before the answer: [1,2]', [1, 2]],
+  ])("keeps a later independent payload after an invalid balanced span: %s", (input, expected) => {
+    expect(parseLLMJson<Obj | number[]>(input)).toEqual(expected);
+  });
+
   test("parses clean JSON directly", () => {
     const input = '{"verdict":"test_bug","confidence":1}';
     expect(parseLLMJson<Obj>(input)).toEqual({ verdict: "test_bug", confidence: 1 });
@@ -265,6 +301,16 @@ describe("parseLLMJson", () => {
     const started = performance.now();
     expect(() => parseLLMJson("{".repeat(16_000))).toThrow(SyntaxError);
     expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  test("bounds scanning stray array openers before an object", () => {
+    const started = performance.now();
+    expect(() => parseLLMJson(`${"[".repeat(16_000)}{"x":1}`)).toThrow(SyntaxError);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  test("ignores unrelated array openers after a complete object", () => {
+    expect(parseLLMJson<Obj>(`Result: {"ok":true} ${"[".repeat(60)}`)).toEqual({ ok: true });
   });
 
   test("does not return a nested array when the outer object is truncated", () => {
