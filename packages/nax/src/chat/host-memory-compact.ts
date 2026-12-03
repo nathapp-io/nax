@@ -186,6 +186,21 @@ function oneLine(text: string): string {
   return text.replace(/\s+/g, " ");
 }
 
+/** The most of a kept unreadable reply the log record holds. */
+const REPLY_LOG_MAX = 4000;
+
+/** The longest stretch of an unreadable reply the report line quotes. */
+const REPLY_EXCERPT_MAX = 200;
+
+/** The unreadable-reply line, quoting the start of the kept reply when there is one. */
+function unparseableLine(reply: string | undefined): string {
+  const base = "[memory] compaction did not apply: the model's reply held no RETIRE, MERGE or NONE line";
+  if (reply === undefined || reply.trim() === "") return base;
+  const text = oneLine(reply.trim());
+  const excerpt = text.length > REPLY_EXCERPT_MAX ? `${text.slice(0, REPLY_EXCERPT_MAX)}...` : text;
+  return `${base} (reply began: ${excerpt})`;
+}
+
 /**
  * The one line a compaction that changed nothing reports. `nothing-to-compact` and `invalid`
  * say why, so the agent can tell the person (#3091); the other kinds name themselves.
@@ -204,6 +219,7 @@ function notAppliedLine(outcome: Exclude<MemoryCompactOutcome, { kind: "applied"
     const reasons = outcome.dropped.map((drop) => `${drop.into}: ${drop.reason}`).join("; ");
     return oneLine(`[memory] compaction did not apply: no merge could be written (${reasons})`);
   }
+  if (outcome.kind === "unparseable") return unparseableLine(outcome.reply);
   return `[memory] compaction did not apply: ${outcome.kind}`;
 }
 
@@ -227,11 +243,13 @@ function appliedLine(outcome: AppliedOutcome): string {
     dropped.length === 0
       ? ""
       : `Skipped ${dropped.length} merge(s): ${dropped.map((drop) => `${drop.into} (${drop.reason})`).join("; ")}. `;
+  const unreadable = outcome.preview.skipped ?? [];
+  const unreadableText = unreadable.length === 0 ? "" : `Skipped ${unreadable.length} unreadable line(s). `;
   return oneLine(
     `Compacted memory: retired ${outcome.result.retired.length}, ` +
       `merged ${mergedNotes} into ${outcome.result.merged.length} ` +
       `(${percent(outcome.preview.fillBefore)}% -> ${after}). ` +
-      `${skipped}Undo: nax memory undo ${outcome.result.id}`,
+      `${skipped}${unreadableText}Undo: nax memory undo ${outcome.result.id}`,
   );
 }
 
@@ -436,6 +454,11 @@ export function createHostMemoryCompact(input: HostMemoryCompactInput): HostMemo
       // index that fills up is announced afresh.
       notice.restart();
       return { kind: "applied", line: appliedLine(outcome) };
+    }
+    if (outcome.kind === "unparseable" && outcome.reply !== undefined && outcome.reply.trim() !== "") {
+      input.logger.warn(STAGE, "memory compaction reply was unreadable", {
+        reply: outcome.reply.slice(0, REPLY_LOG_MAX),
+      });
     }
     return { kind: "not-applied", line: notAppliedLine(outcome) };
   }

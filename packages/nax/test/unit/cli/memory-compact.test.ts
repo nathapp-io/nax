@@ -375,7 +375,9 @@ describe("nax memory compact — the outcomes", () => {
     const h = harness({ outcome: { kind: "unparseable" } });
 
     expect(await run(h, { yes: true })).toBe(1);
-    expect(h.err).toEqual(["Error: the compaction model returned no usable plan; nothing was changed"]);
+    expect(h.err).toEqual([
+      "Error: the compaction model's reply held no RETIRE, MERGE or NONE line; nothing was changed",
+    ]);
     expect(h.out).toEqual([]);
   });
 
