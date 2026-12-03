@@ -57,6 +57,7 @@ describe("classify with a stubbed pi-ai", () => {
 
   test("AC-7 no usage property when absent", async () => {
     const r = await createClassifier({}, stub({}).fn).classify(MODEL, request);
+    expect(r.status).toBe("answered");
     expect("usage" in r).toBe(false);
   });
 
@@ -168,7 +169,10 @@ describe("classify through pi-ai with intercepted fetch", () => {
 
   test("AC-21 no credential means no request", async () => {
     Reflect.deleteProperty(process.env, "OPENROUTER_API_KEY");
-    await createClassifier({ credentials: createMemoryCredentialStore() }).classify(MODEL, request);
+    const r = await createClassifier({ credentials: createMemoryCredentialStore() }).classify(MODEL, request);
+    expect(r.status).toBe("error");
+    expect(r.status === "error" && r.message).not.toBe("classify is not implemented.");
+    expect(r.status === "error" && r.message).toMatch(/not configured/i);
     expect(requests).toHaveLength(0);
   });
 
@@ -176,7 +180,9 @@ describe("classify through pi-ai with intercepted fetch", () => {
     const c = keyed();
     const text = await c.model("opencode", "jev-1.13");
     expect(text.input).toEqual(["text"]);
-    await c.classify(text, { ...request, images: [{ data: "AAAA", mimeType: "image/png" }] });
+    const r = await c.classify(text, { ...request, images: [{ data: "AAAA", mimeType: "image/png" }] });
+    expect(r.status).toBe("error");
+    expect(r.status === "error" && r.message).toMatch(/image/i);
     expect(requests).toHaveLength(0);
   });
 });
