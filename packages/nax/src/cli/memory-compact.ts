@@ -244,7 +244,7 @@ function textReport(outcome: MemoryCompactOutcome, surface: CompactSurface): Out
     case "unparseable":
       return refused(unparseableLines(outcome.reply));
     case "invalid":
-      return refused([INVALID_LINE, ...outcome.reasons.map((reason) => `  - ${reason}`)]);
+      return refused([INVALID_LINE, ...outcome.reasons.map((reason) => `  - ${collapse(reason)}`)]);
     case "unsupported":
       return refused([UNSUPPORTED_LINE]);
     case "truncated":
