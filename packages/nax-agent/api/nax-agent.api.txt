@@ -1233,15 +1233,61 @@ writeTool
 [./mcp]
 type ConnectMcpOptions
 DEFAULT_CLOSE_GRACE_MS
+MCP_CONNECT_TIMEOUT_MS
+MCP_DEFAULT_REPLAY_SAFETY
+MCP_DEFAULT_RETRY
+MCP_DEFAULT_TIMEOUT_MS
+MCP_MAX_RECONNECTS
+MCP_SERVER_ID_RE
 McpCallError
 type McpCallOptions
 type McpCallResult
+type McpConfig
+McpConfigSchema
 McpConnectError
 type McpConnection
+type McpLockFile
+type McpPool
+type McpPoolCallOptions
+type McpReplaySafety
+type McpServerCallResult
+type McpServerConfig
+type McpServerConnectDeps
+type McpServerConnection
+type McpServerEvent
+McpServerSchema
+type McpStage
+McpStageSchema
+type McpToolDescriptor
 type McpToolInfo
 type McpTransportConfig
+type McpWithheldEntry
+type WithheldTool
+applyLock
 connectMcp
+connectMcpServer
+createMcpPool
+createMcpProviders
+lockedReadOnlyTools
+parseMcpConfig
+parseMcpLock
+readMcpLockAt
+redactMcpReason
+redactMcpUrl
 resultText
+schemaHash
+wellFormedReadOnly
+
+[./mcp-config]
+MCP_DEFAULT_TIMEOUT_MS
+MCP_SERVER_ID_RE
+type McpConfig
+McpConfigSchema
+type McpServerConfig
+McpServerSchema
+type McpStage
+McpStageSchema
+parseMcpConfig
 
 [./redact]
 capStrings
