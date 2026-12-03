@@ -3,7 +3,7 @@
   "feature": "memory-compact-plain-replies",
   "branchName": "feat/memory-compact-plain-replies",
   "createdAt": "2026-12-03T06:09:28.702Z",
-  "updatedAt": "2026-12-03T06:24:43.234Z",
+  "updatedAt": "2026-12-03T06:31:35.173Z",
   "userStories": [
     {
       "id": "US-001",
@@ -124,14 +124,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "The upstream reader supplies the only new parsing abstraction; this story makes bounded changes to the existing operation, prompt, outcome propagation and fixtures, with the local-host and real-callOp harness already available for failing-first tests."
+        "reasoning": "The upstream reader supplies the only new parsing abstraction; this story makes bounded changes to the existing operation, prompt, outcome propagation and fixtures, with the local-host and real-callOp harness already available for failing-first tests.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/operations/memory-compact.ts",
@@ -165,7 +168,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "f97c7296a6863cf45c397921efd08d1d2202f7e7"
     },
     {
       "id": "US-003",
