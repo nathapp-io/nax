@@ -92,20 +92,19 @@ const FACTS_LINE =
  */
 const NAMING_LINES = [
   "Feedback and user notes are never compaction candidates, and neither is any note outside the block below.",
-  "Only listed slugs may be named in `retire[].slug` or `merge[].from`: a slug the block does not hold is refused.",
-  "`merge[].into.slug` may be a new slug that no other note holds, or the slug of one of its own sources: lowercase letters, digits and hyphens, starting with a letter or digit, at most 64 characters.",
+  "Only listed slugs may be named on a RETIRE line or as the sources of a MERGE line: a slug the block does not hold is refused.",
+  "The target after `->` may be a new slug that no other note holds, or the slug of one of its own sources: lowercase letters, digits and hyphens, starting with a letter or digit, at most 64 characters.",
 ];
 
-/** The one reply the parser reads, written as the object it must be. */
+/** The one reply the line reader reads, written as the lines it must be. */
 const REPLY_SECTION = [
   "## Reply",
-  "Reply with only one JSON object and nothing else:",
-  "{",
-  '  "retire": [{ "slug": "<listed slug>", "reason": "why it no longer matters" }],',
-  '  "merge": [{ "from": ["<listed slug>", "<listed slug>"], "into": { "slug": "<slug>", "type": "<shared type: project|reference>", "description": "<one line>" } }]',
-  "}",
-  "Name a note in one action at most, and leave it in neither array when it should stay as it is; an empty array is a valid answer for either key.",
-  "A merge folds at least two listed sources of one type into a note of that same type. Do not write the merged body here: it is written in a later call, one merge at a time.",
+  "Reply with plain text lines only, one action per line, and nothing else:",
+  "RETIRE <listed slug> | <why it no longer matters>",
+  "MERGE <listed slug>, <listed slug> -> <slug> | <one-line description of the merged note>",
+  "Write NONE on a line by itself when no note should be retired or merged.",
+  "Name a note in one action at most, and leave out a note that should stay as it is.",
+  "A merge folds at least two listed sources of one type into one note. Do not write the merged body here: it is written in a later call, one merge at a time.",
 ].join("\n");
 
 /**

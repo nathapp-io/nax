@@ -42,7 +42,7 @@ export { earlyStopEvidence } from "./gate-interruption";
 export type { LintCheckDeps, LintCheckInput, LintCheckOutput } from "./lint-check";
 export { _lintCheckDeps, lintCheckOp } from "./lint-check";
 export type { MemoryCompactInput, MemoryCompactReply, MemoryCompactSelection } from "./memory-compact";
-export { memoryCompactOp, parseMemoryCompactSelection } from "./memory-compact";
+export { memoryCompactOp } from "./memory-compact";
 export type { MemoryCompactSkippedLine } from "./memory-compact-lines";
 export {
   MEMORY_COMPACT_REPLY_KEEP_MAX,

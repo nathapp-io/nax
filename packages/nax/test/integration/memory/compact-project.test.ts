@@ -192,4 +192,46 @@ describe("compactProjectMemory over a local host and the real callOp", () => {
     expect(outcome).toEqual({ kind: "truncated" });
     expect((await host.notes("project")).map((note) => note.slug).sort()).toEqual(before);
   });
+
+  // US-002 AC-16
+  test("a dry run over plain-text select lines retires the listed note and reports the skipped line", async () => {
+    const config = makeNaxConfig();
+    const host = await createMemoryHost({ config, repoRoot, source: "nax-chat", logger: makeLogger() });
+    assertDefined(host, "the memory host");
+    const store = createMemoryStore({
+      projectDir: host.dirs.projectDir,
+      coordinationDir: mirrorCoordinationDir(host.dirs.projectDir),
+      userDir: host.dirs.userDir,
+      logger: makeLogger(),
+    });
+    await store.writeNote(compactNote("alpha"));
+    await store.writeNote(compactNote("beta"));
+
+    const agentManager = makeMockAgentManager({
+      completeAsWithFallbackFn: async () => ({
+        result: {
+          output: "RETIRE alpha | shipped\nRETIRE not-a-note | x",
+          tokenUsage: { inputTokens: 0, outputTokens: 0 },
+          estimatedCostUsd: 0,
+        },
+        fallbacks: [],
+        dispatchesCompleted: 1,
+      }),
+    });
+    const rt = makeTestRuntime({ agentManager });
+    runtime = rt;
+    _compactProjectDeps.readFacts = async () => COMPACT_FACTS;
+    _compactProjectDeps.buildCallContext = () => ({
+      ctx: { runtime: rt, packageView: rt.packages.repo(), packageDir: repoRoot, agentName: "claude" },
+      close: async () => {},
+    });
+
+    const outcome = await compactProjectMemory({ config, repoRoot, host, dryRun: true, confirm: async () => true });
+
+    if (outcome.kind !== "dry-run") throw new Error(`expected dry-run, got ${outcome.kind}`);
+    expect(outcome.preview.plan.retire.map((r) => r.slug)).toEqual(["alpha"]);
+    expect(outcome.preview.plan.merge).toEqual([]);
+    expect(outcome.preview.skipped).toHaveLength(1);
+    expect(outcome.preview.skipped?.[0]?.line).toBe(2);
+  });
 });
