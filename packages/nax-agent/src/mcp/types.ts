@@ -9,7 +9,17 @@ export type McpTransportConfig =
       readonly env: Readonly<Record<string, string>>;
       readonly cwd: string;
     }
-  | { readonly kind: "http"; readonly url: string; readonly headers: Readonly<Record<string, string>> };
+  | {
+      readonly kind: "http";
+      readonly url: string;
+      readonly headers: Readonly<Record<string, string>>;
+      /**
+       * Every request of this connection (initialize, tools/list, calls, the session DELETE) goes
+       * through this `fetch` instead of the global one: how a host guards which addresses a server
+       * may reach. Omitted: the global `fetch`.
+       */
+      readonly fetch?: typeof fetch;
+    };
 
 export interface McpToolInfo {
   readonly name: string;

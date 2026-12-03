@@ -25,7 +25,20 @@ export {
   type WithheldTool,
   wellFormedReadOnly,
 } from "#src/mcp/lock";
+export {
+  createMcpPool,
+  MCP_CONNECT_TIMEOUT_MS,
+  MCP_DEFAULT_REPLAY_SAFETY,
+  MCP_DEFAULT_RETRY,
+  MCP_MAX_RECONNECTS,
+  type McpPool,
+  type McpPoolCallOptions,
+  type McpReplaySafety,
+  type McpServerEvent,
+} from "#src/mcp/pool";
+export { redactMcpReason, redactMcpUrl } from "#src/mcp/redact";
 export { resultText } from "#src/mcp/result-text";
+export { connectMcpServer, type McpServerConnectDeps } from "#src/mcp/server-connect";
 export type { McpServerCallResult, McpServerConnection, McpToolDescriptor } from "#src/mcp/server-types";
 export type {
   ConnectMcpOptions,
