@@ -3,7 +3,7 @@
   "feature": "classifier-models",
   "branchName": "feat/classifier-models",
   "createdAt": "2026-12-03T10:42:25.354Z",
-  "updatedAt": "2026-12-03T10:56:57.853Z",
+  "updatedAt": "2026-12-03T11:07:53.886Z",
   "userStories": [
     {
       "id": "US-001",
@@ -167,14 +167,17 @@
       "dependencies": [
         "US-002"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Bridges nax-ai and command-safety through credentialed lazy initialization, typed request translation and fail-open validation; the credential and guard path requires strict security-test isolation."
+        "reasoning": "Bridges nax-ai and command-safety through credentialed lazy initialization, typed request translation and fail-open validation; the credential and guard path requires strict security-test isolation.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax-agent/src/command-safety/systemone-client.ts",
@@ -200,6 +203,7 @@
       "priorErrors": [],
       "priorFailures": [],
       "storyPoints": 1,
+      "storyGitRef": "6da552584b402de3a7c257f3fca52dffa7842a14",
       "outOfScope": [
         "How often the classifier is built and the model resolved is pinned by US-004, not here."
       ]
