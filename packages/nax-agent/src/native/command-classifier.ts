@@ -43,9 +43,11 @@ const isProbability = (v: unknown): v is number => typeof v === "number" && Numb
 function mapAnswers(
   answers: Readonly<Record<string, ClassifyAnswer>>,
 ): { harm: Record<HarmOption, number>; noul: Record<QuestionId, number> } | undefined {
-  const h = answers.harm;
-  if (h === undefined || h.type !== "choice") return undefined;
-  const probs: unknown = h.probabilities;
+  if (typeof answers !== "object" || answers === null || Array.isArray(answers)) return undefined;
+  const h: unknown = answers.harm;
+  if (typeof h !== "object" || h === null || Array.isArray(h)) return undefined;
+  if ((h as { type?: unknown }).type !== "choice") return undefined;
+  const probs: unknown = (h as { probabilities?: unknown }).probabilities;
   if (typeof probs !== "object" || probs === null || Array.isArray(probs)) return undefined;
   const harm: Partial<Record<HarmOption, number>> = {};
   for (const option of HARM_OPTIONS) {
@@ -55,9 +57,11 @@ function mapAnswers(
   }
   const noul: Partial<Record<QuestionId, number>> = {};
   for (const id of QUESTION_IDS) {
-    const a = answers[id];
-    if (a === undefined || a.type !== "bool" || !isProbability(a.probability)) return undefined;
-    noul[id] = a.probability;
+    const a: unknown = answers[id];
+    if (typeof a !== "object" || a === null || Array.isArray(a)) return undefined;
+    const { type, probability } = a as { type?: unknown; probability?: unknown };
+    if (type !== "bool" || !isProbability(probability)) return undefined;
+    noul[id] = probability;
   }
   return { harm: harm as Record<HarmOption, number>, noul: noul as Record<QuestionId, number> };
 }

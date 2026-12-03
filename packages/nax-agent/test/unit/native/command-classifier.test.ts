@@ -141,6 +141,15 @@ describe("createModelClassify", () => {
     expect(await classifyCommand()("ls")).toMatchObject({ status: "unavailable", error: "malformed" });
   });
 
+  test("a null harm or bool entry is malformed, not provider", async () => {
+    const a = answers(0.9, 0.2);
+    for (const key of ["harm", "privilege"]) {
+      const nulled = Object.defineProperty({ ...a.answers }, key, { value: null, enumerable: true });
+      result = { status: "answered", answers: nulled };
+      expect(await classifyCommand()("ls")).toMatchObject({ status: "unavailable", error: "malformed" });
+    }
+  });
+
   test("a harm answer with missing or non-object probabilities is malformed", async () => {
     const a = answers(0.9, 0.2);
     for (const probabilities of [undefined, null, "x", 5]) {
