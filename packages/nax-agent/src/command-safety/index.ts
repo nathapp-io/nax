@@ -1,5 +1,5 @@
 export type { BuildCommandShadowOptions } from "./build.ts";
-export { buildCommandShadow, COMMAND_SAFETY_DIR } from "./build.ts";
+export { _buildCommandShadowDeps, buildCommandShadow, COMMAND_SAFETY_DIR } from "./build.ts";
 export { createCommandGuard, scoreGuard } from "./guard.ts";
 export type { SystemOneQuestion, SystemOneRequest } from "./questions.ts";
 export {

@@ -13,6 +13,7 @@
 import { join } from "node:path";
 import { errorMessage } from "#src/infra/errors";
 import { getSafeLogger } from "#src/infra/index";
+import { createModelClassify } from "../native/command-classifier.ts";
 import { appendCommandSafetyRow } from "./row.ts";
 import { createCommandShadow } from "./shadow.ts";
 import { createSystemOneClient } from "./systemone-client.ts";
@@ -20,10 +21,18 @@ import type { CommandShadow } from "./types.ts";
 
 export const COMMAND_SAFETY_DIR = "command-safety";
 
+/** Injectable seam: tests replace the model-backed classifier factory. */
+export const _buildCommandShadowDeps = { createModelClassify };
+
 export interface BuildCommandShadowOptions {
   readonly config:
     | {
-        readonly shadow?: { readonly url: string; readonly timeoutMs: number; readonly authEnv: string };
+        readonly shadow?: {
+          readonly url?: string;
+          readonly model?: string;
+          readonly timeoutMs: number;
+          readonly authEnv: string;
+        };
         readonly guard?: { readonly threshold: number };
       }
     | undefined;
@@ -36,15 +45,19 @@ export interface BuildCommandShadowOptions {
 export function buildCommandShadow(opts: BuildCommandShadowOptions): CommandShadow | undefined {
   const shadow = opts.config?.shadow;
   if (shadow === undefined) return undefined;
+  if (shadow.model === undefined && shadow.url === undefined) return undefined;
   const token = opts.env[shadow.authEnv];
   const dir = join(opts.outputDir, COMMAND_SAFETY_DIR);
   let warned = false;
   return createCommandShadow({
-    classify: createSystemOneClient({
-      url: shadow.url,
-      timeoutMs: shadow.timeoutMs,
-      ...(token !== undefined && token.length > 0 ? { token } : {}),
-    }),
+    classify:
+      shadow.model !== undefined
+        ? _buildCommandShadowDeps.createModelClassify({ model: shadow.model, timeoutMs: shadow.timeoutMs })
+        : createSystemOneClient({
+            url: shadow.url as string,
+            timeoutMs: shadow.timeoutMs,
+            ...(token !== undefined && token.length > 0 ? { token } : {}),
+          }),
     write: (row) => appendCommandSafetyRow(dir, opts.runId, row),
     runId: opts.runId,
     timeoutMs: shadow.timeoutMs,
