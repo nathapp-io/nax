@@ -158,11 +158,17 @@ describe("check-package-boundaries", () => {
     expect(findBoundaryViolations(root)).toEqual([]);
   });
 
+  test("nax may reach nax-agent through the ./mcp-config subpath (the light config schema)", () => {
+    workspace();
+    write("packages/nax/src/config-ok.ts", 'import { McpConfigSchema } from "@nathapp/nax-agent/mcp-config";\n');
+    expect(findBoundaryViolations(root)).toEqual([]);
+  });
+
   test("nax may not reach a deep path under @nathapp/nax-agent/mcp", () => {
     workspace();
     write("packages/nax/src/bad.ts", 'import { x } from "@nathapp/nax-agent/mcp/nope";\n');
     expect(whys()).toEqual([
-      "packages/nax/src/bad.ts @nathapp/nax-agent/mcp/nope only @nathapp/nax-agent or @nathapp/nax-agent/internal or @nathapp/nax-agent/mcp",
+      "packages/nax/src/bad.ts @nathapp/nax-agent/mcp/nope only @nathapp/nax-agent or @nathapp/nax-agent/internal or @nathapp/nax-agent/mcp or @nathapp/nax-agent/mcp-config",
     ]);
   });
 

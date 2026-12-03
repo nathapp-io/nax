@@ -3,6 +3,16 @@
  * Never imported from the root entry, so `@nathapp/nax-agent` alone never loads
  * the MCP SDK.
  */
+
+export type { McpConfig, McpServerConfig, McpStage } from "#src/mcp/config-public";
+export {
+  MCP_DEFAULT_TIMEOUT_MS,
+  MCP_SERVER_ID_RE,
+  McpConfigSchema,
+  McpServerSchema,
+  McpStageSchema,
+  parseMcpConfig,
+} from "#src/mcp/config-public";
 export { connectMcp, DEFAULT_CLOSE_GRACE_MS } from "#src/mcp/connect";
 export { McpCallError, McpConnectError } from "#src/mcp/errors";
 export { resultText } from "#src/mcp/result-text";
