@@ -97,6 +97,24 @@ describe("createMcpProviders", () => {
     expect(warnings.map((w) => w.refresh)).toEqual(["approve the tools in the project's MCP settings"]);
   });
 
+  test("a lock read that fails is retried on the next listing, not remembered", async () => {
+    let reads = 0;
+    const [provider] = createMcpProviders({
+      config: { servers: { docs: server } },
+      pool: fakePool([toolA]),
+      projectRoot: "/repo",
+      readLock: async () => {
+        reads++;
+        if (reads === 1) throw new Error("lock store unavailable");
+        return lockOf({ a: schemaHash(toolA.inputSchema) });
+      },
+      lockRefreshHint: "hint",
+    });
+    await expect(provider?.tools("/repo") ?? Promise.resolve([])).rejects.toThrow("lock store unavailable");
+    expect(((await provider?.tools("/repo")) ?? []).map((t) => t.localName)).toEqual(["a"]);
+    expect(reads).toBe(2);
+  });
+
   test("allowedTools still drops a locked tool", async () => {
     const [provider] = createMcpProviders({
       config: { servers: { docs: { ...server, allowedTools: ["a"] } } },

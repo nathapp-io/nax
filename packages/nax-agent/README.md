@@ -175,6 +175,8 @@ await pool.close();
 ```
 
 - `stages` is nax's: pass `["*"]` to attach a server to every session.
+- The lock is read once per `createMcpProviders` call (a failed read is retried on the next listing).
+  A tool approved later is advertised once the host builds the providers again, e.g. at the next session.
 - `beforeConnect(workdir)` runs before a server is first opened in a workdir; a rejection fails the
   listing (nax uses it for its folder-trust check). stdio servers run as host processes.
 - `fetch` is used for every request of every HTTP server: how a host limits which addresses a

@@ -76,7 +76,13 @@ export function createMcpProviders(args: {
   // Memoized: the lock pins a capability surface, which does not change during a
   // run, and a per-hop filesystem read on the dispatch path is pure waste.
   let lockPromise: Promise<LockReadResult | undefined> | undefined;
-  const lock = (): Promise<LockReadResult | undefined> => (lockPromise ??= read(args.projectRoot));
+  // A read that FAILS is not remembered: the next listing reads again, so a host's transient error
+  // (its lock lives in a database) does not fail every later listing of this instance.
+  const lock = (): Promise<LockReadResult | undefined> =>
+    (lockPromise ??= read(args.projectRoot).catch((error: unknown) => {
+      lockPromise = undefined;
+      throw error;
+    }));
 
   return servers.map(([serverId, server]): ToolProvider => {
     let checkedInstructions = false;
