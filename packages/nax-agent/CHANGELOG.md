@@ -6,7 +6,14 @@ release may change the public API.
 
 ## [0.95.5] - 2026-12-04
 
-- No changes in this package. Released in lockstep with the other nax packages.
+### Changed
+
+- An MCP connect failure (`McpConnectError`) no longer names the host's working directory in its
+  message: it reads `MCP server "<id>" failed to connect: <error>`, and the directory is in the
+  error's `context.workdir` (#3122).
+- A memory path refused as outside its scope (`MEMORY_PATH_OUTSIDE`) no longer names the memory root
+  or the note path in its message: it reads `memory path is outside the "<scope>" memory scope`, and
+  both paths are in the error's `context` (#3122).
 
 ## [0.95.4] - 2026-12-03
 
