@@ -280,6 +280,64 @@ describe("parseLLMJson", () => {
 });
 
 // ---------------------------------------------------------------------------
+// #3115: an outer object that closes but does not parse
+// ---------------------------------------------------------------------------
+
+describe("parseLLMJson with a balanced but invalid outer container (#3115)", () => {
+  type Obj = Record<string, unknown>;
+
+  // Every reply below is one payload with one defect. Each used to come back as one of its own nested
+  // fragments, which a caller cannot tell from a real top-level result.
+  test.each([
+    [
+      "one unescaped quote in a string value",
+      '{"retire":[{"slug":"a","reason":"shipped"},{"slug":"b","reason":"the "nax run" flow shipped"}],"merge":[]}',
+    ],
+    ["one missing comma", '{"retire":[{"slug":"a","reason":"r"}{"slug":"b","reason":"r"}],"merge":[]}'],
+    ["a review-verdict shape", '{"passed":false,"note":"says "ok"","findings":[{"severity":"low","message":"m"}]}'],
+    ["prose before the defective payload", 'Here is the plan: {"retire":[{"slug":"a"}{"slug":"b"}],"merge":[]}'],
+  ])("does not return a nested fragment: %s", (_label, input) => {
+    expect(() => parseLLMJson(input)).toThrow(SyntaxError);
+  });
+
+  // A raw newline in a string: the earlier empty array is nested in the outer object, so the control-character
+  // repair runs and the whole reply parses.
+  test("repairs a raw newline instead of returning an earlier nested empty array", () => {
+    const input = '{"retire":[],"merge":[{"from":["a","b"],"into":{"slug":"c","body":"l1\nl2"}}]}';
+    expect(parseLLMJson<Obj>(input)).toEqual({
+      retire: [],
+      merge: [{ from: ["a", "b"], into: { slug: "c", body: "l1\nl2" } }],
+    });
+  });
+
+  // Counter-examples: the real payload starts after the failed candidate ends, not inside it.
+  test.each<[string, Obj | number[]]>([
+    ['the { payload } was: {"a": 1}', { a: 1 }],
+    ['see {this} and {that}, then: {"a": {"b": 1}}', { a: { b: 1 } }],
+    ["the { payload } was: [1, 2]", [1, 2]],
+    [
+      'Ran 5 tests [7.00ms]\n\nResult: {"verdict":"ok","findings":[{"id":1}]}',
+      { verdict: "ok", findings: [{ id: 1 }] },
+    ],
+    ['[Result: {"a": 1}]', { a: 1 }],
+  ])("still finds a payload after or around prose brackets: %s", (input, expected) => {
+    expect(parseLLMJson<Obj | number[]>(input)).toEqual(expected);
+  });
+
+  // Many brackets before a bare object (timings, log levels, checkboxes) must not use up the candidate budget.
+  test("finds a bare object after more than 50 bracketed log lines", () => {
+    const logs = Array.from({ length: 60 }, (_, i) => `[INFO] step ${i} [${i}.00ms]`).join("\n");
+    expect(parseLLMJson<Obj>(`${logs}\n{"status":"done"}`)).toEqual({ status: "done" });
+  });
+
+  // Accepted trade-off (review of #3117): a payload wrapped in code-like braces is refused rather than guessed at,
+  // because the wrapper is indistinguishable from a defective outer object.
+  test("refuses a payload nested in a code-like brace wrapper", () => {
+    expect(() => parseLLMJson('function f() { return {"a": 1}; }')).toThrow(SyntaxError);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // escapeRawControlChars (#2124)
 // ---------------------------------------------------------------------------
 
