@@ -254,12 +254,35 @@ function isTruncatedJsonPayload(text: string, openIndex: number): boolean {
   return !!atComma && parsesAsNonEmptyContainer(text.slice(openIndex, scan.lastComma) + closeAll(atComma));
 }
 
+/** An inclusive `[start, end]` index range of `text`. */
+type Span = readonly [number, number];
+
 /** Result of a balanced-candidate scan. */
 interface CandidateScan<T> {
   /** Parsed value of the first valid candidate, or undefined when none parsed. */
   readonly value: T | undefined;
   /** Index of a truncated payload's opener that stopped the scan, or -1. */
   readonly truncatedAt: number;
+  /** Balanced candidates that did not parse, in order (#3115). */
+  readonly failedSpans: readonly Span[];
+}
+
+/** The end of the span in `spans` (ordered, non-overlapping) that contains `index`, or -1. */
+function endOfSpanContaining(spans: readonly Span[], index: number): number {
+  for (const [start, end] of spans) {
+    if (index < start) return -1;
+    if (index <= end) return end;
+  }
+  return -1;
+}
+
+/** The parsed candidate, or undefined when it is not valid JSON. */
+function parseCandidate<T>(candidate: string): T | undefined {
+  try {
+    return JSON.parse(stripTrailingCommas(candidate)) as T;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -273,25 +296,41 @@ interface CandidateScan<T> {
  * payload. Every later opener lies inside it, so its balanced span is a nested
  * fragment, not a top-level result (#2264: a verdict one `}` short parsed as
  * its inner `tests` object). An unmatched prose brace is skipped as before.
- * Only openers before `limit` are considered.
+ *
+ * A balanced candidate that does not parse is skipped whole, the openers inside
+ * it included: each of those is a fragment of it, not a reply (#3115: one
+ * unescaped quote made a compaction plan parse as its first `retire` entry).
+ * Prose braces keep working because the real payload starts after them. The
+ * same holds for `skip`, the spans an earlier scan found invalid. Only openers
+ * before `limit` are considered.
  */
-function parseFirstBalancedJsonCandidate<T>(text: string, openChar: "{" | "[", limit = text.length): CandidateScan<T> {
+function parseFirstBalancedJsonCandidate<T>(
+  text: string,
+  openChar: "{" | "[",
+  limit = text.length,
+  skip: readonly Span[] = [],
+): CandidateScan<T> {
+  const failedSpans: Span[] = [];
   let candidates = 0;
   for (let i = 0; i < limit; i++) {
     if (text[i] !== openChar) continue;
-    if (candidates++ >= MAX_JSON_CANDIDATES) return { value: undefined, truncatedAt: -1 };
-    const end = findBalancedSpanEnd(text, i);
-    if (end === -1) {
-      if (isTruncatedJsonPayload(text, i)) return { value: undefined, truncatedAt: i };
+    const skippedTo = endOfSpanContaining(skip, i);
+    if (skippedTo !== -1) {
+      i = skippedTo;
       continue;
     }
-    try {
-      return { value: JSON.parse(stripTrailingCommas(text.slice(i, end + 1))) as T, truncatedAt: -1 };
-    } catch {
-      /* this candidate's span isn't valid JSON — try the next one */
+    if (candidates++ >= MAX_JSON_CANDIDATES) break;
+    const end = findBalancedSpanEnd(text, i);
+    if (end === -1) {
+      if (isTruncatedJsonPayload(text, i)) return { value: undefined, truncatedAt: i, failedSpans };
+      continue;
     }
+    const value = parseCandidate<T>(text.slice(i, end + 1));
+    if (value !== undefined) return { value, truncatedAt: -1, failedSpans };
+    failedSpans.push([i, end]);
+    i = end;
   }
-  return { value: undefined, truncatedAt: -1 };
+  return { value: undefined, truncatedAt: -1, failedSpans };
 }
 
 /** JSON's named escapes for the control characters that have one. */
@@ -394,9 +433,11 @@ function parseJsonTiers<T>(trimmed: string): T | undefined {
   if (objScan.value !== undefined) return objScan.value;
 
   // Tier 3b: bare JSON array — fallback to a bracket-balanced [ … ] scan.
-  // An array after a truncated `{` payload is nested inside it, so out of reach.
+  // An array after a truncated `{` payload is nested inside it, so out of reach;
+  // so is one inside an object tier 3a found invalid (#3115), which leaves that
+  // object to the tier 4 repair.
   const arrayLimit = objScan.truncatedAt === -1 ? trimmed.length : objScan.truncatedAt;
-  return parseFirstBalancedJsonCandidate<T>(trimmed, "[", arrayLimit).value;
+  return parseFirstBalancedJsonCandidate<T>(trimmed, "[", arrayLimit, objScan.failedSpans).value;
 }
 
 /**
