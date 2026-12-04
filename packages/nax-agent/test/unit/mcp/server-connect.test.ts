@@ -155,9 +155,8 @@ describe("connectMcpServer failure", () => {
   for (const transport of ["stdio", "http"] as const) {
     test(`a ${transport} connect failure keeps the workdir out of the message and in the context`, async () => {
       const workdir = "/home/someone/runner/threads/t1/scratch";
-      const base = { serverId: "s", workdir, env: {}, connectTimeoutMs: 1 };
-      const args =
-        transport === "stdio" ? { ...base, command: "c", args: [] } : { ...base, url: "https://mcp.example.test/mcp" };
+      const base = { serverId: "s", workdir, args: [], env: {}, connectTimeoutMs: 1 };
+      const args = transport === "stdio" ? { ...base, command: "c" } : { ...base, url: "https://mcp.example.test/mcp" };
       const error = await connectMcpServer(args, {
         connect: async () => {
           throw new Error("boom");
