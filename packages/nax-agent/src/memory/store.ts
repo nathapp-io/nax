@@ -124,7 +124,9 @@ function scopeUnavailable(scope: MemoryScope): NaxError {
 }
 
 function outsideRoot(scope: MemoryScope, path: string, root: string, cause?: unknown): NaxError {
-  return new NaxError(`memory path "${path}" is outside the memory scope root "${root}"`, "MEMORY_PATH_OUTSIDE", {
+  // #3122: this message reaches the agent as a tool result, which hosts show to readers on other machines, so the
+  // local paths are context, not text.
+  return new NaxError(`memory path is outside the "${scope}" memory scope`, "MEMORY_PATH_OUTSIDE", {
     stage: ERROR_STAGE,
     scope,
     path,
