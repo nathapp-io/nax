@@ -4,6 +4,10 @@ All notable changes to `@nathapp/nax-agent` are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While the version is `0.x`, a minor
 release may change the public API.
 
+## [0.95.5] - 2026-12-04
+
+- No changes in this package. Released in lockstep with the other nax packages.
+
 ## [0.95.4] - 2026-12-03
 
 - No changes in this package. Released in lockstep with the other nax packages.
