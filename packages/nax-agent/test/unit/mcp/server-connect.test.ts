@@ -134,7 +134,7 @@ describe("connectMcpServer transport config", () => {
 });
 
 describe("connectMcpServer failure", () => {
-  test("a rejecting connect is wrapped in an McpConnectError naming the server and workdir", async () => {
+  test("a rejecting connect is wrapped in an McpConnectError naming the server", async () => {
     const attempt = connectMcpServer(
       { serverId: "s", workdir: "/w", command: "c", args: [], env: {}, connectTimeoutMs: 1 },
       {
@@ -147,8 +147,27 @@ describe("connectMcpServer failure", () => {
     expect(error).toBeInstanceOf(McpConnectError);
     if (!(error instanceof McpConnectError)) return;
     expect(error.code).toBe("MCP_CONNECT_FAILED");
-    expect(error.message).toBe('MCP server "s" failed to connect at /w: Error: boom');
+    expect(error.message).toBe('MCP server "s" failed to connect: Error: boom');
   });
+
+  // #3122: hosts show this message to readers on other machines, so the local directory stays out of it and is
+  // carried as structured context for local logs instead.
+  for (const transport of ["stdio", "http"] as const) {
+    test(`a ${transport} connect failure keeps the workdir out of the message and in the context`, async () => {
+      const workdir = "/home/someone/runner/threads/t1/scratch";
+      const base = { serverId: "s", workdir, args: [], env: {}, connectTimeoutMs: 1 };
+      const args = transport === "stdio" ? { ...base, command: "c" } : { ...base, url: "https://mcp.example.test/mcp" };
+      const error = await connectMcpServer(args, {
+        connect: async () => {
+          throw new Error("boom");
+        },
+      }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(McpConnectError);
+      if (!(error instanceof McpConnectError)) return;
+      expect(error.message).not.toContain(workdir);
+      expect(error.context).toMatchObject({ stage: "tools", workdir });
+    });
+  }
 });
 
 describe("connectMcpServer connection", () => {

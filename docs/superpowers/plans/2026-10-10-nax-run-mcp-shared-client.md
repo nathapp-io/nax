@@ -22,6 +22,7 @@
 - nax-agent's API snapshot (`api/nax-agent.api.txt`) is regenerated only via `bun run api:update`, never hand-edited; `./mcp` exports are part of the snapshot.
 - Deliberate, accepted deltas vs today (the issue's "behaviour unchanged" covers tool names, lock checks, stage attachment — not error-message prefixes or result-text rendering, which the shared layer now owns):
   - Connect-failure text becomes `MCP server "<id>" failed to connect at <workdir>: McpConnectError: MCP connect failed: <reason>` (was `…: Error: <reason>`); the shared layer may append a stderr tail.
+    (Superseded by #3122: the message no longer names the workdir, which is now in the error context: `MCP server "<id>" failed to connect: <error>`.)
   - Tool result text follows the shared renderer: parts join with `\n\n`, non-text placeholders read `[image omitted: <mime>]`, and `structuredContent` prints when no text item exists.
 
 ## Review Focus

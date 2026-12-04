@@ -118,6 +118,26 @@ describe("memory store confinement", () => {
     });
   });
 
+  // #3122: the refusal reaches the agent as a tool result, which hosts show to remote readers, so the message
+  // names no local directory; the paths stay in the context for local logs.
+  test("a MEMORY_PATH_OUTSIDE message names no local path, and the context keeps both", async () => {
+    await withTempDir(async (dir) => {
+      const project = projectPath(dir);
+      const outside = join(dir, "outside");
+      await mkdir(project, { recursive: true });
+      await mkdir(outside, { recursive: true });
+      await symlink(outside, join(project, "notes"));
+      const store = createMemoryStore({ projectDir: project, logger: makeLogger() });
+
+      const error = await caught(store.writeNote(note()));
+
+      assertNaxError(error, "writeNote with the notes directory linked outside");
+      expect(error.message).toBe('memory path is outside the "project" memory scope');
+      expect(error.message).not.toContain(dir);
+      expect(error.context).toMatchObject({ root: project, path: join(project, "notes") });
+    });
+  });
+
   test("AC-3: a note file linked outside the project is MEMORY_PATH_OUTSIDE on read", async () => {
     await withTempDir(async (dir) => {
       const project = projectPath(dir);
@@ -155,7 +175,7 @@ describe("memory store confinement", () => {
       expect(warns).toHaveLength(1);
       expect(warns[0]?.stage).toBe("memory");
       expect(warns[0]?.data?.path).toBe(linked);
-      expect(String(warns[0]?.data?.error)).toContain("outside the memory scope root");
+      expect(String(warns[0]?.data?.error)).toContain('is outside the "project" memory scope');
     });
   });
 
