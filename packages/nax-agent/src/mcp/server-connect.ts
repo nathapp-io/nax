@@ -87,11 +87,12 @@ export async function connectMcpServer(
     clientInfo: { name: args.clientName ?? "nax-agent", version: "1" },
   };
   const shared = await deps.connect(config, opts).catch((error: unknown) => {
-    throw new McpConnectError(
-      `MCP server "${args.serverId}" failed to connect at ${args.workdir}: ${String(error)}`,
-      undefined,
-      { stage: "tools", cause: error },
-    );
+    // #3122: hosts relay this message to readers on other machines, so the local directory is context, not text.
+    throw new McpConnectError(`MCP server "${args.serverId}" failed to connect: ${String(error)}`, undefined, {
+      stage: "tools",
+      workdir: args.workdir,
+      cause: error,
+    });
   });
   return {
     ...(shared.instructions === undefined ? {} : { instructions: shared.instructions }),
