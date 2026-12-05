@@ -13,6 +13,7 @@ import { SKILL_BASE_DIR_PREFIX } from "@/resources";
 import { bashCommandArg, bashCommandRows } from "./bash-command";
 import { firstNonEmptyLine, splitLines } from "./card-text";
 import { formatDuration } from "./duration";
+import { splitTruncationMarker, type TruncationMarker, type TruncationSplit, truncationRow } from "./result-truncation";
 import { type DiffLine, diffLines } from "./tool-card-diff";
 import { resultFieldLines } from "./tool-result-fields";
 import { isProviderTool, providerToolTitle } from "./tool-titles";
@@ -284,15 +285,42 @@ function previewText(entry: ToolEntry): string {
   return entry.preview ?? "";
 }
 
-/** The preview's lines; a missing or blank preview has none. */
-function previewLines(entry: ToolEntry): readonly string[] {
-  const text = previewText(entry);
+/** A text's lines; a blank one has none. */
+function textLines(text: string): readonly string[] {
   return text.trim() === "" ? [] : splitLines(text);
 }
 
-/** What a tool with no result text of its own reports: its first preview line, or `Done`. */
+/** The preview's lines, marker and all — for the summaries that do not read the result body. */
+function previewLines(entry: ToolEntry): readonly string[] {
+  return textLines(previewText(entry));
+}
+
+/**
+ * A card's result: its text without the model-facing truncation marker nax-agent appends
+ * when it cut the result for the model, plus that marker's byte counts. The marker is not
+ * output — drawn as a line it reads as one, and the JSON it interrupted no longer parses —
+ * so every summary that reads an ok Bash or provider result reads this body instead.
+ */
+function resultOf(entry: ToolEntry): TruncationSplit {
+  return splitTruncationMarker(previewText(entry));
+}
+
+/** The one row a truncated result ends with; nothing when the result carried no marker. */
+function truncationTail(marker: TruncationMarker | undefined): readonly CardLine[] {
+  return marker === undefined ? [] : [muted(truncationRow(marker))];
+}
+
+/** What a tool with no result text of its own reports: its first body line, or `Done`. */
 function textSummary(entry: ToolEntry): Capped<CardLine> {
-  return { shown: [muted(firstNonEmptyLine(entry.preview) ?? DONE)], hidden: 0 };
+  return { shown: [muted(firstNonEmptyLine(resultOf(entry).body) ?? DONE)], hidden: 0 };
+}
+
+/**
+ * A result whose whole text was the marker: `Done` for the body that is left, then the
+ * truncation row saying what became of the rest.
+ */
+function emptyResult(result: TruncationSplit): Capped<CardLine> {
+  return { shown: [muted(DONE), ...truncationTail(result.marker)], hidden: 0 };
 }
 
 /**
@@ -304,8 +332,8 @@ function showsResultFields(name: string): boolean {
 }
 
 /** A provider result's lines: its fields when the text is JSON, otherwise the result's own lines. */
-function providerResultLines(entry: ToolEntry): readonly string[] {
-  return resultFieldLines(previewText(entry)) ?? previewLines(entry);
+function providerResultLines(body: string): readonly string[] {
+  return resultFieldLines(body) ?? textLines(body);
 }
 
 /** One row of a result summary: plain, and clipped to a single row while the card is collapsed. */
@@ -314,17 +342,35 @@ function resultRow(text: string, expanded: boolean): CardLine {
 }
 
 /**
+ * The first `limit` result lines, each clipped while the card is collapsed, then the
+ * truncation row when the result was one the model saw truncated. The truncation row is
+ * muted and unclipped, and `hidden` never counts it: it is not a line of the result.
+ */
+function resultRows(
+  result: TruncationSplit,
+  lines: readonly string[],
+  limit: number,
+  expanded: boolean,
+): Capped<CardLine> {
+  const rows = capped(lines, limit, expanded);
+  return {
+    shown: [...rows.shown.map((text) => resultRow(text, expanded)), ...truncationTail(result.marker)],
+    hidden: rows.hidden,
+  };
+}
+
+/**
  * A provider tool's result: its fields (or, for a result that is not JSON, its own lines), the
  * first `PROVIDER_PREVIEW_LINES` of them while collapsed. Every collapsed row is clipped, so a
  * long minified line ends in an ellipsis instead of growing the card by a paragraph; expanded,
- * every line is drawn whole and a wide one wraps. A result with no lines at all keeps the
- * neutral summary every other tool reports.
+ * every line is drawn whole and a wide one wraps. A result the model saw truncated ends with
+ * the truncation row, and one that held nothing but the marker keeps `Done` before it.
  */
 function providerSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
-  const lines = providerResultLines(entry);
-  if (lines.length === 0) return textSummary(entry);
-  const rows = capped(lines, PROVIDER_PREVIEW_LINES, expanded);
-  return { shown: rows.shown.map((text) => resultRow(text, expanded)), hidden: rows.hidden };
+  const result = resultOf(entry);
+  const lines = providerResultLines(result.body);
+  if (lines.length === 0) return emptyResult(result);
+  return resultRows(result, lines, PROVIDER_PREVIEW_LINES, expanded);
 }
 
 function editSummary(entry: ToolEntry): Capped<CardLine> {
@@ -402,18 +448,17 @@ function skillSummary(entry: ToolEntry): Capped<CardLine> {
 
 /**
  * A Bash card's rows. Collapsed it shows the first `BASH_PREVIEW_LINES` result lines, each
- * clipped to one row; expanded it lists the whole command above every result line. The command
- * rows are never counted by `hiddenLines`, which withholds result lines only.
+ * clipped to one row; expanded it lists the whole command above every result line. A result
+ * the model saw truncated ends with the truncation row instead of the marker line, and a
+ * result that held only the marker keeps `Done` before it. The command rows and the
+ * truncation row are never counted by `hiddenLines`, which withholds result lines only.
  */
 function bashSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
   const commandRows = expanded ? bashCommandRowsFor(entry) : [];
-  const lines = previewLines(entry);
-  if (lines.length === 0) return withCommandRows(commandRows, textSummary(entry));
-  const rows = capped(lines, BASH_PREVIEW_LINES, expanded);
-  return withCommandRows(commandRows, {
-    shown: rows.shown.map((text) => resultRow(text, expanded)),
-    hidden: rows.hidden,
-  });
+  const result = resultOf(entry);
+  const lines = textLines(result.body);
+  if (lines.length === 0) return withCommandRows(commandRows, emptyResult(result));
+  return withCommandRows(commandRows, resultRows(result, lines, BASH_PREVIEW_LINES, expanded));
 }
 
 /** The whole command for an expanded card, muted; an input without a string `command` adds none. */
