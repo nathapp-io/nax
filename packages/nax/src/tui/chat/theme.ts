@@ -63,6 +63,9 @@ export interface ChatGlyphs {
   readonly ellipsis: string;
   /** A chosen option's mark, and an answered tab's. */
   readonly check: string;
+  /** The todo panel's marks: the item in progress, and one not started. */
+  readonly todoActive: string;
+  readonly todoPending: string;
   readonly rule: string;
   readonly codeTop: string;
   readonly codeSide: string;
@@ -178,6 +181,8 @@ const UNICODE_GLYPHS: ChatGlyphs = {
   progressEmpty: "░",
   ellipsis: "…",
   check: "✓",
+  todoActive: "▸",
+  todoPending: "○",
   rule: "─",
   codeTop: "┌",
   codeSide: "│",
@@ -213,6 +218,8 @@ const ASCII_GLYPHS: ChatGlyphs = {
   progressEmpty: ".",
   ellipsis: "...",
   check: "+",
+  todoActive: ">",
+  todoPending: "-",
   rule: "-",
   codeTop: "+",
   codeSide: "|",

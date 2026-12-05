@@ -49,6 +49,10 @@ const TRANSCRIPT_ROWS = 1;
 const STATUS_ROWS = 1;
 const STATUS_GAP_ROWS = 1;
 const NO_ROWS = 0;
+/** The transcript rows the todo panel must leave: a panel that would leave fewer shrinks or goes. */
+export const TRANSCRIPT_MIN_ROWS = 5;
+/** The rows a shrunk todo panel keeps: its header. */
+const TODO_HEADER_ROWS = 1;
 /** The height a terminal that reports none is assumed to have, as the screen's own fallback is. */
 const FALLBACK_ROWS = 24;
 
@@ -64,6 +68,7 @@ export const FRAME_REGION_ORDER = [
   "headerPath",
   "headerRule",
   "transcript",
+  "todo",
   "statusGapBefore",
   "status",
   "statusGapAfter",
@@ -143,6 +148,11 @@ export interface ChatFrameOptions {
   readonly previews?: number;
   /** True while the live working line is drawn: it claims its row and its two pads. */
   readonly working?: boolean;
+  /**
+   * The rows the todo panel wants. It is carved out of the transcript only: full rows while the
+   * transcript keeps `TRANSCRIPT_MIN_ROWS`, else its header row, else nothing.
+   */
+  readonly todoRows?: number;
   /** True while the screen is closing: no surface accepts a key, and the viewport is inactive. */
   readonly locked?: boolean;
 }
@@ -170,6 +180,7 @@ interface FittedFrame extends VisibleSurface {
   readonly height: number;
   readonly usable: number;
   readonly rows: OptionalRows;
+  readonly todo: number;
   readonly working: boolean;
   readonly locked: boolean;
 }
@@ -314,6 +325,7 @@ function stackRegions(counts: Readonly<Record<FrameRegionName, number>>): ChatFr
     headerPath: place(counts.headerPath),
     headerRule: place(counts.headerRule),
     transcript: place(counts.transcript),
+    todo: place(counts.todo),
     statusGapBefore: place(counts.statusGapBefore),
     status: place(counts.status),
     statusGapAfter: place(counts.statusGapAfter),
@@ -357,6 +369,7 @@ function interactiveFrame(fitted: FittedFrame): ChatFrameAllocation {
     headerPath: fitted.rows.headerPath,
     headerRule: fitted.rows.headerRule,
     transcript: fitted.rows.transcript,
+    todo: fitted.todo,
     statusGapBefore: gaps > NO_ROWS ? STATUS_GAP_ROWS : NO_ROWS,
     status: fitted.working ? STATUS_ROWS : NO_ROWS,
     statusGapAfter: gaps > NO_ROWS ? gaps - STATUS_GAP_ROWS : NO_ROWS,
@@ -383,6 +396,7 @@ function diagnosticFrame(height: number, usable: number): ChatFrameAllocation {
     headerPath: NO_ROWS,
     headerRule: NO_ROWS,
     transcript: NO_ROWS,
+    todo: NO_ROWS,
     statusGapBefore: NO_ROWS,
     status: NO_ROWS,
     statusGapAfter: NO_ROWS,
@@ -393,6 +407,14 @@ function diagnosticFrame(height: number, usable: number): ChatFrameAllocation {
     footer: NO_ROWS,
   });
   return { surface: "diagnostic", height, usable, rows: stackedRows(regions), regions, targets: NO_TARGETS };
+}
+
+/** The todo panel's rows out of the transcript: all it wants, its header, or none. */
+function todoAllocation(wanted: number, transcript: number): number {
+  const full = rowCount(wanted);
+  if (full === NO_ROWS) return NO_ROWS;
+  if (transcript - full >= TRANSCRIPT_MIN_ROWS) return full;
+  return transcript - TODO_HEADER_ROWS >= TRANSCRIPT_MIN_ROWS ? TODO_HEADER_ROWS : NO_ROWS;
 }
 
 /**
@@ -411,5 +433,15 @@ export function allocateChatFrame(options: ChatFrameOptions): ChatFrameAllocatio
   if (essential > usable) return diagnosticFrame(height, usable);
   const desired = desiredOptional(options, surface);
   const rows = reduceOptional(desired, essential + totalOptional(desired) - usable);
-  return interactiveFrame({ ...surface, height, usable, rows, working, locked: options.locked === true });
+  const todo = todoAllocation(options.todoRows ?? NO_ROWS, rows.transcript);
+  const fittedRows = { ...rows, transcript: rows.transcript - todo };
+  return interactiveFrame({
+    ...surface,
+    height,
+    usable,
+    rows: fittedRows,
+    todo,
+    working,
+    locked: options.locked === true,
+  });
 }

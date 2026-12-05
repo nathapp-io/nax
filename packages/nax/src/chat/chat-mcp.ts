@@ -31,6 +31,7 @@ const RESERVED_SERVER_IDS: ReadonlySet<string> = new Set([
   "nax-jobs",
   "nax-tasks",
   "nax-memory",
+  "nax-todo",
 ]);
 
 export interface ChatMcpServerRow {

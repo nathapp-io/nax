@@ -32,6 +32,7 @@ import { createPendingAskTable, type PendingAskTable } from "./pending-asks.ts";
 import { createSessionAskPort } from "./session-ask-port.ts";
 import type { BackendInfo, OpenedBackend, SessionAskPort } from "./session-backend.ts";
 import { createSteerQueue, type SteerQueue, type SteerResult } from "./steer-channel.ts";
+import { applyTodoEvent, type TodoItem, todoListFromHistory } from "./todo-list.ts";
 import { armTurnDeadline } from "./turn-timeout.ts";
 
 /** The running turn: what the ask port reads. */
@@ -144,12 +145,19 @@ class FacadeAgentSession implements AgentSession {
   private closing: Promise<void> | undefined;
   /** True while the backend's configure is pending: send, runCommand and configure refuse BUSY. */
   private configuring = false;
+  private todoList: readonly TodoItem[] | undefined;
 
   constructor(
     private readonly parts: SessionParts,
     last: LastTurn | undefined,
+    todos?: readonly TodoItem[],
   ) {
     this.last = last;
+    this.todoList = todos;
+  }
+
+  todos(): readonly TodoItem[] | undefined {
+    return this.todoList;
   }
 
   get id(): string {
@@ -214,6 +222,9 @@ class FacadeAgentSession implements AgentSession {
     const turn = claimTurn(this.parts.ctx, message, {
       images,
       ...(steers !== undefined ? { steers } : {}),
+      onEvent: (body) => {
+        this.todoList = applyTodoEvent(this.todoList, body);
+      },
       onStart: (live) => {
         this.parts.slot.turn = live;
       },
@@ -472,6 +483,7 @@ async function assemble(
       turnTimeoutSeconds: options.turnTimeoutSeconds,
       metadata: options.metadata,
       openSignal: closeController.signal,
+      emit: (body) => slot.turn?.emit(body),
     });
   } finally {
     unlink();
@@ -490,6 +502,7 @@ async function assemble(
     return new FacadeAgentSession(
       { ctx, table, slot, opened, closeController, cleanup: root.cleanup },
       opening.lastTurn,
+      opening.doc === undefined ? undefined : todoListFromHistory(opening.doc.messages),
     );
   } catch (err) {
     // Includes a backend that resolved despite cancellation. Close exactly once;

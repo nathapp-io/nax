@@ -1,0 +1,499 @@
+{
+  "project": "nax-monorepo",
+  "feature": "todo-tool",
+  "branchName": "feat/todo-tool",
+  "createdAt": "2026-12-05T03:20:19.990Z",
+  "updatedAt": "2026-12-05T04:43:45.190Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Add shared todo vocabulary, normalization and session events",
+      "description": "**Goal** — Add the shared todo vocabulary and normalizer and expose the whole-list todo_list event through both event unions.\n\n**Motivation** — Embedding hosts that run `@nathapp/nax-agent` sessions should get the same tool and event without a nax change.\n\n**Approach** — One shared normaliser in nax-agent, `normalizeTodoList(entries: unknown, mode)`, exported from the public entry (nax-agent-acp reaches nax-agent only through it), with two overloads: `mode: \"strict\"` returns `{ ok: true; items } | { ok: false; error: string }`; `mode: \"lenient\"` always returns `{ ok: true; items }`. Constants: `TODO_MAX_ITEMS = 30`, `TODO_MAX_TEXT = 200`; text length is JavaScript string length. The module also holds the pure helpers the facade uses (`todoListFromHistory(messages)` for resume and the replace-or-clear rule), so `agent-session.ts` (568 lines) only gains a field, the method and two call sites. Those history/state helpers are added by US-002; US-001 creates only normalization and vocabulary in this module.\n\n- Text rule (both modes): trim; any run of `\\r`/`\\n` becomes one space.\n- `strict` (the native tool): returns `{ ok: true, items }` or `{ ok: false, error }`. Refuses: `entries` not an array; an entry that is not an object or whose `text` is not a string; more than 30 items; an item whose `text` is empty after the text rule or longer than 200 chars; a `status` outside `TodoStatus`; more than one `in_progress` item. The error string names the rule broken. An empty array is valid (it clears the list).\n- `lenient` (ACP): never refuses. Keeps the first 30 items, truncates text to 200 chars, drops entries that are not objects, whose `text` is not a string or is empty after the text rule, or whose status is outside `TodoStatus`, passes several `in_progress` items through unchanged.\n\n- `TodoStatus` = `\"pending\" | \"in_progress\" | \"completed\"`.\n- `TodoItem` = `{ readonly text: string; readonly status: TodoStatus }`.\n- The list is always sent and stored whole; every consumer replaces, never merges.\n\nNew variant in BOTH the internal `TurnEvent` union and the public `SessionEventBody` union: `{ readonly type: \"todo_list\"; readonly source: \"tool\" | \"acp\"; readonly items: readonly TodoItem[] }`.\n\nCreate session/todo-list.ts and its unit suite. Export TodoItem, TodoStatus, normalizeTodoList, TODO_MAX_ITEMS and TODO_MAX_TEXT with named exports only. `packages/nax-agent/src/index.ts` (595 of 600 lines). Target: exports the new names; if that would cross 600 lines, move an existing export group into a sub-barrel rather than grow the file past the cap. Regenerate api/nax-agent.api.txt with bun run api:update. Create a ## [Unreleased] section above ## [0.95.5] in CHANGELOG.md and list the todo list types, normalizer and todo_list session event. After this story nax-agent-acp's exhaustive server translator temporarily fails to typecheck until US-003; do not modify another package in this story.\n\n**Scope** — In: shared normalization, public types/constants, event vocabulary, API snapshot and Unreleased entry. Out: history scanning and facade state (US-002), ACP mapping (US-003), backend option/provider/sink (US-004), chat and UI (US-005–007).\n\n**Interface** — `normalizeTodoList(entries: unknown, mode: \"strict\" | \"lenient\")`; overload contracts: `mode: \"strict\"` returns `{ ok: true; items } | { ok: false; error: string }`; `mode: \"lenient\"` always returns `{ ok: true; items }`. `TodoStatus` = `\"pending\" | \"in_progress\" | \"completed\"`; `TodoItem` = `{ readonly text: string; readonly status: TodoStatus }`; event: `{ readonly type: \"todo_list\"; readonly source: \"tool\" | \"acp\"; readonly items: readonly TodoItem[] }`.",
+      "acceptanceCriteria": [
+        "[unit] normalizeTodoList called in \"strict\" mode with [{ text: \"Read\", status: \"completed\" }, { text: \"Fix\", status: \"in_progress\" }, { text: \"Test\", status: \"pending\" }] returns { ok: true, items } with those three items unchanged and in order.",
+        "[unit] normalizeTodoList in \"strict\" mode turns an item text \"  Fix\\r\\nparser  \" into \"Fix parser\".",
+        "[unit] normalizeTodoList in \"strict\" mode with 31 valid items returns { ok: false } with an error string that contains 30.",
+        "[unit] normalizeTodoList in \"strict\" mode with an item whose text is \"   \" returns { ok: false }.",
+        "[unit] normalizeTodoList in \"strict\" mode with an item whose text is 201 characters returns { ok: false }.",
+        "[unit] normalizeTodoList in \"strict\" mode with an item whose status is \"done\" returns { ok: false }.",
+        "[unit] normalizeTodoList in \"strict\" mode with two items whose status is \"in_progress\" returns { ok: false } with an error string that contains in_progress.",
+        "[unit] normalizeTodoList in \"strict\" mode with [] returns { ok: true, items: [] }.",
+        "[unit] normalizeTodoList in \"strict\" mode with the string \"x\" (not an array) returns { ok: false }.",
+        "[unit] normalizeTodoList in \"strict\" mode with [{ text: 5, status: \"pending\" }] (text not a string) returns { ok: false }.",
+        "[unit] normalizeTodoList in \"lenient\" mode with [null, { text: 5, status: \"pending\" }, { text: \"Keep\", status: \"pending\" }] returns { ok: true } with only the \"Keep\" item.",
+        "[unit] normalizeTodoList in \"lenient\" mode with 35 valid items returns { ok: true } with exactly the first 30 items.",
+        "[unit] normalizeTodoList in \"lenient\" mode with an item whose text is 250 characters returns that item with its text cut to its first 200 characters.",
+        "[unit] normalizeTodoList in \"lenient\" mode with [{ text: \"\", status: \"pending\" }, { text: \"Keep\", status: \"pending\" }, { text: \"Bad\", status: \"done\" }] returns { ok: true } with only the \"Keep\" item.",
+        "[unit] normalizeTodoList in \"lenient\" mode with two \"in_progress\" items returns both items with status \"in_progress\".",
+        "[unit] normalizeTodoList, TODO_MAX_ITEMS (equal to 30) and TODO_MAX_TEXT (equal to 200) are importable from the @nathapp/nax-agent public entry."
+      ],
+      "tags": [
+        "feature",
+        "api",
+        "session",
+        "normalization"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "A bounded pure normalizer plus additive public session event contracts; strict test isolation follows the requested sessions override.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax-agent/src/session/agent-session-types.ts",
+        "packages/nax-agent/src/session/turn-event.ts",
+        "packages/nax-agent/src/index.ts",
+        "packages/nax-agent/CHANGELOG.md",
+        "packages/nax-agent/api/nax-agent.api.txt"
+      ],
+      "expectedFiles": [
+        "packages/nax-agent/src/session/todo-list.ts",
+        "packages/nax-agent/test/unit/session/todo-list.test.ts"
+      ],
+      "suggestedCriteria": [
+        "normalizeTodoList(null, \"lenient\") returns { ok: true, items: [] } without throwing.",
+        "normalizeTodoList([null], \"strict\") returns { ok: false, error } naming the invalid entry rule.",
+        "normalizeTodoList in \"lenient\" mode normalizes \"  Fix\\r\\nparser  \" to \"Fix parser\"."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/api/nax-agent.api.txt",
+          "reason": "the public entry gains `TodoItem`, `TodoStatus`, `normalizeTodoList`, `TODO_MAX_ITEMS` and `TODO_MAX_TEXT`; regenerate with `bun run api:update` so `bun run check:api` passes."
+        },
+        {
+          "path": "packages/nax-agent/CHANGELOG.md",
+          "reason": "create a `## [Unreleased]` section above `## [0.95.5]` (none exists today) and list the todo list types, `normalizeTodoList` and the `todo_list` session event there."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "d8f3655e35ceaf1b19dcd3a893b5ea1dfb127064"
+    },
+    {
+      "id": "US-002",
+      "title": "Track session todos at emit time and rebuild them on resume",
+      "description": "**Goal** — Expose current todos on facade sessions and rebuild them from the latest successful stored native todo call.\n\n**Motivation** — On multi-step tasks the nax agent has no way to keep a working checklist, and the person in `nax chat` cannot see where the agent is without reading every tool card.\n\n**Approach** — The facade learns of every event at emit time, not when the consumer pulls it (the session event channel has caps): `ClaimTurnHooks` (`agent-session-turn.ts`) gains an optional `onEvent?: (body: SessionEventBody) => void` that `claimTurn`'s `emit` calls for every body before queueing it; the facade passes a hook that applies the replace-or-clear rule.\n\n`AgentSession` gains an OPTIONAL method `todos?(): readonly TodoItem[] | undefined` (optional so every existing `AgentSession` implementer and test fake stays valid; hosts call `session.todos?.()`). The facade (`FacadeAgentSession`) keeps the latest list: every `todo_list` event it forwards replaces it; an event with `items: []` sets it to `undefined`. It is `undefined` for a new session.\n\nResume: when the facade opens a resumed session whose stored document has messages, it seeds the list from the last successful `nax-todo__todo` call: scan assistant `toolCalls` from newest to oldest, take the first whose paired `tool-result` (by tool call id) has no `isError: true` AND whose content starts with `Todo updated:` or equals `Todo cleared.` (the tool's own success texts, so a call refused before it ran never counts), extract `items` from its stored call `input` object and pass those entries to `normalizeTodoList(entries, \"strict\")`, and use the returned items when `ok` (an empty list or a failed normalisation seeds `undefined`). A call with no stored result does not count. ACP sessions, whose stored document carries no such calls, resume with `undefined`.\n\nThe module also holds the pure helpers the facade uses (`todoListFromHistory(messages)` for resume and the replace-or-clear rule), so `agent-session.ts` (568 lines) only gains a field, the method and two call sites. The tool input's items are the normalizer entries; history input is the full { items } call input.\n\nStored last todo call has no result or an error result on resume: Skipped; scan continues to an older call. Stored last successful todo input fails `strict` normalisation on resume: Seeds `undefined`. Resumed history was compacted, so no todo call survives: Seeds `undefined` (the agent sends a new list when it needs one).\n\nExtend US-001's todo-list.ts with the private history helper and replacement helper; keep history parsing out of the public API. Add AgentSession.todos?() under CHANGELOG.md ## [Unreleased] and regenerate api/nax-agent.api.txt for the changed public interface. Use real createAgentSession/send and resumeAgentSession entry points in the new session suite, plus existing test backend and memory-store patterns.\n\n**Scope** — In: optional onEvent hook, facade state/getter, transcript-derived resume and public getter snapshot/changelog. Out: native provider and backend emit sink (US-004), ACP translation (US-003), ChatHost forwarding and UI completion-clearing policy (US-005–007). No new storage: the list is not persisted anywhere beyond the session's existing transcript.\n\n**Interface** — `onEvent?: (body: SessionEventBody) => void`; `todos?(): readonly TodoItem[] | undefined`; `todoListFromHistory(messages)`.",
+      "acceptanceCriteria": [
+        "[unit] A session created with createAgentSession over a test backend returns undefined from todos() before any turn.",
+        "[unit] When the test backend emits a todo_list event with source: \"tool\" and two items during a turn, the events yielded by send include a todo_list event with the same source and items, and todos() then returns those two items.",
+        "[unit] After a turn in which the test backend emits a todo_list event with items: [], todos() returns undefined.",
+        "[unit] resumeAgentSession over a stored document holding two nax-todo__todo calls, each paired with a non-error tool result whose content starts with Todo updated:, returns a session whose todos() equals the newer call's items.",
+        "[unit] resumeAgentSession over a stored document whose newest nax-todo__todo call is paired with an error tool result returns a session whose todos() equals the older successful call's items.",
+        "[unit] resumeAgentSession over a stored document whose newest nax-todo__todo call has no stored tool result returns a session whose todos() equals the older successful call's items.",
+        "[unit] resumeAgentSession over a stored document whose newest successful nax-todo__todo call input holds 31 items returns a session whose todos() is undefined.",
+        "[unit] resumeAgentSession over a stored document whose newest nax-todo__todo call is paired with a non-error tool result whose content is Refused by host. returns a session whose todos() equals the older successful call's items.",
+        "[unit] resumeAgentSession over compacted history with no surviving nax-todo__todo call returns a session whose todos() is undefined."
+      ],
+      "tags": [
+        "feature",
+        "session",
+        "resume",
+        "api"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Cross-module emit-time state and transcript reconstruction touch session lifecycle/resume; apply the sessions security override.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax-agent/src/session/agent-session-types.ts",
+        "packages/nax-agent/src/session/agent-session.ts",
+        "packages/nax-agent/src/session/agent-session-turn.ts",
+        "packages/nax-agent/src/session/todo-list.ts",
+        "packages/nax-agent/test/unit/session/agent-session-resume.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax-agent/test/unit/session/agent-session-todos.test.ts"
+      ],
+      "suggestedCriteria": [
+        "When a backend emits todo_list but the consumer has not yet pulled that queued event, session.todos() already returns the emitted items.",
+        "resumeAgentSession returns todos() undefined when the newest successful native todo call has items: [] and content Todo cleared., rather than reviving an older list.",
+        "When a source: \"acp\" todo_list event arrives during a turn, session.todos() returns its replacement items.",
+        "When a turn ends cancelled or errored without a todo_list event, session.todos() retains the previous list."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/CHANGELOG.md",
+          "reason": "add `AgentSession.todos?()` under `## [Unreleased]` (created by US-001)."
+        },
+        {
+          "path": "packages/nax-agent/api/nax-agent.api.txt",
+          "reason": "the public `AgentSession` type gains the optional `todos?()` method; regenerate with `bun run api:update` so `bun run check:api` passes."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "808ef3909d3ab8bf78c78969d421cf7f82c565ef"
+    },
+    {
+      "id": "US-003",
+      "title": "Translate ACP plans to and from todo_list events",
+      "description": "**Goal** — Map stable ACP plan session updates onto the shared todo_list event in the client and map that event back to plan in the server.\n\n**Motivation** — ACP agents driven by nax chat already send their plan lists, but nax only counts a `plan` update as a work receipt (`RECEIPT_KINDS` in `packages/nax-agent-acp/src/client/events.ts`) and `route()` drops it, so no list is ever shown for any agent.\n\n**Approach** — Client (`packages/nax-agent-acp/src/client/events.ts` `route()`): a `plan` update becomes `send({ type: \"todo_list\", source: \"acp\", items })` with `const { items } = normalizeTodoList(entries mapped to { text: content, status }, \"lenient\")`. `priority` is dropped. `plan` stays in `RECEIPT_KINDS`. `plan_update` and `plan_removed` (UNSTABLE in SDK 1.7.0) keep falling through to `default`.\n\nServer (`packages/nax-agent-acp/src/server/translate/events.ts` `translate()`, an exhaustive switch with no default): `todo_list` becomes one `{ sessionUpdate: \"plan\", entries }` update with each entry `{ content: text, priority: \"medium\", status }`, so an ACP client of the nax-agent server sees the native list.\n\n`lenient` (ACP): never refuses. Keeps the first 30 items, truncates text to 200 chars, drops entries that are not objects, whose `text` is not a string or is empty after the text rule, or whose status is outside `TodoStatus`, passes several `in_progress` items through unchanged. Text rule (both modes): trim; any run of `\\r`/`\\n` becomes one space. Import normalizeTodoList through @nathapp/nax-agent's public entry.\n\nUpdate the existing client test \"non-text chunks, user chunks, plans and mode updates are dropped\": remove its `{ sessionUpdate: \"plan\", entries: [] }` update (the other dropped updates keep asserting no events) and cover plan separately. Extend the existing server translate suite. Preserve finish/sink containment, receipt handling, and existing work-receipt distinctions; do not change unrelated streaming or usage behavior.\n\n**Scope** — In: stable whole-plan client/server mapping and its existing test suites. Out: facade todo state (US-002), native tool implementation (US-004), chat/UI (US-005–007). ACP `plan_update` and `plan_removed` updates (UNSTABLE in the ACP SDK) are not mapped and keep being ignored. ACP plan entry `priority` is dropped on the way in; on the way out every entry is sent with `priority: \"medium\"`.\n\n**Interface** — Client body: `{ readonly type: \"todo_list\"; readonly source: \"tool\" | \"acp\"; readonly items: readonly TodoItem[] }`; outbound update: `{ sessionUpdate: \"plan\", entries }`, each entry `{ content: text, priority: \"medium\", status }`.",
+      "acceptanceCriteria": [
+        "[unit] createTurnCollector's onUpdate given { sessionUpdate: \"plan\", entries: [{ content: \"Read\", priority: \"high\", status: \"completed\" }, { content: \"Fix\", priority: \"low\", status: \"in_progress\" }] } emits exactly one event { type: \"todo_list\", source: \"acp\", items: [{ text: \"Read\", status: \"completed\" }, { text: \"Fix\", status: \"in_progress\" }] }.",
+        "[unit] createTurnCollector's onUpdate given { sessionUpdate: \"plan\", entries: [] } emits exactly one todo_list event with items: [].",
+        "[unit] createTurnCollector's onUpdate given a plan update with 32 entries emits one todo_list event whose items holds the first 30 entries.",
+        "[unit] createTurnCollector's onUpdate given a plan update whose entries are [{ content: \"\", priority: \"medium\", status: \"pending\" }, { content: \"Keep\", priority: \"medium\", status: \"pending\" }] emits one todo_list event whose items is [{ text: \"Keep\", status: \"pending\" }].",
+        "[unit] createTurnCollector's onUpdate given a plan_update update and then a plan_removed update emits no event.",
+        "[unit] The server event translator given a todo_list session event with items [{ text: \"Read\", status: \"completed\" }, { text: \"Fix\", status: \"in_progress\" }] returns exactly one update { sessionUpdate: \"plan\", entries: [{ content: \"Read\", priority: \"medium\", status: \"completed\" }, { content: \"Fix\", priority: \"medium\", status: \"in_progress\" }] }.",
+        "[unit] The server event translator given a todo_list session event with items: [] returns exactly one update { sessionUpdate: \"plan\", entries: [] }.",
+        "[unit] createTurnCollector.onUpdate given a runtime plan update with entries [{ content: \"x\".repeat(250), priority: \"medium\", status: \"pending\" }, { content: \"\", priority: \"medium\", status: \"pending\" }, { content: \"Bad\", priority: \"medium\", status: \"done\" }] emits exactly one { type: \"todo_list\", source: \"acp\", items: [{ text: \"x\".repeat(200), status: \"pending\" }] } without throwing."
+      ],
+      "tags": [
+        "feature",
+        "acp",
+        "session",
+        "protocol"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Two existing translators and their suites use standard mappings; session protocol changes invoke the requested sessions override.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax-agent-acp/src/client/events.ts",
+        "packages/nax-agent-acp/src/server/translate/events.ts",
+        "packages/nax-agent-acp/test/unit/client/events.test.ts",
+        "packages/nax-agent-acp/test/unit/server/translate/events.test.ts"
+      ],
+      "suggestedCriteria": [
+        "A plan update still invokes onReceipt once and does not make collector.worked() true by itself.",
+        "A plan update containing two in_progress entries emits both entries unchanged in status.",
+        "A plan update delivered after collector.finish() emits no todo_list event."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent-acp/test/unit/client/events.test.ts",
+          "reason": "the test \"non-text chunks, user chunks, plans and mode updates are dropped\" sends `{ sessionUpdate: \"plan\", entries: [] }` and expects no events; a `plan` update now emits one `todo_list` event, so remove the `plan` update from that test (the other dropped updates keep asserting no events) and cover `plan` in its own test."
+        }
+      ],
+      "workdir": "packages/nax-agent-acp",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "280c33cee5a72d077af76b2843d77d42de6f3d5e"
+    },
+    {
+      "id": "US-004",
+      "title": "Build the opt-in native todo tool and wire its session event sink",
+      "description": "**Goal** — Add the native todo backend option and built-in static provider, emitting a normalized replacement list on every successful call.\n\n**Motivation** — On multi-step tasks the nax agent has no way to keep a working checklist, and the person in `nax chat` cannot see where the agent is without reading every tool card.\n\n**Approach** — A static provider, id `nax-todo`, stages `[\"*\"]`, one tool `todo` (model-facing `nax-todo__todo`), input schema `{ items: [{ text: string, status: enum }] }`, `additionalProperties: false`. It lives in nax-agent and is not exported as a provider: the native backend builds it when `NativeBackendOptions.todo === true` and PREPENDS it to the providers it resolves: in `native-backend.ts` the call becomes `resolveProviderTools([...(raw.todo === true ? [todoProvider] : []), ...(raw.toolProviders ?? [])], ...)` and the skip guard becomes `ctx.profile === \"none\" || (raw.toolProviders === undefined && raw.todo !== true)`, so `todo: true` works with no other providers. The tool therefore passes the existing `providerAdmits(allowedTools)` filter and the embedder-name conflict check (an embedder tool named `nax-todo__todo` throws `AGENT_SESSION_TOOL_NAME_RESERVED`, as for any provider tool). Absent or `false` means the tool is not advertised. Not built for profile `none`.\n\n- Success result content: `Todo updated: <completed>/<total> completed.`; an empty list: `Todo cleared.`.\n- Invalid input: an error result whose content is the normaliser's error; no event.\n- Successful call: one `todo_list` event with `source: \"tool\"` and the normalised items, emitted into the current turn's event stream. Wiring: `BackendOpenContext` (`session-backend.ts`) gains an OPTIONAL `emit?: (body: SessionEventBody) => void` (optional so existing test literals stay valid); the facade's `assemble` in `agent-session.ts` passes `emit: (body) => slot.turn?.emit(body)` (the same closure the ask port uses); `openNative` builds the todo provider with `ctx.emit`. A body emitted while no turn is live is dropped without error.\n- `instructions()` text (the tool's own usage note): use it for work with three or more steps or when the user gives a list; keep exactly one item `in_progress` while working; mark an item `completed` as soon as it is done; send the whole list each call; do not use it for one-step answers.\n- Static providers never ask (`provider-advertise.ts` `asksBeforeRunning` is true only for `discovered`), so the tool runs without approval in every profile that has provider tools, including `read`.\n\nAdd `readonly todo?: boolean` to NativeBackendOptions, and `todo: z.boolean().optional()` in OptionsSchema. Tool validation calls the shared strict normalizer on input.items; it returns rule-specific errors without mutating the list or emitting an event. Reuse the ordinary tool_call/tool_result path; the todo_list event must follow that call's tool_call event. Update api/nax-agent.api.txt and add the todo native backend option, optional BackendOpenContext.emit and nax-todo__todo tool under CHANGELOG.md ## [Unreleased]. Use scripted local model rounds through createAgentSession over nativeBackend to prove the entire emit-sink seam, state, results, instructions and read-profile no-approval behavior; direct provider tests alone are insufficient.\n\n**Scope** — In: private todo-provider.ts, strict option validation, prepended provider resolution, optional backend sink and facade wiring, native tool behavior and public API/changelog updates. Out: shared normalization/facade history implementation (US-001–002), ACP mapping (US-003), chat opt-in (US-005), UI (US-006–007). US-004 only: widening `ToolRunContext` with an event sink, or making the turn loop special-case the tool name `nax-todo__todo`, is not part of this feature; the provider gets its emit sink when the backend builds it. A host that sets `allowedTools` must list `nax-todo__todo` to keep the tool; the todo provider is not exempted from `allowedTools`. Approval rules for the todo tool are not added; it is a static provider tool and never asks.\n\n**Interface** — `readonly todo?: boolean`; schema field `todo: z.boolean().optional()`; `emit?: (body: SessionEventBody) => void`; emitted body `{ readonly type: \"todo_list\"; readonly source: \"tool\" | \"acp\"; readonly items: readonly TodoItem[] }`.",
+      "acceptanceCriteria": [
+        "[unit] A session opened through nativeBackend with todo: true and profile \"full\" advertises a tool named nax-todo__todo to the model.",
+        "[unit] A session opened through nativeBackend without a todo option and profile \"full\" advertises no tool named nax-todo__todo.",
+        "[unit] A session opened through nativeBackend with todo: false and profile \"full\" advertises no tool named nax-todo__todo.",
+        "[unit] A session opened through nativeBackend with todo: true and profile \"none\" advertises no tool named nax-todo__todo.",
+        "[unit] nativeBackend given todo: \"yes\" throws the options validation error and the message names todo.",
+        "[unit] The advertised nax-todo__todo input schema sets additionalProperties: false and limits each item's status to \"pending\", \"in_progress\" and \"completed\".",
+        "[unit] With todo: true and profile \"read\", a scripted model call to nax-todo__todo with a valid list runs and the turn emits no approval_requested event.",
+        "[unit] A scripted call to nax-todo__todo with three items, one \"completed\", returns a non-error tool result whose content is exactly \"Todo updated: 1/3 completed.\".",
+        "[unit] A scripted call to nax-todo__todo with items: [] returns a non-error tool result whose content is exactly \"Todo cleared.\".",
+        "[unit] A scripted call to nax-todo__todo whose items hold two \"in_progress\" entries returns an error tool result whose content contains in_progress, emits no todo_list event, and leaves todos() equal to the list from the previous successful call.",
+        "[unit] A successful scripted call to nax-todo__todo in a session from createAgentSession over nativeBackend makes the events yielded by send include exactly one todo_list event with source: \"tool\" and the normalised items, after the tool_call event of that call.",
+        "[unit] After a successful scripted call to nax-todo__todo with an item text \"  Fix\\nparser \", todos() returns that item with text \"Fix parser\".",
+        "[unit] A test backend that calls ctx.emit with a todo_list body from open, before any turn, causes no error, and the first turn's events yielded by send contain no todo_list event.",
+        "[unit] With todo: true, the instructions the session sends the model include the todo provider's usage note, which contains the phrase three or more steps.",
+        "[unit] When native todo tool input fails strict normalization, the tool returns an error result naming the broken rule while the list and todos() remain unchanged and no todo_list event is emitted."
+      ],
+      "tags": [
+        "feature",
+        "tools",
+        "native",
+        "session",
+        "permissions"
+      ],
+      "dependencies": [
+        "US-002"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Provider construction, option validation and facade event wiring cross session and permission/filter boundaries; strict security/session isolation applies.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax-agent/src/session/native-backend.ts",
+        "packages/nax-agent/src/session/native-backend-options.ts",
+        "packages/nax-agent/src/tools/provider-types.ts",
+        "packages/nax-agent/src/session/agent-session.ts",
+        "packages/nax-agent/src/session/session-backend.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax-agent/src/tools/todo-provider.ts",
+        "packages/nax-agent/test/unit/tools/todo-provider.test.ts"
+      ],
+      "suggestedCriteria": [
+        "When todo: true is supplied without toolProviders, the model still sees nax-todo__todo.",
+        "When allowedTools excludes nax-todo__todo, the model does not see the todo tool.",
+        "When todo: true advertises nax-todo__todo and an embedder tool has that name, opening the session throws AGENT_SESSION_TOOL_NAME_RESERVED.",
+        "When no BackendOpenContext.emit callback is supplied, a successful todo call returns its success content without throwing."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/CHANGELOG.md",
+          "reason": "add the `todo` native backend option, the optional `BackendOpenContext.emit` and the `nax-todo__todo` tool under `## [Unreleased]` (created by US-001)."
+        },
+        {
+          "path": "packages/nax-agent/api/nax-agent.api.txt",
+          "reason": "the public `NativeBackendOptions` gains the `todo` option and `BackendOpenContext` gains the optional `emit`; regenerate with `bun run api:update` so `bun run check:api` passes."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "7152bd75456e9edc5316d636861a33d8094d4e22"
+    },
+    {
+      "id": "US-005",
+      "title": "Enable parent-chat todos and forward the live session list",
+      "description": "**Goal** — Enable the built-in todo tool for native parent chat sessions and expose current lists through ChatHost and recorded ACP session wrappers.\n\n**Motivation** — ACP agents driven by nax chat already send their plan lists, but nax only counts a `plan` update as a work receipt (`RECEIPT_KINDS` in `packages/nax-agent-acp/src/client/events.ts`) and `route()` drops it, so no list is ever shown for any agent.\n\n**Approach** — `open-chat-session.ts` `sessionOptions()` passes `todo: true` in its `nativeBackend({...})` call (the parent chat session). `subagent-session.ts` does not pass it.\n\n`chat-mcp.ts` `RESERVED_SERVER_IDS` gains `\"nax-todo\"`, so an MCP server named `nax-todo` is refused with the existing reserved-id diagnostic.\n\nThe `ChatHost` interface (`packages/nax/src/chat/chat-host-types.ts`) gains an OPTIONAL `todos?(): readonly TodoItem[] | undefined` (optional like `history?`, `acceptsImages?` and `steer?`, so the ~20 typed test hosts stay valid). `NativeChatHost` (`chat-host.ts`) implements it by returning the current session's `todos?.()` (`undefined` with no session, or when the session does not implement `todos`).\n\n`recordAcpTurns` (`packages/nax/src/chat/acp/acp-recorder.ts`) builds a forwarding `AgentSession`; it gains a `todos` getter that forwards the wrapped session's `todos` (as its `acceptsImages` getter does), so a recorded ACP chat session still answers `todos?.()`.\n\n`packages/nax/src/agents/acp/stream-bridge.ts` `activityOf` lists `todo_list` with the event types it ignores (explicit, not an implicit fall-through).\n\n`NativeChatHost` (`chat-host.ts`, 590 lines: put new logic in a helper module if it would cross 600) implements it. Keep delegation tied to the currently open handle, including clear/resume/switch, rather than caching the original session's list. Import TodoItem through the public nax-agent entry. Reuse existing open-chat-session, subagent-session, chat-mcp and ACP recorder suites and add chat-host-todos.test.ts for the host getter. Parent nativeBackend argument capture and wrapper forwarding must be tested through their public entry points.\n\n**Scope** — In: parent opt-in, reserved MCP id, optional ChatHost capability, live NativeChatHost forwarding, recorded ACP forwarding and explicit stream-bridge ignore. Out: underlying session/provider/ACP implementation (US-001–004), panel geometry/cards (US-006), mounted UI state (US-007). The todo tool is not turned on for `nax run` story sessions or any other headless session; only `nax chat`'s parent session passes `todo: true`. Subagent sessions never get the todo tool (`subagent-session.ts` does not pass `todo: true`).\n\n**Interface** — `todos?(): readonly TodoItem[] | undefined` on ChatHost; NativeChatHost implements `todos()` by calling the current session's `todos?.()`; recordAcpTurns forwards `AgentSession.todos` with the same optional/bound-method getter pattern as acceptsImages.",
+      "acceptanceCriteria": [
+        "[unit] Opening a native parent chat session through openChatSession calls deps.nativeBackend with options that include todo: true.",
+        "[unit] Opening a native subagent session through subagent-session.ts calls deps.nativeBackend with options whose todo is undefined.",
+        "[unit] An MCP server configured with id nax-todo produces the reserved-id diagnostic and is not connected, the same as an MCP server configured with id nax-tasks.",
+        "[unit] NativeChatHost.todos() returns undefined before start() has opened a session.",
+        "[unit] NativeChatHost.todos() returns the list that the current session's todos() returns, given a fake session whose todos() returns [{ text: \"Read\", status: \"pending\" }].",
+        "[unit] NativeChatHost.todos() returns undefined when the current session does not implement todos.",
+        "[unit] After NativeChatHost.clear() opens a new session whose todos() returns undefined, NativeChatHost.todos() returns undefined.",
+        "[unit] The session returned by recordAcpTurns over a fake session whose todos() returns [{ text: \"Plan\", status: \"pending\" }] returns that same list from todos?.()."
+      ],
+      "tags": [
+        "feature",
+        "chat",
+        "session",
+        "acp",
+        "composition"
+      ],
+      "dependencies": [
+        "US-004"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Multiple composition/wrapper modules expose session state and protect built-in provider names; the session/access-control override requires strict isolation.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/chat/open-chat-session.ts",
+        "packages/nax/src/chat/chat-mcp.ts",
+        "packages/nax/src/chat/chat-host-types.ts",
+        "packages/nax/src/chat/chat-host.ts",
+        "packages/nax/src/chat/acp/acp-recorder.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/chat/chat-host-todos.test.ts"
+      ],
+      "suggestedCriteria": [
+        "When the wrapped ACP session does not implement todos, recordAcpTurns exposes no callable todos capability and todos?.() evaluates to undefined.",
+        "When startCall's sink receives todo_list, it emits no message/tool/usage activity update for that event."
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "bb9c14b5167a2ed6191b232929c56a3cfe74b6ea"
+    },
+    {
+      "id": "US-006",
+      "title": "Add pure todo panel rows, frame geometry and compact tool cards",
+      "description": "**Goal** — Add deterministic todo panel formatting and frame allocation plus a compact transcript card for the todo tool.\n\n**Motivation** — On multi-step tasks the nax agent has no way to keep a working checklist, and the person in `nax chat` cannot see where the agent is without reading every tool card.\n\n**Approach** — Panel rows: a pure `todoPanelLines(list, { maxRows, width, glyphs })` in a new `packages/nax/src/tui/chat/layout-todo.ts`. `glyphs` is `{ done, active, pending, more }`; the caller takes them from the chat theme: `done` = `ChatGlyphs.check`, `more` = `ChatGlyphs.ellipsis`, and two new `ChatGlyphs` entries `todoActive` (`▸`, ASCII `>`) and `todoPending` (`○`, ASCII `-`) in `theme.ts`. The glyphs below are the Unicode theme's:\n- no list: zero rows;\n- header row `Todo <completed>/<total>`; item row = one space, the glyph (`✓` completed, `▸` in_progress, `○` pending), one space, the text clipped to the width;\n- at most `TODO_PANEL_MAX_ROWS = 6` rows including the header; when items do not fit, the item window has `maxRows - 2` slots and starts at `clamp(focus - floor((slots - 1) / 2), 0, total - slots)`, where `focus` is the first `in_progress` item (or, with none, the first item not `completed`); the last row reads `… <n> more` with `n` = items not shown; with `maxRows` 2 the rows are the header and `… <total> more`;\n- every item completed: one row, `Todo <total>/<total> done`.\n\nFrame: `frame-layout.ts` gains a `todo` region placed directly above `statusGapBefore` (between the transcript and the status line) and a `ChatFrameOptions.todoRows` field carrying the panel's desired rows. Every function there that builds a region `Record` (`stackRegions`, `diagnosticFrame`) gains the `todo` key. A new `TRANSCRIPT_MIN_ROWS = 5`: the panel gets its full rows only if the transcript keeps at least 5; otherwise 1 row (the header); if even that would leave fewer than 5, 0 rows. The bottom region's rows are never reduced for the panel.\n\nAdd the `todo` region to `frame-layout.ts` (directly after `transcript` in `FRAME_REGION_ORDER`), a `ChatFrameOptions.todoRows` desired-row field, and `TRANSCRIPT_MIN_ROWS = 5`. Preserve all existing other-region allocations with todoRows absent; this is a threshold for new-panel allocation, not a global replacement for the old short-terminal transcript budget. Apply the six-row formatting cap before using maxRows in the overflow window formula. At allocated maxRows 1 show just the header; at 0 draw nothing. Pass explicit glyphs in calls/tests (the shortened acceptance examples omit that required option for readability).\n\nTranscript card: `tool-card.ts` `okSummary` gets a `nax-todo__todo` case, `Todo · <completed>/<total>` from the call's input (`Todo · cleared` for an empty list; `Todo · updated` when the recorded input has no `items` array, which happens when the event's input preview was capped at 8192 bytes by `turn-event-emitter.ts`), and `TITLES` maps it to `Todo`. Keep ToolCardModel.summary as readonly CardLine[] (tool-card.ts:47); the specified summary strings are the text of its one summary line, not a replacement string-valued summary interface.\n\nCreate layout-todo.test.ts and tool-card-todo.test.ts; extend existing frame-layout and theme tests. Keep the panel algorithm in its own module to avoid expanding near-cap layout/status files, and use the existing styled-line/width helpers where appropriate.\n\n**Scope** — In: pure formatter/glyph vocabulary, frame region/budget degradation, compact successful tool summaries and title. Out: chat backend/getter wiring (US-005) and React event state/render integration (US-007). Do not move input, asks or pickers out of their bottom-region budgets.\n\n**Interface** — `TODO_PANEL_MAX_ROWS = 6`; `todoPanelLines(list: readonly TodoItem[] | undefined, options: { maxRows: number; width: number; glyphs: TodoGlyphs }): readonly string[]`; `glyphs` is `{ done, active, pending, more }`; `ChatFrameOptions.todoRows`; `TRANSCRIPT_MIN_ROWS = 5`.",
+      "acceptanceCriteria": [
+        "[unit] todoPanelLines(undefined, { maxRows: 6, width: 80, glyphs: { done: \"✓\", active: \"▸\", pending: \"○\", more: \"…\" } }) returns [].",
+        "[unit] todoPanelLines with Unicode glyphs { done: \"✓\", active: \"▸\", pending: \"○\", more: \"…\" } given [{ text: \"a\", status: \"completed\" }, { text: \"b\", status: \"in_progress\" }, { text: \"c\", status: \"pending\" }] with maxRows: 6, width: 80 returns [\"Todo 1/3\", \" ✓ a\", \" ▸ b\", \" ○ c\"].",
+        "[unit] todoPanelLines given two items that are both \"completed\" returns exactly [\"Todo 2/2 done\"].",
+        "[unit] todoPanelLines given 10 pending items named i0..i9 where i2 is \"in_progress\", with maxRows: 6, returns six rows: the header, the rows for i1, i2, i3 and i4, and \"… 6 more\".",
+        "[unit] todoPanelLines given the same 10 items with i9 \"in_progress\" and maxRows: 6 returns the header, the rows for i6, i7, i8 and i9, and \"… 6 more\".",
+        "[unit] todoPanelLines given 10 items where i0..i4 are \"completed\", i5..i9 are \"pending\" and none is in progress, with maxRows: 6, returns the header, the rows for i4, i5, i6 and i7, and \"… 6 more\".",
+        "[unit] todoPanelLines given 10 items and maxRows: 20 returns no more than TODO_PANEL_MAX_ROWS (6) rows.",
+        "[unit] todoPanelLines given a list and maxRows: 1 returns only the header row.",
+        "[unit] todoPanelLines given 10 pending items and maxRows: 2 returns [\"Todo 0/10\", \"… 10 more\"].",
+        "[unit] todoPanelLines with ASCII glyphs { done: \"+\", active: \">\", pending: \"-\", more: \"...\" } given one \"in_progress\" item \"a\" returns [\"Todo 0/1\", \" > a\"].",
+        "[unit] todoPanelLines given an item whose text is 100 characters and width: 40 returns rows that are each at most 40 characters long.",
+        "[unit] FRAME_REGION_ORDER places \"todo\" directly after \"transcript\".",
+        "[unit] allocateChatFrame given todoRows: 6 on a frame tall enough that the transcript keeps at least TRANSCRIPT_MIN_ROWS (5) rows gives the todo region 6 rows.",
+        "[unit] allocateChatFrame given todoRows: 6 on a frame where 6 todo rows would leave the transcript fewer than 5 rows but 1 would not gives the todo region 1 row.",
+        "[unit] allocateChatFrame given todoRows: 6 on a frame where even 1 todo row would leave the transcript fewer than 5 rows gives the todo region 0 rows.",
+        "[unit] allocateChatFrame gives the surface region the same rows with todoRows: 6 as with todoRows unset, at the same terminal height.",
+        "[unit] allocateChatFrame with todoRows unset gives the todo region 0 rows and every other region the rows it gives today.",
+        "[unit] toolCardModel for a successful nax-todo__todo call whose input has three items, one \"completed\", returns a model whose summary.map(line => line.text) equals [\"Todo · 1/3\"].",
+        "[unit] toolCardModel for a successful nax-todo__todo call whose input has items: [] returns a model whose summary.map(line => line.text) equals [\"Todo · cleared\"].",
+        "[unit] toolTitle(\"nax-todo__todo\") returns Todo.",
+        "[unit] toolCardModel for a successful nax-todo__todo call whose recorded input is { truncated: true, preview: \"...\" } returns a model whose summary.map(line => line.text) equals [\"Todo · updated\"]."
+      ],
+      "tags": [
+        "feature",
+        "tui",
+        "layout",
+        "theme",
+        "tool-cards"
+      ],
+      "dependencies": [
+        "US-005"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "Pure presentation logic spans formatter, glyph theme, complete geometry records and transcript cards; layout regression risk warrants isolated three-stage tests without session/auth changes.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/frame-layout.ts",
+        "packages/nax/src/tui/chat/tool-card.ts",
+        "packages/nax/src/tui/chat/theme.ts",
+        "packages/nax/test/unit/tui/chat/frame-layout.test.ts",
+        "packages/nax/src/tui/chat/layout-lines.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/tui/chat/layout-todo.ts",
+        "packages/nax/test/unit/tui/chat/layout-todo.test.ts",
+        "packages/nax/test/unit/tui/chat/tool-card-todo.test.ts"
+      ],
+      "suggestedCriteria": [
+        "todoPanelLines given maxRows: 0 returns [] even when a list exists.",
+        "todoPanelLines given an empty list returns [].",
+        "When a lenient list has several in_progress items, the overflow window focuses the first one.",
+        "When ASCII is selected, theme glyphs expose todoActive as > and todoPending as -, while Unicode exposes ▸ and ○ respectively."
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "b3d87d77baf6af034fb97f2e6825f11bd04b7999"
+    },
+    {
+      "id": "US-007",
+      "title": "Wire live todo panel state into ChatApp",
+      "description": "**Goal** — Render the latest per-session todo list in ChatApp, with mount/resume seeding and lifecycle-aware replacement/clearing.\n\n**Motivation** — On multi-step tasks the nax agent has no way to keep a working checklist, and the person in `nax chat` cannot see where the agent is without reading every tool card.\n\n**Approach** — TUI state: a pure reducer `reduceTodoPanel(state, event)` in a new `packages/nax/src/tui/chat/todo-panel.ts`: a `todo_list` event replaces the list (`items: []` clears it); a `turn_start` event clears a list whose items are all `completed`; other events return the state unchanged. `ChatApp.tsx` holds it beside `status`, initialised with `useState(() => host.todos?.())` (the session-id layout effect does not fire on mount), folds it in `handleEvent`, and re-seeds it from `host.todos?.()` whenever `state.sessionId` changes (the same layout effect that rebuilds the transcript), which covers `/clear`, resume, and switching to another session or agent. A cancelled or failed turn changes nothing merely because of its terminal outcome: its turn_end event does not clear or roll back the latest list, including any replacement already received during that turn.\n\nNew `todo-panel.ts` with `reduceTodoPanel(state: readonly TodoItem[] | undefined, event: SessionEvent): readonly TodoItem[] | undefined` (rules in Design). `ChatApp.tsx` keeps the panel state (initialised from `host.todos?.()`), folds every session event through `reduceTodoPanel` in `handleEvent`, re-seeds it from `host.todos?.()` whenever `state.sessionId` changes, passes the panel's rows to `allocateChatFrame` as `todoRows`, and draws `todoPanelLines` in the `todo` region.\n\nUse US-006's pure formatter and allocated frame geometry rather than adding another row budget in the component. Compute desired rows with TODO_PANEL_MAX_ROWS = 6, then draw with the allocated todo region row count, so short-terminal header-only and zero-row cases fit. The caller takes glyphs from the chat theme: `done` = `ChatGlyphs.check`, `more` = `ChatGlyphs.ellipsis`, `active` = todoActive and `pending` = todoPending. Draw the panel between TranscriptViewport and statusGapBefore, above status and input, retaining the allocator's surface/target behavior. A fully completed list renders its one-row done form until the next turn_start removes it; a pending list survives turns. This is presentation state only and must not send the list back to the model or clear the facade's todos() on turn_start.\n\nCreate reducer unit tests and Ink/React integration tests with a fake host. Prove actual visible rows/order, lazy mount seed before any send, /clear removal, another-session seed and clearing completed work when the next message starts. Reuse existing session-switch rendering patterns and keep algorithms out of the already-large ChatApp.\n\n**Scope** — In: reducer, ChatApp lazy state/event folding/session-id re-seed, desired-row allocation and allocated panel rendering. Out: native tool/session persistence/getters (US-001–005), row/window/glyph/frame/card algorithms (US-006). The chat never sends the todo list back to the model as extra context; the model sees its own tool calls only.\n\n**Interface** — `reduceTodoPanel(state: readonly TodoItem[] | undefined, event: SessionEvent): readonly TodoItem[] | undefined`; initialization `useState(() => host.todos?.())`; `todoPanelLines(list: readonly TodoItem[] | undefined, options: { maxRows: number; width: number; glyphs: TodoGlyphs }): readonly string[]`; `ChatFrameOptions.todoRows` carries desired rows.",
+      "acceptanceCriteria": [
+        "[unit] Given a = { text: \"Read\", status: \"pending\" }, reduceTodoPanel(undefined, a SessionEvent with type: \"todo_list\", source: \"tool\" and items: [a]) returns [a].",
+        "[unit] Given a = { text: \"Read\", status: \"pending\" }, reduceTodoPanel([a], a SessionEvent with type: \"todo_list\", source: \"tool\" and items: []) returns undefined.",
+        "[unit] reduceTodoPanel given a list whose items are all \"completed\" and a turn_start event returns undefined.",
+        "[unit] reduceTodoPanel given a list with a \"pending\" item and a turn_start event returns the same list.",
+        "[unit] reduceTodoPanel given a list and a text_delta event returns the same list.",
+        "[unit] reduceTodoPanel given a list and a turn_end event of a cancelled turn returns the same list.",
+        "[integration] Rendering ChatApp with a fake host whose send emits a todo_list event with items [{ text: \"Read\", status: \"completed\" }, { text: \"Fix\", status: \"in_progress\" }], then submitting a message, shows the row Todo 1/2 and the row \" ▸ Fix\" in the frame above the status line.",
+        "[integration] Rendering ChatApp with a fake host whose todos() returns [{ text: \"Read\", status: \"pending\" }] at mount shows the row Todo 0/1 before any message is sent.",
+        "[integration] After the fake host's session id changes (as /clear does) and its todos() returns undefined, the rendered ChatApp frame no longer shows a Todo header row.",
+        "[integration] After the fake host's session id changes to a session whose todos() returns [{ text: \"Other\", status: \"pending\" }], the rendered ChatApp frame shows \" ○ Other\".",
+        "[integration] With a shown list whose items are all \"completed\", submitting the next message (the fake host emits turn_start) removes the Todo row from the rendered frame."
+      ],
+      "tags": [
+        "feature",
+        "tui",
+        "chat",
+        "session",
+        "react"
+      ],
+      "dependencies": [
+        "US-006"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "React event folding, lazy resume state and session-switch effects integrate with pinned frame geometry; session lifecycle involvement triggers the requested isolation override.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/ChatApp.tsx",
+        "packages/nax/src/tui/chat/chat-status.ts",
+        "packages/nax/src/tui/chat/layout-todo.ts",
+        "packages/nax/src/chat/chat-host-types.ts",
+        "packages/nax/test/ui/chat/chat-app-session.test.tsx"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/tui/chat/todo-panel.ts",
+        "packages/nax/test/unit/tui/chat/todo-panel.test.ts",
+        "packages/nax/test/ui/chat/chat-todo-panel.test.tsx"
+      ],
+      "suggestedCriteria": [
+        "reduceTodoPanel given a list and a turn_end event with status errored returns the same list.",
+        "Rendering ChatApp with a host that does not implement todos shows no Todo panel before the first todo_list event.",
+        "When the frame allocates only one todo row, ChatApp draws the header without item rows and retains at least five transcript rows.",
+        "When the frame allocates zero todo rows, ChatApp draws no todo rows and leaves the input/ask/picker surface allocation unchanged."
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "4da4be960630955fde9bb2ceeb45ce7da24c05df"
+    }
+  ],
+  "analysis": "Repository discovery: codebase-memory MCP is unavailable in this tool environment, so findings were verified with direct source reads and text searches. This is an additive enhancement to three existing TypeScript workspace packages, not greenfield. The approved design is docs/superpowers/specs/2026-12-05-nax-todo-tool-design.md:1; the supplied implementation spec and its acceptance criteria are authoritative where the older design is less precise (especially profile none, optional methods, successful-result recognition on resume, and clearing completed panels at the next turn). No nax-ai implementation changes or new dependencies are needed.\n\nArchitecture and boundaries: docs/architecture/ARCHITECTURE.md:133 describes nax-agent, nax-agent-acp and nax dependency boundaries; docs/architecture/ARCHITECTURE.md:148 sets a 600-line source hard cap. nax-agent and nax-agent-acp ship Node-compatible ESM without Bun APIs; nax uses Bun and React/Ink. ACP must import the shared normalizer and types exclusively from @nathapp/nax-agent's public entry, never internal/deep paths. nax imports the ACP client only via @nathapp/nax-agent-acp/client. Keep internal history/replacement helpers and the provider private; export only the requested normalizer, constants and vocabulary. Use named public exports, explicit .ts relative source imports in nax-agent, #src aliases within that package, and existing _deps seams rather than new global monkey patches. Read the architecture index and scoped AGENTS.md before implementation.\n\nUS-001 impact: packages/nax-agent/src/session/agent-session-types.ts:157 defines SessionEventBody and :273 defines AgentSession; packages/nax-agent/src/session/turn-event.ts:24 defines the internal stream union. Both unions need identical todo_list payloads using readonly TodoItem[]. The root entry already re-exports session/backend/native types at packages/nax-agent/src/index.ts:441 and TurnEvent at :464, and currently ends at line 595. Prefer compact named value/type export groups to remain within 600 lines; if formatting pushes it over, move an existing export group behind a named sub-barrel without changing the external surface. The normalizer and its future history helpers belong in the new session/todo-list.ts, not the facade. Text limits measure JavaScript string length, not UTF-8 bytes; preserve order and collapse runs of CR/LF. Strict native validation and lenient ACP sanitation must remain intentionally different, including multiple in_progress values allowed only leniently. packages/nax-agent/CHANGELOG.md:7 starts directly with 0.95.5, so create Unreleased above it. Regenerate api/nax-agent.api.txt after US-001 and again when US-002/US-004 extend exported interfaces. Adding the union case temporarily makes the ACP server's exhaustive translator fail typechecking until US-003; do not weaken that switch or move ACP work into US-001 to hide the dependency.\n\nUS-002 state and resume: packages/nax-agent/src/session/agent-session-turn.ts:66 declares ClaimTurnHooks; claimTurn's emit at :247 currently queues directly into the capped channel. Add the optional hook before channel.push so todos() is correct at emission time regardless of consumer pull rate. sendTurn at :171 already forwards all non-tool_progress backend events into live.emit, so todo_list needs no name-specific turn-loop branch. FacadeAgentSession begins at packages/nax-agent/src/session/agent-session.ts:143; send at :183 installs claim hooks and onSettle releases the live slot. assemble at :448 owns opening.doc, constructs the ask sink at :458, and constructs the facade at :498. Seed the new field from opening.doc.messages there; use a private pure replace-or-clear helper and todoListFromHistory in todo-list.ts to keep this 568-line facade small. Never clear facade state just because a turn fails, ends, or starts: next-turn completion clearing is a UI-only policy. TranscriptDoc.messages is the existing history at packages/nax-agent/src/native/session/transcript-types.ts:36. Assistant toolCalls and tool-result.toolCallId/content/isError shapes are defined at packages/nax-ai/src/protocols/types.ts:134; consume their type through TranscriptDoc messages rather than adding an impermissible nax-ai import to session code. Full assistant tool-call input is preserved at packages/nax-agent/src/native/session/turn-loop-round-trip.ts:276, unlike display previews. Resume must pair by id, scan newest calls first (including reverse order within one assistant message), ignore missing/error/host-refusal results, and stop at the newest actual success even when its input is invalid or empty (seed undefined rather than revive older work). Compaction that removed all calls and ACP histories without native todo calls legitimately yield undefined.\n\nUS-003 ACP: packages/nax-agent-acp/src/client/events.ts:126 already includes plan in RECEIPT_KINDS, while route at :181 drops it. Add the plan mapping via the shared public lenient normalizer, preserve receipt behavior and the existing WORK_KINDS distinction (plans alone are not text/thought/tool work). Do not map unstable plan_update or plan_removed. createTurnCollector contains throwing sinks at :80 and ignores updates after finish at :212; retain these lifecycle behaviors. packages/nax-agent-acp/src/server/translate/events.ts:154 is an exhaustive SessionEvent switch; emit a whole-list plan with priority medium without gating it on notice/compaction capabilities. Existing client test packages/nax-agent-acp/test/unit/client/events.test.ts:111 explicitly expects plans to be dropped; remove only that plan fixture and add dedicated mapping cases. Existing receipt tests at :199 already include plan and must remain true. Server tests at packages/nax-agent-acp/test/unit/server/translate/events.test.ts:7 provide the event-base helper and translator setup. No live ACP adapter or paid provider calls are needed.\n\nUS-004 native provider integration: NativeBackendOptions at packages/nax-agent/src/session/native-backend-options.ts:20 and its strict OptionsSchema at :90 currently reject todo. packages/nax-agent/src/session/native-backend.ts:120 skips provider resolution when toolProviders is absent; change that guard and prepend the newly built static provider so todo:true alone advertises it. The existing allowedTools predicate enters resolveProviderTools at :128, embedder name conflicts throw AGENT_SESSION_TOOL_NAME_RESERVED at :135, and providerTools enter buildSessionToolSupport at :144. Preserve all three paths. providerAdmits is packages/nax-agent/src/session/session-tool-support.ts:176; provider instructions are rendered there at :227 and passed to the adapter at native-backend.ts:190. ToolProvider and ProviderTool are defined at packages/nax-agent/src/tools/provider-types.ts:20 and :50. asksBeforeRunning at packages/nax-agent/src/tools/provider-advertise.ts:104 admits only discovered mutating tools into askTools, so the static todo provider does not need approval exceptions or new rules. BackendOpenContext at packages/nax-agent/src/session/session-backend.ts:87 needs an optional event sink; the facade's existing ask sink closure is the precedent. Supply that closure to the provider at backend open, never add a sink to ToolRunContext or special-case a tool name in the loop. Successful runs emit exactly once after tool_call; invalid runs return errors without state changes; optional/no-live-turn sinks safely drop. Preserve default-off, profile none and host allowlists. Existing test patterns: packages/nax-agent/test/unit/session/native-backend-providers.test.ts:55 opens a backend over fake context and :105 checks advertisement/grants/instructions; packages/nax-agent/test/helpers/agent-session.ts:58 supplies scripted toolRound, :84 installs a local scripted model, and :202 routes session test options. Use a real facade/nativeBackend send path for the event sink and no-approval assertions, not only provider.run unit tests.\n\nUS-005 chat composition: sessionOptions at packages/nax/src/chat/open-chat-session.ts:182 constructs the parent native backend at :210; enable todo there only. The distinct subagent backend options at packages/nax/src/chat/subagent-session.ts:94 must remain without todo. RESERVED_SERVER_IDS at packages/nax/src/chat/chat-mcp.ts:26 currently has six entries; the existing diagnostic at :70 and connection exclusion at :105 are reused for nax-todo. ChatHost at packages/nax/src/chat/chat-host-types.ts:93 uses optional history/image/steer capabilities; add todos the same way to avoid breaking many hand-built hosts. NativeChatHost.history at packages/nax/src/chat/chat-host.ts:258 and acceptsImages at :512 show delegation patterns; the file is 590 lines, so keep the getter small or extract helper logic before crossing 600. Reads must follow this.handle's current session, not capture the original session. recordAcpTurns at packages/nax/src/chat/acp/acp-recorder.ts:118 returns a forwarding AgentSession; its acceptsImages getter at :152 preserves optionality and binding and is the model for todos forwarding. activityOf at packages/nax/src/agents/acp/stream-bridge.ts:78 is another event switch that needs an explicit ignored todo_list arm, not new orchestration activity semantics. Existing chat-host, open-chat-session, chat-mcp, subagent-session and chat/acp/acp-recorder suites cover these composition seams; packages/nax/test/unit/chat/chat-host.test.ts:67 captures nativeBackend arguments via _openChatSessionDeps.\n\nUS-006 pure rendering and geometry: packages/nax/src/tui/chat/frame-layout.ts:62 defines FRAME_REGION_ORDER, :125 ChatFrameOptions, :301 stackRegions, :352 interactiveFrame, :379 diagnosticFrame and :403 allocateChatFrame. Add todo to every complete region Record and allocate its rows from the already-fitted transcript remainder, preserving surface/menu/preview/status budgets and diagnostic fallbacks. TRANSCRIPT_MIN_ROWS=5 governs whether the new panel fits; it must not globally change no-todo allocations, which today reserve only one transcript row. Full desired rows, then header-only, then zero is the degradation rule. Theme glyph definitions at packages/nax/src/tui/chat/theme.ts:47 and Unicode/ASCII tables at :169/:204 must all gain todoActive/todoPending. New layout-todo.ts owns all pure row formatting, windowing and the six-row cap; pass theme glyphs explicitly. Item rows start with one space (the acceptance examples take precedence over the shorter design prose). Focus uses the first active item, or first incomplete item; overflow window size is maxRows-2 and ellipsis count is every hidden item, including those before the window. packages/nax/src/tui/chat/tool-card.ts:79 has TITLES, :453 okSummary, :531 toolCardModel. Add a compact todo summary from input rather than echoing result fields. packages/nax-agent/src/native/session/turn-event-emitter.ts:39 caps event input at 8192 bytes and :76 returns truncated/preview objects; do not mistake those for persisted full history, and use Todo · updated for missing items. Existing frame-layout.test.ts:87 has a height/surface matrix and exact region-order assertions to extend; tool-card and theme suites provide regression anchors.\n\nUS-007 React integration: packages/nax/src/tui/chat/ChatApp.tsx:306 reads host.current(), :309 initializes transcript from the host, :310 holds status, :500 builds ChatFrameOptions, :607 early-returns the transcript session-id layout effect on mount, :642 handles events, and :1396 draws transcript immediately before statusGapBefore. Add lazy mount seeding separately, re-seed in that session-id effect, reduce every event through the new pure todo-panel reducer and render lines at the allocated todo region. Measure desired lines with the six-row cap, then recompute drawing with the allocated row count so header-only/zero cases do not leak rows. Keep controls, transcript scrolling, ask cards and pickers on the allocator's geometry. The reducer only clears completed lists on turn_start; cancelled/failed turns and unrelated events preserve state. The existing ChatApp is 1528 lines, already oversized, so put all new algorithms into the specified small modules and avoid a broad unrelated refactor. packages/nax/src/tui/chat/chat-status.ts:121 is the pure reducer pattern; packages/nax/test/ui/chat/chat-app-session.test.tsx:39 mounts a mutable fake host and :86 uses Ink render plus React act for commands/session changes. New UI integration cases must assert actual visible ordering above status, mount seed, /clear, session/agent switches and next-turn removal, not just reducer output.\n\nMigration and validation: there is no transcript schema migration, external storage, config migration or release/version bump. Old sessions and optional-method implementers continue to work; a resumed session without a surviving successful native todo call has no list until a new event. Adding union variants intentionally requires exhaustive consumers to account for todo_list; review affected switches without weakening exhaustiveness. Keep the binding seven stories and exact dependencies: US-001 first, US-002 and US-003 can follow independently, then US-004 -> US-005 -> US-006 -> US-007. Run commands from each story's workdir, never bare bun test. Add failing tests first and demonstrate regression failures against old code before implementation, reuse shared helpers and restore seams, then use targeted bun tests and package gates; final cross-package validation comes after US-003 restores ACP exhaustiveness. nax-agent API snapshot updates belong in US-001/002/004 and Unreleased entries must describe types/event, getter, option/sink/tool respectively. No new live/billed tests are necessary. Session contract, resume and provider/profile paths use three-session-tdd under the requested session security override; pure panel geometry/card formatting uses three-session-tdd-lite for its multi-module regression risk.\n\nRefine audit — spec AC inventory: all 85 numbered spec acceptance criteria remain in their original stories and original ordinal positions. The following enumerates each original criterion; each listed number maps to that story's acceptanceCriteria[number-1]. US-001: 1 strict three-item order/unchanged values; 2 CRLF text normalization; 3 31-item refusal naming 30; 4 blank-text refusal; 5 201-character refusal; 6 unknown-status refusal; 7 multiple-active refusal naming in_progress; 8 empty strict list; 9 non-array refusal; 10 non-string text refusal; 11 lenient malformed-entry dropping; 12 first 30 of 35; 13 250-to-200 text truncation; 14 empty/unknown-status dropping; 15 multiple-active preservation; 16 public imports and constant values. US-002: 1 initial undefined; 2 real send forwards source/items and updates getter; 3 empty event clears getter; 4 newest successful stored call wins; 5 error result skipped; 6 missing result skipped; 7 newest successful invalid input seeds undefined; 8 non-error host refusal skipped. US-003: 1 client stable-plan exact mapping without priority; 2 empty plan emits clear; 3 first 30 of 32; 4 empty-content filtering; 5 unstable updates remain ignored; 6 server exact medium-priority mapping; 7 server empty-plan clear. US-004: 1 full-profile opt-in advertisement; 2 absent option off; 3 explicit false off; 4 none profile off; 5 invalid option error names todo; 6 strict advertised schema/status enum; 7 read-profile execution without approval; 8 exact updated success result; 9 exact cleared success result; 10 invalid multiple-active error/no event/previous state retained; 11 real facade/native send emits one normalized tool-source event after tool_call; 12 normalized getter text; 13 pre-turn open sink emits nothing and does not throw; 14 provider instructions contain three or more steps. US-005: 1 parent opts in through nativeBackend; 2 subagent option remains undefined; 3 nax-todo is refused like existing nax-tasks; 4 pre-start getter undefined; 5 getter delegates to current session; 6 missing optional getter yields undefined; 7 clear follows new session; 8 recorded ACP wrapper returns same list. US-006: 1 no-list zero rows; 2 exact Unicode rows and leading spaces; 3 all-completed one-row done; 4 centered i2 window; 5 clamped i9 window; 6 first-incomplete i5 window; 7 six-row cap for request 20; 8 header-only at one row; 9 header/ellipsis at two rows; 10 exact ASCII rows; 11 width-40 clipping; 12 region order after transcript; 13 full allocation with five transcript rows; 14 header fallback; 15 zero-row fallback; 16 unchanged surface rows; 17 unset option preserves every other existing region; 18 successful 1/3 card summary; 19 cleared card summary; 20 Todo title; 21 capped-input fallback summary. US-007: 1 reducer replacement; 2 empty replacement clears; 3 completed list cleared at turn_start; 4 pending list same identity at start; 5 unrelated delta same identity; 6 cancelled end same identity; 7 rendered rows above status after send; 8 mount seed before send; 9 session-id clear removes header; 10 alternate-session seed; 11 next-turn removal of completed header. Regression qualifiers remain attached, including unchanged and in order (001.1), same source/items (002.2), same as existing nax-tasks (005.3), same list (005.8), same terminal height (006.16), every other region as today (006.17), and before any message (007.8). No deprecated file-check tags occurred.\n\nFailure-mode table audit: strict native refusal is acceptance US-004.15 (and .10); ACP over-limit/empty/unknown input is US-003.3/.4/.8; missing/error stored results are US-002.5/.6; invalid newest successful input is US-002.7; compacted-away history is US-002.9; no live turn is US-004.13; capped card input is US-006.21; short-terminal degradation is US-006.14/.15. There are 88 acceptance entries total: the 85 original numbered ACs plus these three explicit failure-table elaborations (002.9, 003.8, 004.15). Every story already has a negative or unavailable/degraded-input acceptance path: 001.3, 002.5, 003.8, 004.5, 005.3/.6, 006.15/.21, 007.6/.9; no extra speculative acceptance criteria were required. Optional hardening remains in suggestedCriteria. Existing behavior is anchored by forwarding/state preservation in US-002, removal of the dropped-plan behavior plus continued unstable-update ignoring in US-003, default-off/profile behavior in US-004, unchanged subagent opt-out and existing reserved-id behavior in US-005, unchanged no-panel geometry in US-006, and unchanged pending/unrelated/cancelled state in US-007.\n\nCodebase-fit corrections from the audit: normalizeTodoList accepts an entries array and returns a result object, so resume extracts input.items and the ACP adapter destructures the returned items before emitting (not the result wrapper). The first formatter AC now supplies the required glyphs option explicitly. ToolCardModel.summary is readonly CardLine[] (packages/nax/src/tui/chat/tool-card.ts:47, :531), so the three summary ACs compare summary.map(line => line.text), retaining the exact specified strings. Reducer examples now bind a concrete TodoItem rather than leaving a as an undefined placeholder. The ACP failure-table criterion supplies concrete malformed runtime entries and the exact sanitized event. Cancelled/failed turn wording means terminal events do not clear/roll back state, not that successful replacement events during that turn are discarded. All new helpers/files are explicitly requested outputs or private helpers required by this design; no new dependency or unrelated extraction is introduced. All critical spec context files are present within the five-file limit; upstream-created todo-list.ts and layout-todo.ts are readable in their dependent stories, and no story lists its own output as context. Binding workdirs and dependency arrays are unchanged and every referenced story exists. Routing remains medium for the normalizer and ACP mapping and complex for cross-module facade/provider/chat/geometry/React work; full strategies are retained only where the original instructions' explicit session/access-control override applies, while pure geometry uses lite.\n\nOut-of-scope inventory: all 12 supplied exclusions remain verbatim at the top level: 1 plan mode; 2 embedding-host UI; 3 headless/run opt-in; 4 subagent opt-in; 5 new storage; 6 config keys; 7 unstable ACP updates; 8 incoming/outgoing priority policy; 9 model context echo; 10 new approval rules; 11 allowedTools exemptions; 12 US-004 event-sink/loop special-casing. Relevant boundaries remain echoed in each adjacent story's Scope section; no inter-story work is hoisted into the feature exclusions. The binding seven-story structure and all original AC ownership are preserved.",
+  "outOfScope": [
+    "Plan mode (a read-only planning phase before edits) is not part of this feature.",
+    "Rendering the todo list in any embedding host's own UI is not part of this feature; hosts get the event and `todos()` only.",
+    "The todo tool is not turned on for `nax run` story sessions or any other headless session; only `nax chat`'s parent session passes `todo: true`.",
+    "Subagent sessions never get the todo tool (`subagent-session.ts` does not pass `todo: true`).",
+    "No new storage: the list is not persisted anywhere beyond the session's existing transcript.",
+    "No new config key in `.nax/config.json` or `~/.nax/config.json`; a host turns the tool on with the `todo` backend option only.",
+    "ACP `plan_update` and `plan_removed` updates (UNSTABLE in the ACP SDK) are not mapped and keep being ignored.",
+    "ACP plan entry `priority` is dropped on the way in; on the way out every entry is sent with `priority: \"medium\"`.",
+    "The chat never sends the todo list back to the model as extra context; the model sees its own tool calls only.",
+    "Approval rules for the todo tool are not added; it is a static provider tool and never asks.",
+    "A host that sets `allowedTools` must list `nax-todo__todo` to keep the tool; the todo provider is not exempted from `allowedTools`.",
+    "US-004 only: widening `ToolRunContext` with an event sink, or making the turn loop special-case the tool name `nax-todo__todo`, is not part of this feature; the provider gets its emit sink when the backend builds it."
+  ],
+  "routingProfile": "native-claude-opus"
+}

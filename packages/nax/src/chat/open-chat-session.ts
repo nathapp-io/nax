@@ -226,6 +226,7 @@ async function sessionOptions(
       bashApproval: meta.bashApproval,
       allowUnsandboxed: true,
       allowUnsandboxedCommands: true,
+      todo: true,
       carryHistoryAcrossModels: true,
       loopHandlers: request.loopHandlers,
       ...(request.toolProviders !== undefined ? { toolProviders: request.toolProviders } : {}),

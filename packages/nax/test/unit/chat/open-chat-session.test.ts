@@ -142,6 +142,10 @@ describe("openChatSession", () => {
     await open({ mode: "guarded" });
     expect(deps.nativeBackend).toHaveBeenCalledWith(expect.objectContaining({ [key]: value }));
   });
+  test("todo-tool US-005 AC-1 the parent chat session turns the todo tool on", async () => {
+    await open();
+    expect(deps.nativeBackend).toHaveBeenCalledWith(expect.objectContaining({ todo: true }));
+  });
   test("AC-5 forwards nonempty catalogOverrides", async () => {
     const catalogOverrides = [{ provider: "anthropic", models: [] }];
     await open({ config: makeNaxConfig({ agent: { native: { catalogOverrides } } }) });

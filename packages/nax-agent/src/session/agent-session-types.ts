@@ -13,6 +13,7 @@ import type { WebCallAssessment, WebGuardDecision } from "#src/web/guard";
 import type { ChoiceAnswer, ChoiceQuestion } from "./choice-questions.ts";
 import type { SendInput } from "./image-input.ts";
 import type { BackendInfo, SessionBackend } from "./session-backend.ts";
+import type { TodoItem } from "./todo-list.ts";
 import type { JSONSchema } from "./tool-descriptor.ts";
 
 /**
@@ -220,6 +221,8 @@ export type SessionEventBody =
   /** Current context occupancy, independent of per-call or per-turn billing totals. */
   | { readonly type: "context_usage"; readonly used: number; readonly size: number }
   | { readonly type: "compaction"; readonly reason: "proactive" | "overflow" }
+  /** The whole todo list, replacing any earlier one. */
+  | { readonly type: "todo_list"; readonly source: "tool" | "acp"; readonly items: readonly TodoItem[] }
   | {
       readonly type: "turn_end";
       readonly status: TurnEndStatus;
@@ -308,6 +311,8 @@ export interface AgentSession {
   readonly backend: BackendInfo;
   /** Set after each `turn_end`; on resume, `interrupted` when a dead process left a turn running. Undefined otherwise. */
   readonly lastTurn: { readonly turnId: string; readonly status: TurnEndStatus } | undefined;
+  /** The current todo list, or undefined when there is none. Optional: hosts call `session.todos?.()`. */
+  todos?(): readonly TodoItem[] | undefined;
   /** Claims the session's single turn slot synchronously; the turn starts on the first `next()`. */
   send(message: string, input?: SendInput): AsyncIterable<SessionEvent>;
   /** Whether the current backend/model reads images. The facade always provides this method. */

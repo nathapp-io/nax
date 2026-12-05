@@ -5,6 +5,7 @@ import type {
   SessionEvent,
   SessionStorage,
   SteerResult,
+  TodoItem,
   ToolProvider,
 } from "@nathapp/nax-agent";
 import { lookupContextWindow } from "@/agents/catalog";
@@ -512,6 +513,14 @@ class NativeChatHost implements ChatHost {
   acceptsImages(): Promise<boolean> {
     return sessionAcceptsImages(this.handle?.session);
   }
+
+  /** Read from the open handle each call, so clear/resume/switch are followed. */
+  todos(): readonly TodoItem[] | undefined {
+    return this.handle?.session.todos?.();
+  }
+
+  /** Identity token of the open session; changes when it is replaced. */
+  liveSession = (): object | undefined => this.handle?.session;
 
   async runCommand(command: string, onEvent: (event: SessionEvent) => void): Promise<CommandRunResult> {
     const { session, meta } = this.requireHandle();

@@ -52,6 +52,7 @@ import {
 } from "./image-draft";
 import { prepareImageSend } from "./image-send";
 import { layoutTranscript } from "./layout";
+import { TODO_PANEL_MAX_ROWS } from "./layout-todo";
 import { type EditorState, EMPTY_EDITOR } from "./line-editor";
 import { MentionMenu } from "./MentionMenu";
 import { needsMentionExpansion, sentEntries } from "./mention-send";
@@ -83,6 +84,7 @@ import { fittedFooterModel as footerModel, fittedWorkingLine as workingLine } fr
 import { StyledLineView } from "./styled-line";
 import { TranscriptViewport } from "./TranscriptViewport";
 import { type ChatTheme, resolveChatTheme } from "./theme";
+import { reduceTodoPanel, todoPanelRows } from "./todo-panel";
 import { toggleTranscriptLine } from "./transcript-click";
 import { reduceTranscript, type TranscriptEntry } from "./transcript-model";
 import { turnStatsEntry } from "./turn-stats";
@@ -308,6 +310,8 @@ export function ChatApp({
   const transcriptSession = useRef(state.sessionId);
   const [entries, setEntries] = useState<readonly TranscriptEntry[]>(() => sessionTranscript(host));
   const [status, setStatus] = useState<TurnStatus>(IDLE_STATUS);
+  const [todoList, setTodoList] = useState(() => host.todos?.());
+  const todoSession = useRef(host.liveSession?.());
   const contextOwner = useRef({ sessionId: state.sessionId, model: state.model });
   useLayoutEffect(() => {
     const previous = contextOwner.current;
@@ -482,6 +486,7 @@ export function ChatApp({
           canRemember: ask.type === "approval_requested" && host.asks.canRemember(ask),
           entries,
         });
+  const todoDesiredRows = todoPanelRows(todoList, TODO_PANEL_MAX_ROWS, size.columns, theme).length;
   const frameOptions: ChatFrameOptions = {
     rows: size.rows,
     ...measureFrameSurfaces({
@@ -496,6 +501,7 @@ export function ChatApp({
     menus: menu.open ? menu.rows : mention.view.rows,
     previews: Math.min(MAX_PENDING_PREVIEW_ROWS, steering.length + queued.length),
     working: workingShown,
+    todoRows: todoDesiredRows,
     locked: agentView.hushes(keys.locked),
   };
   const frame = allocateChatFrame(frameOptions);
@@ -503,6 +509,7 @@ export function ChatApp({
   const { regions, targets } = frame;
   const mentionView = { ...mention.view, rows: Math.min(mention.view.rows, regions.menus.rows) };
   const previewLines = pendingPreviewLines({ steering, queued, budget: regions.previews.rows, columns: size.columns });
+  const todoPanel = todoPanelRows(todoList, regions.todo.rows, size.columns, theme);
   const inputBudget = Math.max(1, regions.surface.rows - INPUT_RULE_ROWS);
   const mentionShown = mentionView.rows > 0;
   if (menu.reopen) {
@@ -607,7 +614,16 @@ export function ChatApp({
     if (transcriptSession.current === state.sessionId) return;
     transcriptSession.current = state.sessionId;
     setEntries(sessionTranscript(host));
+    todoSession.current = host.liveSession?.();
+    setTodoList(host.todos?.());
   }, [host, state.sessionId]);
+  // A replaced live session (an agent switch keeps the conversation id) reseeds the panel.
+  useLayoutEffect(() => {
+    const live = host.liveSession?.();
+    if (live === todoSession.current) return;
+    todoSession.current = live;
+    setTodoList(host.todos?.());
+  });
   useSwitchNotices(state, append);
   useEffect(() => host.asks.onChange(update), [host, update]);
 
@@ -643,6 +659,7 @@ export function ChatApp({
     (event: SessionEvent) => {
       setEntries((rows) => reduceTranscript(rows, event));
       setStatus((current) => reduceTurnStatus(current, event));
+      if (!isSubagentEvent(event)) setTodoList((current) => reduceTodoPanel(current, event));
       if (event.type === "turn_start") setNowMs(Date.now());
       // A nested call's events are its own: they measure nothing for this turn's statistics.
       if (!isSubagentEvent(event)) turnEvents.current.push(event);
@@ -1405,6 +1422,12 @@ export function ChatApp({
         active={targets.transcript}
         followToken={followToken}
       />
+      {todoPanel.map((text, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: panel rows are positional.
+        <FixedRow key={index}>
+          <StyledLineView line={[{ text }]} theme={theme} />
+        </FixedRow>
+      ))}
       <AllocatedLine region={regions.statusGapBefore} line={[{ text: " " }]} theme={theme} />
       <AllocatedLine region={regions.status} line={working} theme={theme} />
       <AllocatedLine region={regions.statusGapAfter} line={[{ text: " " }]} theme={theme} />

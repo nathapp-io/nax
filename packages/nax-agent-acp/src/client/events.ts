@@ -19,7 +19,7 @@
  * any work: a non-empty reply or thought chunk (any non-text content counts), or a tool call.
  */
 import type { PromptResponse, SessionUpdate } from "@agentclientprotocol/sdk";
-import type { TurnEvent, TurnEventSink } from "@nathapp/nax-agent";
+import { normalizeTodoList, type TurnEvent, type TurnEventSink } from "@nathapp/nax-agent";
 import { createStreamScrubber } from "#src/client/stream-scrub";
 import { scrubSecrets } from "#src/client/text";
 import { createToolEvents } from "#src/client/tool-events";
@@ -198,6 +198,16 @@ export function createTurnCollector(emit: TurnEventSink | undefined, options: Co
           send({ type: "context_usage", used: update.used, size: update.size });
         }
         return;
+      case "plan": {
+        const mapped = update.entries.map((e: unknown) => {
+          if (typeof e !== "object" || e === null) return e;
+          const { content, status } = e as { content?: unknown; status?: unknown };
+          return { text: typeof content === "string" ? scrubSecrets(content, secrets) : content, status };
+        });
+        const { items } = normalizeTodoList(mapped, "lenient");
+        send({ type: "todo_list", source: "acp", items });
+        return;
+      }
       default:
         return;
     }

@@ -52,6 +52,8 @@ export interface NativeBackendOptions {
   readonly allowUnsandboxedCommands?: boolean;
   /** Keep a resumed or continued conversation when the model differs (ACP server model switch, S5-3). */
   readonly carryHistoryAcrossModels?: boolean;
+  /** Advertise the built-in `nax-todo__todo` tool (not for profile "none"); absent or false means no todo tool. */
+  readonly todo?: boolean;
   /**
    * Context compaction for the session's history. On by default: a history that
    * crosses `compactAtPercent` of the model's window is summarised (one billed
@@ -149,6 +151,7 @@ const OptionsSchema = z.strictObject({
   allowedTools: z.array(z.string().min(1)).optional(),
   allowUnsandboxedCommands: z.boolean().optional(),
   carryHistoryAcrossModels: z.boolean().optional(),
+  todo: z.boolean().optional(),
   compaction: compactionSettingsSchema.optional(),
 });
 

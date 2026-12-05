@@ -98,6 +98,7 @@ function activityOf(event: TurnEvent, toolNames: Map<string, string>): Activity 
     case "context_usage":
     case "compaction":
     case "tool_input_delta":
+    case "todo_list":
       return undefined;
   }
 }

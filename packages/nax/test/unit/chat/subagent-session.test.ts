@@ -174,6 +174,11 @@ describe("runSubagent session options", () => {
     expect(backendOptions().bashApproval).toBe(bashApproval);
   });
 
+  test("todo-tool US-005 AC-2 a subagent session never turns the todo tool on", async () => {
+    await run();
+    expect(backendOptions().todo).toBeUndefined();
+  });
+
   test("AC-5 allows unsandboxed fallback and commands", async () => {
     await run();
     expect(backendOptions().allowUnsandboxed).toBe(true);

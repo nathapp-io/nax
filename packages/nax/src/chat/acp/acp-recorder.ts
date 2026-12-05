@@ -27,6 +27,7 @@ import type {
   SendInput,
   SessionConfigureInput,
   SessionEvent,
+  TodoItem,
   TranscriptStore,
 } from "@nathapp/nax-agent";
 import { acpTurnMessages } from "./acp-history";
@@ -156,6 +157,11 @@ export function recordAcpTurns(session: AgentSession, options: RecordAcpTurnsInp
       const accepts = session.acceptsImages;
       if (accepts === undefined) return undefined;
       return (): Promise<boolean> => accepts.call(session);
+    },
+    get todos(): AgentSession["todos"] {
+      const read = session.todos;
+      if (read === undefined) return undefined;
+      return (): readonly TodoItem[] | undefined => read.call(session);
     },
     send(message: string, input?: SendInput): AsyncIterable<SessionEvent> {
       const payload = pendingHandoff === undefined ? message : `${pendingHandoff}${HANDOFF_SEPARATOR}${message}`;

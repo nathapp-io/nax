@@ -136,6 +136,17 @@ describe("recordAcpTurns send input", () => {
   });
 });
 
+describe("recordAcpTurns todos", () => {
+  test("todo-tool US-005 AC-8: todos?.() returns the wrapped session's list", () => {
+    const list = [{ text: "Plan", status: "pending" } as const];
+    const wrapper = wrap(stub([], { todos: () => list }).session);
+    expect(wrapper.todos?.()).toBe(list);
+  });
+  test("todos is undefined when the wrapped session has none", () => {
+    expect(wrap(stub().session).todos).toBeUndefined();
+  });
+});
+
 describe("recordAcpTurns acceptsImages", () => {
   test.each([true, false])("AC-6: acceptsImages resolves %p as the wrapped session's does", async (answer) => {
     const wrapper = wrap(stub([], { acceptsImages: async () => answer }).session);
