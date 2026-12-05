@@ -3,7 +3,7 @@
   "feature": "chat-transcript-readability",
   "branchName": "feat/chat-transcript-readability",
   "createdAt": "2026-12-05T12:35:21.095Z",
-  "updatedAt": "2026-12-05T12:35:21.095Z",
+  "updatedAt": "2026-12-05T12:52:26.740Z",
   "userStories": [
     {
       "id": "US-001",
@@ -41,14 +41,17 @@
         "refactor"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Straightforward pure helper extraction plus bounded argument/row formatting; existing card and layout seams provide direct regression tests without a new subsystem."
+        "reasoning": "Straightforward pure helper extraction plus bounded argument/row formatting; existing card and layout seams provide direct regression tests without a new subsystem.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/tool-card.ts",
@@ -70,7 +73,11 @@
         }
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "d493c5db634dba0bb47503b8ca609d4f5ff09659"
     },
     {
       "id": "US-002",
@@ -126,7 +133,10 @@
         "packages/nax/test/unit/tui/chat/tool-card-truncation.test.ts"
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1
     },
     {
       "id": "US-003",
@@ -186,7 +196,10 @@
         }
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1
     },
     {
       "id": "US-004",
@@ -244,7 +257,10 @@
         }
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1
     },
     {
       "id": "US-005",
@@ -306,7 +322,10 @@
         }
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1
     },
     {
       "id": "US-006",
@@ -365,7 +384,10 @@
         }
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1
     }
   ],
   "analysis": "Enhancement of the existing Bun/TypeScript React/Ink chat TUI, not a greenfield implementation. Graph-first navigation was unavailable because this host exposes no codebase-memory MCP tools; findings below were verified with repository reads and text searches. All implementation and test writes belong to packages/nax; packages/nax-agent is read-only context. The execution root is /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax. Goal: readable tool arguments, bounded collapsed output, explicit truncation, useful partial provider JSON, complete error and subagent previews, truthful resumed Agent summaries, and lossless display-width code wrapping. Done means the specified behavior is exercised through toolCardModel, replayHistory, renderMarkdown and layoutTranscript, without changing model-facing results, spill files, preview caps or transcript persistence.\n\nArchitecture and constraints: docs/architecture/ARCHITECTURE.md:145-146 documents the 600-line source and 800-line test hard limits; read that index and the scoped package instructions before implementation. packages/nax/package.json:15 wires the import-cycle and file-size gates; :50 defines the test runner, :81 defines check:all. Use bun:test, @/ imports in nax, pure functions for the new display helpers, named constants, and existing injectable seams for external behavior. No new dependency, process spawning, filesystem access or network operation is needed. Run package-scoped commands, never bare bun test or bun run nax; nax sessions already run their own gates. For targeted work outside the pipeline use bun test test/unit/tui/chat/<file>.test.ts --timeout=30000 from packages/nax. Coverage is a separate CI gate and must not be run inside NAX_SANDBOXED=1. Do not update generated agent instructions, gate baselines or unrelated packages.\n\nCard integration: packages/nax/src/tui/chat/tool-card.ts:25 defines CardLine with optional clip, :55 sets TOOL_ARG_LIMIT=60, :113 owns splitLines, :200 selects rawArg, :248 defines firstNonEmptyLine, :258 selects non-result summaries, :325 derives provider fields, :387 already detects a full preview byte cap, :421 caps Bash logical lines, :449 renders only Agent completion statistics/children, and :545 is the toolCardModel dispatch called by layout. toolCardModel currently wraps every non-result summary with hidden:0; US-004 must propagate errorRows' hidden count and expansion flag rather than only replacing an array of strings. Keep running Bash live-tail and running Agent behavior unchanged. Distinct Read/Write/Edit/Skill/Todo/ask_human summaries must not accidentally become generic provider cards. RunCommand is not Bash and keeps its current argument and summary.\n\nUS-001 prerequisites and dependencies: tool-card.ts is exactly 562 lines, so extraction precedes feature additions. Move splitLines and firstNonEmptyLine unchanged into card-text.ts, then DiffLine, diffLines and its commonPrefixLength/commonSuffixLength/diffLine helpers into tool-card-diff.ts. Re-export diffLines and DiffLine from tool-card.ts so packages/nax/src/tui/chat/ask-card.ts:20, AskCard.tsx:62 and layout.ts:68 retain their imports; chat-status.ts:21 also consumes toolTitle and must remain unaffected. New helper modules may import values from card-text and other leaf modules, never tool-card; CardLine may be imported type-only. Retain splitLines' current trailing-newline behavior so Edit/Write/Read counts and diff context do not regress. bash-command.ts changes only display: strip eligible leading cd segments from the first line before the existing 60-character elision, while expanded rows show the full original multiline command. Preserve non-string input fallback.\n\nTruncation and provider JSON: packages/nax-agent/src/tools/spill.ts:155-165 defines exactly three whole-line marker shapes, potentially before a kept tail or after a kept head. It must not be modified. packages/nax-agent/src/native/session/turn-event-emitter.ts:36 sets TOOL_RESULT_PREVIEW_BYTES=4096, and :89-90 redacts and byte-caps toolResultPreview; packages/nax-agent/src/index.ts:237 publicly exports the cap. Continue using those public helpers as-is. result-truncation.ts removes only the first exact marker line, returns its optional counts, and never opens or displays a spill path. US-002 recognizes markers only; US-003 adds Buffer.byteLength(preview, 'utf8') >= TOOL_RESULT_PREVIEW_BYTES using the original preview, not the marker-free body. A filled cap is intentionally treated as truncation even if the text happens to be complete. Keep the one muted truncation row outside all result/answer/error line caps and hiddenLines calculations; fallback summaries must use the marker-free body so a marker-only result says Done, not the spill marker.\n\npackages/nax/src/tui/chat/tool-result-fields.ts:183 first parses the whole text, then supports a JSON first line followed by verbatim instruction lines. Preserve that behavior: attempt resultFieldLines(body) before repair and repair only if undefined and truncated. closeTruncatedJson must scan escaped strings and bracket stacks, record candidate boundaries outside strings, and try candidates newest-first with the matching closers at that boundary. Never infer a cut numeric value or include an unfinished element. Only non-empty repaired containers become fields; empty-container or unrepaired results keep raw body rows. Complete JSON containers continue to use existing field formatting. No eval, generic LLM JSON repair or schema changes are appropriate. Beware of nested container cut points: the run-2 object's complete id survives even though its next key is unfinished.\n\nErrors: tool-card.ts:258 currently shows only a trimmed first non-empty error line. tool-card-error.ts must show that line in danger, then cap following non-blank lines at three plain clipped rows when collapsed; expanded retains subsequent blanks and all subsequent lines. Missing/blank previews remain failed; marker-only errors are failed plus the truncation row. Apply to every error tool, including Agent; do not route errors through the successful Agent or Bash summaries. Preserve the sandbox diagnostic line as ordinary visible error output.\n\nAgent/replay: packages/nax/src/tui/chat/transcript-model.ts:40 is the tool union member; :175-200 constructs live tools, and :233-261 finishes tools using event.preview. Add optional replayed?: true without setting it on live entries. packages/nax/src/tui/chat/history-replay.ts:63-81 reconstructs native calls with displayToolInput, toolResultPreview, empty children and identical saved timestamps; :86-102 separately reconstructs ACP lines; :137 indexes results and replays history. Only replayCall adds replayed:true. No stored transcript schema or session lifecycle changes are required. Successful Agent cards consume replayed to suppress fictional timing/counts, keep live completion statistics, and render marker-free answers as raw text. Expanded order is Done, muted children, plain answer, optional muted truncation. Collapsed hiddenLines adds withheld non-blank answer lines and children only. US-005 changes only pure session-history presentation, not session creation, authentication, access control, credentials or lifecycle; complexity remains medium, but three-session-tdd is retained to honor the requested session-related strategy override because replayHistory is modified.\n\nLayout and code wrapping: packages/nax/src/tui/chat/layout.ts:108 defines the expand hint, :143-156 renders replies with cutCode:true, :221-245 implements clip:true as one ellipsis-ended row, :248-259 maps summary tones, :287-295 draws hiddenLines, and :398 is layoutTranscript. Existing layout behavior already supplies clipped card rows and hidden hints; fix the model rather than duplicate row fitting. packages/nax/src/tui/chat/markdown.ts:47-65 exposes RenderMarkdownOptions, :87-96 carries BlockContext, :193-220 subtracts list/quote widths, :236-247 builds code frames and cuts code, and :314-320 carries options into rendering. Rename cutCode to wrapCode throughout production and tests; no compatibility alias is requested. Search confirmed production cutCode use is confined to markdown.ts and layout.ts, and direct test use to markdown.test.ts. packages/nax/src/tui/chat/wrap.ts:120-154 segments combined styled spans into graphemes, :409 implements word-oriented wrap that can discard spaces, and :454 implements cutSpans. Do not use word wrapping for code: code must be chunked strictly by display columns with whitespace and styled spans preserved, accounting separately for first-row and continuation prefixes. Reuse the existing column/style machinery where appropriate; ordinary prose wrapping must not change. packages/nax/src/tui/chat/styled-line.tsx:30 floors default widths at 10; respect explicit minWidth=8 and the reply's narrower content budget. packages/nax/src/tui/chat/syntax.ts:200 produces already-highlighted code spans, with keyword mapping at :76-84. Preserve colors across every break and sanitization already supplied by syntax/styled-line. Narrow blocks below 12 use the two-column prefix for every code row; at least 12 use the four-column continuation prefix. Top/bottom frames remain cut, not wrapped, when wrapCode is enabled. Update markdown header/options/context/codeBlockLines comments and both layout header and replyLines comments that describe cutting code.\n\nExisting tests and exact regression migrations: packages/nax/test/unit/tui/chat/tool-card.test.ts is 658 lines; :21 and :44 provide local toolEntry/okCard fixture patterns, :296-310 asserts existing error behavior and :365 onward exercises diffLines. US-001 changes only the existing collapsed Bash expected rows to clip:true and expanded Bash expected texts to ['$ ls', 'l1', 'l2', 'l3', 'l4', 'l5'], retaining hiddenLines=0. New Bash/argument/extraction cases go in bash-command.test.ts and tool-card-bash.test.ts rather than growing the original suite. US-002 adds result-truncation.test.ts and tool-card-truncation.test.ts; no existing marker fixtures need rewriting, and existing capped-provider expectations must remain unchanged until US-003. packages/nax/test/unit/tui/chat/tool-card-provider.test.ts:63-66 defines CAPPED_PRETTY/CAPPED_MINIFIED, :161 tests raw pretty fallback and :219 tests raw capped layout. US-003 renames the former to 'repairs a pretty-printed result the byte cap cut short into fields' and expects texts ['a: 1', 'b: 2', '… truncated'], last tone muted and hiddenLines=0; the latter keeps the clipped raw line assertions but expects three layout rows with the third ending in … truncated. Add closeTruncatedJson and repaired-card cases to result-truncation-json.test.ts. US-004 changes 'shows the first non-empty preview line' to expect [{text:'boom',tone:'danger'},{text:'more',tone:'plain',clip:true}], then adds tool-card-error.test.ts for card and hidden-hint behavior. US-005 adds replayed:true, and no other field change, to the exact Read-entry equality at packages/nax/test/unit/tui/chat/history-replay.test.ts:100; ACP replay cases already live in history-replay-acp.test.ts:18 and must stay unmarked. New Agent card and replay-to-layout cases go in tool-card-agent.test.ts. packages/nax/test/unit/tui/chat/markdown.test.ts is 682 lines; :662 and :670 must rename cut tests to wrap tests, pass wrapCode:true, retain the unconfigured whole-line assertion, assert reconstructed content contains anotherArgument and each row is bounded, and replace nested four-row equality with >4. At width 10 all code prefixes are two columns. packages/nax/test/unit/tui/chat/layout.test.ts is 790 lines; :351, :444 and :457 must be rewritten in place without adding lines: rename cut/one-line tests to wrapping names, require >3 rows for the fence and long.length > short.length for list/quote fences, preserving every width assertion. Additional wrapping behavior goes in markdown-code-wrap.test.ts, including TAILWORD through a real reply layout. Use _markdownDeps.highlight for deterministic style tests and restore the seam after each test. New files are the prescribed satellite suites; use established helper patterns and avoid monkey-patching globals.\n\nRisks and migration: the main risks are circular imports after extraction, growth past hard file limits, off-by-one hidden counts caused by status/command/truncation rows, stripping literal marker-like output, leaking a spill path through textSummary, repairing malformed non-truncated text, retaining partial numbers, dropping code whitespace, losing syntax colors, and overflowing nested/narrow blocks after prefixes. The optional replay flag is an in-memory additive distinction, so old stored sessions need no migration. The cutCode-to-wrapCode rename is internal and must be atomic with its callers/tests. No dependency bump, release, persisted-data migration, additional stored child/timing data, or nax-agent edit is needed. Preserve existing public diff imports, live running-card behavior, provider suffix instructions, non-target tool summaries, transcript immutability and identity-based layout caching. Regression tests must exercise both leaf algorithms and the actual card/replay/layout seams, not merely helper existence; demonstrate failing behavior before implementation. Execute the binding chain US-001 -> US-002 -> US-003, then US-004 and US-005 with both listed dependencies. US-006 has no dependencies and can run independently, but coordinate edits in layout.test.ts/markdown callers. Every failure-table case is included in its matching story's acceptanceCriteria, including marker-only Done/failed, unrepaired/empty-container JSON fallback, blank Agent answers and fitting code lines.\n\nRefine-pass adversarial audit: all 81 numbered spec acceptance criteria remain in their original stories. The following enumerates spec criterion number -> 1-based acceptanceCriteria position(s), including split compound assertions. US-001: 1->1,2; 2->3; 3->4; 4->5; 5->6; 6->7; 7->8; 8->9; 9->10; 10->11; 11->12; 12->13; 13->14; 14->15; 15->16,17; 16->18; 17->19,20; 18->21; 19->22. US-002: 1->1; 2->2; 3->3; 4->4; 5->5; 6->6; 7->7; 8->8; 9->9; 10->10; 11->11; 12->12; 13->13; 14->14; 15->15; 16->16; position 17 additionally makes the Bash empty-body failure-table behavior explicit. US-003: 1->1; 2->2; 3->3; 4->4; 5->5; 6->6; 7->7; 8->8; 9->9; 10->10; 11->11; 12->12,13; 13->14; 14->15; positions 16-17 additionally enumerate the no-repair and empty-container failure-table behavior with concrete previews. US-004: 1->1,2; 2->3,4; 3->5; 4->6; 5->7; 6->8; 7->9; 8->10,11; 9->12; 10->13. US-005: 1->1; 2->2; 3->3; 4->4; 5->5; 6->6; 7->7,8; 8->9,10; 9->11; 10->12; 11->13,14,15,16. US-006: 1->1; 2->2; 3->3; 4->4; 5->5; 6->6; 7->7,8; 8->9; 9->10; 10->11; 11->12,13. No spec criterion was deleted, reassigned or replaced by a suggested criterion. Regression qualifiers retained include the unchanged first-line fallback for cd-only/whitespace suffixes, the escaped-quote explanation, withheld run-2 field line, the resultFieldLines('[1]') formatting anchor (clarified to its sole returned line, because the API returns an array), no clipping on expanded Agent rows, continuation keyword colors, and inclusion of the narrow top frame.\n\nNegative-path audit: US-001 covers cd-only/empty remainder and non-string command; US-002 covers no marker, a marker-like substring and marker-only output; US-003 covers non-JSON, escaped quotes, cut final numbers and empty-container fallback; US-004 covers absent/blank/marker-only errors; US-005 covers absent answer data and ACP's negative replay-provenance branch; US-006 covers the negative opt-in branch (without wrapCode the complete over-wide code line stays whole), narrow-width constraints and CJK overflow. Each criterion observes a returned model/value or rendered StyledLine text/style/count; no quality-gate or test-existence criterion was added. All seven failure-table rows map to these existing criteria. All spec-recommended context files are included in each story within the five-file cap; US-002 and US-004 additionally reference upstream card-text.ts, not an output of their own story. All expectedFiles are the prescribed new files only. Dependencies and workdirs match the binding table exactly; US-004 and US-005 intentionally do not depend on each other. All 11 feature-level out-of-scope items were checked against spec.md and retained verbatim in the top-level array, with nearby display/persistence boundaries echoed in the relevant Scope sections. Refine corrections: fixed package-script citations, made marker-helper string parameters and JSON-field array semantics explicit, concretized fallback assertions, and reduced routing for the fully specified local JSON scanner to medium/tdd-simple. US-005 remains medium with three-session-tdd solely to honor the requested session-related override, not because this display-only work introduces authentication or lifecycle risk. US-006 remains complex/three-session-tdd-lite because wrap.ts's existing fill groups words and discards separators, whereas this change requires a lossless styled display-column primitive across nested budgets and distinct first/continuation prefixes; it cannot safely be implemented by simply selecting the existing wrap function.",
