@@ -3,7 +3,7 @@
   "feature": "todo-tool",
   "branchName": "feat/todo-tool",
   "createdAt": "2026-12-05T03:20:19.990Z",
-  "updatedAt": "2026-12-05T04:18:02.052Z",
+  "updatedAt": "2026-12-05T04:24:12.544Z",
   "userStories": [
     {
       "id": "US-001",
@@ -308,14 +308,17 @@
       "dependencies": [
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Multiple composition/wrapper modules expose session state and protect built-in provider names; the session/access-control override requires strict isolation."
+        "reasoning": "Multiple composition/wrapper modules expose session state and protect built-in provider names; the session/access-control override requires strict isolation.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/chat/open-chat-session.ts",
@@ -335,7 +338,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "bb9c14b5167a2ed6191b232929c56a3cfe74b6ea"
     },
     {
       "id": "US-006",
