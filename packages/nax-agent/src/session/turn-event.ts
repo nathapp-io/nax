@@ -1,3 +1,5 @@
+import type { TodoItem } from "./todo-list.ts";
+
 /**
  * Per-turn events a backend pushes to `SendTurnOpts.onTurnEvent` (S3 spec
  * 5.3, 5.4). Backend-neutral: the S3 facade adds `sessionId`, `turnId`, `at`
@@ -63,7 +65,9 @@ export type TurnEvent =
     }
   /** Current context occupancy, independent of per-call or per-turn billing totals. */
   | { readonly type: "context_usage"; readonly used: number; readonly size: number }
-  | { readonly type: "compaction"; readonly reason: "proactive" | "overflow" };
+  | { readonly type: "compaction"; readonly reason: "proactive" | "overflow" }
+  /** The whole todo list, replacing any earlier one. */
+  | { readonly type: "todo_list"; readonly source: "tool" | "acp"; readonly items: readonly TodoItem[] };
 
 /** The per-turn sink. Called synchronously; a throw or a rejected promise is contained by the backend. */
 export type TurnEventSink = (event: TurnEvent) => void;

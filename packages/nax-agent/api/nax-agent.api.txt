@@ -341,10 +341,14 @@ type StoredEntry
 type SystemOneClientOptions
 type SystemOneQuestion
 type SystemOneRequest
+TODO_MAX_ITEMS
+TODO_MAX_TEXT
 TOOL_CALL_INPUT_BYTES
 TOOL_RESULT_PREVIEW_BYTES
 type TerminalAuthOptions
 type TerminalStyle
+type TodoItem
+type TodoStatus
 type TokenUsage
 type ToolAuditHeader
 type ToolAuditSink
@@ -487,6 +491,7 @@ newSessionKey
 nodeRuntime
 normalizeExec
 normalizeManagerBinary
+normalizeTodoList
 openShadowTap
 parseAnswer
 parseChoiceQuestions

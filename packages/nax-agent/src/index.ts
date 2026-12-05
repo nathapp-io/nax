@@ -461,6 +461,8 @@ export type { SteerChannel, SteerResult } from "#src/session/steer-channel";
 export { attachTurnSpend, type FailedTurnSpend, readTurnSpend } from "#src/session/turn-spend";
 export type { JSONSchema, ToolDescriptor } from "#src/session/tool-descriptor";
 export { createTurnDeadline, type TurnDeadline } from "#src/session/turn-deadline";
+export { normalizeTodoList, TODO_MAX_ITEMS, TODO_MAX_TEXT } from "#src/session/todo-list";
+export type { TodoItem, TodoStatus } from "#src/session/todo-list";
 export type { TurnEvent, TurnEventSink } from "#src/session/turn-event";
 export {
   adaptProviderTool,

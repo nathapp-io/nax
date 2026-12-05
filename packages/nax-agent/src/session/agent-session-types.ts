@@ -13,6 +13,7 @@ import type { WebCallAssessment, WebGuardDecision } from "#src/web/guard";
 import type { ChoiceAnswer, ChoiceQuestion } from "./choice-questions.ts";
 import type { SendInput } from "./image-input.ts";
 import type { BackendInfo, SessionBackend } from "./session-backend.ts";
+import type { TodoItem } from "./todo-list.ts";
 import type { JSONSchema } from "./tool-descriptor.ts";
 
 /**
@@ -220,6 +221,8 @@ export type SessionEventBody =
   /** Current context occupancy, independent of per-call or per-turn billing totals. */
   | { readonly type: "context_usage"; readonly used: number; readonly size: number }
   | { readonly type: "compaction"; readonly reason: "proactive" | "overflow" }
+  /** The whole todo list, replacing any earlier one. */
+  | { readonly type: "todo_list"; readonly source: "tool" | "acp"; readonly items: readonly TodoItem[] }
   | {
       readonly type: "turn_end";
       readonly status: TurnEndStatus;

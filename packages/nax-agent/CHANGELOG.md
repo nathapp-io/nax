@@ -4,6 +4,15 @@ All notable changes to `@nathapp/nax-agent` are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While the version is `0.x`, a minor
 release may change the public API.
 
+## [Unreleased]
+
+### Added
+
+- Todo list types `TodoItem` and `TodoStatus`, the constants `TODO_MAX_ITEMS` and `TODO_MAX_TEXT`,
+  and `normalizeTodoList(entries, "strict" | "lenient")`.
+- A `todo_list` session event (`source: "tool" | "acp"`, whole list in `items`) on `SessionEventBody`
+  and `TurnEvent`.
+
 ## [0.95.5] - 2026-12-04
 
 ### Changed
