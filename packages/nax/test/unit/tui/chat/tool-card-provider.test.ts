@@ -154,14 +154,11 @@ describe("provider result fallbacks", () => {
     expect(model.summary).toEqual([{ text: '{"error":"boom"}', tone: "danger" }]);
   });
 
-  test("AC-13 falls back to the raw lines of a result the byte cap cut short", () => {
+  test("repairs a pretty-printed result the byte cap cut short into fields", () => {
     const model = card({ preview: CAPPED_PRETTY });
-    expect(model.summary).toEqual([
-      { text: "{", tone: "plain", clip: true },
-      { text: '  "a": 1,', tone: "plain", clip: true },
-      { text: '  "b": 2,', tone: "plain", clip: true },
-    ]);
-    expect(model.hiddenLines).toBe(1);
+    expect(texts(model)).toEqual(["a: 1", "b: 2", "… truncated"]);
+    expect(model.summary.at(-1)).toEqual({ text: "… truncated", tone: "muted" });
+    expect(model.hiddenLines).toBe(0);
   });
 
   test.each(['"ok"', "42", "true", "null"])("AC-14 treats the JSON scalar %s as text", (scalar) => {
@@ -220,10 +217,11 @@ describe("layoutTranscript provider result cards", () => {
 
   test("AC-12 clips a result the byte cap cut short as raw text, not fields", () => {
     const rows = layoutOf(toolEntry({ preview: CAPPED_MINIFIED }), 40);
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(3);
     const summary = rows[1] ?? "";
     expect(summary.startsWith('  ⎿  {"log":"')).toBe(true);
     expect(summary.endsWith("…")).toBe(true);
     expect(displayWidth(summary)).toBeLessThanOrEqual(40);
+    expect(rows[2]?.endsWith("… truncated")).toBe(true);
   });
 });

@@ -13,7 +13,7 @@ import { SKILL_BASE_DIR_PREFIX } from "@/resources";
 import { bashCommandArg, bashCommandRows } from "./bash-command";
 import { firstNonEmptyLine, splitLines } from "./card-text";
 import { formatDuration } from "./duration";
-import { splitTruncationMarker, type TruncationMarker, type TruncationSplit, truncationRow } from "./result-truncation";
+import { closeTruncatedJson, splitTruncationMarker, type TruncationMarker, truncationRow } from "./result-truncation";
 import { type DiffLine, diffLines } from "./tool-card-diff";
 import { resultFieldLines } from "./tool-result-fields";
 import { isProviderTool, providerToolTitle } from "./tool-titles";
@@ -296,18 +296,36 @@ function previewLines(entry: ToolEntry): readonly string[] {
 }
 
 /**
- * A card's result: its text without the model-facing truncation marker nax-agent appends
- * when it cut the result for the model, plus that marker's byte counts. The marker is not
- * output — drawn as a line it reads as one, and the JSON it interrupted no longer parses —
- * so every summary that reads an ok Bash or provider result reads this body instead.
+ * A card's result: the marker-free `body`, the `marker` it carried (absent when it carried
+ * none), and whether the result was cut short — by a marker line, or by the preview filling
+ * the byte cap, which leaves no marker to read. See `result-truncation.ts` for why a card
+ * reads the body rather than the preview.
  */
-function resultOf(entry: ToolEntry): TruncationSplit {
-  return splitTruncationMarker(previewText(entry));
+interface CardResult {
+  readonly body: string;
+  readonly marker?: TruncationMarker;
+  readonly truncated: boolean;
 }
 
-/** The one row a truncated result ends with; nothing when the result carried no marker. */
-function truncationTail(marker: TruncationMarker | undefined): readonly CardLine[] {
-  return marker === undefined ? [] : [muted(truncationRow(marker))];
+/** The result a card reads: marker-free, and saying whether nax-agent cut it short. */
+function resultOf(entry: ToolEntry): CardResult {
+  const preview = previewText(entry);
+  const split = splitTruncationMarker(preview);
+  return {
+    body: split.body,
+    marker: split.marker,
+    truncated: split.marker !== undefined || filledPreviewCap(preview),
+  };
+}
+
+/** Whether a preview filled the byte cap nax-agent applies, so more of the result was cut. */
+function filledPreviewCap(preview: string): boolean {
+  return Buffer.byteLength(preview, "utf8") >= TOOL_RESULT_PREVIEW_BYTES;
+}
+
+/** The one row a truncated result ends with; nothing when the result was kept whole. */
+function truncationTail(result: CardResult): readonly CardLine[] {
+  return result.truncated ? [muted(truncationRow(result.marker))] : [];
 }
 
 /** What a tool with no result text of its own reports: its first body line, or `Done`. */
@@ -319,8 +337,8 @@ function textSummary(entry: ToolEntry): Capped<CardLine> {
  * A result whose whole text was the marker: `Done` for the body that is left, then the
  * truncation row saying what became of the rest.
  */
-function emptyResult(result: TruncationSplit): Capped<CardLine> {
-  return { shown: [muted(DONE), ...truncationTail(result.marker)], hidden: 0 };
+function emptyResult(result: CardResult): Capped<CardLine> {
+  return { shown: [muted(DONE), ...truncationTail(result)], hidden: 0 };
 }
 
 /**
@@ -331,9 +349,28 @@ function showsResultFields(name: string): boolean {
   return isProviderTool(name) && name !== AGENT_RUN_TOOL && name !== SKILL_LOAD_TOOL;
 }
 
-/** A provider result's lines: its fields when the text is JSON, otherwise the result's own lines. */
-function providerResultLines(body: string): readonly string[] {
-  return resultFieldLines(body) ?? textLines(body);
+/**
+ * The field lines of the JSON a body nax-agent cut short still closes to, or undefined when
+ * repair recovers nothing to show — no value at all, or an empty `{}` / `[]`.
+ */
+function repairedFields(body: string): readonly string[] | undefined {
+  const value = closeTruncatedJson(body)?.value;
+  const holdsSomething = Array.isArray(value)
+    ? value.length > 0
+    : isPlainObject(value) && Object.keys(value).length > 0;
+  return holdsSomething ? resultFieldLines(JSON.stringify(value)) : undefined;
+}
+
+/**
+ * A provider result's lines: its fields when the text is JSON, otherwise — for a result
+ * nax-agent cut short — the fields of the JSON it still closes to, and only then its own
+ * lines. A result under the cap is never repaired: one that is not JSON is shown as it came.
+ */
+function providerResultLines(result: CardResult): readonly string[] {
+  const fields = resultFieldLines(result.body);
+  if (fields !== undefined) return fields;
+  const repaired = result.truncated ? repairedFields(result.body) : undefined;
+  return repaired ?? textLines(result.body);
 }
 
 /** One row of a result summary: plain, and clipped to a single row while the card is collapsed. */
@@ -343,32 +380,28 @@ function resultRow(text: string, expanded: boolean): CardLine {
 
 /**
  * The first `limit` result lines, each clipped while the card is collapsed, then the
- * truncation row when the result was one the model saw truncated. The truncation row is
- * muted and unclipped, and `hidden` never counts it: it is not a line of the result.
+ * truncation row when nax-agent cut the result short. The truncation row is muted and
+ * unclipped, and `hidden` never counts it: it is not a line of the result.
  */
-function resultRows(
-  result: TruncationSplit,
-  lines: readonly string[],
-  limit: number,
-  expanded: boolean,
-): Capped<CardLine> {
+function resultRows(result: CardResult, lines: readonly string[], limit: number, expanded: boolean): Capped<CardLine> {
   const rows = capped(lines, limit, expanded);
   return {
-    shown: [...rows.shown.map((text) => resultRow(text, expanded)), ...truncationTail(result.marker)],
+    shown: [...rows.shown.map((text) => resultRow(text, expanded)), ...truncationTail(result)],
     hidden: rows.hidden,
   };
 }
 
 /**
- * A provider tool's result: its fields (or, for a result that is not JSON, its own lines), the
- * first `PROVIDER_PREVIEW_LINES` of them while collapsed. Every collapsed row is clipped, so a
- * long minified line ends in an ellipsis instead of growing the card by a paragraph; expanded,
- * every line is drawn whole and a wide one wraps. A result the model saw truncated ends with
- * the truncation row, and one that held nothing but the marker keeps `Done` before it.
+ * A provider tool's result: its fields (or, for a result that is not JSON, the fields a repair
+ * recovers from it, and then its own lines), the first `PROVIDER_PREVIEW_LINES` of them while
+ * collapsed. Every collapsed row is clipped, so a long minified line ends in an ellipsis
+ * instead of growing the card by a paragraph; expanded, every line is drawn whole and a wide
+ * one wraps. A result nax-agent cut short ends with the truncation row, and one that held
+ * nothing but the marker keeps `Done` before it.
  */
 function providerSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
   const result = resultOf(entry);
-  const lines = providerResultLines(result.body);
+  const lines = providerResultLines(result);
   if (lines.length === 0) return emptyResult(result);
   return resultRows(result, lines, PROVIDER_PREVIEW_LINES, expanded);
 }
@@ -407,14 +440,12 @@ function imageReadSummary(preview: string): string | undefined {
   return `image · ${describeImageParts({ mimeType, ...pixels, bytes: Number(bytes) })}`;
 }
 
-/** `+` marks a preview that filled the byte cap nax-agent applies, so its count is a floor. */
 /**
- * `<verb> N lines` over `counted`, with `+` when `preview` filled the result byte cap (more was cut).
- * Read and Skill share it so their counts cannot drift.
+ * `<verb> N lines` over `counted`, with `+` when `preview` filled the result byte cap (more was
+ * cut). Read and Skill share it so their counts cannot drift.
  */
 function countedLines(verb: string, counted: string, preview: string): CardLine {
-  const filledCap = Buffer.byteLength(preview, "utf8") >= TOOL_RESULT_PREVIEW_BYTES;
-  return muted(`${verb} ${linesLabel(lineCount(counted), filledCap ? "+" : "")}`);
+  return muted(`${verb} ${linesLabel(lineCount(counted), filledPreviewCap(preview) ? "+" : "")}`);
 }
 
 function readSummary(entry: ToolEntry): Capped<CardLine> {
@@ -449,9 +480,9 @@ function skillSummary(entry: ToolEntry): Capped<CardLine> {
 /**
  * A Bash card's rows. Collapsed it shows the first `BASH_PREVIEW_LINES` result lines, each
  * clipped to one row; expanded it lists the whole command above every result line. A result
- * the model saw truncated ends with the truncation row instead of the marker line, and a
- * result that held only the marker keeps `Done` before it. The command rows and the
- * truncation row are never counted by `hiddenLines`, which withholds result lines only.
+ * nax-agent cut short ends with the truncation row instead of the marker line, and a result
+ * that held only the marker keeps `Done` before it. The command rows and the truncation row
+ * are never counted by `hiddenLines`, which withholds result lines only.
  */
 function bashSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
   const commandRows = expanded ? bashCommandRowsFor(entry) : [];

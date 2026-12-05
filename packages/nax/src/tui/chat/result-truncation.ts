@@ -1,12 +1,18 @@
 /**
- * The model-facing truncation marker, read back off a tool result, and the one row a card
- * shows in its place (chat-transcript-readability US-002).
+ * The model-facing truncation marker, read back off a tool result, the one row a card shows
+ * in its place (chat-transcript-readability US-002), and the fields a result cut short by the
+ * preview cap still holds (US-003).
  *
  * nax-agent caps a large tool result before the model sees it and appends a marker line
  * naming the spill file and both byte counts (`packages/nax-agent/src/tools/spill.ts`,
  * `markerShapes`). The marker is model-facing: drawn in a card it reads as output, and the
  * JSON it interrupted no longer parses. So a card takes that line off the result before it
  * builds its lines, and says the same thing once, at the end, in `truncationRow`'s words.
+ *
+ * A result larger than `TOOL_RESULT_PREVIEW_BYTES` carries no marker at all: the preview is a
+ * plain slice of the result, so a provider's JSON reaches the card cut mid-value and parses as
+ * nothing. `closeTruncatedJson` reads the fields such a text still holds, cutting only at
+ * points where the text is already complete.
  *
  * This is a leaf module. It imports nothing — in particular nothing from `tool-card.ts` —
  * so the card model can use it without joining an import cycle.
@@ -16,6 +22,19 @@
 export interface TruncationMarker {
   readonly shownBytes?: number;
   readonly totalBytes?: number;
+}
+
+/** A JSON value recovered from a text; the wrapper keeps "not JSON" apart from the JSON value `null`. */
+export interface ClosedJson {
+  readonly value: unknown;
+}
+
+/** A place outside a string where the text can be cut, and the brackets still open there. */
+interface CutPoint {
+  /** Where the candidate's own text stops: the cut point's index in the text. */
+  readonly end: number;
+  /** The closer every bracket still open at that point needs, innermost first. */
+  readonly closers: string;
 }
 
 /** A result text with any marker line taken off it, and the marker that was there. */
@@ -42,6 +61,18 @@ const FULL_OUTPUT_SHAPE =
 const COUNTED_SHAPE = /^\.\.\. \[truncated: showing (\d+) of (\d+) bytes\]$/;
 /** `... [truncated]` — the narrowest shape, and the fallback when a shape cannot fit. */
 const BARE_SHAPE = /^\.\.\. \[truncated\]$/;
+
+/** The bracket that closes each opener: the only two characters a repairable text can open with. */
+const CLOSERS: ReadonlyMap<string, string> = new Map([
+  ["{", "}"],
+  ["[", "]"],
+]);
+/** The character that opens and closes a JSON string. */
+const QUOTE = '"';
+/** Inside a string, the character that makes the next one literal — a quote or a backslash. */
+const ESCAPE = "\\";
+/** Outside a string, the character whose cut point is the text before it. */
+const COMMA = ",";
 
 /** The two counts a matched shape captured, in the order every shape writes them. */
 function countsFrom(match: RegExpExecArray): TruncationMarker {
@@ -86,4 +117,81 @@ export function truncationRow(marker: TruncationMarker | undefined): string {
   const totalBytes = marker?.totalBytes;
   if (shownBytes === undefined || totalBytes === undefined) return TRUNCATED;
   return `${TRUNCATED}${SHOWING}${shownBytes} of ${totalBytes}${BYTES}`;
+}
+
+/** The value a text parses to; undefined when it is not JSON (the JSON value `null` is one). */
+function parseValue(text: string): ClosedJson | undefined {
+  try {
+    return { value: JSON.parse(text) };
+  } catch {
+    // Not JSON: the caller falls back to the result's own lines.
+    return undefined;
+  }
+}
+
+/** The closer every bracket still open at a point needs, innermost first. */
+function openClosers(open: readonly string[]): string {
+  return [...open].reverse().join("");
+}
+
+/**
+ * Every place the text can be cut outside a string: right after an opening bracket, right
+ * before a comma, and right after a closing bracket. A backslash escapes the character after
+ * it, so a quote inside a string does not end one and a comma inside a string is text.
+ */
+function cutPoints(text: string): readonly CutPoint[] {
+  const open: string[] = [];
+  const points: CutPoint[] = [];
+  let inString = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text.charAt(index);
+    if (inString) {
+      if (char === ESCAPE) index += 1;
+      else if (char === QUOTE) inString = false;
+      continue;
+    }
+    if (char === QUOTE) {
+      inString = true;
+      continue;
+    }
+    const closer = CLOSERS.get(char);
+    if (closer !== undefined) {
+      open.push(closer);
+      points.push({ end: index + 1, closers: openClosers(open) });
+      continue;
+    }
+    if (char === COMMA) {
+      points.push({ end: index, closers: openClosers(open) });
+      continue;
+    }
+    if (char === "}" || char === "]") {
+      open.pop();
+      points.push({ end: index + 1, closers: openClosers(open) });
+    }
+  }
+  return points;
+}
+
+/**
+ * The value of JSON text that was cut short — the preview cap cutting a result mid-value —
+ * or undefined for text that is not JSON at all.
+ *
+ * Text that parses whole is returned as it is. Otherwise the text is closed at the last cut
+ * point it holds and tried again, walking back towards the start until a candidate parses:
+ * the cut point's own text, its trailing whitespace dropped, plus the closers of every bracket
+ * still open there. Everything after the last cut point is dropped whole, an unclosed string
+ * and a half-written number included, so no value is ever guessed at.
+ */
+export function closeTruncatedJson(text: string): ClosedJson | undefined {
+  const whole = parseValue(text);
+  if (whole !== undefined) return whole;
+  if (!CLOSERS.has(text.trimStart().charAt(0))) return undefined;
+  const points = cutPoints(text);
+  for (let index = points.length - 1; index >= 0; index -= 1) {
+    const point = points[index];
+    if (point === undefined) continue;
+    const parsed = parseValue(`${text.slice(0, point.end).trimEnd()}${point.closers}`);
+    if (parsed !== undefined) return parsed;
+  }
+  return undefined;
 }
