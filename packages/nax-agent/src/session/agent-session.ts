@@ -483,6 +483,7 @@ async function assemble(
       turnTimeoutSeconds: options.turnTimeoutSeconds,
       metadata: options.metadata,
       openSignal: closeController.signal,
+      emit: (body) => slot.turn?.emit(body),
     });
   } finally {
     unlink();

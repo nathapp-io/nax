@@ -15,6 +15,7 @@ import type { TranscriptDoc } from "#src/native/session/transcript-types";
 import type { TurnRetryConfig } from "#src/native/session/turn-retry";
 import { NativeSessionAdapter } from "#src/native/session-adapter";
 import { type ResolvedProviderTools, resolveProviderTools } from "#src/tools/provider-advertise";
+import { createTodoProvider } from "#src/tools/todo-provider";
 import { AgentSessionError } from "./agent-session-errors.ts";
 import type { TurnTimeoutSeconds } from "./agent-session-types.ts";
 import {
@@ -91,6 +92,19 @@ function checkResumeModel(doc: TranscriptDoc, sessionId: string, model: string):
   }
 }
 
+async function resolveSessionProviders(
+  raw: NativeBackendOptions,
+  ctx: BackendOpenContext,
+): Promise<ResolvedProviderTools | undefined> {
+  if (ctx.profile === "none" || (raw.toolProviders === undefined && raw.todo !== true)) return undefined;
+  return resolveProviderTools(
+    [...(raw.todo === true ? [createTodoProvider(ctx.emit)] : []), ...(raw.toolProviders ?? [])],
+    SESSION_STAGE,
+    ctx.workdir,
+    raw.allowedTools !== undefined ? { admits: providerAdmits(raw.allowedTools) } : undefined,
+  );
+}
+
 async function openNative(resolved: ResolvedNativeOptions, ctx: BackendOpenContext): Promise<OpenedBackend> {
   const raw = resolved.raw;
   if (ctx.resume !== undefined && raw.carryHistoryAcrossModels !== true)
@@ -115,15 +129,7 @@ async function openNative(resolved: ResolvedNativeOptions, ctx: BackendOpenConte
     webExposure: raw.hostPorts?.webExposure,
   });
   const bashApproval = effectiveBashApproval(profileMode, posture.askWhenSandboxDown, sandbox.kind);
-  const providerTools =
-    ctx.profile === "none" || raw.toolProviders === undefined
-      ? undefined
-      : await resolveProviderTools(
-          raw.toolProviders,
-          SESSION_STAGE,
-          ctx.workdir,
-          raw.allowedTools !== undefined ? { admits: providerAdmits(raw.allowedTools) } : undefined,
-        );
+  const providerTools = await resolveSessionProviders(raw, ctx);
   for (const failure of providerTools?.failures ?? []) {
     getLogger().warn("session", "Tool provider skipped", { sessionId: ctx.sessionId, ...failure });
   }

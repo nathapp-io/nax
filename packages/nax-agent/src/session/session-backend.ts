@@ -14,6 +14,7 @@ import type {
   CompactResult,
   EmbedderTool,
   SessionConfigureInput,
+  SessionEventBody,
   TurnTimeoutSeconds,
 } from "./agent-session-types.ts";
 import type { ChoiceAskResult, ChoiceQuestion } from "./choice-questions.ts";
@@ -111,6 +112,8 @@ export interface BackendOpenContext {
    * native reaches the same text through `OpenSessionOpts.providerInstructions`.
    */
   readonly providerInstructions?: string;
+  /** Emits a body into the live turn's event stream; dropped without error when no turn is live. */
+  readonly emit?: (body: SessionEventBody) => void;
 }
 
 export interface OpenedBackend {

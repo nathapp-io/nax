@@ -14,6 +14,10 @@ release may change the public API.
   and `TurnEvent`.
 - Optional `AgentSession.todos?()`: the current todo list (or `undefined`), kept from `todo_list`
   events and rebuilt from the stored transcript on resume.
+- The `todo` native backend option: `todo: true` advertises the built-in `nax-todo__todo` tool
+  (not for profile `none`; list it in `allowedTools` to keep it). Each valid call emits one
+  `todo_list` event.
+- Optional `BackendOpenContext.emit`, which a backend uses to put an event body into the live turn.
 
 ## [0.95.5] - 2026-12-04
 
