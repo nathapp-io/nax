@@ -72,6 +72,8 @@ export interface ClaimTurnHooks extends SendInput {
    * otherwise, so the adapter's `sendTurn` options carry no `steers` key at all.
    */
   readonly steers?: SteerChannel;
+  /** Called with every event body at emit time, before it is queued. */
+  readonly onEvent?: (body: SessionEventBody) => void;
 }
 
 type TurnEndBody = Extract<SessionEventBody, { readonly type: "turn_end" }>;
@@ -245,6 +247,7 @@ export function claimTurn(ctx: TurnRunContext, message: string, hooks: ClaimTurn
     onStall: () => controller.abort(abortReason(STALLED, "consumer stalled")),
   });
   const emit = (body: SessionEventBody): void => {
+    hooks.onEvent?.(body);
     const at = new Date(_agentSessionDeps.now()).toISOString();
     channel.push({ sessionId: ctx.sessionId, turnId, at, metadata: ctx.metadata, ...body });
   };

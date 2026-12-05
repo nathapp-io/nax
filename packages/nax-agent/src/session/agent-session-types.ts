@@ -311,6 +311,8 @@ export interface AgentSession {
   readonly backend: BackendInfo;
   /** Set after each `turn_end`; on resume, `interrupted` when a dead process left a turn running. Undefined otherwise. */
   readonly lastTurn: { readonly turnId: string; readonly status: TurnEndStatus } | undefined;
+  /** The current todo list, or undefined when there is none. Optional: hosts call `session.todos?.()`. */
+  todos?(): readonly TodoItem[] | undefined;
   /** Claims the session's single turn slot synchronously; the turn starts on the first `next()`. */
   send(message: string, input?: SendInput): AsyncIterable<SessionEvent>;
   /** Whether the current backend/model reads images. The facade always provides this method. */

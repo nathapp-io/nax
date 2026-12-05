@@ -12,6 +12,8 @@ release may change the public API.
   and `normalizeTodoList(entries, "strict" | "lenient")`.
 - A `todo_list` session event (`source: "tool" | "acp"`, whole list in `items`) on `SessionEventBody`
   and `TurnEvent`.
+- Optional `AgentSession.todos?()`: the current todo list (or `undefined`), kept from `todo_list`
+  events and rebuilt from the stored transcript on resume.
 
 ## [0.95.5] - 2026-12-04
 

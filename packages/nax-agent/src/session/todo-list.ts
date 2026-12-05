@@ -1,3 +1,6 @@
+import type { TranscriptDoc } from "#src/native/session/transcript-types";
+import type { SessionEventBody } from "./agent-session-types.ts";
+
 /**
  * Todo list vocabulary and normalisation. The list is always sent and stored
  * whole; every consumer replaces, never merges. `strict` backs the native tool
@@ -72,4 +75,47 @@ export function normalizeTodoList(entries: unknown, mode: "lenient"): LenientRes
 export function normalizeTodoList(entries: unknown, mode: "strict" | "lenient"): StrictResult | LenientResult;
 export function normalizeTodoList(entries: unknown, mode: "strict" | "lenient"): StrictResult | LenientResult {
   return mode === "strict" ? strict(entries) : lenient(entries);
+}
+
+/** The replace-or-clear rule: a todo_list event replaces the list, an empty one clears it. */
+export function applyTodoEvent(
+  current: readonly TodoItem[] | undefined,
+  body: SessionEventBody,
+): readonly TodoItem[] | undefined {
+  if (body.type !== "todo_list") return current;
+  return body.items.length === 0 ? undefined : body.items;
+}
+
+const TODO_TOOL = "nax-todo__todo";
+
+function isSuccessText(content: string): boolean {
+  return content.startsWith("Todo updated:") || content === "Todo cleared.";
+}
+
+/**
+ * Seeds a resumed session's list: the newest todo call whose stored result is a
+ * success of the tool itself is selected (no fallback to older calls after
+ * that); its input items must pass strict normalisation and be nonempty.
+ */
+function successfulTodoCalls(messages: TranscriptDoc["messages"]): readonly { readonly input: unknown }[] {
+  const succeeded = new Set<string>();
+  for (const m of messages) {
+    if (m.role === "tool-result" && m.isError !== true && isSuccessText(m.content)) succeeded.add(m.toolCallId);
+  }
+  const calls: { readonly input: unknown }[] = [];
+  for (const m of messages) {
+    if (m.role !== "assistant") continue;
+    for (const c of m.toolCalls ?? []) {
+      if (c.name === TODO_TOOL && succeeded.has(c.id)) calls.push({ input: c.input });
+    }
+  }
+  return calls;
+}
+
+export function todoListFromHistory(messages: TranscriptDoc["messages"]): readonly TodoItem[] | undefined {
+  const newest = successfulTodoCalls(messages).at(-1);
+  if (newest === undefined) return undefined;
+  const entries = isRecord(newest.input) ? newest.input.items : undefined;
+  const normalised = normalizeTodoList(entries, "strict");
+  return normalised.ok && normalised.items.length > 0 ? normalised.items : undefined;
 }
