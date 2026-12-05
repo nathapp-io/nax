@@ -60,6 +60,13 @@ export type TranscriptEntry =
       liveTail?: readonly string[];
       endedAt?: string;
       children: readonly ToolChild[];
+      /**
+       * The entry was rebuilt from a stored transcript by `replayCall`, not observed live. A
+       * resume cannot reconstruct a run's children or its span, so its card must not state
+       * counts it does not have — see `agentSummary`. Display provenance only: it is never
+       * persisted, and ACP replay and live entries never carry it.
+       */
+      replayed?: true;
     }
   | { kind: "notice"; text: string }
   | { kind: "warning"; text: string }

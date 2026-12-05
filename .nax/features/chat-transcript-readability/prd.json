@@ -1,0 +1,428 @@
+{
+  "project": "nax-monorepo",
+  "feature": "chat-transcript-readability",
+  "branchName": "feat/chat-transcript-readability",
+  "createdAt": "2026-12-05T12:35:21.095Z",
+  "updatedAt": "2026-12-05T13:58:48.066Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Bash cards show the real command and clip collapsed output rows",
+      "description": "**Goal** — Show the meaningful Bash command in the argument, bound collapsed output to one row per line, and reveal the complete command when expanded.\n\n**Motivation** — F1: every Bash card in a `/nax-finish` session reads `Bash(cd /Users/…/nax/r…)`. `rawArg` takes the command's first line, the agent's `cd <repo> && ` prefix fills the 60-character `TOOL_ARG_LIMIT`, and the command itself is never visible.\n\n**Approach** — `tool-card.ts` is at 562 of the 600-line source limit (`bun run check:file-sizes`). US-001 first moves the private text helpers `splitLines` and `firstNonEmptyLine` into a new leaf module `card-text.ts`, which imports nothing from `tool-card.ts`. It then moves `diffLines`, its private helpers `commonPrefixLength`, `commonSuffixLength` and `diffLine`, and the `DiffLine` interface into a new `tool-card-diff.ts`, and re-exports `diffLines` and `DiffLine` from `tool-card.ts`, so `ask-card.ts`, `AskCard.tsx` and `layout.ts` keep their imports unchanged. `tool-card-diff.ts` and every new module of this feature (`bash-command.ts`, `result-truncation.ts`, `tool-card-error.ts`, `tool-card-agent.ts`) take value imports only from `card-text.ts` and other leaf modules, never from `tool-card.ts`, so `bun run check:import-cycles` gains no cycle; a type-only import of `CardLine` from `tool-card.ts` is fine. Every story then puts its logic in its own new pure module and adds only the dispatch to `tool-card.ts`.\n\n`bash-command.ts` exports two functions:\n\n- `bashCommandArg(command: string): string`. It takes the command's first line, then removes leading `cd <target>` segments that end in `&&` or `;` (with or without whitespace around the separator), one at a time, where `<target>` is one run of non-whitespace characters other than `;` and `&`, or a double-quoted or single-quoted string. It stops before a removal that would leave nothing but whitespace, so `cd /a` stays `cd /a` and `cd /a && cd b` becomes `cd b`. Only segments at the very start count: `ls && cd /a` is unchanged. `tool-card.ts` elides the result at `TOOL_ARG_LIMIT` as today.\n- `bashCommandRows(command: string): readonly string[]`: the full command, unstripped and unelided, one row per line, the first prefixed `$ ` and each further line indented two spaces.\n\nA collapsed Bash card draws each of its first `BASH_PREVIEW_LINES` result lines as one clipped plain row (`clip: true`). An expanded Bash card whose input carries a string `command` first lists `bashCommandRows(command)` as muted rows, then every result line, unclipped. An input without a string `command` adds no command rows. `hiddenLines` counts withheld result lines only, never command rows.\n\nModify rawArg's Bash case to call bashCommandArg only for a string command. Preserve existing missing/blank-result Done behavior, including after expanded command rows. In tool-card.test.ts replace the existing collapsed l1/l2/l3 expected rows with the same plain rows carrying clip:true; replace the expanded Bash expected texts with '$ ls' then l1 through l5 and retain hiddenLines=0. Add argument tests to bash-command.test.ts and card/layout/diff re-export cases to tool-card-bash.test.ts, leaving existing diff consumers unchanged.\n\n**Scope** — In: leaf extraction, compatible diff re-exports, Bash argument and command rows, collapsed Bash clipping, focused regression changes. Out: US-002 marker processing, US-003 cap detection/JSON repair, US-004 error output, US-005 Agent answers/replay, US-006 fenced-code wrapping; `RunCommand` cards keep their current argument and summary; only `Bash` gets the command argument and the expanded command rows. An expanded Bash, error or agent row still word-wraps, so a single token wider than the row (a long URL or minified JSON) is still broken mid-token when expanded (audit F7 in the expanded view). Model-facing tool results, spill files and stored session transcripts do not change.\n\n**Interface** — `bashCommandArg(command: string): string`; `bashCommandRows(command: string): readonly string[]`; `diffLines(oldText: string, newText: string): readonly DiffLine[]` remains importable from tool-card.ts and is defined in tool-card-diff.ts. `DiffLine` retains readonly sign: '-' | '+' | ' ' and readonly text: string.",
+      "acceptanceCriteria": [
+        "[unit] diffLines('a\\nb', 'a\\nc'), imported from tool-card-diff.ts, returns [{ sign: ' ', text: 'a' }, { sign: '-', text: 'b' }, { sign: '+', text: 'c' }] when the inputs contain actual newline separators.",
+        "[unit] diffLines imported from tool-card.ts returns the same [{ sign: ' ', text: 'a' }, { sign: '-', text: 'b' }, { sign: '+', text: 'c' }] for the same newline-separated inputs, preserving the existing import seam.",
+        "[unit] bashCommandArg(\"cd /a/b && nax spec lint -f x\") returns \"nax spec lint -f x\".",
+        "[unit] bashCommandArg('cd \"/a b/c\" && ls -la') returns \"ls -la\".",
+        "[unit] bashCommandArg(\"cd '/a b' && ls\") returns \"ls\".",
+        "[unit] bashCommandArg(\"cd /a; git status\") returns \"git status\".",
+        "[unit] bashCommandArg(\"cd /a && cd b && ls\") returns \"ls\".",
+        "[unit] bashCommandArg(\"cd /a && cd b\") returns \"cd b\".",
+        "[unit] bashCommandArg(\"cd /a\") returns \"cd /a\", the command's first line unchanged.",
+        "[unit] bashCommandArg(\"cd /a && \") returns \"cd /a && \", the first line unchanged, because only whitespace would remain.",
+        "[unit] bashCommandArg(\"ls && cd /a\") returns \"ls && cd /a\".",
+        "[unit] bashCommandArg(\"cd /a && python3 - <<'PY'\\nprint(1)\\nPY\") returns \"python3 - <<'PY'\" when the input contains actual newline separators.",
+        "[unit] bashCommandRows(\"python3 - <<'PY'\\nprint(1)\\nPY\") returns [\"$ python3 - <<'PY'\", \"  print(1)\", \"  PY\"] when the input contains actual newline separators.",
+        "[unit] toolCardModel of an ok Bash entry with input command 'cd /Users/x/repo && gh pr view 1' returns arg equal to 'gh pr view 1'.",
+        "[unit] toolCardModel of an ok Bash entry whose command is 'cd /r && ' followed by 70 'a' characters returns arg equal to 60 'a' characters followed by '…'.",
+        "[unit] toolCardModel of an ok, collapsed Bash entry whose preview has five lines l1 to l5 returns summary [{ text: 'l1', tone: 'plain', clip: true }, { text: 'l2', tone: 'plain', clip: true }, { text: 'l3', tone: 'plain', clip: true }].",
+        "[unit] toolCardModel of that ok, collapsed five-result-line Bash entry returns hiddenLines 2.",
+        "[unit] layoutTranscript at width 80, collapsed, of an ok Bash entry whose preview is one line of 300 'x' characters draws that result as exactly one row, ending in '…'.",
+        "[unit] toolCardModel of an ok, expanded Bash entry with command 'cd /r && ls' and preview 'l1\\nl2' returns summary [{ text: '$ cd /r && ls', tone: 'muted' }, { text: 'l1', tone: 'plain' }, { text: 'l2', tone: 'plain' }] for the newline-separated preview.",
+        "[unit] toolCardModel of that ok, expanded Bash entry returns hiddenLines 0.",
+        "[unit] toolCardModel of an ok, expanded Bash entry with command 'true' and an empty preview returns summary texts ['$ true', 'Done'].",
+        "[unit] toolCardModel of an ok, expanded Bash entry whose input is { command: 42 } and whose preview is 'l1' returns summary texts ['l1']."
+      ],
+      "tags": [
+        "feature",
+        "tui",
+        "chat",
+        "bash",
+        "refactor"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Straightforward pure helper extraction plus bounded argument/row formatting; existing card and layout seams provide direct regression tests without a new subsystem.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/tool-card.ts",
+        "packages/nax/src/tui/chat/layout.ts",
+        "packages/nax/src/tui/chat/ask-card.ts",
+        "packages/nax/test/unit/tui/chat/tool-card.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/tui/chat/card-text.ts",
+        "packages/nax/src/tui/chat/tool-card-diff.ts",
+        "packages/nax/src/tui/chat/bash-command.ts",
+        "packages/nax/test/unit/tui/chat/bash-command.test.ts",
+        "packages/nax/test/unit/tui/chat/tool-card-bash.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/tui/chat/tool-card.test.ts",
+          "reason": "the test `shows the first three lines of a Bash result while collapsed` asserts the summary equals three `{ text, tone: \"plain\" }` lines for l1, l2, l3. This feature clips each collapsed Bash row. Replace the expected lines with the same three texts, each `{ text, tone: \"plain\", clip: true }`; the invariant that a collapsed card shows the first three result lines in order stays. Also: the test `shows every Bash line when expanded` asserts the expanded summary texts equal l1 through l5. This feature starts an expanded Bash card with its command row. Replace the expected texts with `$ ls` followed by l1 through l5; keep its assertion that `hiddenLines` is 0."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "d493c5db634dba0bb47503b8ca609d4f5ff09659"
+    },
+    {
+      "id": "US-002",
+      "title": "Truncated results show a truncation row instead of the spill marker",
+      "description": "**Goal** — Replace model-facing spill-marker lines in successful Bash/provider cards with a short, consistently placed truncation row.\n\n**Motivation** — F3: when nax-agent truncates a tool result for the model (`packages/nax-agent/src/tools/spill.ts` `markerShapes`), the marker line `... [truncated: full output at .nax/scratchpad/spill/… (open with Read or ScratchpadRead); showing D of N bytes]` is drawn in the card as if it were output, and the JSON it cut no longer parses, so a `nax jobs · list` card shows raw minified JSON.\n\n**Approach** — `result-truncation.ts` exports:\n\n- `splitTruncationMarker(text: string): { readonly body: string; readonly marker?: TruncationMarker }` with `TruncationMarker { readonly shownBytes?: number; readonly totalBytes?: number }`. It finds the first line that is exactly one of the three marker shapes, removes that line from the text, and reports its byte counts when the shape carries them. A line that merely contains `[truncated]` among other text is not a marker. Text with no marker comes back unchanged with `marker` undefined.\n- `truncationRow(marker: TruncationMarker | undefined): string`: `… truncated · showing <D> of <N> bytes` when both counts are known, else `… truncated`.\n\nA card result counts as truncated when `splitTruncationMarker` found a marker (US-002), or when the preview filled the cap, `Buffer.byteLength(preview, \"utf8\") >= TOOL_RESULT_PREVIEW_BYTES` (added by US-003 together with the JSON repair). The cap rule is the one `countedLines` already uses.\n\nOk Bash cards and provider result cards build their lines from the marker-free body. Collapsed and expanded, a truncated result ends with one muted row, `truncationRow(marker)`, which `hiddenLines` does not count. An empty body shows `Done` before the truncation row. A marker line is never a card's first preview line: every summary that reads the preview of an ok Bash or provider card, `textSummary` included, reads the marker-free body.\n\nThe three exact whole-line shapes are `... [truncated: full output at <path> (open with Read or ScratchpadRead); showing <D> of <N> bytes]`, `... [truncated: showing <D> of <N> bytes]` and `... [truncated]`. The marker follows the kept head (head direction) or precedes the kept tail (tail direction), so it can be any line. Keep marker parsing and row construction pure and leaf-only; no value imports from tool-card.ts. Preserve US-001 expanded Bash command rows and collapsed clipping. In this story recognize marker lines only: byte-cap-only detection and partial JSON repair arrive in US-003. Existing fixtures without markers retain their output; no existing tests require changes here. Add leaf cases in result-truncation.test.ts and card cases through toolCardModel in tool-card-truncation.test.ts.\n\n**Scope** — In: exact marker recognition anywhere in a preview, marker-free successful Bash/provider summaries including Done fallbacks, muted trailing row and result-only hidden counts. Out: US-003 byte-cap detection and JSON repair, US-004 error summaries, US-005 Agent answers/replay, US-006 code wrapping; the spill file path is never shown in a card, and nothing in the card opens the spill file. Raising `TOOL_RESULT_PREVIEW_BYTES` or keeping more of a result for display is out of scope; truncated results are only labelled and, for provider JSON, repaired from what the preview holds. Model-facing tool results, spill files and stored session transcripts do not change.\n\n**Interface** — `splitTruncationMarker(text: string): { readonly body: string; readonly marker?: TruncationMarker }`; `TruncationMarker { readonly shownBytes?: number; readonly totalBytes?: number }`; `truncationRow(marker: TruncationMarker | undefined): string`.",
+      "acceptanceCriteria": [
+        "[unit] splitTruncationMarker of 'a' followed by the line '... [truncated: full output at .nax/scratchpad/spill/Bash-c1.txt (open with Read or ScratchpadRead); showing 2178 of 2879 bytes]' returns { body: 'a', marker: { shownBytes: 2178, totalBytes: 2879 } }.",
+        "[unit] splitTruncationMarker('exit 0\\n... [truncated: showing 10 of 20 bytes]\\nl1') returns { body: 'exit 0\\nl1', marker: { shownBytes: 10, totalBytes: 20 } }, with actual newlines separating the input and output lines.",
+        "[unit] splitTruncationMarker('a\\n... [truncated]') returns { body: 'a', marker: {} } for the newline-separated string.",
+        "[unit] splitTruncationMarker('a\\nb') returns { body: 'a\\nb' } with no marker, preserving the original newline-separated string.",
+        "[unit] splitTruncationMarker('see ... [truncated] here') returns { body: 'see ... [truncated] here' } with no marker.",
+        "[unit] truncationRow({ shownBytes: 2178, totalBytes: 2879 }) returns '… truncated · showing 2178 of 2879 bytes'.",
+        "[unit] truncationRow(undefined) returns '… truncated'.",
+        "[unit] truncationRow({}) returns '… truncated'.",
+        "[unit] toolCardModel of an ok, collapsed Bash entry whose preview has the lines ['exit 0', '... [truncated: showing 10 of 20 bytes]', 'l1', 'l2'] returns summary texts ['exit 0', 'l1', 'l2', '… truncated · showing 10 of 20 bytes'].",
+        "[unit] toolCardModel of that Bash entry returns last summary row { text: '… truncated · showing 10 of 20 bytes', tone: 'muted' }, with no clip flag.",
+        "[unit] toolCardModel of an ok, collapsed Bash entry whose preview is the line '... [truncated]' followed by five lines l1 to l5 returns hiddenLines 2.",
+        "[unit] toolCardModel of an ok, collapsed provider entry (nax-jobs__list) whose preview has lines 'alpha', 'beta' and '... [truncated: full output at .nax/scratchpad/spill/x.txt (open with Read or ScratchpadRead); showing 5 of 9 bytes]' returns summary texts ['alpha', 'beta', '… truncated · showing 5 of 9 bytes'].",
+        "[unit] toolCardModel of that provider entry returns no summary row containing '.nax/scratchpad/spill'.",
+        "[unit] toolCardModel of an ok provider entry whose preview is the complete JSON '{\"state\":\"running\"}' returns summary texts ['state: running'].",
+        "[unit] toolCardModel of an ok, collapsed provider entry whose preview is the line '... [truncated]' alone returns summary texts ['Done', '… truncated'].",
+        "[unit] toolCardModel of an ok, expanded Bash entry with command 'ls' whose preview has the lines ['l1', '... [truncated]'] returns summary texts ['$ ls', 'l1', '… truncated'].",
+        "When an ok Bash card has only a truncation marker and therefore an empty result body, toolCardModel returns result rows ['Done', '… truncated'], after any expanded command rows."
+      ],
+      "tags": [
+        "feature",
+        "tui",
+        "chat",
+        "truncation"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Pure exact-line parsing and row composition integrated through established Bash/provider dispatch; no persistence or transport changes.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/tool-card.ts",
+        "packages/nax-agent/src/tools/spill.ts",
+        "packages/nax/test/unit/tui/chat/tool-card-provider.test.ts",
+        "packages/nax/src/tui/chat/bash-command.ts",
+        "packages/nax/src/tui/chat/card-text.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/tui/chat/result-truncation.ts",
+        "packages/nax/test/unit/tui/chat/result-truncation.test.ts",
+        "packages/nax/test/unit/tui/chat/tool-card-truncation.test.ts"
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "e76245084033a170c3aee92e9bca09365fd42a3a"
+    },
+    {
+      "id": "US-003",
+      "title": "Truncated provider JSON still reads as fields",
+      "description": "**Goal** — Recover complete JSON fields from truncated provider previews and label full-cap Bash/provider previews as truncated.\n\n**Motivation** — F4: a card's `preview` is capped at `TOOL_RESULT_PREVIEW_BYTES` (4096) by `toolResultPreview`. A larger provider result, such as a `nax workflow · state` of ~108 pretty-printed lines, is cut mid-JSON, `resultFieldLines` cannot parse it, and the card shows `{` / `\"features\": [` / `{`.\n\n**Approach** — `result-truncation.ts` also exports `closeTruncatedJson(text: string): { readonly value: unknown } | undefined`. It returns the value of a JSON text that was cut short. Text that parses whole returns its value. Text whose first non-whitespace character is neither `{` nor `[` returns undefined. Otherwise it scans the text, tracking whether it is inside a string (honouring backslash escapes) and the stack of open brackets, and records cut points outside strings: right after an opening bracket, right before a comma, and right after a closing bracket. Each cut point's candidate is the text up to it, with trailing whitespace dropped, followed by the closing brackets of the stack open there. Candidates are tried from the last cut point back to the first, and the first one that parses is returned. When none parses, the result is undefined. An element cut mid-way, including a number, is dropped whole.\n\nA provider result card whose marker-free body is not JSON (`resultFieldLines(body)` is undefined) and that counts as truncated calls `closeTruncatedJson(body)`. When that returns a value that is a non-empty object or a non-empty array, the card's lines are `resultFieldLines(JSON.stringify(value))`. Otherwise (undefined, or an empty `{}` or `[]`) the card's lines are the body's own lines, as today. Either way the truncation row follows.\n\nA card result counts as truncated when `splitTruncationMarker` found a marker (US-002), or when the preview filled the cap, `Buffer.byteLength(preview, \"utf8\") >= TOOL_RESULT_PREVIEW_BYTES` (added by US-003 together with the JSON repair). The cap rule is the one `countedLines` already uses.\n\nOk Bash cards and provider result cards build their lines from the marker-free body. Collapsed and expanded, a truncated result ends with one muted row, `truncationRow(marker)`, which `hiddenLines` does not count. An empty body shows `Done` before the truncation row. A marker line is never a card's first preview line: every summary that reads the preview of an ok Bash or provider card, `textSummary` included, reads the marker-free body.\n\nExtend the US-002 leaf rather than creating another source module. Keep all value imports leaf-only. Use the original preview's UTF-8 byte length to detect the cap. Preserve resultFieldLines' whole-JSON and JSON-first-line-plus-instructions behavior by trying it before repair. Add scanner and provider integration cases in result-truncation-json.test.ts. In tool-card-provider.test.ts rename 'AC-13 falls back to the raw lines of a result the byte cap cut short' to 'repairs a pretty-printed result the byte cap cut short into fields'; expect summary texts ['a: 1', 'b: 2', '… truncated'], last row muted and hiddenLines=0. For 'AC-12 clips a result the byte cap cut short as raw text, not fields', change row count from 2 to 3, require the third row to end in '… truncated', and retain the second-row start '  ⎿  {\"log\":\"', trailing ellipsis and <=40-column assertions.\n\n**Scope** — In: conservative cut-point JSON repair, provider dispatch using repaired non-empty containers, marker-or-byte-cap detection for ok Bash/provider cards, existing capped fixture expectation changes. Out: US-004 error-row behavior and US-005 Agent-answer behavior, which consume this shared policy later; US-006 code wrapping; raising `TOOL_RESULT_PREVIEW_BYTES` or keeping more of a result for display is out of scope; truncated results are only labelled and, for provider JSON, repaired from what the preview holds. The spill file path is never shown in a card, and nothing in the card opens the spill file. Model-facing tool results, spill files and stored session transcripts do not change.\n\n**Interface** — `closeTruncatedJson(text: string): { readonly value: unknown } | undefined`; existing consumer `resultFieldLines(text): readonly string[] | undefined` continues to supply card field text.",
+      "acceptanceCriteria": [
+        "[unit] closeTruncatedJson('{\"a\":1,\"b\":{\"c\":2,\"d\":\"xy') returns { value: { a: 1, b: { c: 2 } } }.",
+        "[unit] closeTruncatedJson('[1,2,3') returns { value: [1, 2] }, dropping the cut final number whole.",
+        "[unit] closeTruncatedJson('{\"a\":\"x\\\\\",y'), whose only comma sits inside a string with an escaped quote, returns { value: {} }.",
+        "[unit] closeTruncatedJson('{\"a\":[1,2],\"b') returns { value: { a: [1, 2] } }.",
+        "[unit] closeTruncatedJson('{\"a\":1}') returns { value: { a: 1 } }.",
+        "[unit] closeTruncatedJson('exit 0') returns undefined.",
+        "[unit] toolCardModel of an ok, collapsed nax-jobs__list entry whose preview is '{\"jobs\":[{\"id\":\"plan-1\",\"state\":\"succeeded\"},{\"id\":\"run-2\",\"st' followed by the line '... [truncated: showing 2178 of 2879 bytes]' returns summary texts ['jobs:', '  - id: plan-1', '    state: succeeded', '… truncated · showing 2178 of 2879 bytes'].",
+        "[unit] toolCardModel of that truncated jobs card returns hiddenLines 1, for the withheld '  - id: run-2' field line.",
+        "[unit] toolCardModel of an ok, collapsed nax-workflow__state entry whose preview is the first 4096 bytes of the pretty-printed JSON of { features: [...] } holding 60 objects { name: 'feature-<i>', spec: '.nax/features/feature-<i>/spec.md', stage: 'not-started' } returns a first summary row with text 'features:'.",
+        "[unit] toolCardModel of that capped workflow-state card returns a last summary row { text: '… truncated', tone: 'muted' }.",
+        "[unit] toolCardModel of that capped workflow-state entry, expanded, returns summary texts equal to resultFieldLines of the JSON text of the repaired value, followed by '… truncated'.",
+        "[unit] toolCardModel of an ok, collapsed provider entry whose preview is '{\"log\":\"' followed by 5000 'x' characters, cut at 4096 bytes, returns a first summary row starting '{\"log\":\"' with clip:true.",
+        "[unit] toolCardModel of that capped minified provider entry returns a last summary row with text '… truncated'.",
+        "[unit] toolCardModel of an ok, collapsed provider entry whose preview is '[1,' followed by the line '... [truncated]' and that is under the byte cap returns summary texts ['- 1', '… truncated'], where '- 1' is the sole line returned by resultFieldLines('[1]').",
+        "[unit] toolCardModel of an ok, collapsed Bash entry whose preview is 4096 bytes of 'l' lines with no marker line returns a last summary row { text: '… truncated', tone: 'muted' }.",
+        "When an ok provider entry has preview 'not-json\\n... [truncated]', toolCardModel returns summary texts ['not-json', '… truncated'], retaining the body's own lines followed by the truncation row because no cut point repairs the body as JSON.",
+        "When an ok provider entry has a preview body of either '{\"log\":\"cut' or '[\"cut' followed by the line '... [truncated]', toolCardModel returns summary texts [body, '… truncated'], retaining the body's own lines because repair yields only empty {} or [], respectively."
+      ],
+      "tags": [
+        "feature",
+        "tui",
+        "chat",
+        "json",
+        "truncation"
+      ],
+      "dependencies": [
+        "US-002"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "The spec fully defines a synchronous bracket/string scan in one existing leaf and its existing provider dispatch; deterministic fixtures cover cut boundaries without a new abstraction, transport or external integration.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/result-truncation.ts",
+        "packages/nax/src/tui/chat/tool-result-fields.ts",
+        "packages/nax/src/tui/chat/tool-card.ts",
+        "packages/nax/test/unit/tui/chat/tool-card-provider.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/tui/chat/result-truncation-json.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/tui/chat/tool-card-provider.test.ts",
+          "reason": "the test `AC-13 falls back to the raw lines of a result the byte cap cut short` asserts that the card for `CAPPED_PRETTY` (a pretty-printed `{ a: 1, b: 2, log: <5000 x> }` cut at 4096 bytes) has the three raw rows `{`, `  \"a\": 1,`, `  \"b\": 2,` and `hiddenLines` 1. This feature repairs a truncated JSON result. Rename it `repairs a pretty-printed result the byte cap cut short into fields` and replace the expectations with: summary texts `[\"a: 1\", \"b: 2\", \"… truncated\"]`, the last row muted, and `hiddenLines` 0. Also: the test `AC-12 clips a result the byte cap cut short as raw text, not fields` asserts that the layout of the `CAPPED_MINIFIED` card (`{\"log\":\"xxxx…` cut at 4096 bytes) at width 40 has exactly 2 rows. Its only repair is the empty `{}`, so the card keeps the raw clipped line and adds the truncation row. Replace `toHaveLength(2)` with `toHaveLength(3)` and add that the third row ends in `… truncated`; keep its assertions that the second row starts with `  ⎿  {\"log\":\"`, ends in `…` and is at most 40 columns wide."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "9258bd4a01b67770e4eb2d0758fe87ef2e4692ce"
+    },
+    {
+      "id": "US-004",
+      "title": "Error cards show the error output",
+      "description": "**Goal** — Make every failed tool card show the actual error output, with a bounded collapsed preview and complete expanded detail.\n\n**Motivation** — F5: an error card shows only its first non-empty line (`nonResultSummary`). A failed `cat ledger.md` reads `exit 1` while the cause, `cat: ledger.md: No such file or directory`, is dropped, and nothing says more lines exist.\n\n**Approach** — `tool-card-error.ts` exports `errorRows(preview: string | undefined, expanded: boolean)`, which returns the card's rows and its `hiddenLines`. An error card (status `error`):\n\n- shows the first non-empty line of its marker-free preview, trimmed, in the danger tone, as today;\n- collapsed, then shows at most `ERROR_PREVIEW_LINES` (3) of the following non-blank lines, each plain and clipped, and counts the remaining non-blank lines in `hiddenLines`;\n- expanded, then shows every following line including blank ones, plain and unclipped;\n- ends a truncated result with the muted truncation row;\n- reads `failed` for a missing or blank preview, as today.\n\nThis applies to every tool, not only Bash.\n\nConsume splitTruncationMarker and truncationRow from result-truncation.ts and the existing shared cap policy: a marker or Buffer.byteLength(preview, 'utf8') >= TOOL_RESULT_PREVIEW_BYTES makes the preview truncated. A marker-only preview produces danger 'failed', then the muted truncation row. Exclude the first danger row and the final truncation row from withheld-output counting. Wire the error branch of nonResultSummary/toolCardModel to return the helper's rows and hiddenLines using the actual expansion option; the baseline non-result wrapper's fixed hidden:0 must not discard the count. Running summaries stay unchanged. Keep the new module pure with value imports from leaf modules only; CardLine may be imported type-only from tool-card.ts. In tool-card.test.ts update 'shows the first non-empty preview line' for preview '\\n  boom\\nmore' to expect [{ text: 'boom', tone: 'danger' }, { text: 'more', tone: 'plain', clip: true }], preserving the first non-empty trimmed danger line. Add tool-card-error.test.ts with card and layoutTranscript hidden-hint cases.\n\n**Scope** — In: shared all-tool error rows, collapsed non-blank cap, expanded blank preservation, marker/cap truncation and real hidden counts. Out: successful Bash/provider summaries owned by US-001 through US-003, successful Agent answers/replay owned by US-005, code wrapping owned by US-006; the `[nax] this command ran INSIDE the sandbox …` line nax-agent adds to a failed sandboxed command stays visible in error cards. An expanded Bash, error or agent row still word-wraps, so a single token wider than the row (a long URL or minified JSON) is still broken mid-token when expanded (audit F7 in the expanded view). The spill file path is never shown in a card, and nothing in the card opens the spill file. Model-facing tool results, spill files and stored session transcripts do not change.\n\n**Interface** — `errorRows(preview: string | undefined, expanded: boolean)` returns the card's rows and its `hiddenLines`; `ERROR_PREVIEW_LINES` is 3. Reuse `splitTruncationMarker(text: string): { readonly body: string; readonly marker?: TruncationMarker }` and `truncationRow(marker: TruncationMarker | undefined): string`.",
+      "acceptanceCriteria": [
+        "[unit] toolCardModel of a collapsed error Bash entry with preview 'exit 1\\n\\ncat: ledger.md: No such file or directory\\n' returns summary [{ text: 'exit 1', tone: 'danger' }, { text: 'cat: ledger.md: No such file or directory', tone: 'plain', clip: true }] when the preview contains actual newlines.",
+        "[unit] toolCardModel of that collapsed error Bash entry returns hiddenLines 0.",
+        "[unit] toolCardModel of a collapsed error entry with preview lines ['exit 2', 'e1', 'e2', 'e3', 'e4', 'e5'] returns summary texts ['exit 2', 'e1', 'e2', 'e3'].",
+        "[unit] toolCardModel of that six-line collapsed error entry returns hiddenLines 2.",
+        "[unit] toolCardModel of an expanded error entry with preview lines ['exit 1', '', 'err'] returns summary [{ text: 'exit 1', tone: 'danger' }, { text: '', tone: 'plain' }, { text: 'err', tone: 'plain' }].",
+        "[unit] toolCardModel of an error entry with no preview returns summary [{ text: 'failed', tone: 'danger' }].",
+        "[unit] toolCardModel of an error entry whose preview contains only newline, three spaces and newline returns summary [{ text: 'failed', tone: 'danger' }].",
+        "[unit] toolCardModel of a collapsed error Bash entry whose preview has lines ['exit 1', '... [truncated: showing 5 of 9 bytes]', 'err'] returns summary texts ['exit 1', 'err', '… truncated · showing 5 of 9 bytes'].",
+        "[unit] toolCardModel of a collapsed error nax-agents__run entry with preview lines ['agent failed', 'reason one'] returns summary texts ['agent failed', 'reason one'].",
+        "[unit] toolCardModel of an error entry whose preview is only the line '... [truncated]' returns summary texts ['failed', '… truncated'].",
+        "[unit] toolCardModel of that marker-only error entry returns its first row in the danger tone.",
+        "[unit] toolCardModel of a collapsed error Bash entry whose preview is 4096 bytes of 'e' lines with no marker line returns a last summary row { text: '… truncated', tone: 'muted' }.",
+        "[unit] layoutTranscript at width 80, collapsed, of an error Bash entry with preview lines ['exit 2', 'e1', 'e2', 'e3', 'e4', 'e5'] draws a row ending in '+2 lines (ctrl+o to expand)' below the row ending in 'e3'."
+      ],
+      "tags": [
+        "feature",
+        "tui",
+        "chat",
+        "errors"
+      ],
+      "dependencies": [
+        "US-002",
+        "US-003"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Pure error-row selection extends the existing summary dispatch and hidden-line count with established clipping/truncation helpers.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/tool-card.ts",
+        "packages/nax/src/tui/chat/result-truncation.ts",
+        "packages/nax/src/tui/chat/card-text.ts",
+        "packages/nax/src/tui/chat/layout.ts",
+        "packages/nax/test/unit/tui/chat/tool-card.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/tui/chat/tool-card-error.ts",
+        "packages/nax/test/unit/tui/chat/tool-card-error.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/tui/chat/tool-card.test.ts",
+          "reason": "the test `shows the first non-empty preview line` asserts that an error card with preview `\"\\n  boom\\nmore\"` has the summary `[{ text: \"boom\", tone: \"danger\" }]`. This feature shows the error output after the first line. Replace the expected summary with `[{ text: \"boom\", tone: \"danger\" }, { text: \"more\", tone: \"plain\", clip: true }]`; the invariant that the first non-empty line comes first, trimmed and in the danger tone, stays."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "c861aac8bd101fa99d2ebaa38b266cbe312587a0"
+    },
+    {
+      "id": "US-005",
+      "title": "Agent cards show the answer without invented resume counts",
+      "description": "**Goal** — Show successful subagent answers in Agent cards and omit unavailable timing/tool-use statistics on native replay.\n\n**Motivation** — F11: `agentSummary` shows only `Done (N tool uses · span)` and, expanded, the child calls. The subagent's answer is the call's result (a stored one held 2092 characters) and is never drawn, even with ctrl+o.\n\n**Approach** — `tool-card-agent.ts` exports `agentAnswerRows(preview: string | undefined, expanded: boolean)`, which returns the answer rows and the count of withheld answer lines. A finished `nax-agents__run` card:\n\n- has a first row `Done` when the entry has `replayed: true`, and `Done (N tool uses · span)` otherwise, as today;\n- collapsed, then shows the first `AGENT_ANSWER_PREVIEW_LINES` (3) non-blank lines of the preview (the subagent's answer, as raw text), each plain and clipped; `hiddenLines` counts the remaining non-blank answer lines plus the children;\n- expanded, shows the first row, then every child line (muted, as today), then every line of the answer including blank ones, plain and unclipped;\n- adds no answer rows for an empty or blank preview;\n- builds its answer rows from the marker-free body of `splitTruncationMarker(preview)`, and ends with the muted `truncationRow(marker)` row when a marker was found or the preview filled `TOOL_RESULT_PREVIEW_BYTES`.\n\nRunning agent cards are unchanged. `replayCall` sets `replayed: true` on every native tool entry it rebuilds. ACP replay (`replayAcpLine`) and live entries never carry it.\n\nAdd `replayed?: true` to the kind:'tool' member of TranscriptEntry and set it only in replayCall. This is in-memory display provenance, not a field to persist. Integrate agentAnswerRows through agentSummary for successful cards only; error Agent cards use the error path from US-004 and are not changed here. Preserve live completion duration formatting and childLine titles/args. The helper is pure and imports values only from card-text.ts and other leaf modules, never tool-card.ts; type-only CardLine imports are fine. A blank preview adds no answer rows, while a detected truncation still appends its muted row. Do not count truncation rows as withheld answer lines. In history-replay.test.ts add replayed:true to the exact expected Read entry in 'AC-12: tool results are associated and displayed through live helpers', with every other field unchanged. New tool-card-agent.test.ts proves helper consumption through toolCardModel and native/ACP replay through replayHistory, including stored Agent answer rendering via layoutTranscript.\n\n**Scope** — In: optional native-replay provenance, truthful successful Agent first rows, clipped collapsed answer preview, full expanded raw answer and child ordering, shared truncation behavior. Out: US-004 error formatting, US-006 reply Markdown wrapping, changing the native/ACP session lifecycle, stored transcript schema or replay timing/child reconstruction; an agent's answer is drawn as raw text rows, not rendered as Markdown; subagent children and timing are not stored for resume; a resumed Agent card says `Done` and shows its answer, nothing more. An expanded Bash, error or agent row still word-wraps, so a single token wider than the row (a long URL or minified JSON) is still broken mid-token when expanded (audit F7 in the expanded view). The spill file path is never shown in a card, and nothing in the card opens the spill file. Model-facing tool results, spill files and stored session transcripts do not change.\n\n**Interface** — `agentAnswerRows(preview: string | undefined, expanded: boolean)` returns the answer rows and the count of withheld answer lines; `AGENT_ANSWER_PREVIEW_LINES` is 3. The `kind: \"tool\"` member of `TranscriptEntry` gains optional `replayed?: true`. Existing seams remain `replayHistory(history: ChatHistory): readonly TranscriptEntry[]` and `toolCardModel(entry: ToolEntry, options: { expanded: boolean }): ToolCardModel`.",
+      "acceptanceCriteria": [
+        "[unit] replayHistory of an assistant message with one nax-agents__run call and its stored result returns a tool entry with replayed:true.",
+        "[unit] replayHistory of an ACP assistant message 'x\\n[tool] Read', with an actual newline, returns a tool entry that has no replayed key.",
+        "[unit] toolCardModel of a collapsed, ok nax-agents__run entry with replayed:true, no children and an empty preview returns summary texts ['Done'].",
+        "[unit] toolCardModel of a collapsed, ok nax-agents__run entry with two children, startedAt '2026-10-01T00:00:00.000Z', endedAt '2026-10-01T00:00:38.000Z' and preview lines ['Found 2 issues.', '', '- a', '- b', '- c'] returns summary texts ['Done (2 tool uses · 38s)', 'Found 2 issues.', '- a', '- b'].",
+        "[unit] toolCardModel of that collapsed Agent entry returns every answer row with tone:'plain' and clip:true.",
+        "[unit] toolCardModel of that collapsed Agent entry returns hiddenLines 3: the one withheld non-blank answer line plus the two children.",
+        "[unit] toolCardModel of the same Agent entry expanded, with children Read on a.ts and Bash running ls, returns summary texts ['Done (2 tool uses · 38s)', 'Read(a.ts)', 'Bash(ls)', 'Found 2 issues.', '', '- a', '- b', '- c'].",
+        "[unit] toolCardModel of that expanded Agent entry returns no row with clip:true.",
+        "[unit] toolCardModel of a collapsed, ok nax-agents__run entry with two children, the same timestamps and a blank preview consisting of newline, two spaces and newline returns summary texts ['Done (2 tool uses · 38s)'].",
+        "[unit] toolCardModel of that blank-preview Agent entry returns hiddenLines 2.",
+        "[unit] toolCardModel of a collapsed, ok nax-agents__run entry with no children whose preview is 4096 bytes of 'answer line' rows returns a last summary row { text: '… truncated', tone: 'muted' }.",
+        "[unit] toolCardModel of a collapsed, ok nax-agents__run entry with no children and a zero-duration timestamp pair whose preview has lines ['Found it.', '... [truncated: showing 9 of 40 bytes]'] returns summary texts ['Done (0 tool uses · 0s)', 'Found it.', '… truncated · showing 9 of 40 bytes'].",
+        "[unit] layoutTranscript at width 80, collapsed, of entries returned by replayHistory for a stored nax-agents__run call whose stored result has lines ['Review clean.', 'No blockers.'] draws a row ending in 'Done'.",
+        "[unit] That stored Agent replay-to-layout rendering draws a row ending in 'Review clean.'.",
+        "[unit] That stored Agent replay-to-layout rendering draws a row ending in 'No blockers.'.",
+        "[unit] That stored Agent replay-to-layout rendering draws no row containing 'tool uses'."
+      ],
+      "tags": [
+        "feature",
+        "tui",
+        "chat",
+        "agent",
+        "replay"
+      ],
+      "dependencies": [
+        "US-002",
+        "US-003"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Medium complexity fits the existing pure replay/card seams; strict three-session TDD is retained under the requested session-related override because replayHistory's reconstruction of stored session tool entries changes.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/tool-card.ts",
+        "packages/nax/src/tui/chat/history-replay.ts",
+        "packages/nax/src/tui/chat/transcript-model.ts",
+        "packages/nax/src/tui/chat/result-truncation.ts",
+        "packages/nax/test/unit/tui/chat/history-replay.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/tui/chat/tool-card-agent.ts",
+        "packages/nax/test/unit/tui/chat/tool-card-agent.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/tui/chat/history-replay.test.ts",
+          "reason": "the test `AC-12: tool results are associated and displayed through live helpers` asserts with `toEqual` the exact replayed Read entry. This feature marks every natively replayed tool entry. Add `replayed: true` to the expected entry; every other field stays as it is."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "5b1bd3014542f403e2ae3a980ccd359b705fc1c5"
+    },
+    {
+      "id": "US-006",
+      "title": "Fenced code lines wrap instead of being cut",
+      "description": "**Goal** — Preserve every character of over-wide fenced reply code by wrapping styled code spans to their actual block width.\n\n**Motivation** — F9: `layout.ts` `replyLines` asks `renderMarkdown` for `cutCode: true`, which cuts every over-wide fenced code line at the frame width. In the audited session the reply's summary line `nax-finish: todo-tool — PR … ready · items 4/4 settled (3 fixed, 1 verified) · CI green on 513…` lost everything after `ready` at 80 columns, with no mark that anything was cut.\n\n**Approach** — With `wrapCode: true`, a fenced code line wider than the width its block has (after any list indent or quote prefix) is broken into rows of at most that width, measured in display columns (`displayWidth`), so a wide character is never split. The first row keeps the line's prefix (the `codeSide` glyph plus a space). Each continuation row starts with the `codeSide` glyph and three spaces, when the block is at least 12 columns wide. A narrower block's continuation rows use the first row's prefix. The highlight colours of the spans are kept on both sides of a break. The top line (`codeTop` plus the language) and the bottom line (`codeBottom`) are cut at the width as before. Without `wrapCode`, code lines stay whole. The header comment of `markdown.ts` and the doc comments of `codeBlockLines`, `BlockContext` and `RenderMarkdownOptions`, which say code is never wrapped, are updated to match.\n\nRename `cutCode` to `wrapCode` in markdown.ts's RenderMarkdownOptions and BlockContext, propagate it through renderMarkdown, and have layout.ts replyLines pass wrapCode:true instead of cutCode:true. Update layout header/replyLines documentation to describe wrapping. Keep the helper logic pure; use the existing display-width/style machinery in wrap.ts as appropriate without changing ordinary prose word wrapping. Code wrapping must preserve all code spaces and colors; word-based wrap discards separators and is not suitable. Respect minWidth, including explicit width:8/minWidth:8, and widths reduced by list or quote prefixes. A code line that fits remains one row unchanged.\n\nAdd markdown-code-wrap.test.ts for new width, text-preservation, CJK, prefix, highlighter-seam and reply-to-layout cases. In markdown.test.ts rename 'cuts an over-wide code line only when the caller asks for it' to 'wraps an over-wide code line only when the caller asks for it'; pass wrapCode:true and assert every row <=NARROW_WIDTH, and that code texts with each two-column codeSide-plus-space prefix removed and joined contain anotherArgument. At NARROW_WIDTH=10 continuation prefixes match the first. Preserve the no-option assertion that anotherArgument is present in the whole code row. Rename the nested-list test from 'cuts a code line nested in a list to the width it has there' to 'wraps a code line nested in a list to the width it has there', pass wrapCode:true, change exactly four lines to more than four, retaining width bounds. In layout.test.ts rewrite without adding lines: rename the over-wide code test to 'wraps a code line wider than the layout at the layout's width' and require >3 rows; rename the list and blockquote one-line tests to 'wraps a code line nested in a list within the width' and 'wraps a code line nested in a blockquote within the width', requiring long.length > short.length. Preserve their width assertions and rewrite outdated comments in place: the file is already 790 of 800 lines. Stub _markdownDeps.highlight, not globals, to prove keyword colors survive every continuation.\n\n**Scope** — In: wrapCode rename/propagation, lossless display-column chunking with styled spans, actual nested budgets, bounded frames, reply integration and regression expectation updates. Out: US-001 through US-005 tool-card behavior; code lines are broken by display width only, never at token or word boundaries, and wrapped code gets no line numbers; a code block narrower than 3 columns is not specified beyond keeping every row within its width.\n\n**Interface** — `RenderMarkdownOptions.wrapCode?: boolean` and `BlockContext.wrapCode` replace `RenderMarkdownOptions.cutCode?: boolean` and `BlockContext.cutCode`. Existing `layoutTranscript(entries, { width, theme, expanded })` consumes the renamed option through replyLines. No cutCode compatibility alias is required.",
+      "acceptanceCriteria": [
+        "[unit] renderMarkdown of a ts fence holding one 120-column code line, at width 40 with wrapCode:true, draws every row at most 40 display columns wide.",
+        "[unit] In that rendering, the code rows' text, with each row's codeSide prefix and continuation indent removed and the rows joined, equals the original 120-column line.",
+        "[unit] In that rendering, the first code row starts with the codeSide glyph and one space, followed by the first character of the code line.",
+        "[unit] In that rendering, every continuation row starts with the codeSide glyph followed by three spaces.",
+        "[unit] renderMarkdown of a ts fence holding a 20-column code line, at width 40 with wrapCode:true, draws exactly one code row between the top and bottom lines, unchanged.",
+        "[unit] renderMarkdown of a ts fence holding a 120-column code line, at width 40 without wrapCode, draws that code line as one row containing the whole line.",
+        "[unit] renderMarkdown of a fence holding a line of 30 two-column CJK characters (60 columns), at width 20 with wrapCode:true, draws every row at most 20 display columns wide.",
+        "[unit] In that CJK rendering, the code rows, prefixes removed and joined, equal the original line.",
+        "[unit] With _markdownDeps.highlight stubbed to colour the whole line as one keyword span, a ts fence holding one 120-column code line, rendered at width 40 with wrapCode:true, carries that keyword colour on the code text of every code row, continuation rows included.",
+        "[unit] renderMarkdown of a typescript fence holding a 30-column line, at width 8 with minWidth:8 and wrapCode:true, draws every row, the top line included, at most 8 display columns wide.",
+        "[unit] In that width-8 rendering, every continuation row starts with the codeSide glyph followed by one space.",
+        "[unit] layoutTranscript at width 80 of a reply entry whose text is a ts fence holding a 150-column line ending in the word TAILWORD draws no row wider than 80 display columns.",
+        "[unit] That reply-entry layout draws some row containing TAILWORD."
+      ],
+      "tags": [
+        "feature",
+        "tui",
+        "chat",
+        "markdown",
+        "unicode"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "Lossless display-column splitting must preserve styled spans, Unicode width and code whitespace across nested budgets and two prefix widths without altering prose wrapping.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/markdown.ts",
+        "packages/nax/src/tui/chat/wrap.ts",
+        "packages/nax/src/tui/chat/layout.ts",
+        "packages/nax/src/tui/chat/syntax.ts",
+        "packages/nax/test/unit/tui/chat/markdown.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/tui/chat/markdown-code-wrap.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/tui/chat/markdown.test.ts",
+          "reason": "the test `cuts an over-wide code line only when the caller asks for it` asserts that with `cutCode: true` the code row lacks `anotherArgument`. This feature renames the option to `wrapCode` and wraps instead of cutting. Rename it `wraps an over-wide code line only when the caller asks for it`, pass `wrapCode: true`, and assert that every row is at most `NARROW_WIDTH` columns wide and that the code rows' text, with each row's two-column first-row prefix (`codeSide` plus a space) removed and the rows joined, contains `anotherArgument`; at `NARROW_WIDTH` 10 the block is under 12 columns, so continuation rows carry that same prefix. Its assertion that without the option the code row contains `anotherArgument` stays. Also: the test `cuts a code line nested in a list to the width it has there` passes `cutCode: true` and asserts the rendering has exactly 4 lines. With wrapping the over-wide nested line takes more than one row. Rename it `wraps a code line nested in a list to the width it has there`, pass `wrapCode: true`, and replace the 4-line assertion with: more than 4 lines; keep its assertion that every line is at most `NARROW_WIDTH` columns wide."
+        },
+        {
+          "path": "packages/nax/test/unit/tui/chat/layout.test.ts",
+          "reason": "the test `cuts a code line wider than the layout at the layout's width` asserts the reply renders as exactly 3 lines (frame, cut code line, frame). Replies now wrap code. Rename it `wraps a code line wider than the layout at the layout's width` and replace the 3-line assertion with: more than 3 lines; keep its assertion that every line is at most `NARROW_WIDTH` wide. The file is at 790 of 800 lines: the rewrite must not add lines (rewrite the comment in place). Also: the test `keeps a code line nested in a list to one line` asserts the long code line takes no more lines than the short one. Replies now wrap code. Rename it `wraps a code line nested in a list within the width` and replace the equal-length assertion with: the long rendering has more lines than the short one; keep its assertion that every line is at most `NARROW_WIDTH` wide. The rewrite must not add lines. Also: the test `keeps a code line nested in a blockquote to one line` asserts the long code line takes no more lines than the short one. Replies now wrap code. Rename it `wraps a code line nested in a blockquote within the width` and replace the equal-length assertion with: the long rendering has more lines than the short one; keep its assertion that every line is at most `NARROW_WIDTH` wide. The rewrite must not add lines."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "73105d75d5049e24fdba3b1bd89fcd6c60a5b9bf"
+    }
+  ],
+  "analysis": "Enhancement of the existing Bun/TypeScript React/Ink chat TUI, not a greenfield implementation. Graph-first navigation was unavailable because this host exposes no codebase-memory MCP tools; findings below were verified with repository reads and text searches. All implementation and test writes belong to packages/nax; packages/nax-agent is read-only context. The execution root is /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax. Goal: readable tool arguments, bounded collapsed output, explicit truncation, useful partial provider JSON, complete error and subagent previews, truthful resumed Agent summaries, and lossless display-width code wrapping. Done means the specified behavior is exercised through toolCardModel, replayHistory, renderMarkdown and layoutTranscript, without changing model-facing results, spill files, preview caps or transcript persistence.\n\nArchitecture and constraints: docs/architecture/ARCHITECTURE.md:145-146 documents the 600-line source and 800-line test hard limits; read that index and the scoped package instructions before implementation. packages/nax/package.json:15 wires the import-cycle and file-size gates; :50 defines the test runner, :81 defines check:all. Use bun:test, @/ imports in nax, pure functions for the new display helpers, named constants, and existing injectable seams for external behavior. No new dependency, process spawning, filesystem access or network operation is needed. Run package-scoped commands, never bare bun test or bun run nax; nax sessions already run their own gates. For targeted work outside the pipeline use bun test test/unit/tui/chat/<file>.test.ts --timeout=30000 from packages/nax. Coverage is a separate CI gate and must not be run inside NAX_SANDBOXED=1. Do not update generated agent instructions, gate baselines or unrelated packages.\n\nCard integration: packages/nax/src/tui/chat/tool-card.ts:25 defines CardLine with optional clip, :55 sets TOOL_ARG_LIMIT=60, :113 owns splitLines, :200 selects rawArg, :248 defines firstNonEmptyLine, :258 selects non-result summaries, :325 derives provider fields, :387 already detects a full preview byte cap, :421 caps Bash logical lines, :449 renders only Agent completion statistics/children, and :545 is the toolCardModel dispatch called by layout. toolCardModel currently wraps every non-result summary with hidden:0; US-004 must propagate errorRows' hidden count and expansion flag rather than only replacing an array of strings. Keep running Bash live-tail and running Agent behavior unchanged. Distinct Read/Write/Edit/Skill/Todo/ask_human summaries must not accidentally become generic provider cards. RunCommand is not Bash and keeps its current argument and summary.\n\nUS-001 prerequisites and dependencies: tool-card.ts is exactly 562 lines, so extraction precedes feature additions. Move splitLines and firstNonEmptyLine unchanged into card-text.ts, then DiffLine, diffLines and its commonPrefixLength/commonSuffixLength/diffLine helpers into tool-card-diff.ts. Re-export diffLines and DiffLine from tool-card.ts so packages/nax/src/tui/chat/ask-card.ts:20, AskCard.tsx:62 and layout.ts:68 retain their imports; chat-status.ts:21 also consumes toolTitle and must remain unaffected. New helper modules may import values from card-text and other leaf modules, never tool-card; CardLine may be imported type-only. Retain splitLines' current trailing-newline behavior so Edit/Write/Read counts and diff context do not regress. bash-command.ts changes only display: strip eligible leading cd segments from the first line before the existing 60-character elision, while expanded rows show the full original multiline command. Preserve non-string input fallback.\n\nTruncation and provider JSON: packages/nax-agent/src/tools/spill.ts:155-165 defines exactly three whole-line marker shapes, potentially before a kept tail or after a kept head. It must not be modified. packages/nax-agent/src/native/session/turn-event-emitter.ts:36 sets TOOL_RESULT_PREVIEW_BYTES=4096, and :89-90 redacts and byte-caps toolResultPreview; packages/nax-agent/src/index.ts:237 publicly exports the cap. Continue using those public helpers as-is. result-truncation.ts removes only the first exact marker line, returns its optional counts, and never opens or displays a spill path. US-002 recognizes markers only; US-003 adds Buffer.byteLength(preview, 'utf8') >= TOOL_RESULT_PREVIEW_BYTES using the original preview, not the marker-free body. A filled cap is intentionally treated as truncation even if the text happens to be complete. Keep the one muted truncation row outside all result/answer/error line caps and hiddenLines calculations; fallback summaries must use the marker-free body so a marker-only result says Done, not the spill marker.\n\npackages/nax/src/tui/chat/tool-result-fields.ts:183 first parses the whole text, then supports a JSON first line followed by verbatim instruction lines. Preserve that behavior: attempt resultFieldLines(body) before repair and repair only if undefined and truncated. closeTruncatedJson must scan escaped strings and bracket stacks, record candidate boundaries outside strings, and try candidates newest-first with the matching closers at that boundary. Never infer a cut numeric value or include an unfinished element. Only non-empty repaired containers become fields; empty-container or unrepaired results keep raw body rows. Complete JSON containers continue to use existing field formatting. No eval, generic LLM JSON repair or schema changes are appropriate. Beware of nested container cut points: the run-2 object's complete id survives even though its next key is unfinished.\n\nErrors: tool-card.ts:258 currently shows only a trimmed first non-empty error line. tool-card-error.ts must show that line in danger, then cap following non-blank lines at three plain clipped rows when collapsed; expanded retains subsequent blanks and all subsequent lines. Missing/blank previews remain failed; marker-only errors are failed plus the truncation row. Apply to every error tool, including Agent; do not route errors through the successful Agent or Bash summaries. Preserve the sandbox diagnostic line as ordinary visible error output.\n\nAgent/replay: packages/nax/src/tui/chat/transcript-model.ts:40 is the tool union member; :175-200 constructs live tools, and :233-261 finishes tools using event.preview. Add optional replayed?: true without setting it on live entries. packages/nax/src/tui/chat/history-replay.ts:63-81 reconstructs native calls with displayToolInput, toolResultPreview, empty children and identical saved timestamps; :86-102 separately reconstructs ACP lines; :137 indexes results and replays history. Only replayCall adds replayed:true. No stored transcript schema or session lifecycle changes are required. Successful Agent cards consume replayed to suppress fictional timing/counts, keep live completion statistics, and render marker-free answers as raw text. Expanded order is Done, muted children, plain answer, optional muted truncation. Collapsed hiddenLines adds withheld non-blank answer lines and children only. US-005 changes only pure session-history presentation, not session creation, authentication, access control, credentials or lifecycle; complexity remains medium, but three-session-tdd is retained to honor the requested session-related strategy override because replayHistory is modified.\n\nLayout and code wrapping: packages/nax/src/tui/chat/layout.ts:108 defines the expand hint, :143-156 renders replies with cutCode:true, :221-245 implements clip:true as one ellipsis-ended row, :248-259 maps summary tones, :287-295 draws hiddenLines, and :398 is layoutTranscript. Existing layout behavior already supplies clipped card rows and hidden hints; fix the model rather than duplicate row fitting. packages/nax/src/tui/chat/markdown.ts:47-65 exposes RenderMarkdownOptions, :87-96 carries BlockContext, :193-220 subtracts list/quote widths, :236-247 builds code frames and cuts code, and :314-320 carries options into rendering. Rename cutCode to wrapCode throughout production and tests; no compatibility alias is requested. Search confirmed production cutCode use is confined to markdown.ts and layout.ts, and direct test use to markdown.test.ts. packages/nax/src/tui/chat/wrap.ts:120-154 segments combined styled spans into graphemes, :409 implements word-oriented wrap that can discard spaces, and :454 implements cutSpans. Do not use word wrapping for code: code must be chunked strictly by display columns with whitespace and styled spans preserved, accounting separately for first-row and continuation prefixes. Reuse the existing column/style machinery where appropriate; ordinary prose wrapping must not change. packages/nax/src/tui/chat/styled-line.tsx:30 floors default widths at 10; respect explicit minWidth=8 and the reply's narrower content budget. packages/nax/src/tui/chat/syntax.ts:200 produces already-highlighted code spans, with keyword mapping at :76-84. Preserve colors across every break and sanitization already supplied by syntax/styled-line. Narrow blocks below 12 use the two-column prefix for every code row; at least 12 use the four-column continuation prefix. Top/bottom frames remain cut, not wrapped, when wrapCode is enabled. Update markdown header/options/context/codeBlockLines comments and both layout header and replyLines comments that describe cutting code.\n\nExisting tests and exact regression migrations: packages/nax/test/unit/tui/chat/tool-card.test.ts is 658 lines; :21 and :44 provide local toolEntry/okCard fixture patterns, :296-310 asserts existing error behavior and :365 onward exercises diffLines. US-001 changes only the existing collapsed Bash expected rows to clip:true and expanded Bash expected texts to ['$ ls', 'l1', 'l2', 'l3', 'l4', 'l5'], retaining hiddenLines=0. New Bash/argument/extraction cases go in bash-command.test.ts and tool-card-bash.test.ts rather than growing the original suite. US-002 adds result-truncation.test.ts and tool-card-truncation.test.ts; no existing marker fixtures need rewriting, and existing capped-provider expectations must remain unchanged until US-003. packages/nax/test/unit/tui/chat/tool-card-provider.test.ts:63-66 defines CAPPED_PRETTY/CAPPED_MINIFIED, :161 tests raw pretty fallback and :219 tests raw capped layout. US-003 renames the former to 'repairs a pretty-printed result the byte cap cut short into fields' and expects texts ['a: 1', 'b: 2', '… truncated'], last tone muted and hiddenLines=0; the latter keeps the clipped raw line assertions but expects three layout rows with the third ending in … truncated. Add closeTruncatedJson and repaired-card cases to result-truncation-json.test.ts. US-004 changes 'shows the first non-empty preview line' to expect [{text:'boom',tone:'danger'},{text:'more',tone:'plain',clip:true}], then adds tool-card-error.test.ts for card and hidden-hint behavior. US-005 adds replayed:true, and no other field change, to the exact Read-entry equality at packages/nax/test/unit/tui/chat/history-replay.test.ts:100; ACP replay cases already live in history-replay-acp.test.ts:18 and must stay unmarked. New Agent card and replay-to-layout cases go in tool-card-agent.test.ts. packages/nax/test/unit/tui/chat/markdown.test.ts is 682 lines; :662 and :670 must rename cut tests to wrap tests, pass wrapCode:true, retain the unconfigured whole-line assertion, assert reconstructed content contains anotherArgument and each row is bounded, and replace nested four-row equality with >4. At width 10 all code prefixes are two columns. packages/nax/test/unit/tui/chat/layout.test.ts is 790 lines; :351, :444 and :457 must be rewritten in place without adding lines: rename cut/one-line tests to wrapping names, require >3 rows for the fence and long.length > short.length for list/quote fences, preserving every width assertion. Additional wrapping behavior goes in markdown-code-wrap.test.ts, including TAILWORD through a real reply layout. Use _markdownDeps.highlight for deterministic style tests and restore the seam after each test. New files are the prescribed satellite suites; use established helper patterns and avoid monkey-patching globals.\n\nRisks and migration: the main risks are circular imports after extraction, growth past hard file limits, off-by-one hidden counts caused by status/command/truncation rows, stripping literal marker-like output, leaking a spill path through textSummary, repairing malformed non-truncated text, retaining partial numbers, dropping code whitespace, losing syntax colors, and overflowing nested/narrow blocks after prefixes. The optional replay flag is an in-memory additive distinction, so old stored sessions need no migration. The cutCode-to-wrapCode rename is internal and must be atomic with its callers/tests. No dependency bump, release, persisted-data migration, additional stored child/timing data, or nax-agent edit is needed. Preserve existing public diff imports, live running-card behavior, provider suffix instructions, non-target tool summaries, transcript immutability and identity-based layout caching. Regression tests must exercise both leaf algorithms and the actual card/replay/layout seams, not merely helper existence; demonstrate failing behavior before implementation. Execute the binding chain US-001 -> US-002 -> US-003, then US-004 and US-005 with both listed dependencies. US-006 has no dependencies and can run independently, but coordinate edits in layout.test.ts/markdown callers. Every failure-table case is included in its matching story's acceptanceCriteria, including marker-only Done/failed, unrepaired/empty-container JSON fallback, blank Agent answers and fitting code lines.\n\nRefine-pass adversarial audit: all 81 numbered spec acceptance criteria remain in their original stories. The following enumerates spec criterion number -> 1-based acceptanceCriteria position(s), including split compound assertions. US-001: 1->1,2; 2->3; 3->4; 4->5; 5->6; 6->7; 7->8; 8->9; 9->10; 10->11; 11->12; 12->13; 13->14; 14->15; 15->16,17; 16->18; 17->19,20; 18->21; 19->22. US-002: 1->1; 2->2; 3->3; 4->4; 5->5; 6->6; 7->7; 8->8; 9->9; 10->10; 11->11; 12->12; 13->13; 14->14; 15->15; 16->16; position 17 additionally makes the Bash empty-body failure-table behavior explicit. US-003: 1->1; 2->2; 3->3; 4->4; 5->5; 6->6; 7->7; 8->8; 9->9; 10->10; 11->11; 12->12,13; 13->14; 14->15; positions 16-17 additionally enumerate the no-repair and empty-container failure-table behavior with concrete previews. US-004: 1->1,2; 2->3,4; 3->5; 4->6; 5->7; 6->8; 7->9; 8->10,11; 9->12; 10->13. US-005: 1->1; 2->2; 3->3; 4->4; 5->5; 6->6; 7->7,8; 8->9,10; 9->11; 10->12; 11->13,14,15,16. US-006: 1->1; 2->2; 3->3; 4->4; 5->5; 6->6; 7->7,8; 8->9; 9->10; 10->11; 11->12,13. No spec criterion was deleted, reassigned or replaced by a suggested criterion. Regression qualifiers retained include the unchanged first-line fallback for cd-only/whitespace suffixes, the escaped-quote explanation, withheld run-2 field line, the resultFieldLines('[1]') formatting anchor (clarified to its sole returned line, because the API returns an array), no clipping on expanded Agent rows, continuation keyword colors, and inclusion of the narrow top frame.\n\nNegative-path audit: US-001 covers cd-only/empty remainder and non-string command; US-002 covers no marker, a marker-like substring and marker-only output; US-003 covers non-JSON, escaped quotes, cut final numbers and empty-container fallback; US-004 covers absent/blank/marker-only errors; US-005 covers absent answer data and ACP's negative replay-provenance branch; US-006 covers the negative opt-in branch (without wrapCode the complete over-wide code line stays whole), narrow-width constraints and CJK overflow. Each criterion observes a returned model/value or rendered StyledLine text/style/count; no quality-gate or test-existence criterion was added. All seven failure-table rows map to these existing criteria. All spec-recommended context files are included in each story within the five-file cap; US-002 and US-004 additionally reference upstream card-text.ts, not an output of their own story. All expectedFiles are the prescribed new files only. Dependencies and workdirs match the binding table exactly; US-004 and US-005 intentionally do not depend on each other. All 11 feature-level out-of-scope items were checked against spec.md and retained verbatim in the top-level array, with nearby display/persistence boundaries echoed in the relevant Scope sections. Refine corrections: fixed package-script citations, made marker-helper string parameters and JSON-field array semantics explicit, concretized fallback assertions, and reduced routing for the fully specified local JSON scanner to medium/tdd-simple. US-005 remains medium with three-session-tdd solely to honor the requested session-related override, not because this display-only work introduces authentication or lifecycle risk. US-006 remains complex/three-session-tdd-lite because wrap.ts's existing fill groups words and discards separators, whereas this change requires a lossless styled display-column primitive across nested budgets and distinct first/continuation prefixes; it cannot safely be implemented by simply selecting the existing wrap function.",
+  "outOfScope": [
+    "Audit items F6 (two blank rows after some cards), F8 (wrapped `-`/`+` diff lines losing their marker), F12-F17 (todo card wording, todo panel placement, `/sessions` empty output, `/plugins` columns, `/help` at 80x24, image placeholder spacing) are not part of this feature.",
+    "An expanded Bash, error or agent row still word-wraps, so a single token wider than the row (a long URL or minified JSON) is still broken mid-token when expanded (audit F7 in the expanded view).",
+    "Raising `TOOL_RESULT_PREVIEW_BYTES` or keeping more of a result for display is out of scope; truncated results are only labelled and, for provider JSON, repaired from what the preview holds.",
+    "The spill file path is never shown in a card, and nothing in the card opens the spill file.",
+    "An agent's answer is drawn as raw text rows, not rendered as Markdown.",
+    "Subagent children and timing are not stored for resume; a resumed Agent card says `Done` and shows its answer, nothing more.",
+    "The `[nax] this command ran INSIDE the sandbox …` line nax-agent adds to a failed sandboxed command stays visible in error cards.",
+    "`RunCommand` cards keep their current argument and summary; only `Bash` gets the command argument and the expanded command rows.",
+    "Code lines are broken by display width only, never at token or word boundaries, and wrapped code gets no line numbers.",
+    "A code block narrower than 3 columns is not specified beyond keeping every row within its width.",
+    "Model-facing tool results, spill files and stored session transcripts do not change."
+  ],
+  "routingProfile": "native-codex-ds"
+}

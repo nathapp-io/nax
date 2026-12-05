@@ -6,14 +6,27 @@
  * the layout (`layout.ts`) maps it to a theme token, so the same card renders on
  * a light terminal, a 16-colour terminal or with colour off.
  */
-import { TOOL_RESULT_PREVIEW_BYTES } from "@nathapp/nax-agent";
 import { GENERAL_AGENT_NAME } from "@/chat";
 import { describeImageParts } from "@/chat/images";
 import { SKILL_BASE_DIR_PREFIX } from "@/resources";
+import { bashCommandArg, bashCommandRows } from "./bash-command";
+import { firstNonEmptyLine, splitLines } from "./card-text";
 import { formatDuration } from "./duration";
+import {
+  closeTruncatedJson,
+  filledPreviewCap,
+  splitTruncationMarker,
+  type TruncationMarker,
+  truncationRow,
+} from "./result-truncation";
+import { agentAnswerRows } from "./tool-card-agent";
+import { type DiffLine, diffLines } from "./tool-card-diff";
+import { errorRows } from "./tool-card-error";
 import { resultFieldLines } from "./tool-result-fields";
 import { isProviderTool, providerToolTitle } from "./tool-titles";
 import type { ToolChild, TranscriptEntry } from "./transcript-model";
+
+export { type DiffLine, diffLines } from "./tool-card-diff";
 
 /** One tool call in the transcript; the only entry kind a card renders. */
 type ToolEntry = Extract<TranscriptEntry, { kind: "tool" }>;
@@ -32,11 +45,6 @@ export interface CardLine {
    * per line until the card is expanded.
    */
   readonly clip?: boolean;
-}
-
-export interface DiffLine {
-  readonly sign: "-" | "+" | " ";
-  readonly text: string;
 }
 
 export interface ToolCardModel {
@@ -86,7 +94,6 @@ const TITLES: ReadonlyMap<string, string> = new Map([
 ]);
 /** The only tools whose card says where the command ran: Bash and the Exec branch of RunCommand. */
 const COMMAND_TOOLS: ReadonlySet<string> = new Set(["Bash", "RunCommand"]);
-const FAILED = "failed";
 /** What an ok card says when its tool reported no text of its own. */
 const DONE = "Done";
 
@@ -99,20 +106,6 @@ function stringField(source: unknown, field: string): string | undefined {
 /** Line breaks carry no meaning in a one-line argument. */
 function oneLine(value: string): string {
   return value.replace(/\r\n|[\r\n]/g, " ");
-}
-
-/** The first line of a multi-line value, or the value itself when it has one. */
-function firstLine(value: string | undefined): string | undefined {
-  return value?.split(/\r\n|[\r\n]/)[0];
-}
-
-/**
- * A text's lines: one trailing newline is taken off (a file's final line break does
- * not open an empty last line), and an empty text has none.
- */
-function splitLines(text: string): readonly string[] {
-  const body = text.endsWith("\n") ? text.slice(0, -1) : text;
-  return body === "" ? [] : body.split("\n");
 }
 
 /** The number of lines in `text`, by the same rule as `splitLines`. */
@@ -129,6 +122,12 @@ function lineCount(text: string): number {
  */
 export function toolTitle(name: string): string {
   return TITLES.get(name) ?? providerToolTitle(name) ?? name;
+}
+
+/** A Bash call's argument: the command without the agent's `cd <repo> && ` prefix. */
+function bashArg(input: unknown): string | undefined {
+  const command = stringField(input, "command");
+  return command === undefined ? undefined : bashCommandArg(command);
 }
 
 function grepArg(input: unknown): string | undefined {
@@ -199,7 +198,7 @@ function providerArg(input: unknown): string | undefined {
 /** The argument the call carries, derived per tool; undefined when it carries none. */
 function rawArg(name: string, input: unknown, call: CallModel): string | undefined {
   if (PATH_TOOLS.has(name)) return stringField(input, "path");
-  if (name === "Bash") return firstLine(stringField(input, "command"));
+  if (name === "Bash") return bashArg(input);
   if (name === "Grep") return grepArg(input);
   if (name === "Glob") return stringField(input, "pattern");
   if (name === "Git") return stringField(input, "subcommand");
@@ -226,10 +225,6 @@ function muted(text: string): CardLine {
   return { text, tone: "muted" };
 }
 
-function danger(text: string): CardLine {
-  return { text, tone: "danger" };
-}
-
 /** A nested call, shown the way a top-level card is titled: `Title(arg)`. */
 function childLine(child: ToolChild): string {
   const arg = toolArg(child.name, child.input);
@@ -244,21 +239,18 @@ function childSummary(children: readonly ToolChild[]): readonly CardLine[] {
   return withheld === 0 ? lines : [muted(`+${withheld} more tool uses`), ...lines];
 }
 
-/** The first line with content in it; undefined when the text is empty or blank. */
-function firstNonEmptyLine(text: string | undefined): string | undefined {
-  if (text === undefined) return undefined;
-  for (const line of text.split(/\r\n|[\r\n]/)) {
-    const trimmed = line.trim();
-    if (trimmed !== "") return trimmed;
+/**
+ * The summary of a call that has not succeeded: running (an agent's children) or error. A
+ * failed card's rows — the error output, its collapsed preview and its withheld count — are
+ * `tool-card-error.ts`'s, at the expansion the card is drawn with.
+ */
+function nonResultSummary(entry: ToolEntry, tone: ToolCardModel["tone"], expanded: boolean): Capped<CardLine> {
+  if (tone === "danger") {
+    const { shown, hiddenLines } = errorRows(entry.preview, expanded);
+    return { shown, hidden: hiddenLines };
   }
-  return undefined;
-}
-
-/** The summary of a call that has not succeeded: running (an agent's children) or error. */
-function nonResultSummary(entry: ToolEntry, tone: ToolCardModel["tone"]): readonly CardLine[] {
-  if (tone === "danger") return [danger(firstNonEmptyLine(entry.preview) ?? FAILED)];
-  if (tone === "running" && entry.name === AGENT_RUN_TOOL) return childSummary(entry.children);
-  return [];
+  if (tone === "running" && entry.name === AGENT_RUN_TOOL) return { shown: childSummary(entry.children), hidden: 0 };
+  return NOTHING;
 }
 
 /** One clipped row of a live tail: muted, and one row whatever its length. */
@@ -302,15 +294,55 @@ function previewText(entry: ToolEntry): string {
   return entry.preview ?? "";
 }
 
-/** The preview's lines; a missing or blank preview has none. */
-function previewLines(entry: ToolEntry): readonly string[] {
-  const text = previewText(entry);
+/** A text's lines; a blank one has none. */
+function textLines(text: string): readonly string[] {
   return text.trim() === "" ? [] : splitLines(text);
 }
 
-/** What a tool with no result text of its own reports: its first preview line, or `Done`. */
+/** The preview's lines, marker and all — for the summaries that do not read the result body. */
+function previewLines(entry: ToolEntry): readonly string[] {
+  return textLines(previewText(entry));
+}
+
+/**
+ * A card's result: the marker-free `body`, the `marker` it carried (absent when it carried
+ * none), and whether the result was cut short — by a marker line, or by the preview filling
+ * the byte cap, which leaves no marker to read. See `result-truncation.ts` for why a card
+ * reads the body rather than the preview.
+ */
+interface CardResult {
+  readonly body: string;
+  readonly marker?: TruncationMarker;
+  readonly truncated: boolean;
+}
+
+/** The result a card reads: marker-free, and saying whether nax-agent cut it short. */
+function resultOf(entry: ToolEntry): CardResult {
+  const preview = previewText(entry);
+  const split = splitTruncationMarker(preview);
+  return {
+    body: split.body,
+    marker: split.marker,
+    truncated: split.marker !== undefined || filledPreviewCap(preview),
+  };
+}
+
+/** The one row a truncated result ends with; nothing when the result was kept whole. */
+function truncationTail(result: CardResult): readonly CardLine[] {
+  return result.truncated ? [muted(truncationRow(result.marker))] : [];
+}
+
+/** What a tool with no result text of its own reports: its first body line, or `Done`. */
 function textSummary(entry: ToolEntry): Capped<CardLine> {
-  return { shown: [muted(firstNonEmptyLine(entry.preview) ?? DONE)], hidden: 0 };
+  return { shown: [muted(firstNonEmptyLine(resultOf(entry).body) ?? DONE)], hidden: 0 };
+}
+
+/**
+ * A result whose whole text was the marker: `Done` for the body that is left, then the
+ * truncation row saying what became of the rest.
+ */
+function emptyResult(result: CardResult): Capped<CardLine> {
+  return { shown: [muted(DONE), ...truncationTail(result)], hidden: 0 };
 }
 
 /**
@@ -321,28 +353,61 @@ function showsResultFields(name: string): boolean {
   return isProviderTool(name) && name !== AGENT_RUN_TOOL && name !== SKILL_LOAD_TOOL;
 }
 
-/** A provider result's lines: its fields when the text is JSON, otherwise the result's own lines. */
-function providerResultLines(entry: ToolEntry): readonly string[] {
-  return resultFieldLines(previewText(entry)) ?? previewLines(entry);
+/**
+ * The field lines of the JSON a body nax-agent cut short still closes to, or undefined when
+ * repair recovers nothing to show — no value at all, or an empty `{}` / `[]`.
+ */
+function repairedFields(body: string): readonly string[] | undefined {
+  const value = closeTruncatedJson(body)?.value;
+  const holdsSomething = Array.isArray(value)
+    ? value.length > 0
+    : isPlainObject(value) && Object.keys(value).length > 0;
+  return holdsSomething ? resultFieldLines(JSON.stringify(value)) : undefined;
 }
 
-/** One row of a provider result: plain, and one row whatever its length while collapsed. */
-function providerRow(text: string, expanded: boolean): CardLine {
+/**
+ * A provider result's lines: its fields when the text is JSON, otherwise — for a result
+ * nax-agent cut short — the fields of the JSON it still closes to, and only then its own
+ * lines. A result under the cap is never repaired: one that is not JSON is shown as it came.
+ */
+function providerResultLines(result: CardResult): readonly string[] {
+  const fields = resultFieldLines(result.body);
+  if (fields !== undefined) return fields;
+  const repaired = result.truncated ? repairedFields(result.body) : undefined;
+  return repaired ?? textLines(result.body);
+}
+
+/** One row of a result summary: plain, and clipped to a single row while the card is collapsed. */
+function resultRow(text: string, expanded: boolean): CardLine {
   return expanded ? plain(text) : { text, tone: "plain", clip: true };
 }
 
 /**
- * A provider tool's result: its fields (or, for a result that is not JSON, its own lines), the
- * first `PROVIDER_PREVIEW_LINES` of them while collapsed. Every collapsed row is clipped, so a
- * long minified line ends in an ellipsis instead of growing the card by a paragraph; expanded,
- * every line is drawn whole and a wide one wraps. A result with no lines at all keeps the
- * neutral summary every other tool reports.
+ * The first `limit` result lines, each clipped while the card is collapsed, then the
+ * truncation row when nax-agent cut the result short. The truncation row is muted and
+ * unclipped, and `hidden` never counts it: it is not a line of the result.
+ */
+function resultRows(result: CardResult, lines: readonly string[], limit: number, expanded: boolean): Capped<CardLine> {
+  const rows = capped(lines, limit, expanded);
+  return {
+    shown: [...rows.shown.map((text) => resultRow(text, expanded)), ...truncationTail(result)],
+    hidden: rows.hidden,
+  };
+}
+
+/**
+ * A provider tool's result: its fields (or, for a result that is not JSON, the fields a repair
+ * recovers from it, and then its own lines), the first `PROVIDER_PREVIEW_LINES` of them while
+ * collapsed. Every collapsed row is clipped, so a long minified line ends in an ellipsis
+ * instead of growing the card by a paragraph; expanded, every line is drawn whole and a wide
+ * one wraps. A result nax-agent cut short ends with the truncation row, and one that held
+ * nothing but the marker keeps `Done` before it.
  */
 function providerSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
-  const lines = providerResultLines(entry);
-  if (lines.length === 0) return textSummary(entry);
-  const rows = capped(lines, PROVIDER_PREVIEW_LINES, expanded);
-  return { shown: rows.shown.map((text) => providerRow(text, expanded)), hidden: rows.hidden };
+  const result = resultOf(entry);
+  const lines = providerResultLines(result);
+  if (lines.length === 0) return emptyResult(result);
+  return resultRows(result, lines, PROVIDER_PREVIEW_LINES, expanded);
 }
 
 function editSummary(entry: ToolEntry): Capped<CardLine> {
@@ -379,14 +444,12 @@ function imageReadSummary(preview: string): string | undefined {
   return `image · ${describeImageParts({ mimeType, ...pixels, bytes: Number(bytes) })}`;
 }
 
-/** `+` marks a preview that filled the byte cap nax-agent applies, so its count is a floor. */
 /**
- * `<verb> N lines` over `counted`, with `+` when `preview` filled the result byte cap (more was cut).
- * Read and Skill share it so their counts cannot drift.
+ * `<verb> N lines` over `counted`, with `+` when `preview` filled the result byte cap (more was
+ * cut). Read and Skill share it so their counts cannot drift.
  */
 function countedLines(verb: string, counted: string, preview: string): CardLine {
-  const filledCap = Buffer.byteLength(preview, "utf8") >= TOOL_RESULT_PREVIEW_BYTES;
-  return muted(`${verb} ${linesLabel(lineCount(counted), filledCap ? "+" : "")}`);
+  return muted(`${verb} ${linesLabel(lineCount(counted), filledPreviewCap(preview) ? "+" : "")}`);
 }
 
 function readSummary(entry: ToolEntry): Capped<CardLine> {
@@ -418,10 +481,30 @@ function skillSummary(entry: ToolEntry): Capped<CardLine> {
   return { shown: [countedLines("Loaded", body, preview)], hidden: 0 };
 }
 
+/**
+ * A Bash card's rows. Collapsed it shows the first `BASH_PREVIEW_LINES` result lines, each
+ * clipped to one row; expanded it lists the whole command above every result line. A result
+ * nax-agent cut short ends with the truncation row instead of the marker line, and a result
+ * that held only the marker keeps `Done` before it. The command rows and the truncation row
+ * are never counted by `hiddenLines`, which withholds result lines only.
+ */
 function bashSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
-  const lines = previewLines(entry);
-  if (lines.length === 0) return textSummary(entry);
-  return capped(lines.map(plain), BASH_PREVIEW_LINES, expanded);
+  const commandRows = expanded ? bashCommandRowsFor(entry) : [];
+  const result = resultOf(entry);
+  const lines = textLines(result.body);
+  if (lines.length === 0) return withCommandRows(commandRows, emptyResult(result));
+  return withCommandRows(commandRows, resultRows(result, lines, BASH_PREVIEW_LINES, expanded));
+}
+
+/** The whole command for an expanded card, muted; an input without a string `command` adds none. */
+function bashCommandRowsFor(entry: ToolEntry): readonly CardLine[] {
+  const command = stringField(entry.input, "command");
+  return command === undefined ? [] : bashCommandRows(command).map(muted);
+}
+
+/** A Bash card's summary behind its command rows; the withheld count stays the result lines'. */
+function withCommandRows(commandRows: readonly CardLine[], summary: Capped<CardLine>): Capped<CardLine> {
+  return commandRows.length === 0 ? summary : { shown: [...commandRows, ...summary.shown], hidden: summary.hidden };
 }
 
 /** An ask_human result is the answer text itself, with a bounded collapsed preview. */
@@ -443,14 +526,16 @@ export function secondsBetween(startedAt: string, endedAt: string | undefined): 
 }
 
 /**
- * A finished agent card states its outcome; collapsed it withholds the children (the
- * layout advertises them through `hiddenLines`), expanded it lists them after the summary.
+ * A finished agent card states its outcome, then the answer the subagent returned. A replayed
+ * entry has no children or measured span to report, so it says `Done` and invents no counts.
  */
 function agentSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
+  const answer = agentAnswerRows(entry.preview, expanded);
   const span = formatDuration(secondsBetween(entry.startedAt, entry.endedAt) * MILLIS_PER_SECOND);
-  const done = muted(`${DONE} (${entry.children.length} tool uses · ${span})`);
-  if (!expanded) return { shown: [done], hidden: entry.children.length };
-  return { shown: [done, ...entry.children.map((item) => muted(childLine(item)))], hidden: 0 };
+  const done = muted(entry.replayed === true ? DONE : `${DONE} (${entry.children.length} tool uses · ${span})`);
+  if (!expanded) return { shown: [done, ...answer.shown], hidden: answer.hiddenLines + entry.children.length };
+  const children = entry.children.map((item) => muted(childLine(item)));
+  return { shown: [done, ...children, ...answer.shown], hidden: 0 };
 }
 
 /** `Todo · done/total` from the call's recorded input; `cleared` for none, `updated` when unreadable. */
@@ -494,53 +579,6 @@ function okDiff(entry: ToolEntry, expanded: boolean): Capped<DiffLine> {
   return capped(diffLines(oldText, newText), DIFF_PREVIEW_LINES, expanded);
 }
 
-/** How many lines the two texts share at their start. */
-function commonPrefixLength(oldLines: readonly string[], newLines: readonly string[]): number {
-  let shared = 0;
-  while (shared < oldLines.length && shared < newLines.length && oldLines[shared] === newLines[shared]) {
-    shared += 1;
-  }
-  return shared;
-}
-
-/** How many lines the two texts share at their end, counting only what the prefix left over. */
-function commonSuffixLength(oldLines: readonly string[], newLines: readonly string[], prefix: number): number {
-  let shared = 0;
-  while (
-    shared < oldLines.length - prefix &&
-    shared < newLines.length - prefix &&
-    oldLines[oldLines.length - 1 - shared] === newLines[newLines.length - 1 - shared]
-  ) {
-    shared += 1;
-  }
-  return shared;
-}
-
-function diffLine(sign: DiffLine["sign"], text: string): DiffLine {
-  return { sign, text };
-}
-
-/**
- * A line diff of two texts: the lines they share at the start and at the end stay
- * context, and between them the old text's remaining lines (removed) precede the new
- * text's (added). Edit carries no start line, so the diff is the replacement text
- * against the text it replaced rather than a marked-up file.
- */
-export function diffLines(oldText: string, newText: string): readonly DiffLine[] {
-  const oldLines = splitLines(oldText);
-  const newLines = splitLines(newText);
-  const prefix = commonPrefixLength(oldLines, newLines);
-  const suffix = commonSuffixLength(oldLines, newLines, prefix);
-  const oldChanged = oldLines.slice(prefix, oldLines.length - suffix);
-  const newChanged = newLines.slice(prefix, newLines.length - suffix);
-  return [
-    ...oldLines.slice(0, prefix).map((text) => diffLine(" ", text)),
-    ...oldChanged.map((text) => diffLine("-", text)),
-    ...newChanged.map((text) => diffLine("+", text)),
-    ...oldLines.slice(oldLines.length - suffix).map((text) => diffLine(" ", text)),
-  ];
-}
-
 /** The card for one tool entry. `expanded` lifts the line caps and widens the ok summary. */
 export function toolCardModel(entry: ToolEntry, options: { expanded: boolean }): ToolCardModel {
   const arg = toolArg(entry.name, entry.input, entry);
@@ -548,7 +586,7 @@ export function toolCardModel(entry: ToolEntry, options: { expanded: boolean }):
   const succeeded = tone === "success";
   const summary = succeeded
     ? okSummary(entry, options.expanded)
-    : (liveTailSummary(entry) ?? { shown: nonResultSummary(entry, tone), hidden: 0 });
+    : (liveTailSummary(entry) ?? nonResultSummary(entry, tone, options.expanded));
   const diff = succeeded ? okDiff(entry, options.expanded) : NOTHING;
   return {
     title: toolTitle(entry.name),

@@ -659,22 +659,23 @@ describe("renderMarkdown content budget", () => {
 describe("renderMarkdown code width", () => {
   const CODE = "const value = someFunction(argument, anotherArgument);";
 
-  test("cuts an over-wide code line only when the caller asks for it", () => {
+  test("wraps an over-wide code line only when the caller asks for it", () => {
     const whole = renderMarkdown(fence(CODE), { width: NARROW_WIDTH, theme });
-    const cut = renderMarkdown(fence(CODE), { width: NARROW_WIDTH, theme, cutCode: true });
+    const wrapped = renderMarkdown(fence(CODE), { width: NARROW_WIDTH, theme, wrapCode: true });
     expect(texts(whole)[1]).toContain("anotherArgument");
-    expect(texts(cut)[1]).not.toContain("anotherArgument");
-    expect(displayWidth(plainText(cut[1]))).toBeLessThanOrEqual(NARROW_WIDTH);
+    for (const line of wrapped) expect(displayWidth(plainText(line))).toBeLessThanOrEqual(NARROW_WIDTH);
+    const rows = wrapped.slice(1, -1).map((line) => plainText(line).slice(2));
+    expect(rows.join("")).toContain("anotherArgument");
   });
 
-  test("cuts a code line nested in a list to the width it has there", () => {
+  test("wraps a code line nested in a list to the width it has there", () => {
     const source = `- run:\n\n  \`\`\`ts\n  ${CODE}\n  \`\`\``;
-    const lines = renderMarkdown(source, { width: NARROW_WIDTH, theme, cutCode: true });
+    const lines = renderMarkdown(source, { width: NARROW_WIDTH, theme, wrapCode: true });
     for (const line of lines) expect(displayWidth(plainText(line))).toBeLessThanOrEqual(NARROW_WIDTH);
-    expect(texts(lines)).toHaveLength(4);
+    expect(texts(lines).length).toBeGreaterThan(4);
   });
 
-  test("keeps a nested code line whole when no cut is asked for", () => {
+  test("keeps a nested code line whole when no wrap is asked for", () => {
     const source = `- run:\n\n  \`\`\`ts\n  ${CODE}\n  \`\`\``;
     const lines = renderMarkdown(source, { width: NARROW_WIDTH, theme });
     expect(texts(lines)[2]).toContain("anotherArgument");
