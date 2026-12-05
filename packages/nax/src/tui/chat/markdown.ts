@@ -9,20 +9,22 @@
  * followed by a muted ` (<href>)`. A fence is framed by a muted `codeTop` line naming
  * its language and a muted `codeBottom` line, with a muted `codeSide` glyph and a space
  * before each code line — highlighted by scope when the language is one `syntax.ts`
- * registered, plain when it is not, and plain again if the highlighter fails. A table is a
- * grid of muted borders around its bold header and its body rows, or — when its columns
- * cannot fit the width the block has here — a stacked `Header: value` block per row;
- * `markdown-table.ts` owns both layouts and draws only, since each cell arrives as the
+ * registered, plain when it is not, and plain again if the highlighter fails. A code line
+ * wider than the block it sits in wraps onto further rows behind the same glyph when the
+ * caller asks for it, keeping every column and every colour; otherwise it stays whole.
+ * A table is a grid of muted borders around its bold header and its body rows, or — when
+ * its columns cannot fit the width the block has here — a stacked `Header: value` block per
+ * row; `markdown-table.ts` owns both layouts and draws only, since each cell arrives as the
  * spans this module's inline renderer produced for it. Raw HTML and anything else the lexer
  * produced but this model does not style fall back to their source text.
  *
  * Every width is measured in terminal columns and every wrap breaks between grapheme
  * clusters (`wrap.ts` owns that engine: cluster segmentation, word grouping, wrapping,
- * cutting and prefix bounding), so an emoji with a skin tone or a zero-width joiner is
- * never split. A `width` below the caller's floor — `MIN_LAYOUT_WIDTH` unless the caller
- * states its own with `minWidth`, which is how `layout.ts` hands over the content budget
- * behind a reply's gutter — is treated as that floor. Every text becomes span text only
- * after `sanitizeText`, so a reply carrying `\u001b[?1049l` cannot leave the alternate
+ * cutting, chunking and prefix bounding), so an emoji with a skin tone or a zero-width
+ * joiner is never split. A `width` below the caller's floor — `MIN_LAYOUT_WIDTH` unless the
+ * caller states its own with `minWidth`, which is how `layout.ts` hands over the content
+ * budget behind a reply's gutter — is treated as that floor. Every text becomes span text
+ * only after `sanitizeText`, so a reply carrying `\u001b[?1049l` cannot leave the alternate
  * screen. Malformed input never throws: the lexer decides what it tokenises and an
  * unlexable document falls back to its own source lines.
  */
@@ -33,6 +35,7 @@ import { codeLines, fenceLanguage, highlightToHtml } from "./syntax";
 import type { ChatTheme } from "./theme";
 import {
   boundPrefix,
+  chunkSpans,
   cutSpans,
   hangingSpans,
   mergeSpans,
@@ -56,12 +59,13 @@ export interface RenderMarkdownOptions {
    */
   readonly minWidth?: number;
   /**
-   * Cut a code line wider than `width` at `width` instead of leaving it over-wide. A code
-   * line is never wrapped (its own indentation is what makes it readable), so a caller
-   * whose frame is exactly `width` — `layout.ts` — asks for the cut here. The default
-   * leaves code whole, which is what a caller measuring the document itself wants.
+   * Wrap a code line wider than `width` onto further rows of `width` instead of leaving it
+   * over-wide, so a caller whose frame is exactly `width` — `layout.ts` — never cuts a
+   * reply's code. The break falls between display columns, keeping every space and every
+   * highlight colour, and the continuation rows start behind the `codeSide` glyph. The
+   * default leaves code whole, which is what a caller measuring the document itself wants.
    */
-  readonly cutCode?: boolean;
+  readonly wrapCode?: boolean;
 }
 
 /**
@@ -77,6 +81,10 @@ export const _markdownDeps = {
 
 /** Every list level indents this many columns. */
 const LIST_INDENT = "  ";
+/** The columns a wrapped code line's continuation rows start behind, in a block wide enough. */
+const CODE_CONTINUATION_INDENT = "   ";
+/** The narrowest block whose code continuations draw that deeper indent. */
+const MIN_CODE_CONTINUATION_WIDTH = 12;
 const UNORDERED_MARKER = "- ";
 const NUMBER_SEPARATOR = ". ";
 const NEWLINE_RUN = /\n+/g;
@@ -91,8 +99,8 @@ interface BlockContext {
   readonly level: number;
   /** Set inside a blockquote, where every span is italic. */
   readonly italic?: boolean;
-  /** Set when the caller asked for a code line wider than `width` to be cut at it. */
-  readonly cutCode?: boolean;
+  /** Set when the caller asked for a code line wider than `width` to be wrapped at it. */
+  readonly wrapCode?: boolean;
 }
 
 /** Text that becomes span text: escapes stripped, then a line break folded to a space. */
@@ -227,24 +235,49 @@ function ruleLine(context: BlockContext): StyledLine[] {
 
 /**
  * A fenced block: a muted `codeTop` line naming the language, one line per code line behind
- * a muted `codeSide` glyph and a space, then a muted `codeBottom` line. Code lines are never
- * wrapped — the code's own indentation is what makes it readable, and a wrap would invent
- * line numbers that indentation contradicts. A caller that asks for `cutCode` gets every
- * line of the block cut at the width this block has here, which is the width left after the
- * enclosing list indent or quote glyph; without it the lines stay whole and the caller
- * decides what to do with an over-wide one.
+ * a muted `codeSide` glyph and a space, then a muted `codeBottom` line.
+ *
+ * With `wrapCode`, a code line wider than the width this block has here — the width left
+ * after the enclosing list indent or quote glyph — is broken into rows that fit it, measured
+ * in display columns so a wide character is never split. The first row keeps the glyph and a
+ * space; each continuation row starts with the glyph and three spaces once the block is at
+ * least `MIN_CODE_CONTINUATION_WIDTH` columns wide, and with the first row's prefix when it
+ * is narrower. Every column and every highlight colour survives a break, and the two frame
+ * lines are cut at the width instead — a cut frame loses a decoration, a cut code line loses
+ * the reply's own text.
+ *
+ * Without `wrapCode` the lines stay whole and the caller decides what to do with an
+ * over-wide one.
  */
 function codeBlockLines(code: Tokens.Code, context: BlockContext): StyledLine[] {
   const { glyphs } = context.theme;
   const language = fenceLanguage(code.lang);
-  const side: Span = { text: `${glyphs.codeSide} `, color: "muted" };
-  const body = codeLines(code.text, language, _markdownDeps.highlight).map((spans) => mergeSpans([side, ...spans]));
-  const lines: StyledLine[] = [
-    [styled(language === "" ? glyphs.codeTop : `${glyphs.codeTop} ${language}`, { color: "muted" })],
-    ...body,
-    [styled(glyphs.codeBottom, { color: "muted" })],
-  ];
-  return context.cutCode === true ? lines.map((line) => cutSpans(line, context.width)) : lines;
+  const body = codeLines(code.text, language, _markdownDeps.highlight);
+  const top: Span = styled(language === "" ? glyphs.codeTop : `${glyphs.codeTop} ${language}`, { color: "muted" });
+  const bottom: Span = styled(glyphs.codeBottom, { color: "muted" });
+  if (context.wrapCode !== true) {
+    const side: Span = { text: `${glyphs.codeSide} `, color: "muted" };
+    return [[top], ...body.map((spans) => mergeSpans([side, ...spans])), [bottom]];
+  }
+  return [cutSpans([top], context.width), ...codeWrapRows(body, context), cutSpans([bottom], context.width)];
+}
+
+/**
+ * A fenced block's code lines wrapped to the columns the block has here: each line broken
+ * at a display column, every column and every colour kept, behind the `codeSide` prefix. A
+ * line that fits stays a single row, unchanged.
+ */
+function codeWrapRows(body: readonly (readonly Span[])[], context: BlockContext): StyledLine[] {
+  const { glyphs } = context.theme;
+  const head = boundPrefix([{ text: `${glyphs.codeSide} `, color: "muted" }], context.width);
+  const deeper: readonly Span[] = [{ text: `${glyphs.codeSide}${CODE_CONTINUATION_INDENT}`, color: "muted" }];
+  const rest = context.width < MIN_CODE_CONTINUATION_WIDTH ? head : boundPrefix(deeper, context.width);
+  const budgets = [context.width - spansWidth(head), context.width - spansWidth(rest)];
+  return body.flatMap((spans) => {
+    const rows = chunkSpans(spans, budgets);
+    // A blank code line is one empty row, not no row: the block keeps every line it holds.
+    return (rows.length === 0 ? [[]] : rows).map((row, index) => mergeSpans([...(index === 0 ? head : rest), ...row]));
+  });
 }
 
 /**
@@ -316,7 +349,7 @@ export function renderMarkdown(text: string, options: RenderMarkdownOptions): re
     width: resolveWidth(options.width, options.minWidth ?? MIN_LAYOUT_WIDTH),
     theme: options.theme,
     level: 0,
-    cutCode: options.cutCode,
+    wrapCode: options.wrapCode,
   };
   let tokens: readonly Token[];
   try {

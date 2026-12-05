@@ -348,11 +348,11 @@ describe("layoutTranscript: reply entries", () => {
     for (const line of lines.slice(1)) expect(plainText(line).startsWith("  ")).toBe(true);
   });
 
-  test("cuts a code line wider than the layout at the layout's width", () => {
+  test("wraps a code line wider than the layout at the layout's width", () => {
     const code = "const value = someFunction(argument, anotherArgument);";
     const lines = layout([replyEntry(`\`\`\`ts\n${code}\n\`\`\``)], { width: NARROW_WIDTH });
-    // The frame above, the cut code line and the frame below: a code line is cut, never wrapped.
-    expect(texts(lines)).toHaveLength(3);
+    // The frame above, the wrapped code rows and the frame below: a wide code line wraps.
+    expect(lines.length).toBeGreaterThan(3);
     for (const width of widths(lines)) expect(width).toBeLessThanOrEqual(NARROW_WIDTH);
   });
 
@@ -441,26 +441,26 @@ describe("layoutTranscript: reply entries", () => {
     expect(text).toBe(html.replace(/\s+/g, ""));
   });
 
-  test("keeps a code line nested in a list to one line", () => {
+  test("wraps a code line nested in a list within the width", () => {
     const shortCode = "const x = 1;";
     const longCode = "const value = someFunction(argument, anotherArgument);";
     const list = (code: string): string => `- run:\n\n  \`\`\`ts\n  ${code}\n  \`\`\``;
     const short = texts(layout([replyEntry(list(shortCode))], { width: NARROW_WIDTH }));
     const long = texts(layout([replyEntry(list(longCode))], { width: NARROW_WIDTH }));
-    // A code line is cut, never wrapped: the long one takes no more lines than the short one.
-    expect(long).toHaveLength(short.length);
+    // A code line wider than the columns its block has wraps onto more rows.
+    expect(long.length).toBeGreaterThan(short.length);
     for (const width of widths(layout([replyEntry(list(longCode))], { width: NARROW_WIDTH }))) {
       expect(width).toBeLessThanOrEqual(NARROW_WIDTH);
     }
   });
 
-  test("keeps a code line nested in a blockquote to one line", () => {
+  test("wraps a code line nested in a blockquote within the width", () => {
     const shortCode = "const x = 1;";
     const longCode = "const value = someFunction(argument, anotherArgument);";
     const quote = (code: string): string => `> \`\`\`ts\n> ${code}\n> \`\`\``;
     const short = texts(layout([replyEntry(quote(shortCode))], { width: NARROW_WIDTH }));
     const long = texts(layout([replyEntry(quote(longCode))], { width: NARROW_WIDTH }));
-    expect(long).toHaveLength(short.length);
+    expect(long.length).toBeGreaterThan(short.length);
     for (const width of widths(layout([replyEntry(quote(longCode))], { width: NARROW_WIDTH }))) {
       expect(width).toBeLessThanOrEqual(NARROW_WIDTH);
     }
