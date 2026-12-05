@@ -9,14 +9,19 @@
  * JSON it interrupted no longer parses. So a card takes that line off the result before it
  * builds its lines, and says the same thing once, at the end, in `truncationRow`'s words.
  *
- * A result larger than `TOOL_RESULT_PREVIEW_BYTES` carries no marker at all: the preview is a
- * plain slice of the result, so a provider's JSON reaches the card cut mid-value and parses as
- * nothing. `closeTruncatedJson` reads the fields such a text still holds, cutting only at
- * points where the text is already complete.
+ * A result larger than `TOOL_RESULT_PREVIEW_BYTES` carries no whole marker at all: the preview
+ * is a plain slice of the result, so a provider's JSON reaches the card cut mid-value and
+ * parses as nothing, and a marker the slice landed inside reaches it as a fragment naming the
+ * spill path. `closeTruncatedJson` reads the fields such a text still holds, cutting only at
+ * points where the text is already complete, and `splitTruncationMarker` takes a cut marker off
+ * the text so no card ever draws the path. `filledPreviewCap` is the one rule for "the preview
+ * cap cut this result", shared by every card type and by the card that counts its own lines.
  *
- * This is a leaf module. It imports nothing — in particular nothing from `tool-card.ts` —
- * so the card model can use it without joining an import cycle.
+ * This is a leaf module: it imports nothing from `tool-card.ts`, so the card model can use it
+ * without joining an import cycle. The only import is nax-agent's cap, which is the producer
+ * this module reads the marker and the cap back from.
  */
+import { TOOL_RESULT_PREVIEW_BYTES } from "@nathapp/nax-agent";
 
 /** What a marker line reported: both byte counts, or neither for the bare shape. */
 export interface TruncationMarker {
@@ -53,6 +58,22 @@ const TRUNCATED = "… truncated";
 /** Opens the counts of a marker that reported both. */
 const SHOWING = " · showing ";
 const BYTES = " bytes";
+
+/**
+ * How a marker line opens. A preview the byte cap cut inside the marker still begins its last
+ * line with this, so a card can tell the fragment from the output that follows it.
+ */
+const MARKER_OPENER = "... [truncated";
+/** Every marker shape closes with this, and a preview cut inside one never reaches it. */
+const MARKER_CLOSE = "]";
+
+/**
+ * The most bytes nax-agent's `cutToByteCap` gives back when the cap lands inside a codepoint:
+ * the partial bytes of a four-byte codepoint, which the cut drops whole rather than emitting a
+ * replacement character. A preview that was cut therefore measures between
+ * `TOOL_RESULT_PREVIEW_BYTES - 3` and the cap, never the cap exactly.
+ */
+const UTF8_BOUNDARY_BACKOFF_BYTES = 3;
 
 /** `... [truncated: full output at <path> (open with Read or ScratchpadRead); showing <D> of <N> bytes]`. */
 const FULL_OUTPUT_SHAPE =
@@ -92,10 +113,25 @@ function markerOfLine(line: string): TruncationMarker | undefined {
 }
 
 /**
+ * Whether a marker line the preview cap cut in half is the marker it began as: it opens the way
+ * every marker does and never reaches the `]` that closes one. Only the last line can be such a
+ * fragment — the cap cuts the text's tail, not its middle — and only when no whole marker was
+ * found first, so a line that merely starts like a marker and goes on with other text still
+ * reads as text.
+ */
+function isCutMarker(line: string): boolean {
+  return line.startsWith(MARKER_OPENER) && !line.includes(MARKER_CLOSE);
+}
+
+/**
  * A result text split at its first marker line: the text without that line, and the marker
  * it carried. The marker follows the head a head-direction result kept or precedes the tail
  * a tail-direction result kept, so it can be any line — the first one included. Text with no
  * marker comes back unchanged, and `marker` is absent rather than an empty object.
+ *
+ * A marker the `TOOL_RESULT_PREVIEW_BYTES` cap cut in half is the marker still: the fragment is
+ * dropped as the whole line would be, without counts (a cut shape reports none), so a card
+ * never draws the spill path the fragment names.
  */
 export function splitTruncationMarker(text: string): TruncationSplit {
   const lines = text.split(LINE_BREAK);
@@ -104,7 +140,19 @@ export function splitTruncationMarker(text: string): TruncationSplit {
     if (marker === undefined) continue;
     return { body: [...lines.slice(0, index), ...lines.slice(index + 1)].join(LINE_BREAK), marker };
   }
-  return { body: text };
+  if (!isCutMarker(lines[lines.length - 1] ?? "")) return { body: text };
+  return { body: lines.slice(0, -1).join(LINE_BREAK), marker: {} };
+}
+
+/**
+ * Whether a preview filled the byte cap nax-agent applies, so more of the result was cut: the
+ * cap is measured back over the codepoint backoff `cutToByteCap` gives when it lands inside a
+ * multibyte character, which leaves a cut preview a few bytes SHORT of the cap. The one rule
+ * for every card type — the truncation row and a counted card's `+` both read it — so a
+ * multibyte result is labelled cut for the same reason an ASCII one is.
+ */
+export function filledPreviewCap(preview: string): boolean {
+  return Buffer.byteLength(preview, "utf8") >= TOOL_RESULT_PREVIEW_BYTES - UTF8_BOUNDARY_BACKOFF_BYTES;
 }
 
 /**

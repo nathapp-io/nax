@@ -6,14 +6,19 @@
  * the layout (`layout.ts`) maps it to a theme token, so the same card renders on
  * a light terminal, a 16-colour terminal or with colour off.
  */
-import { TOOL_RESULT_PREVIEW_BYTES } from "@nathapp/nax-agent";
 import { GENERAL_AGENT_NAME } from "@/chat";
 import { describeImageParts } from "@/chat/images";
 import { SKILL_BASE_DIR_PREFIX } from "@/resources";
 import { bashCommandArg, bashCommandRows } from "./bash-command";
 import { firstNonEmptyLine, splitLines } from "./card-text";
 import { formatDuration } from "./duration";
-import { closeTruncatedJson, splitTruncationMarker, type TruncationMarker, truncationRow } from "./result-truncation";
+import {
+  closeTruncatedJson,
+  filledPreviewCap,
+  splitTruncationMarker,
+  type TruncationMarker,
+  truncationRow,
+} from "./result-truncation";
 import { agentAnswerRows } from "./tool-card-agent";
 import { type DiffLine, diffLines } from "./tool-card-diff";
 import { errorRows } from "./tool-card-error";
@@ -320,11 +325,6 @@ function resultOf(entry: ToolEntry): CardResult {
     marker: split.marker,
     truncated: split.marker !== undefined || filledPreviewCap(preview),
   };
-}
-
-/** Whether a preview filled the byte cap nax-agent applies, so more of the result was cut. */
-function filledPreviewCap(preview: string): boolean {
-  return Buffer.byteLength(preview, "utf8") >= TOOL_RESULT_PREVIEW_BYTES;
 }
 
 /** The one row a truncated result ends with; nothing when the result was kept whole. */

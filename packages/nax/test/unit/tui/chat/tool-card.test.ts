@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { toolResultPreview } from "@nathapp/nax-agent";
 import {
   CARD_TAIL_LINE_MAX_CHARS,
   CARD_TAIL_LINES,
@@ -437,8 +438,14 @@ describe("toolCardModel ok summary", () => {
     expect(model.summary.map((line) => line.text)).toEqual(["Read 50+ lines"]);
   });
 
-  test("does not mark a Read whose preview stayed under the byte cap", () => {
-    const preview = previewOfSize(4095, 50);
+  test("marks a Read whose preview the cap cut inside a multibyte codepoint", () => {
+    const preview = toolResultPreview("日".repeat(2000));
+    const model = okCard({ name: "Read", input: { path: "a.ts" }, preview });
+    expect(model.summary.map((line) => line.text)).toEqual(["Read 1+ line"]);
+  });
+
+  test("does not mark a Read whose preview stayed clear of the byte cap", () => {
+    const preview = previewOfSize(4092, 50);
     const model = okCard({ name: "Read", input: { path: "a.ts" }, preview });
     expect(model.summary.map((line) => line.text)).toEqual(["Read 50 lines"]);
   });

@@ -16,6 +16,7 @@
  * cases go through `replayHistory` for the same reason.
  */
 import { describe, expect, test } from "bun:test";
+import { toolResultPreview } from "@nathapp/nax-agent";
 import type { ChatHistory } from "@/chat";
 import { replayHistory } from "@/tui/chat/history-replay";
 import { layoutTranscript } from "@/tui/chat/layout";
@@ -175,6 +176,13 @@ describe("toolCardModel finished agent answer", () => {
   test("AC-11: an answer that filled the byte cap ends with the bare truncation row", () => {
     const preview = answerAtCap();
     expect(Buffer.byteLength(preview, "utf8")).toBeGreaterThanOrEqual(PREVIEW_CAP_BYTES);
+    const model = agentCard(toolEntry({ preview, children: [] }));
+    expect(model.summary.at(-1)).toEqual({ text: "… truncated", tone: "muted" });
+  });
+
+  test("B1: an answer the cap cut inside a multibyte codepoint ends with the truncation row", () => {
+    const preview = toolResultPreview("日".repeat(2000));
+    expect(Buffer.byteLength(preview, "utf8")).toBe(PREVIEW_CAP_BYTES - 1);
     const model = agentCard(toolEntry({ preview, children: [] }));
     expect(model.summary.at(-1)).toEqual({ text: "… truncated", tone: "muted" });
   });

@@ -12,6 +12,8 @@
  * the seam under test is the card's own summary.
  */
 import { describe, expect, test } from "bun:test";
+import { applyModelTruncationPolicy, TOOL_RESULT_PREVIEW_BYTES, toolResultPreview } from "@nathapp/nax-agent";
+import { withTempDir } from "@test/helpers";
 import { toolCardModel } from "@/tui/chat/tool-card";
 import type { TranscriptEntry } from "@/tui/chat/transcript-model";
 
@@ -27,6 +29,15 @@ const BARE_MARKER = "... [truncated]";
 const COUNTED_ROW = "… truncated · showing 10 of 20 bytes";
 /** The row a marker with no counts becomes. */
 const BARE_ROW = "… truncated";
+
+/** A provider result of two long lines: over the per-line cap, so nax-agent spills it and marks it. */
+const SPILLED_RESULT = `${"a".repeat(2500)}\n${"b".repeat(2500)}`;
+
+/** The preview of a multibyte result the cap cut: one byte under it, at the codepoint backoff. */
+const MULTIBYTE_PREVIEW = toolResultPreview("日".repeat(2000));
+
+/** The preview of a multibyte JSON result the cap cut, mid-string in its second field. */
+const MULTIBYTE_JSON_PREVIEW = toolResultPreview(JSON.stringify({ a: 1, b: "日".repeat(2000) }));
 
 type ToolEntry = Extract<TranscriptEntry, { kind: "tool" }>;
 
@@ -136,5 +147,39 @@ describe("truncated provider result cards", () => {
     const model = card({ name: "nax-jobs__list", input: {}, preview });
     expect(texts(model)).toEqual(["a: 1", "b: 2", "c: 3", BARE_ROW]);
     expect(model.hiddenLines).toBe(2);
+  });
+});
+
+describe("a spilled result the preview cap then cut", () => {
+  test("B2 draws one truncation row and never the spill path the cap left behind", async () => {
+    const preview = await withTempDir(async (root) =>
+      toolResultPreview(
+        await applyModelTruncationPolicy(SPILLED_RESULT, { toolName: "acme__get", callId: "c1", root }),
+      ),
+    );
+    // The premise: nax-agent named the spill file, and the display cap cut the marker in half.
+    expect(preview).toContain(".nax/scratchpad/spill");
+    expect(preview.endsWith("]")).toBe(false);
+    const model = card({ name: "nax-jobs__list", input: {}, preview });
+    expect(texts(model).filter((text) => text.includes(".nax/scratchpad/spill"))).toEqual([]);
+    expect(texts(model).filter((text) => text.startsWith(BARE_ROW))).toHaveLength(1);
+    expect(model.summary.at(-1)).toEqual({ text: BARE_ROW, tone: "muted" });
+  });
+});
+
+describe("a result the preview cap cut inside a multibyte codepoint", () => {
+  test("B1 counts a multibyte preview that lands one byte under the cap as filled", () => {
+    expect(Buffer.byteLength(MULTIBYTE_PREVIEW, "utf8")).toBe(TOOL_RESULT_PREVIEW_BYTES - 1);
+  });
+
+  test("B1 ends a capped Bash result with the truncation row", () => {
+    const model = card({ preview: MULTIBYTE_PREVIEW });
+    expect(model.summary.at(-1)).toEqual({ text: BARE_ROW, tone: "muted" });
+  });
+
+  test("B1 repairs a capped multibyte provider result and ends it with the row", () => {
+    const model = card({ name: "nax-jobs__list", input: {}, preview: MULTIBYTE_JSON_PREVIEW });
+    expect(texts(model).filter((text) => text.includes("日"))).toEqual([]);
+    expect(model.summary.at(-1)).toEqual({ text: BARE_ROW, tone: "muted" });
   });
 });

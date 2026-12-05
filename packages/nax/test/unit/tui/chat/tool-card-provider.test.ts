@@ -131,7 +131,8 @@ describe("provider result fallbacks", () => {
 
   test.each([
     ["exactly fills", 0, "Loaded 2+ lines"],
-    ["is one byte under", 1, "Loaded 2 lines"],
+    ["sits inside the cap's codepoint backoff", 3, "Loaded 2+ lines"],
+    ["is clear of the cap", 4, "Loaded 2 lines"],
   ])("a Skill card whose result %s the byte cap marks its count accordingly", (_name, short, expected) => {
     const head = `${SKILL_BASE_DIR_PREFIX}/d\n\nline one\n`;
     const preview = `${head}${"x".repeat(TOOL_RESULT_PREVIEW_BYTES - head.length - short)}`;

@@ -9,7 +9,8 @@
  * (`markerShapes`), widest first: naming the spill file, naming only the counts, and bare.
  */
 import { describe, expect, test } from "bun:test";
-import { splitTruncationMarker, truncationRow } from "@/tui/chat/result-truncation";
+import { TOOL_RESULT_PREVIEW_BYTES, toolResultPreview } from "@nathapp/nax-agent";
+import { filledPreviewCap, splitTruncationMarker, truncationRow } from "@/tui/chat/result-truncation";
 
 /** The widest shape: what a successful spill writes, path and both counts. */
 const SPILL_MARKER =
@@ -18,6 +19,11 @@ const SPILL_MARKER =
 const COUNTED_MARKER = "... [truncated: showing 10 of 20 bytes]";
 /** The bare shape: a byte budget too small for any count. */
 const BARE_MARKER = "... [truncated]";
+/** The spill-path marker as the preview cap leaves it: cut inside the path, no closing bracket. */
+const CUT_SPILL_MARKER =
+  "... [truncated: full output at .nax/scratchpad/spill/acme__get-c1.txt (open with Read or Scrat";
+/** The counted marker as the preview cap leaves it: cut between the two byte counts. */
+const CUT_COUNTED_MARKER = "... [truncated: showing 2178 of 287";
 
 describe("splitTruncationMarker", () => {
   test("AC-1 takes the spill-path marker off the text and reports both counts", () => {
@@ -79,5 +85,55 @@ describe("truncationRow", () => {
   test("says only that the result was truncated when just one count is known", () => {
     expect(truncationRow({ shownBytes: 10 })).toBe("… truncated");
     expect(truncationRow({ totalBytes: 20 })).toBe("… truncated");
+  });
+});
+
+describe("splitTruncationMarker at the preview boundary", () => {
+  test("B2 takes a spill-path marker the preview cap cut in half off the text", () => {
+    expect(splitTruncationMarker(`a\n${CUT_SPILL_MARKER}`)).toEqual({ body: "a", marker: {} });
+  });
+
+  test("B2 takes a counted marker the cap cut between its two counts off the text", () => {
+    expect(splitTruncationMarker(`a\n${CUT_COUNTED_MARKER}`)).toEqual({ body: "a", marker: {} });
+  });
+
+  test("B2 names no counts for a marker the cap cut", () => {
+    const split = splitTruncationMarker(CUT_SPILL_MARKER);
+    expect(split.marker).toEqual({});
+  });
+
+  test("B2 keeps a last line that opens like a marker and carries other text", () => {
+    const line = "... [truncated] here";
+    expect(splitTruncationMarker(`a\n${line}`)).toEqual({ body: `a\n${line}` });
+  });
+
+  test("B2 keeps a cut marker fragment that is not the text's last line", () => {
+    const text = `${CUT_SPILL_MARKER}\na`;
+    expect(splitTruncationMarker(text)).toEqual({ body: text });
+  });
+});
+
+describe("filledPreviewCap", () => {
+  test("B1 counts a preview the cap cut short at an ASCII boundary", () => {
+    expect(filledPreviewCap("x".repeat(TOOL_RESULT_PREVIEW_BYTES))).toBe(true);
+  });
+
+  test("B1 leaves a preview clear of the cap alone", () => {
+    expect(filledPreviewCap("x".repeat(TOOL_RESULT_PREVIEW_BYTES - 4))).toBe(false);
+  });
+
+  test("B1 counts the preview the real producer cut inside a multibyte codepoint", () => {
+    const content = JSON.stringify({ a: 1, b: "日".repeat(2000) });
+    const preview = toolResultPreview(content);
+    expect(Buffer.byteLength(content, "utf8")).toBeGreaterThan(TOOL_RESULT_PREVIEW_BYTES);
+    expect(Buffer.byteLength(preview, "utf8")).toBeLessThan(TOOL_RESULT_PREVIEW_BYTES);
+    expect(filledPreviewCap(preview)).toBe(true);
+  });
+
+  test("B1 leaves a multibyte preview the producer kept whole alone", () => {
+    const content = `日${"x".repeat(TOOL_RESULT_PREVIEW_BYTES - 7)}`;
+    expect(Buffer.byteLength(content, "utf8")).toBe(TOOL_RESULT_PREVIEW_BYTES - 4);
+    expect(toolResultPreview(content)).toBe(content);
+    expect(filledPreviewCap(toolResultPreview(content))).toBe(false);
   });
 });

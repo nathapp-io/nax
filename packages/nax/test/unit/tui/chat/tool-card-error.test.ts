@@ -11,6 +11,7 @@
  * the seam under test is the card's own summary and the hint the layout draws under it.
  */
 import { describe, expect, test } from "bun:test";
+import { toolResultPreview } from "@nathapp/nax-agent";
 import { layoutTranscript } from "@/tui/chat/layout";
 import { plainText } from "@/tui/chat/styled-line";
 import { resolveChatTheme } from "@/tui/chat/theme";
@@ -141,6 +142,12 @@ describe("error card output rows", () => {
   test("AC-12 ends with the truncation row when the error output filled the byte cap", () => {
     const preview = cappedPreview(64);
     expect(Buffer.byteLength(preview, "utf8")).toBeGreaterThanOrEqual(PREVIEW_CAP_BYTES);
+    expect(errorCard({ preview }).summary.at(-1)).toEqual({ text: BARE_ROW, tone: "muted" });
+  });
+
+  test("B1 ends with the truncation row when the cap cut the output inside a multibyte codepoint", () => {
+    const preview = toolResultPreview("日".repeat(2000));
+    expect(Buffer.byteLength(preview, "utf8")).toBe(PREVIEW_CAP_BYTES - 1);
     expect(errorCard({ preview }).summary.at(-1)).toEqual({ text: BARE_ROW, tone: "muted" });
   });
 

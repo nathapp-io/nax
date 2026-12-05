@@ -18,9 +18,8 @@
  * and imports values from leaf modules (`card-text.ts`, `result-truncation.ts`) so the card
  * model can use it without joining an import cycle.
  */
-import { TOOL_RESULT_PREVIEW_BYTES } from "@nathapp/nax-agent";
 import { splitLines } from "./card-text";
-import { splitTruncationMarker, type TruncationMarker, truncationRow } from "./result-truncation";
+import { filledPreviewCap, splitTruncationMarker, type TruncationMarker, truncationRow } from "./result-truncation";
 import type { CardLine } from "./tool-card";
 
 /** How many of the error output's lines a collapsed card shows after its first one. */
@@ -50,7 +49,7 @@ function muted(text: string): CardLine {
 
 /** Whether nax-agent cut the result short: a marker line, or a preview that filled the byte cap. */
 function cutShort(preview: string, marker: TruncationMarker | undefined): boolean {
-  return marker !== undefined || Buffer.byteLength(preview, "utf8") >= TOOL_RESULT_PREVIEW_BYTES;
+  return marker !== undefined || filledPreviewCap(preview);
 }
 
 /** Whether a line carries anything: a blank one is a paragraph break, not output. */

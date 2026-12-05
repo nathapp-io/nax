@@ -18,9 +18,8 @@
  * and imports values from leaf modules (`card-text.ts`, `result-truncation.ts`) so the card
  * model can use it without joining an import cycle.
  */
-import { TOOL_RESULT_PREVIEW_BYTES } from "@nathapp/nax-agent";
 import { splitLines } from "./card-text";
-import { splitTruncationMarker, type TruncationMarker, truncationRow } from "./result-truncation";
+import { filledPreviewCap, splitTruncationMarker, type TruncationMarker, truncationRow } from "./result-truncation";
 import type { CardLine } from "./tool-card";
 
 /** How many of the answer's non-blank lines a collapsed agent card shows. */
@@ -53,7 +52,7 @@ function hasContent(line: string): boolean {
 
 /** Whether nax-agent cut the result short: a marker line, or a preview that filled the byte cap. */
 function cutShort(preview: string, marker: TruncationMarker | undefined): boolean {
-  return marker !== undefined || Buffer.byteLength(preview, "utf8") >= TOOL_RESULT_PREVIEW_BYTES;
+  return marker !== undefined || filledPreviewCap(preview);
 }
 
 /**
