@@ -107,10 +107,11 @@ describe("splitTruncationMarker at the preview boundary", () => {
     expect(split.marker).toEqual({});
   });
 
-  test.each(["", "/my work/[project]/", "C:\\my work\\"])(
+  test.each(["", "/my work/[project]/", "C:\\my work\\", "/tmp/.nax/scratchpad/spill/workspace/"])(
     'recognizes every cut of a spill marker rooted at "%s"',
     (root) => {
       const marker = SPILL_MARKER.replace(".nax", `${root}.nax`);
+      expect(splitTruncationMarker(marker)).toEqual({ body: "", marker: { shownBytes: 2178, totalBytes: 2879 } });
       for (let end = 1; end < marker.length; end += 1) {
         expect(splitTruncationMarker(cappedPreview(marker.slice(0, end))).marker).toEqual({});
       }
@@ -139,6 +140,13 @@ describe("splitTruncationMarker at the preview boundary", () => {
 });
 
 describe("a last line that only looks like a marker the cap cut", () => {
+  test.each(["bytes", "bytes]"])('keeps a template spill filename in a marker ending in "%s"', (ending) => {
+    const text = cappedPreview(
+      `... [truncated: full output at .nax/scratchpad/spill/<tool>-<call>.txt (open with Read or ScratchpadRead); showing 2 of 10 ${ending}`,
+    );
+    expect(splitTruncationMarker(text)).toEqual({ body: text });
+  });
+
   test("B3 keeps ordinary output whose last line starts like a marker", () => {
     const text = "normal output\n... [truncated text is documented here";
     expect(splitTruncationMarker(text)).toEqual({ body: text });

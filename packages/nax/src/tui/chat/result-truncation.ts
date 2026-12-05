@@ -62,8 +62,8 @@ const TRUNCATED = "… truncated";
 const SHOWING = " · showing ";
 const BYTES = " bytes";
 
-/** One character of a byte count. */
-const DIGIT = /\d/;
+/** A byte count at the current position in the marker. */
+const BYTE_COUNT = /^\d+/;
 
 /**
  * The most bytes nax-agent's `cutToByteCap` gives back when the cap lands inside a codepoint:
@@ -104,32 +104,8 @@ const COUNTED_PARTS: readonly ShapePart[] = [
 /** `... [truncated]` — the narrowest shape, and the fallback when a shape cannot fit. */
 const BARE_PARTS: readonly ShapePart[] = [{ literal: "... [truncated]" }];
 
-/** Every shape, widest first: the whole-line matchers below are built in this order, and tried in it. */
+/** Every marker shape, widest first. */
 const SHAPES: readonly (readonly ShapePart[])[] = [FULL_OUTPUT_PARTS, COUNTED_PARTS, BARE_PARTS];
-
-/** `text` with every regex metacharacter made literal, so a shape's fixed text matches itself. */
-function escaped(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/** One part's regex: its fixed text escaped, its count a capture in the order the shape writes it. */
-function partPattern(part: ShapePart): string {
-  if ("literal" in part) return escaped(part.literal);
-  if ("path" in part) return ".+";
-  return "(\\d+)";
-}
-
-/** The whole-line matcher of one shape; its two captures are the counts, shown then total. */
-function shapePattern(parts: readonly ShapePart[]): RegExp {
-  return new RegExp(`^${parts.map(partPattern).join("")}$`);
-}
-
-/** `... [truncated: full output at <path> (open with Read or ScratchpadRead); showing <D> of <N> bytes]`. */
-const FULL_OUTPUT_SHAPE = shapePattern(FULL_OUTPUT_PARTS);
-/** `... [truncated: showing <D> of <N> bytes]` — no spill file was written, so no path is named. */
-const COUNTED_SHAPE = shapePattern(COUNTED_PARTS);
-/** `... [truncated]` — the narrowest shape, and the fallback when a shape cannot fit. */
-const BARE_SHAPE = shapePattern(BARE_PARTS);
 
 /** The bracket that closes each opener: the only two characters a repairable text can open with. */
 const CLOSERS: ReadonlyMap<string, string> = new Map([
@@ -142,23 +118,6 @@ const QUOTE = '"';
 const ESCAPE = "\\";
 /** Outside a string, the character whose cut point is the text before it. */
 const COMMA = ",";
-
-/** The two counts a matched shape captured, in the order every shape writes them. */
-function countsFrom(match: RegExpExecArray): TruncationMarker {
-  return { shownBytes: Number(match[1]), totalBytes: Number(match[2]) };
-}
-
-/**
- * The marker a whole line is, or undefined when the line is anything else. A line merely
- * containing `[truncated]` among other text is text, not a marker.
- */
-function markerOfLine(line: string): TruncationMarker | undefined {
-  const full = FULL_OUTPUT_SHAPE.exec(line);
-  if (full !== null) return countsFrom(full);
-  const counted = COUNTED_SHAPE.exec(line);
-  if (counted !== null) return countsFrom(counted);
-  return BARE_SHAPE.test(line) ? {} : undefined;
-}
 
 const SPILL_DIRECTORY = ".nax/scratchpad/spill/";
 const SPILL_EXTENSION = ".txt";
@@ -174,6 +133,9 @@ function spillPathLength(tail: string): number | undefined {
     const directory = path.lastIndexOf(`/${SPILL_DIRECTORY}`);
     if (directory < 0) return tail.length;
     nameStart += directory + 1;
+    // A later separator puts this occurrence inside the workspace root. The actual
+    // spill directory may still be beyond the cut (or only partly visible).
+    if (path.includes("/", nameStart)) return tail.length;
   }
   // The producer sanitizes the basename before appending .txt. Anything after that
   // extension must match the remaining marker parts; it cannot be more path text.
@@ -184,37 +146,35 @@ function spillPathLength(tail: string): number | undefined {
   return SPILL_EXTENSION.startsWith(extension) ? extStart + extension.length : undefined;
 }
 
-/** Whether every part of `line` matches this shape up to the point where the preview cut it. */
-function startsShape(line: string, parts: readonly ShapePart[]): boolean {
-  const walk = (partIndex: number, offset: number): boolean => {
-    if (offset >= line.length) return true;
-    const part = parts[partIndex];
-    if (part === undefined) return false;
-    if ("literal" in part) {
-      const taken = line.slice(offset, offset + part.literal.length);
-      return part.literal.startsWith(taken) && walk(partIndex + 1, offset + taken.length);
-    }
-    if ("path" in part) {
-      const length = spillPathLength(line.slice(offset));
-      return length !== undefined && walk(partIndex + 1, offset + length);
-    }
-    let end = offset;
-    while (end < line.length && DIGIT.test(line.charAt(end))) end += 1;
-    return end > offset && walk(partIndex + 1, end);
-  };
-  return walk(0, 0);
+/** Width of the next part. A literal cut mid-part keeps its full width, so the caller
+ * can distinguish a prefix of the final literal from a completed marker. */
+function partLength(part: ShapePart, tail: string): number | undefined {
+  if ("path" in part) return spillPathLength(tail);
+  if ("count" in part) return BYTE_COUNT.exec(tail)?.[0].length;
+  return tail.startsWith(part.literal) || part.literal.startsWith(tail) ? part.literal.length : undefined;
 }
 
-/**
- * Whether a marker line the preview cap cut in half is the marker it began as: a line one of
- * the shapes above starts, that never reaches the `]` every shape closes with. Only the last
- * line can be such a fragment — the cap cuts the text's tail, not its middle — and only inside
- * a preview that filled the cap, because nothing else cuts a result. A whole marker is matched
- * before this runs, so a line that merely starts like a marker and goes on with other text —
- * `... [truncated text is documented here` — is text, not a marker.
- */
-function isCutMarker(line: string): boolean {
-  return SHAPES.some((parts) => startsShape(line, parts));
+/** Read one shape, returning counts only when every part is present. */
+function matchShape(line: string, parts: readonly ShapePart[], allowCut: boolean): TruncationMarker | undefined {
+  let offset = 0;
+  const counts: number[] = [];
+  for (const part of parts) {
+    if (offset >= line.length) return allowCut ? {} : undefined;
+    const length = partLength(part, line.slice(offset));
+    if (length === undefined) return undefined;
+    if ("count" in part) counts.push(Number(line.slice(offset, offset + length)));
+    offset += length;
+  }
+  if (offset !== line.length) return allowCut && offset > line.length ? {} : undefined;
+  return counts.length ? { shownBytes: counts[0], totalBytes: counts[1] } : {};
+}
+
+function markerOfLine(line: string, allowCut: boolean): TruncationMarker | undefined {
+  for (const parts of SHAPES) {
+    const marker = matchShape(line, parts, allowCut);
+    if (marker !== undefined) return marker;
+  }
+  return undefined;
 }
 
 /**
@@ -232,13 +192,12 @@ function isCutMarker(line: string): boolean {
 export function splitTruncationMarker(text: string): TruncationSplit {
   const lines = text.split(LINE_BREAK);
   for (let index = 0; index < lines.length; index += 1) {
-    const marker = markerOfLine(lines[index] ?? "");
+    const allowCut = index === lines.length - 1 && filledPreviewCap(text);
+    const marker = markerOfLine(lines[index] ?? "", allowCut);
     if (marker === undefined) continue;
     return { body: [...lines.slice(0, index), ...lines.slice(index + 1)].join(LINE_BREAK), marker };
   }
-  const last = lines[lines.length - 1] ?? "";
-  if (!filledPreviewCap(text) || !isCutMarker(last)) return { body: text };
-  return { body: lines.slice(0, -1).join(LINE_BREAK), marker: {} };
+  return { body: text };
 }
 
 /**
