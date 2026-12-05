@@ -227,6 +227,13 @@ describe("resolveChatTheme — glyphs", () => {
     expect(theme({}, 3).glyphs.busy).toBe("✳");
   });
 
+  test("todo glyphs: ▸ and ○, > and - in ASCII", () => {
+    expect(theme({}, 3).glyphs.todoActive).toBe("▸");
+    expect(theme({}, 3).glyphs.todoPending).toBe("○");
+    expect(theme({ NAX_ASCII: "1" }, 3).glyphs.todoActive).toBe(">");
+    expect(theme({ NAX_ASCII: "1" }, 3).glyphs.todoPending).toBe("-");
+  });
+
   test("AC-12: the check glyph marks a chosen option, ✓ or + in ASCII", () => {
     expect(theme({}, 3).glyphs.check).toBe("✓");
     expect(theme({ NAX_ASCII: "1" }, 3).glyphs.check).toBe("+");

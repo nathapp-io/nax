@@ -74,12 +74,15 @@ const ELLIPSIS = "…";
 const AGENT_RUN_TOOL = "nax-agents__run";
 /** The provider-qualified name of the `nax-skills` provider's `load` tool. */
 const SKILL_LOAD_TOOL = "nax-skills__load";
+/** The provider-qualified name of the `nax-todo` provider's `todo` tool. */
+const TODO_TOOL = "nax-todo__todo";
 /** Tools whose argument is the file they touch. */
 const PATH_TOOLS: ReadonlySet<string> = new Set(["Read", "Write", "Edit", "Delete"]);
 const TITLES: ReadonlyMap<string, string> = new Map([
   ["ask_human", "Asked"],
   [AGENT_RUN_TOOL, "Agent"],
   [SKILL_LOAD_TOOL, "Skill"],
+  [TODO_TOOL, "Todo"],
 ]);
 /** The only tools whose card says where the command ran: Bash and the Exec branch of RunCommand. */
 const COMMAND_TOOLS: ReadonlySet<string> = new Set(["Bash", "RunCommand"]);
@@ -450,6 +453,15 @@ function agentSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
   return { shown: [done, ...entry.children.map((item) => muted(childLine(item)))], hidden: 0 };
 }
 
+/** `Todo · done/total` from the call's recorded input; `cleared` for none, `updated` when unreadable. */
+function todoSummary(entry: ToolEntry): Capped<CardLine> {
+  const items = isPlainObject(entry.input) ? entry.input.items : undefined;
+  if (!Array.isArray(items)) return { shown: [muted("Todo · updated")], hidden: 0 };
+  if (items.length === 0) return { shown: [muted("Todo · cleared")], hidden: 0 };
+  const done = items.filter((item) => stringField(item, "status") === "completed").length;
+  return { shown: [muted(`Todo · ${done}/${items.length}`)], hidden: 0 };
+}
+
 function okSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
   switch (entry.name) {
     case "Edit":
@@ -466,6 +478,8 @@ function okSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
       return agentSummary(entry, expanded);
     case SKILL_LOAD_TOOL:
       return skillSummary(entry);
+    case TODO_TOOL:
+      return todoSummary(entry);
     default:
       return showsResultFields(entry.name) ? providerSummary(entry, expanded) : textSummary(entry);
   }

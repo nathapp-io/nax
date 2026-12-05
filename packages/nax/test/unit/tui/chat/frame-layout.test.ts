@@ -16,6 +16,7 @@ import {
   type ChatFrameOptions,
   FRAME_REGION_ORDER,
   TERMINAL_TOO_SMALL,
+  TRANSCRIPT_MIN_ROWS,
   usableFrameRows,
 } from "@/tui/chat/frame-layout";
 import { pendingPreviewLines, type SteeringRow } from "@/tui/chat/message-queue";
@@ -393,5 +394,40 @@ describe("allocateChatFrame — degradation order", () => {
       rule: kept.regions.headerRule.rows,
       title: kept.regions.headerTitle.rows,
     }).toEqual({ path: 0, rule: 0, title: 1 });
+  });
+});
+
+describe("todo region", () => {
+  /** Header 3 + footer 1 + slack 1 + input 3 leave `rows - 8` for the transcript. */
+  const withTodo = (rows: number, todoRows?: number) =>
+    allocateChatFrame(frame(rows, todoRows === undefined ? {} : { todoRows }));
+
+  test("AC-12 todo follows transcript in the region order", () => {
+    expect(FRAME_REGION_ORDER[FRAME_REGION_ORDER.indexOf("transcript") + 1]).toBe("todo");
+  });
+  test("AC-13 full rows while the transcript keeps the minimum", () => {
+    const got = withTodo(19, 6);
+    expect(got.regions.todo.rows).toBe(6);
+    expect(got.regions.transcript.rows).toBe(TRANSCRIPT_MIN_ROWS);
+  });
+  test("AC-14 shrinks to the header", () => {
+    expect(withTodo(18, 6).regions.todo.rows).toBe(1);
+    expect(withTodo(14, 6).regions.todo.rows).toBe(1);
+  });
+  test("AC-15 none when even one row would starve the transcript", () => {
+    expect(withTodo(13, 6).regions.todo.rows).toBe(0);
+  });
+  test("AC-16 surface is untouched by the panel", () => {
+    for (const rows of [10, 14, 19, 30]) {
+      expect(withTodo(rows, 6).regions.surface.rows).toBe(withTodo(rows).regions.surface.rows);
+    }
+  });
+  test("AC-17 unset todoRows leaves the todo region empty and the rest alone", () => {
+    for (const rows of HEIGHTS) {
+      const none = withTodo(rows);
+      const zero = withTodo(rows, 0);
+      expect(none.regions.todo.rows).toBe(0);
+      expect(zero.regions).toEqual(none.regions);
+    }
   });
 });
