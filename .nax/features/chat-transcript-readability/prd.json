@@ -3,7 +3,7 @@
   "feature": "chat-transcript-readability",
   "branchName": "feat/chat-transcript-readability",
   "createdAt": "2026-12-05T12:35:21.095Z",
-  "updatedAt": "2026-12-05T13:32:43.354Z",
+  "updatedAt": "2026-12-05T13:45:05.107Z",
   "userStories": [
     {
       "id": "US-001",
@@ -307,14 +307,17 @@
         "US-002",
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Medium complexity fits the existing pure replay/card seams; strict three-session TDD is retained under the requested session-related override because replayHistory's reconstruction of stored session tool entries changes."
+        "reasoning": "Medium complexity fits the existing pure replay/card seams; strict three-session TDD is retained under the requested session-related override because replayHistory's reconstruction of stored session tool entries changes.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/tool-card.ts",
@@ -337,7 +340,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "5b1bd3014542f403e2ae3a980ccd359b705fc1c5"
     },
     {
       "id": "US-006",
