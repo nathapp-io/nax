@@ -25,6 +25,17 @@ const CUT_SPILL_MARKER =
 /** The counted marker as the preview cap leaves it: cut between the two byte counts. */
 const CUT_COUNTED_MARKER = "... [truncated: showing 2178 of 287";
 
+/**
+ * A preview the byte cap cut: filler up to the cap, then `a`, then `tail` as its last lines.
+ * Only a preview that filled the cap can carry a marker fragment, so every fragment case
+ * fills it — the padding is what the cap cut off the result.
+ */
+function cappedPreview(tail: string): string {
+  const text = `a\n${tail}`;
+  const filler = TOOL_RESULT_PREVIEW_BYTES - Buffer.byteLength(text, "utf8") - 1;
+  return `${"z".repeat(filler)}\n${text}`;
+}
+
 describe("splitTruncationMarker", () => {
   test("AC-1 takes the spill-path marker off the text and reports both counts", () => {
     expect(splitTruncationMarker(`a\n${SPILL_MARKER}`)).toEqual({
@@ -90,15 +101,15 @@ describe("truncationRow", () => {
 
 describe("splitTruncationMarker at the preview boundary", () => {
   test("B2 takes a spill-path marker the preview cap cut in half off the text", () => {
-    expect(splitTruncationMarker(`a\n${CUT_SPILL_MARKER}`)).toEqual({ body: "a", marker: {} });
+    const split = splitTruncationMarker(cappedPreview(CUT_SPILL_MARKER));
+    expect(split.body.endsWith("\na")).toBe(true);
+    expect(split.body).not.toContain("[truncated");
+    expect(split.marker).toEqual({});
   });
 
   test("B2 takes a counted marker the cap cut between its two counts off the text", () => {
-    expect(splitTruncationMarker(`a\n${CUT_COUNTED_MARKER}`)).toEqual({ body: "a", marker: {} });
-  });
-
-  test("B2 names no counts for a marker the cap cut", () => {
-    const split = splitTruncationMarker(CUT_SPILL_MARKER);
+    const split = splitTruncationMarker(cappedPreview(CUT_COUNTED_MARKER));
+    expect(split.body.endsWith("\na")).toBe(true);
     expect(split.marker).toEqual({});
   });
 
@@ -108,8 +119,42 @@ describe("splitTruncationMarker at the preview boundary", () => {
   });
 
   test("B2 keeps a cut marker fragment that is not the text's last line", () => {
-    const text = `${CUT_SPILL_MARKER}\na`;
+    const text = cappedPreview(`${CUT_SPILL_MARKER}\nb`);
     expect(splitTruncationMarker(text)).toEqual({ body: text });
+  });
+
+  test("B2 keeps the text whole when a marker the cap cut never filled the cap", () => {
+    expect(splitTruncationMarker(`a\n${CUT_SPILL_MARKER}`)).toEqual({ body: `a\n${CUT_SPILL_MARKER}` });
+  });
+});
+
+describe("a last line that only looks like a marker the cap cut", () => {
+  test("B3 keeps ordinary output whose last line starts like a marker", () => {
+    const text = "normal output\n... [truncated text is documented here";
+    expect(splitTruncationMarker(text)).toEqual({ body: text });
+  });
+
+  test("B3 keeps ordinary output at the cap whose last line no marker shape starts", () => {
+    const text = cappedPreview("... [truncated text is documented here");
+    expect(splitTruncationMarker(text)).toEqual({ body: text });
+  });
+
+  test("B3 keeps a line that opens like a marker and goes on in its own words", () => {
+    const text = cappedPreview("... [truncated because the log is long");
+    expect(splitTruncationMarker(text)).toEqual({ body: text });
+  });
+
+  test("B3 keeps a line whose count never starts where a shape's count goes", () => {
+    const text = cappedPreview("... [truncated: showing nope");
+    expect(splitTruncationMarker(text)).toEqual({ body: text });
+  });
+
+  test("B3 takes a fragment cut inside a shape's fixed text, not only inside its path", () => {
+    const split = splitTruncationMarker(
+      cappedPreview("... [truncated: full output at .nax/scratchpad/spill/x.txt (open"),
+    );
+    expect(split.marker).toEqual({});
+    expect(split.body).not.toContain("open");
   });
 });
 

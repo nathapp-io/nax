@@ -150,6 +150,30 @@ describe("truncated provider result cards", () => {
   });
 });
 
+describe("output whose last line only looks like a marker", () => {
+  /** The finding's case: ordinary output, then a line that merely starts like a marker. */
+  const LOOKALIKE = "normal output\n... [truncated text is documented here";
+
+  test("B3 keeps every line of an expanded Bash result and invents no truncation row", () => {
+    const model = card({ input: { command: "cat notes.md" }, preview: LOOKALIKE }, true);
+    expect(texts(model)).toEqual(["$ cat notes.md", "normal output", "... [truncated text is documented here"]);
+    expect(texts(model)).not.toContain(BARE_ROW);
+    expect(model.hiddenLines).toBe(0);
+  });
+
+  test("B3 draws the whole short result of a collapsed card, unclipped by a guess", () => {
+    const model = card({ name: "nax-jobs__list", input: {}, preview: LOOKALIKE });
+    expect(texts(model)).toEqual(["normal output", "... [truncated text is documented here"]);
+    expect(model.summary.every((line) => line.tone === "plain")).toBe(true);
+  });
+
+  test("B3 leaves a preview the producer kept whole exactly as it came", () => {
+    expect(toolResultPreview(LOOKALIKE)).toBe(LOOKALIKE);
+    const model = card({ preview: toolResultPreview(LOOKALIKE) });
+    expect(texts(model)).toEqual(["normal output", "... [truncated text is documented here"]);
+  });
+});
+
 describe("a spilled result the preview cap then cut", () => {
   test("B2 draws one truncation row and never the spill path the cap left behind", async () => {
     const preview = await withTempDir(async (root) =>

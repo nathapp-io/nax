@@ -16,6 +16,9 @@
  * points where the text is already complete, and `splitTruncationMarker` takes a cut marker off
  * the text so no card ever draws the path. `filledPreviewCap` is the one rule for "the preview
  * cap cut this result", shared by every card type and by the card that counts its own lines.
+ * A fragment is only ever read back out of a preview that filled the cap, and only where it is
+ * the beginning of a shape `packages/nax-agent/src/tools/spill.ts` really writes: output that
+ * merely starts like a marker is output, and keeps its lines.
  *
  * This is a leaf module: it imports nothing from `tool-card.ts`, so the card model can use it
  * without joining an import cycle. The only import is nax-agent's cap, which is the producer
@@ -59,13 +62,8 @@ const TRUNCATED = "… truncated";
 const SHOWING = " · showing ";
 const BYTES = " bytes";
 
-/**
- * How a marker line opens. A preview the byte cap cut inside the marker still begins its last
- * line with this, so a card can tell the fragment from the output that follows it.
- */
-const MARKER_OPENER = "... [truncated";
-/** Every marker shape closes with this, and a preview cut inside one never reaches it. */
-const MARKER_CLOSE = "]";
+/** One character of a byte count. */
+const DIGIT = /\d/;
 
 /**
  * The most bytes nax-agent's `cutToByteCap` gives back when the cap lands inside a codepoint:
@@ -75,13 +73,63 @@ const MARKER_CLOSE = "]";
  */
 const UTF8_BOUNDARY_BACKOFF_BYTES = 3;
 
+/**
+ * One part of a marker shape: fixed text, one of the two byte counts, or the spill path the
+ * widest shape names. The shapes are written once, as these parts, and both the whole-line
+ * match and the cut-fragment match are derived from them — so a fragment can only ever be the
+ * beginning of a shape nax-agent actually writes.
+ */
+type ShapePart = { readonly literal: string } | { readonly count: true } | { readonly path: true };
+
 /** `... [truncated: full output at <path> (open with Read or ScratchpadRead); showing <D> of <N> bytes]`. */
-const FULL_OUTPUT_SHAPE =
-  /^\.\.\. \[truncated: full output at .+ \(open with Read or ScratchpadRead\); showing (\d+) of (\d+) bytes\]$/;
+const FULL_OUTPUT_PARTS: readonly ShapePart[] = [
+  { literal: "... [truncated: full output at " },
+  { path: true },
+  { literal: " (open with Read or ScratchpadRead); showing " },
+  { count: true },
+  { literal: " of " },
+  { count: true },
+  { literal: " bytes]" },
+];
+
 /** `... [truncated: showing <D> of <N> bytes]` — no spill file was written, so no path is named. */
-const COUNTED_SHAPE = /^\.\.\. \[truncated: showing (\d+) of (\d+) bytes\]$/;
+const COUNTED_PARTS: readonly ShapePart[] = [
+  { literal: "... [truncated: showing " },
+  { count: true },
+  { literal: " of " },
+  { count: true },
+  { literal: " bytes]" },
+];
+
 /** `... [truncated]` — the narrowest shape, and the fallback when a shape cannot fit. */
-const BARE_SHAPE = /^\.\.\. \[truncated\]$/;
+const BARE_PARTS: readonly ShapePart[] = [{ literal: "... [truncated]" }];
+
+/** Every shape, widest first: the whole-line matchers below are built in this order, and tried in it. */
+const SHAPES: readonly (readonly ShapePart[])[] = [FULL_OUTPUT_PARTS, COUNTED_PARTS, BARE_PARTS];
+
+/** `text` with every regex metacharacter made literal, so a shape's fixed text matches itself. */
+function escaped(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** One part's regex: its fixed text escaped, its count a capture in the order the shape writes it. */
+function partPattern(part: ShapePart): string {
+  if ("literal" in part) return escaped(part.literal);
+  if ("path" in part) return ".+";
+  return "(\\d+)";
+}
+
+/** The whole-line matcher of one shape; its two captures are the counts, shown then total. */
+function shapePattern(parts: readonly ShapePart[]): RegExp {
+  return new RegExp(`^${parts.map(partPattern).join("")}$`);
+}
+
+/** `... [truncated: full output at <path> (open with Read or ScratchpadRead); showing <D> of <N> bytes]`. */
+const FULL_OUTPUT_SHAPE = shapePattern(FULL_OUTPUT_PARTS);
+/** `... [truncated: showing <D> of <N> bytes]` — no spill file was written, so no path is named. */
+const COUNTED_SHAPE = shapePattern(COUNTED_PARTS);
+/** `... [truncated]` — the narrowest shape, and the fallback when a shape cannot fit. */
+const BARE_SHAPE = shapePattern(BARE_PARTS);
 
 /** The bracket that closes each opener: the only two characters a repairable text can open with. */
 const CLOSERS: ReadonlyMap<string, string> = new Map([
@@ -113,14 +161,38 @@ function markerOfLine(line: string): TruncationMarker | undefined {
 }
 
 /**
- * Whether a marker line the preview cap cut in half is the marker it began as: it opens the way
- * every marker does and never reaches the `]` that closes one. Only the last line can be such a
- * fragment — the cap cuts the text's tail, not its middle — and only when no whole marker was
- * found first, so a line that merely starts like a marker and goes on with other text still
- * reads as text.
+ * Whether `line` could be the beginning of a line of this shape: every part so far either
+ * matches, or runs past the end of the line, which is where the preview cap cut it. A path run
+ * (the spill path) is the one part with no fixed end, so whatever follows the fixed text before
+ * it is taken to be the path's beginning.
+ */
+function startsShape(line: string, parts: readonly ShapePart[]): boolean {
+  const walk = (partIndex: number, offset: number): boolean => {
+    if (offset >= line.length) return true;
+    const part = parts[partIndex];
+    if (part === undefined) return false;
+    if ("literal" in part) {
+      const taken = line.slice(offset, offset + part.literal.length);
+      return part.literal.startsWith(taken) && walk(partIndex + 1, offset + taken.length);
+    }
+    if ("path" in part) return true;
+    let end = offset;
+    while (end < line.length && DIGIT.test(line.charAt(end))) end += 1;
+    return end > offset && walk(partIndex + 1, end);
+  };
+  return walk(0, 0);
+}
+
+/**
+ * Whether a marker line the preview cap cut in half is the marker it began as: a line one of
+ * the shapes above starts, that never reaches the `]` every shape closes with. Only the last
+ * line can be such a fragment — the cap cuts the text's tail, not its middle — and only inside
+ * a preview that filled the cap, because nothing else cuts a result. A whole marker is matched
+ * before this runs, so a line that merely starts like a marker and goes on with other text —
+ * `... [truncated text is documented here` — is text, not a marker.
  */
 function isCutMarker(line: string): boolean {
-  return line.startsWith(MARKER_OPENER) && !line.includes(MARKER_CLOSE);
+  return SHAPES.some((parts) => startsShape(line, parts));
 }
 
 /**
@@ -131,7 +203,9 @@ function isCutMarker(line: string): boolean {
  *
  * A marker the `TOOL_RESULT_PREVIEW_BYTES` cap cut in half is the marker still: the fragment is
  * dropped as the whole line would be, without counts (a cut shape reports none), so a card
- * never draws the spill path the fragment names.
+ * never draws the spill path the fragment names. Only a preview that filled the cap can hold
+ * one — that is what cuts a result — so a short result whose last line merely begins like a
+ * marker keeps every line it has.
  */
 export function splitTruncationMarker(text: string): TruncationSplit {
   const lines = text.split(LINE_BREAK);
@@ -140,7 +214,8 @@ export function splitTruncationMarker(text: string): TruncationSplit {
     if (marker === undefined) continue;
     return { body: [...lines.slice(0, index), ...lines.slice(index + 1)].join(LINE_BREAK), marker };
   }
-  if (!isCutMarker(lines[lines.length - 1] ?? "")) return { body: text };
+  const last = lines[lines.length - 1] ?? "";
+  if (!filledPreviewCap(text) || !isCutMarker(last)) return { body: text };
   return { body: lines.slice(0, -1).join(LINE_BREAK), marker: {} };
 }
 
