@@ -33,6 +33,8 @@ interface MountOptions {
   readonly todos?: Readonly<Record<string, readonly TodoItem[] | undefined>>;
   readonly sendEvents?: readonly SessionEvent[];
   readonly noTodos?: boolean;
+  /** The send never settles, so the turn stays running and the working (status) line is drawn. */
+  readonly hang?: boolean;
 }
 
 function mount(options: MountOptions = {}) {
@@ -50,6 +52,7 @@ function mount(options: MountOptions = {}) {
     cancel: () => {},
     send: async (_message, onEvent) => {
       for (const event of options.sendEvents ?? []) onEvent(event);
+      if (options.hang) await new Promise<void>(() => {});
     },
     clear: async () => {
       state = session("new");
@@ -99,6 +102,25 @@ describe("ChatApp todo panel", () => {
     expect(header).toBeGreaterThanOrEqual(0);
     expect(rows[header + 1]).toContain(" ✓ Read");
     expect(rows[header + 2]).toContain(" ▸ Fix");
+  });
+
+  test("AC-7 the panel rows sit above the status line", async () => {
+    const ui = mount({
+      hang: true,
+      sendEvents: [
+        { ...base, type: "turn_start" },
+        list([
+          { text: "Read", status: "completed" },
+          { text: "Fix", status: "in_progress" },
+        ]),
+      ],
+    });
+    await ui.command("go");
+    const rows = ui.frame().split("\n");
+    const fix = rows.findIndex((row) => row.includes(" ▸ Fix"));
+    const status = rows.findIndex((row) => row.includes("esc to interrupt"));
+    expect(fix).toBeGreaterThanOrEqual(0);
+    expect(status).toBeGreaterThan(fix);
   });
 
   test("AC-8 todos() seeds the panel at mount before any send", () => {
