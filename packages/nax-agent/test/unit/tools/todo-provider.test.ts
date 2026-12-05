@@ -45,7 +45,11 @@ async function open(profile: AgentSessionProfile, extra: Partial<NativeBackendOp
   dirs.push(workdir);
   const provider = installScriptedProvider();
   const session = await createAgentSession(
-    sessionOptions({ profile, workdir, backend: nativeBackend({ model: MODEL, ...extra }) }),
+    sessionOptions({
+      profile,
+      workdir,
+      backend: nativeBackend({ model: MODEL, ...(profile === "full" ? { allowUnsandboxed: true } : {}), ...extra }),
+    }),
   );
   sessions.push(session);
   return { provider, session };
