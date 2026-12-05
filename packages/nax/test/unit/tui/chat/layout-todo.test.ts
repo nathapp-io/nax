@@ -77,4 +77,12 @@ describe("todoPanelLines", () => {
     for (const row of todoPanelLines(list, opts(6, 21))) expect(Bun.stringWidth(row)).toBeLessThanOrEqual(21);
     expect(todoPanelLines(list, opts(6, 21))[1]).not.toContain("\ufffd");
   });
+  test("B2: control characters and tabs are sanitized", () => {
+    const list: TodoItem[] = [{ text: "a\u001b[?1049lb\tc\u0007", status: "pending" }];
+    const row = todoPanelLines(list, opts(6, 40))[1] ?? "";
+    expect(row).not.toContain("\u001b");
+    expect(row).not.toContain("\t");
+    expect(row).not.toContain("\u0007");
+    expect(Bun.stringWidth(row)).toBeLessThanOrEqual(40);
+  });
 });

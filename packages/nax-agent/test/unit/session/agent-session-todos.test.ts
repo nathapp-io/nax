@@ -105,6 +105,10 @@ describe("session.todos(): emit time", () => {
 });
 
 describe("session.todos(): resume", () => {
+  test("B5: an unanswered call reusing an older successful id does not count", async () => {
+    const s = await resumeWith([asst(call("1", OLD)), ok("1"), asst(call("1", NEW))]);
+    expect(s.todos?.()).toEqual(OLD);
+  });
   test("AC-4: the newer successful call wins", async () => {
     const s = await resumeWith([
       { role: "user", content: "x" },

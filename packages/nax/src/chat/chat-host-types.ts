@@ -127,6 +127,8 @@ export interface ChatHost {
   acceptsImages?(): Promise<boolean>;
   /** The open session's current todo list; `undefined` with no session, no list, or no todo support. */
   todos?(): readonly TodoItem[] | undefined;
+  /** Identity of the open session; a change means the live session was replaced. */
+  liveSession?(): object | undefined;
   /**
    * Hand text to the running turn (US-004). Optional so a hand-built host typechecks: a host
    * without it makes the screen interrupt and send instead, exactly as an `unsupported` brain

@@ -311,6 +311,7 @@ export function ChatApp({
   const [entries, setEntries] = useState<readonly TranscriptEntry[]>(() => sessionTranscript(host));
   const [status, setStatus] = useState<TurnStatus>(IDLE_STATUS);
   const [todoList, setTodoList] = useState(() => host.todos?.());
+  const todoSession = useRef(host.liveSession?.());
   const contextOwner = useRef({ sessionId: state.sessionId, model: state.model });
   useLayoutEffect(() => {
     const previous = contextOwner.current;
@@ -613,8 +614,16 @@ export function ChatApp({
     if (transcriptSession.current === state.sessionId) return;
     transcriptSession.current = state.sessionId;
     setEntries(sessionTranscript(host));
+    todoSession.current = host.liveSession?.();
     setTodoList(host.todos?.());
   }, [host, state.sessionId]);
+  // A replaced live session (an agent switch keeps the conversation id) reseeds the panel.
+  useLayoutEffect(() => {
+    const live = host.liveSession?.();
+    if (live === todoSession.current) return;
+    todoSession.current = live;
+    setTodoList(host.todos?.());
+  });
   useSwitchNotices(state, append);
   useEffect(() => host.asks.onChange(update), [host, update]);
 
@@ -650,7 +659,7 @@ export function ChatApp({
     (event: SessionEvent) => {
       setEntries((rows) => reduceTranscript(rows, event));
       setStatus((current) => reduceTurnStatus(current, event));
-      setTodoList((current) => reduceTodoPanel(current, event));
+      if (!isSubagentEvent(event)) setTodoList((current) => reduceTodoPanel(current, event));
       if (event.type === "turn_start") setNowMs(Date.now());
       // A nested call's events are its own: they measure nothing for this turn's statistics.
       if (!isSubagentEvent(event)) turnEvents.current.push(event);

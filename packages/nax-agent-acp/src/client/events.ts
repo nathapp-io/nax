@@ -202,7 +202,7 @@ export function createTurnCollector(emit: TurnEventSink | undefined, options: Co
         const mapped = update.entries.map((e: unknown) => {
           if (typeof e !== "object" || e === null) return e;
           const { content, status } = e as { content?: unknown; status?: unknown };
-          return { text: content, status };
+          return { text: typeof content === "string" ? scrubSecrets(content, secrets) : content, status };
         });
         const { items } = normalizeTodoList(mapped, "lenient");
         send({ type: "todo_list", source: "acp", items });

@@ -519,6 +519,11 @@ class NativeChatHost implements ChatHost {
     return this.handle?.session.todos?.();
   }
 
+  /** The open session's identity token: changes when the live session is replaced. */
+  liveSession(): object | undefined {
+    return this.handle?.session;
+  }
+
   async runCommand(command: string, onEvent: (event: SessionEvent) => void): Promise<CommandRunResult> {
     const { session, meta } = this.requireHandle();
     if (isChatAcpModel(meta.model)) return { isError: true, content: ACP_RUN_COMMAND_UNSUPPORTED };

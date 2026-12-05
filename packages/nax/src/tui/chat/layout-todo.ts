@@ -4,7 +4,7 @@
  * (see `frame-layout.ts`) and passes the theme's glyphs.
  */
 import type { TodoItem } from "@nathapp/nax-agent";
-import { displayWidth } from "./styled-line";
+import { displayWidth, sanitizeText } from "./styled-line";
 
 /** The most rows the panel ever draws, header included. */
 export const TODO_PANEL_MAX_ROWS = 6;
@@ -67,7 +67,8 @@ export function todoPanelLines(list: readonly TodoItem[] | undefined, options: T
   if (completed === total) return [clip(`Todo ${total}/${total} done`, options.width)];
   const rows = [clip(`Todo ${completed}/${total}`, options.width)];
   if (maxRows === 1) return rows;
-  const row = (item: TodoItem): string => clip(` ${glyphFor(item, options.glyphs)} ${item.text}`, options.width);
+  const row = (item: TodoItem): string =>
+    clip(` ${glyphFor(item, options.glyphs)} ${sanitizeText(item.text)}`, options.width);
   if (total <= maxRows - 1) return [...rows, ...list.map(row)];
   const slots = maxRows - CHROME_ROWS;
   const start = Math.min(Math.max(focusIndex(list) - Math.floor((slots - 1) / 2), 0), total - slots);

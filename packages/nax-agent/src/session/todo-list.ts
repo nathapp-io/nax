@@ -98,15 +98,16 @@ function isSuccessText(content: string): boolean {
  * that); its input items must pass strict normalisation and be nonempty.
  */
 function successfulTodoCalls(messages: TranscriptDoc["messages"]): readonly { readonly input: unknown }[] {
-  const succeeded = new Set<string>();
-  for (const m of messages) {
-    if (m.role === "tool-result" && m.isError !== true && isSuccessText(m.content)) succeeded.add(m.toolCallId);
-  }
   const calls: { readonly input: unknown }[] = [];
+  // Results belong to the round of the assistant message that precedes them.
+  let round = new Map<string, unknown>();
   for (const m of messages) {
-    if (m.role !== "assistant") continue;
-    for (const c of m.toolCalls ?? []) {
-      if (c.name === TODO_TOOL && succeeded.has(c.id)) calls.push({ input: c.input });
+    if (m.role === "assistant") {
+      round = new Map();
+      for (const c of m.toolCalls ?? []) if (c.name === TODO_TOOL) round.set(c.id, c.input);
+    } else if (m.role === "tool-result" && m.isError !== true && isSuccessText(m.content) && round.has(m.toolCallId)) {
+      calls.push({ input: round.get(m.toolCallId) });
+      round.delete(m.toolCallId);
     }
   }
   return calls;

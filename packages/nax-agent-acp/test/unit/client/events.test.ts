@@ -154,6 +154,12 @@ describe("createTurnCollector: plan -> todo_list", () => {
     ]);
   });
 
+  test("B1: plan text is scrubbed of session secrets", () => {
+    const { events, collector } = setup(["sekret-token-123"]);
+    collector.onUpdate(plan([entry("use sekret-token-123 now")]));
+    expect(JSON.stringify(events)).not.toContain("sekret-token-123");
+  });
+
   test("AC-2: empty plan emits one empty todo_list", () => {
     const { events, collector } = setup();
     collector.onUpdate({ sessionUpdate: "plan", entries: [] });

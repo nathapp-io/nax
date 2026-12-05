@@ -30,16 +30,18 @@ function session(id: string): ChatHostState {
 }
 
 interface MountOptions {
-  readonly todos?: Readonly<Record<string, readonly TodoItem[] | undefined>>;
+  readonly todos?: Record<string, readonly TodoItem[] | undefined>;
   readonly sendEvents?: readonly SessionEvent[];
   readonly noTodos?: boolean;
+  /** Returns the live-session identity; lets a test swap the handle. */
+  readonly live?: () => object | undefined;
   /** The send never settles, so the turn stays running and the working (status) line is drawn. */
   readonly hang?: boolean;
 }
 
 function mount(options: MountOptions = {}) {
   let state = session("s1");
-  const todos = { ...options.todos };
+  const todos = options.todos ?? {};
   const host: ChatHost = {
     repoRoot: "/repo",
     models: ["p/m"],
@@ -62,6 +64,7 @@ function mount(options: MountOptions = {}) {
       state = session(id);
     },
     listSessions: async () => [],
+    ...(options.live ? { liveSession: options.live } : {}),
     ...(options.noTodos ? {} : { todos: () => todos[state.sessionId] }),
   };
   const ui = render(<ChatApp host={host} />);
@@ -167,5 +170,30 @@ describe("ChatApp todo panel", () => {
     });
     await ui.command("next");
     expect(ui.frame()).toContain("Todo 0/1");
+  });
+
+  test("B3 nested turn_start and todo_list do not touch the parent list", async () => {
+    const nested = { ...base, metadata: { subagentTask: "t1" } };
+    const ui = mount({
+      todos: { s1: [{ text: "Read", status: "completed" }] },
+      sendEvents: [
+        { ...nested, type: "turn_start" },
+        { ...nested, type: "todo_list", source: "acp", items: [{ text: "Sub", status: "pending" }] },
+      ],
+    });
+    await ui.command("next");
+    expect(ui.frame()).toContain("Todo 1/1 done");
+    expect(ui.frame()).not.toContain("Sub");
+  });
+
+  test("B4 a replaced live session with the same id reseeds the panel", async () => {
+    let live: object = {};
+    const todos = { s1: [{ text: "Read", status: "pending" as const }] as readonly TodoItem[] | undefined };
+    const ui = mount({ todos, live: () => live });
+    expect(ui.frame()).toContain(" ○ Read");
+    todos.s1 = undefined;
+    live = {};
+    await ui.key(" ");
+    expect(ui.frame()).not.toContain("Todo ");
   });
 });
