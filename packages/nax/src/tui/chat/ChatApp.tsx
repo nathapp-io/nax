@@ -52,7 +52,7 @@ import {
 } from "./image-draft";
 import { prepareImageSend } from "./image-send";
 import { layoutTranscript } from "./layout";
-import { TODO_PANEL_MAX_ROWS, todoPanelLines } from "./layout-todo";
+import { TODO_PANEL_MAX_ROWS } from "./layout-todo";
 import { type EditorState, EMPTY_EDITOR } from "./line-editor";
 import { MentionMenu } from "./MentionMenu";
 import { needsMentionExpansion, sentEntries } from "./mention-send";
@@ -84,7 +84,7 @@ import { fittedFooterModel as footerModel, fittedWorkingLine as workingLine } fr
 import { StyledLineView } from "./styled-line";
 import { TranscriptViewport } from "./TranscriptViewport";
 import { type ChatTheme, resolveChatTheme } from "./theme";
-import { reduceTodoPanel } from "./todo-panel";
+import { reduceTodoPanel, todoPanelRows } from "./todo-panel";
 import { toggleTranscriptLine } from "./transcript-click";
 import { reduceTranscript, type TranscriptEntry } from "./transcript-model";
 import { turnStatsEntry } from "./turn-stats";
@@ -485,17 +485,7 @@ export function ChatApp({
           canRemember: ask.type === "approval_requested" && host.asks.canRemember(ask),
           entries,
         });
-  const todoGlyphs = {
-    done: theme.glyphs.check,
-    more: theme.glyphs.ellipsis,
-    active: theme.glyphs.todoActive,
-    pending: theme.glyphs.todoPending,
-  };
-  const todoDesiredRows = todoPanelLines(todoList, {
-    maxRows: TODO_PANEL_MAX_ROWS,
-    width: size.columns,
-    glyphs: todoGlyphs,
-  }).length;
+  const todoDesiredRows = todoPanelRows(todoList, TODO_PANEL_MAX_ROWS, size.columns, theme).length;
   const frameOptions: ChatFrameOptions = {
     rows: size.rows,
     ...measureFrameSurfaces({
@@ -510,7 +500,7 @@ export function ChatApp({
     menus: menu.open ? menu.rows : mention.view.rows,
     previews: Math.min(MAX_PENDING_PREVIEW_ROWS, steering.length + queued.length),
     working: workingShown,
-    todoRows: todoList === undefined ? 0 : todoDesiredRows,
+    todoRows: todoDesiredRows,
     locked: agentView.hushes(keys.locked),
   };
   const frame = allocateChatFrame(frameOptions);
@@ -518,11 +508,7 @@ export function ChatApp({
   const { regions, targets } = frame;
   const mentionView = { ...mention.view, rows: Math.min(mention.view.rows, regions.menus.rows) };
   const previewLines = pendingPreviewLines({ steering, queued, budget: regions.previews.rows, columns: size.columns });
-  const todoPanel = todoPanelLines(todoList, {
-    maxRows: regions.todo.rows,
-    width: size.columns,
-    glyphs: todoGlyphs,
-  });
+  const todoPanel = todoPanelRows(todoList, regions.todo.rows, size.columns, theme);
   const inputBudget = Math.max(1, regions.surface.rows - INPUT_RULE_ROWS);
   const mentionShown = mentionView.rows > 0;
   if (menu.reopen) {

@@ -3,6 +3,23 @@
  * nothing here goes back to the model or changes the session's own `todos()`.
  */
 import type { SessionEvent, TodoItem } from "@nathapp/nax-agent";
+import { todoPanelLines } from "./layout-todo";
+import type { ChatTheme } from "./theme";
+
+/** The panel's rows for `maxRows`, drawn with the theme's glyphs. */
+export function todoPanelRows(
+  list: readonly TodoItem[] | undefined,
+  maxRows: number,
+  width: number,
+  theme: ChatTheme,
+): readonly string[] {
+  const { check, ellipsis, todoActive, todoPending } = theme.glyphs;
+  return todoPanelLines(list, {
+    maxRows,
+    width,
+    glyphs: { done: check, more: ellipsis, active: todoActive, pending: todoPending },
+  });
+}
 
 /**
  * A `todo_list` event replaces the list (empty clears it); a `turn_start` drops a list whose
