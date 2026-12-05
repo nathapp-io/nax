@@ -129,6 +129,8 @@ describe("createTurnCollector: plan -> todo_list", () => {
     sessionUpdate: "plan",
     entries: entries.map((e) => ({ priority: "medium", ...e })),
   });
+  /** A wire payload the SDK types do not allow; JSON.parse yields `any`, so no cast is needed. */
+  const runtimeUpdate = (value: object): SessionUpdate => JSON.parse(JSON.stringify(value));
   const entry = (content: string, status: Status = "pending") => ({ content, status });
 
   test("AC-1: maps entries, dropping priority", () => {
@@ -176,23 +178,23 @@ describe("createTurnCollector: plan -> todo_list", () => {
 
   test("AC-5: plan_update and plan_removed emit nothing", () => {
     const { events, collector } = setup();
-    const loose: (update: unknown) => void = collector.onUpdate;
-    loose({ sessionUpdate: "plan_update" });
-    loose({ sessionUpdate: "plan_removed" });
+    collector.onUpdate(runtimeUpdate({ sessionUpdate: "plan_update" }));
+    collector.onUpdate(runtimeUpdate({ sessionUpdate: "plan_removed" }));
     expect(events).toEqual([]);
   });
 
   test("AC-8: truncates, drops empty and invalid status without throwing", () => {
     const { events, collector } = setup();
-    const loose: (update: unknown) => void = collector.onUpdate;
-    loose({
-      sessionUpdate: "plan",
-      entries: [
-        { content: "x".repeat(250), priority: "medium", status: "pending" },
-        { content: "", priority: "medium", status: "pending" },
-        { content: "Bad", priority: "medium", status: "done" },
-      ],
-    });
+    collector.onUpdate(
+      runtimeUpdate({
+        sessionUpdate: "plan",
+        entries: [
+          { content: "x".repeat(250), priority: "medium", status: "pending" },
+          { content: "", priority: "medium", status: "pending" },
+          { content: "Bad", priority: "medium", status: "done" },
+        ],
+      }),
+    );
     expect(events).toEqual([
       { type: "todo_list", source: "acp", items: [{ text: "x".repeat(200), status: "pending" }] },
     ]);
