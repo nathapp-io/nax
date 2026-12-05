@@ -116,6 +116,11 @@ const SPILL_PATH = /^(?:(?:[A-Za-z]:)?[\\/](?:.*[\\/])?)?\.nax[\\/]scratchpad[\\
 const SPILL_DIRECTORY = ".nax/scratchpad/spill/";
 /** What may follow the spill directory in a relative path cut before its `.txt` was complete. */
 const CUT_SPILL_NAME = /^(?:[\w-]+(?:\.(?:t(?:xt?)?)?)?)?$/;
+/**
+ * Characters a Windows directory name cannot hold, and no workspace root plausibly does: text
+ * after a complete spill path that contains one is not more of the root.
+ */
+const NOT_IN_ROOT = /[<>"|?*]/;
 /** How an absolute path begins, down to a lone drive letter the cut left. */
 const ABSOLUTE_START = /^(?:[\\/]|[A-Za-z](?::(?:[\\/]|$)|$))/;
 const SPILL_EXTENSION = ".txt";
@@ -187,6 +192,12 @@ function fullOutputMarker(line: string, allowCut: boolean): TruncationMarker | u
 
 /** Whether the text after the opener can be a spill-path marker the cap cut short. */
 function isCutFullOutput(rest: string): boolean {
+  // Once the fixed text is visible, the path before it is fixed: it must be a spill path and
+  // only the counts may follow, so nothing falls back to reading the text as a cut path.
+  const delimiter = rest.lastIndexOf(FULL_OUTPUT_DELIMITER);
+  if (delimiter >= 0) {
+    return SPILL_PATH.test(rest.slice(0, delimiter)) && followsSpillPath(rest.slice(delimiter));
+  }
   let closedByOtherText = false;
   for (let end = rest.indexOf(SPILL_EXTENSION); end >= 0; end = rest.indexOf(SPILL_EXTENSION, end + 1)) {
     const pathEnd = end + SPILL_EXTENSION.length;
@@ -202,11 +213,12 @@ function isCutFullOutput(rest: string): boolean {
  * Whether a complete spill path followed by `after` (which is not the marker's own fixed text
  * and counts) ends the marker, so the line is output. A relative path ends at its `.txt`. An
  * absolute root may name any directory, `x.txt.backup/` included, so there the path is only
- * known to be closed once the full fixed text after it is visible.
+ * known to be closed once the full fixed text after it is visible, or once the text after it
+ * holds a character no root does.
  */
 function closesMarker(rest: string, after: string): boolean {
   if (!ABSOLUTE_START.test(rest)) return true;
-  return after.startsWith(FULL_OUTPUT_DELIMITER);
+  return after.startsWith(FULL_OUTPUT_DELIMITER) || NOT_IN_ROOT.test(after);
 }
 
 /** Whether `after` is what follows a marker's path, cut anywhere: the fixed text, then the counts. */

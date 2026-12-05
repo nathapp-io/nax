@@ -195,6 +195,14 @@ describe("a last line that only looks like a marker the cap cut", () => {
     expect(splitTruncationMarker(cappedPreview(line))).toEqual({ body: cappedPreview(line) });
   });
 
+  test.each([
+    "C:\\repo\\.nax\\scratchpad\\spill\\Read-c3.txt | example",
+    "/abs/.nax/scratchpad/spill/<tool>-<call>.txt (open with Read or ScratchpadRead); showing 2 of 10 bytes",
+  ])("keeps a capped line that names a spill path and is not a marker: %s", (tail) => {
+    const text = cappedPreview(`... [truncated: full output at ${tail}`);
+    expect(splitTruncationMarker(text)).toEqual({ body: text });
+  });
+
   test.each(["C:notes", ".nax/scratchpad/spill/.txt"])(
     "keeps a capped line whose path no producer path starts: %s",
     (path) => {
