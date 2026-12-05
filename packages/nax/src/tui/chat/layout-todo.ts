@@ -4,6 +4,7 @@
  * (see `frame-layout.ts`) and passes the theme's glyphs.
  */
 import type { TodoItem } from "@nathapp/nax-agent";
+import { displayWidth } from "./styled-line";
 
 /** The most rows the panel ever draws, header included. */
 export const TODO_PANEL_MAX_ROWS = 6;
@@ -25,9 +26,21 @@ export interface TodoPanelOptions {
 /** Rows the header and the overflow row take away from the item window. */
 const CHROME_ROWS = 2;
 
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** Clip to `width` display columns, never splitting a grapheme. */
 function clip(text: string, width: number): string {
   const limit = Math.max(0, Math.floor(width));
-  return text.length <= limit ? text : text.slice(0, limit);
+  if (displayWidth(text) <= limit) return text;
+  let out = "";
+  let used = 0;
+  for (const { segment } of GRAPHEMES.segment(text)) {
+    const w = displayWidth(segment);
+    if (used + w > limit) break;
+    out += segment;
+    used += w;
+  }
+  return out;
 }
 
 function focusIndex(list: readonly TodoItem[]): number {

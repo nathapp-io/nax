@@ -72,4 +72,9 @@ describe("todoPanelLines", () => {
     expect(rows.length).toBe(2);
     for (const row of rows) expect(row.length).toBeLessThanOrEqual(40);
   });
+  test("clips wide characters by display width without splitting them", () => {
+    const list: TodoItem[] = [{ text: "漢字😀".repeat(20), status: "pending" }];
+    for (const row of todoPanelLines(list, opts(6, 21))) expect(Bun.stringWidth(row)).toBeLessThanOrEqual(21);
+    expect(todoPanelLines(list, opts(6, 21))[1]).not.toContain("\ufffd");
+  });
 });
