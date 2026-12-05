@@ -160,12 +160,31 @@ function markerOfLine(line: string): TruncationMarker | undefined {
   return BARE_SHAPE.test(line) ? {} : undefined;
 }
 
-/**
- * Whether `line` could be the beginning of a line of this shape: every part so far either
- * matches, or runs past the end of the line, which is where the preview cap cut it. A path run
- * (the spill path) is the one part with no fixed end, so whatever follows the fixed text before
- * it is taken to be the path's beginning.
- */
+const SPILL_DIRECTORY = ".nax/scratchpad/spill/";
+const SPILL_EXTENSION = ".txt";
+
+/** How much of the tail is a spill path, including a prefix if the cut falls inside it. */
+function spillPathLength(tail: string): number | undefined {
+  const path = tail.replaceAll("\\", "/");
+  let nameStart = SPILL_DIRECTORY.length;
+  if (!path.startsWith(SPILL_DIRECTORY)) {
+    if (SPILL_DIRECTORY.startsWith(path)) return tail.length;
+    // An absolute path may start with an arbitrary workspace directory, including spaces.
+    if (!/^(?:\/|[A-Za-z]:(?:\/|$)|[A-Za-z]$)/.test(path)) return undefined;
+    const directory = path.lastIndexOf(`/${SPILL_DIRECTORY}`);
+    if (directory < 0) return tail.length;
+    nameStart += directory + 1;
+  }
+  // The producer sanitizes the basename before appending .txt. Anything after that
+  // extension must match the remaining marker parts; it cannot be more path text.
+  const name = /^[\w-]+/.exec(path.slice(nameStart));
+  if (!name) return nameStart === path.length ? tail.length : undefined;
+  const extStart = nameStart + name[0].length;
+  const extension = path.slice(extStart, extStart + SPILL_EXTENSION.length);
+  return SPILL_EXTENSION.startsWith(extension) ? extStart + extension.length : undefined;
+}
+
+/** Whether every part of `line` matches this shape up to the point where the preview cut it. */
 function startsShape(line: string, parts: readonly ShapePart[]): boolean {
   const walk = (partIndex: number, offset: number): boolean => {
     if (offset >= line.length) return true;
@@ -175,7 +194,10 @@ function startsShape(line: string, parts: readonly ShapePart[]): boolean {
       const taken = line.slice(offset, offset + part.literal.length);
       return part.literal.startsWith(taken) && walk(partIndex + 1, offset + taken.length);
     }
-    if ("path" in part) return true;
+    if ("path" in part) {
+      const length = spillPathLength(line.slice(offset));
+      return length !== undefined && walk(partIndex + 1, offset + length);
+    }
     let end = offset;
     while (end < line.length && DIGIT.test(line.charAt(end))) end += 1;
     return end > offset && walk(partIndex + 1, end);

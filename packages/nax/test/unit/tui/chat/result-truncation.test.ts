@@ -107,6 +107,16 @@ describe("splitTruncationMarker at the preview boundary", () => {
     expect(split.marker).toEqual({});
   });
 
+  test.each(["", "/my work/[project]/", "C:\\my work\\"])(
+    'recognizes every cut of a spill marker rooted at "%s"',
+    (root) => {
+      const marker = SPILL_MARKER.replace(".nax", `${root}.nax`);
+      for (let end = 1; end < marker.length; end += 1) {
+        expect(splitTruncationMarker(cappedPreview(marker.slice(0, end))).marker).toEqual({});
+      }
+    },
+  );
+
   test("B2 takes a counted marker the cap cut between its two counts off the text", () => {
     const split = splitTruncationMarker(cappedPreview(CUT_COUNTED_MARKER));
     expect(split.body.endsWith("\na")).toBe(true);
@@ -148,6 +158,14 @@ describe("a last line that only looks like a marker the cap cut", () => {
     const text = cappedPreview("... [truncated: showing nope");
     expect(splitTruncationMarker(text)).toEqual({ body: text });
   });
+
+  test.each(["] this is ordinary documentation", " (open with Read or ScratchpadRead); showing nope"])(
+    "keeps a capped spill-path lookalike with an incompatible suffix: %s",
+    (suffix) => {
+      const text = cappedPreview(`... [truncated: full output at .nax/scratchpad/spill/x.txt${suffix}`);
+      expect(splitTruncationMarker(text)).toEqual({ body: text });
+    },
+  );
 
   test("B3 takes a fragment cut inside a shape's fixed text, not only inside its path", () => {
     const split = splitTruncationMarker(
