@@ -1,11 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import {
-  type AgentSession,
-  createSessionStorage,
-  type SessionStorage,
-  type TodoItem,
-} from "@nathapp/nax-agent";
+import { type AgentSession, createSessionStorage, type SessionStorage, type TodoItem } from "@nathapp/nax-agent";
 import { assertDefined, cleanupTempDir, makeLogger, makeNaxConfig, makeTempDir } from "@test/helpers";
 import { type ChatHost, createChatHost } from "@/chat";
 import { _openChatSessionDeps } from "@/chat/open-chat-session";
