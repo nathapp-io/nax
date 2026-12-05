@@ -79,6 +79,14 @@ describe("createChatMcp", () => {
       expect.objectContaining({ message: "[resources] mcp server id nax-tasks is reserved" }),
     );
   });
+  test("todo-tool US-005 AC-3 reserves nax-todo", async () => {
+    install();
+    const chat = await createChatMcp(input({ "nax-todo": server() }));
+    expect(chat.providers.map((p) => p.id)).not.toContain("nax-todo");
+    expect(chat.state.diagnostics).toContainEqual(
+      expect.objectContaining({ message: "[resources] mcp server id nax-todo is reserved" }),
+    );
+  });
   test("US-013 AC-21/22 reserves nax-jobs with an explicit diagnostic", async () => {
     install();
     const chat = await createChatMcp(input({ "nax-jobs": server() }));

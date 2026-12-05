@@ -5,6 +5,7 @@ import type {
   SessionEvent,
   SessionStorage,
   SteerResult,
+  TodoItem,
   ToolProvider,
 } from "@nathapp/nax-agent";
 import { lookupContextWindow } from "@/agents/catalog";
@@ -511,6 +512,11 @@ class NativeChatHost implements ChatHost {
   /** Delegated so the capability read never throws when no session is open. */
   acceptsImages(): Promise<boolean> {
     return sessionAcceptsImages(this.handle?.session);
+  }
+
+  /** Read from the currently open handle each call, so clear/resume/switch are followed. */
+  todos(): readonly TodoItem[] | undefined {
+    return this.handle?.session.todos?.();
   }
 
   async runCommand(command: string, onEvent: (event: SessionEvent) => void): Promise<CommandRunResult> {

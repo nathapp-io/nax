@@ -20,6 +20,7 @@ import type {
   SessionMeta,
   SessionStorage,
   SteerResult,
+  TodoItem,
 } from "@nathapp/nax-agent";
 import type { NaxConfig } from "@/config";
 import type { InteractionChain } from "@/interaction";
@@ -124,6 +125,8 @@ export interface ChatHost {
   send(message: string, onEvent: (event: SessionEvent) => void, options?: ChatSendOptions): Promise<void>;
   /** Whether the open session reads images; `false` when no session is open or it cannot say. */
   acceptsImages?(): Promise<boolean>;
+  /** The open session's current todo list; `undefined` with no session, no list, or no todo support. */
+  todos?(): readonly TodoItem[] | undefined;
   /**
    * Hand text to the running turn (US-004). Optional so a hand-built host typechecks: a host
    * without it makes the screen interrupt and send instead, exactly as an `unsupported` brain
