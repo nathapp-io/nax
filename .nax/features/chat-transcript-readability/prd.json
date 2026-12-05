@@ -3,7 +3,7 @@
   "feature": "chat-transcript-readability",
   "branchName": "feat/chat-transcript-readability",
   "createdAt": "2026-12-05T12:35:21.095Z",
-  "updatedAt": "2026-12-05T13:03:41.591Z",
+  "updatedAt": "2026-12-05T13:19:25.173Z",
   "userStories": [
     {
       "id": "US-001",
@@ -175,14 +175,17 @@
       "dependencies": [
         "US-002"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "The spec fully defines a synchronous bracket/string scan in one existing leaf and its existing provider dispatch; deterministic fixtures cover cut boundaries without a new abstraction, transport or external integration."
+        "reasoning": "The spec fully defines a synchronous bracket/string scan in one existing leaf and its existing provider dispatch; deterministic fixtures cover cut boundaries without a new abstraction, transport or external integration.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/result-truncation.ts",
@@ -203,7 +206,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "9258bd4a01b67770e4eb2d0758fe87ef2e4692ce"
     },
     {
       "id": "US-004",
