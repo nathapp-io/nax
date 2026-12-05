@@ -3,7 +3,7 @@
   "feature": "chat-transcript-readability",
   "branchName": "feat/chat-transcript-readability",
   "createdAt": "2026-12-05T12:35:21.095Z",
-  "updatedAt": "2026-12-05T13:19:25.173Z",
+  "updatedAt": "2026-12-05T13:32:43.354Z",
   "userStories": [
     {
       "id": "US-001",
@@ -238,14 +238,17 @@
         "US-002",
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Pure error-row selection extends the existing summary dispatch and hidden-line count with established clipping/truncation helpers."
+        "reasoning": "Pure error-row selection extends the existing summary dispatch and hidden-line count with established clipping/truncation helpers.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/tool-card.ts",
@@ -268,7 +271,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "c861aac8bd101fa99d2ebaa38b266cbe312587a0"
     },
     {
       "id": "US-005",
