@@ -175,6 +175,29 @@ describe("a last line that only looks like a marker the cap cut", () => {
     },
   );
 
+  test.each(["", "/abs/root/", "/tmp/.nax/scratchpad/spill/workspace/"])(
+    'keeps a closed spill-path marker under root "%s" followed by text with a slash',
+    (root) => {
+      const line = `... [truncated: full output at ${root}.nax/scratchpad/spill/Bash-c1.txt (open with Read or ScratchpadRead); showing 2 of 10 bytes] — see docs/markers`;
+      const text = cappedPreview(line);
+      expect(splitTruncationMarker(text)).toEqual({ body: text });
+    },
+  );
+
+  test("keeps a whole line naming a path the producer cannot write", () => {
+    const line =
+      "... [truncated: full output at /abs/.nax/scratchpad/spill/<tool>-<call>.txt (open with Read or ScratchpadRead); showing 2 of 10 bytes]";
+    expect(splitTruncationMarker(`a\n${line}`)).toEqual({ body: `a\n${line}` });
+  });
+
+  test("takes a marker whose root holds a spill directory, cut inside the real one", () => {
+    const split = splitTruncationMarker(
+      cappedPreview("... [truncated: full output at /tmp/.nax/scratchpad/spill/workspace/.nax/scratchp"),
+    );
+    expect(split.marker).toEqual({});
+    expect(split.body).not.toContain("scratchp");
+  });
+
   test("B3 takes a fragment cut inside a shape's fixed text, not only inside its path", () => {
     const split = splitTruncationMarker(
       cappedPreview("... [truncated: full output at .nax/scratchpad/spill/x.txt (open"),

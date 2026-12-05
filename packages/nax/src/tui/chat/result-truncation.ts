@@ -74,18 +74,16 @@ const BYTE_COUNT = /^\d+/;
 const UTF8_BOUNDARY_BACKOFF_BYTES = 3;
 
 /**
- * One part of a marker shape: fixed text, one of the two byte counts, or the spill path the
- * widest shape names. The shapes are written once, as these parts, and both the whole-line
- * match and the cut-fragment match are derived from them — so a fragment can only ever be the
- * beginning of a shape nax-agent actually writes.
+ * One part of a marker shape: fixed text or one of the two byte counts. The counted and bare
+ * shapes are written as these parts, and both the whole-line match and the cut-fragment match
+ * are derived from them — so a fragment can only ever be the beginning of a shape nax-agent
+ * actually writes. The spill-path shape names a path with no fixed end, so it is read by
+ * `fullOutputMarker` instead, from the fixed text on either side of that path.
  */
-type ShapePart = { readonly literal: string } | { readonly count: true } | { readonly path: true };
+type ShapePart = { readonly literal: string } | { readonly count: true };
 
-/** `... [truncated: full output at <path> (open with Read or ScratchpadRead); showing <D> of <N> bytes]`. */
-const FULL_OUTPUT_PARTS: readonly ShapePart[] = [
-  { literal: "... [truncated: full output at " },
-  { path: true },
-  { literal: " (open with Read or ScratchpadRead); showing " },
+/** What both counted shapes end with: `<D> of <N> bytes]`. */
+const COUNTS_PARTS: readonly ShapePart[] = [
   { count: true },
   { literal: " of " },
   { count: true },
@@ -93,19 +91,36 @@ const FULL_OUTPUT_PARTS: readonly ShapePart[] = [
 ];
 
 /** `... [truncated: showing <D> of <N> bytes]` — no spill file was written, so no path is named. */
-const COUNTED_PARTS: readonly ShapePart[] = [
-  { literal: "... [truncated: showing " },
-  { count: true },
-  { literal: " of " },
-  { count: true },
-  { literal: " bytes]" },
-];
+const COUNTED_PARTS: readonly ShapePart[] = [{ literal: "... [truncated: showing " }, ...COUNTS_PARTS];
 
 /** `... [truncated]` — the narrowest shape, and the fallback when a shape cannot fit. */
 const BARE_PARTS: readonly ShapePart[] = [{ literal: "... [truncated]" }];
 
-/** Every marker shape, widest first. */
-const SHAPES: readonly (readonly ShapePart[])[] = [FULL_OUTPUT_PARTS, COUNTED_PARTS, BARE_PARTS];
+/** The shapes read part by part, widest first; the spill-path shape is read before them. */
+const SHAPES: readonly (readonly ShapePart[])[] = [COUNTED_PARTS, BARE_PARTS];
+
+/** The spill-path shape: `... [truncated: full output at <path> (open with Read or ScratchpadRead); showing <D> of <N> bytes]`. */
+const FULL_OUTPUT_OPENER = "... [truncated: full output at ";
+/** The fixed text between the path and the counts. */
+const FULL_OUTPUT_DELIMITER = " (open with Read or ScratchpadRead); showing ";
+/** The whole spill-path shape after its opener; the path is checked by `SPILL_PATH` separately. */
+const FULL_OUTPUT_TAIL = /^(.+) \(open with Read or ScratchpadRead\); showing (\d+) of (\d+) bytes\]$/;
+
+/**
+ * A complete spill path as `packages/nax-agent/src/tools/spill.ts` writes it: the scratchpad's
+ * `spill/` directory, relative or under an absolute root of any spelling, then a basename
+ * `fileSafe` reduced to `[A-Za-z0-9_-]` and `.txt`.
+ */
+const SPILL_PATH = /^(?:(?:[A-Za-z]:)?[\\/](?:.*[\\/])?)?\.nax[\\/]scratchpad[\\/]spill[\\/][\w-]+\.txt$/;
+/** The relative spelling of the spill directory, which a cut relative path must still be a prefix of. */
+const SPILL_DIRECTORY = ".nax/scratchpad/spill/";
+/** What may follow the spill directory in a relative path cut before its `.txt` was complete. */
+const CUT_SPILL_NAME = /^[\w-]*(?:\.(?:t(?:xt?)?)?)?$/;
+/** How an absolute path begins, down to a lone drive letter the cut left. */
+const ABSOLUTE_START = /^(?:[\\/]|[A-Za-z](?::|$))/;
+/** A path separator: what continues a spill path that was only part of the root. */
+const SEPARATOR = /^[\\/]/;
+const SPILL_EXTENSION = ".txt";
 
 /** The bracket that closes each opener: the only two characters a repairable text can open with. */
 const CLOSERS: ReadonlyMap<string, string> = new Map([
@@ -119,37 +134,9 @@ const ESCAPE = "\\";
 /** Outside a string, the character whose cut point is the text before it. */
 const COMMA = ",";
 
-const SPILL_DIRECTORY = ".nax/scratchpad/spill/";
-const SPILL_EXTENSION = ".txt";
-
-/** How much of the tail is a spill path, including a prefix if the cut falls inside it. */
-function spillPathLength(tail: string): number | undefined {
-  const path = tail.replaceAll("\\", "/");
-  let nameStart = SPILL_DIRECTORY.length;
-  if (!path.startsWith(SPILL_DIRECTORY)) {
-    if (SPILL_DIRECTORY.startsWith(path)) return tail.length;
-    // An absolute path may start with an arbitrary workspace directory, including spaces.
-    if (!/^(?:\/|[A-Za-z]:(?:\/|$)|[A-Za-z]$)/.test(path)) return undefined;
-    const directory = path.lastIndexOf(`/${SPILL_DIRECTORY}`);
-    if (directory < 0) return tail.length;
-    nameStart += directory + 1;
-    // A later separator puts this occurrence inside the workspace root. The actual
-    // spill directory may still be beyond the cut (or only partly visible).
-    if (path.includes("/", nameStart)) return tail.length;
-  }
-  // The producer sanitizes the basename before appending .txt. Anything after that
-  // extension must match the remaining marker parts; it cannot be more path text.
-  const name = /^[\w-]+/.exec(path.slice(nameStart));
-  if (!name) return nameStart === path.length ? tail.length : undefined;
-  const extStart = nameStart + name[0].length;
-  const extension = path.slice(extStart, extStart + SPILL_EXTENSION.length);
-  return SPILL_EXTENSION.startsWith(extension) ? extStart + extension.length : undefined;
-}
-
 /** Width of the next part. A literal cut mid-part keeps its full width, so the caller
  * can distinguish a prefix of the final literal from a completed marker. */
 function partLength(part: ShapePart, tail: string): number | undefined {
-  if ("path" in part) return spillPathLength(tail);
   if ("count" in part) return BYTE_COUNT.exec(tail)?.[0].length;
   return tail.startsWith(part.literal) || part.literal.startsWith(tail) ? part.literal.length : undefined;
 }
@@ -170,11 +157,61 @@ function matchShape(line: string, parts: readonly ShapePart[], allowCut: boolean
 }
 
 function markerOfLine(line: string, allowCut: boolean): TruncationMarker | undefined {
+  const full = fullOutputMarker(line, allowCut);
+  if (full !== undefined) return full;
   for (const parts of SHAPES) {
     const marker = matchShape(line, parts, allowCut);
     if (marker !== undefined) return marker;
   }
   return undefined;
+}
+
+/**
+ * The spill-path marker a line is, whole or (with `allowCut`) cut by the preview cap. A whole
+ * line is anchored on the fixed text after the path, so a root containing `spill/` or spaces
+ * reads the same as any other. A cut line is the marker only when it can still be the start
+ * of one: some complete spill path in it is followed by the start of the fixed text and the
+ * counts, or no complete path is visible yet and the text can still begin one. A complete
+ * path followed by anything else — `] see docs`, or the fixed text and then words — is output.
+ */
+function fullOutputMarker(line: string, allowCut: boolean): TruncationMarker | undefined {
+  if (!line.startsWith(FULL_OUTPUT_OPENER)) {
+    return allowCut && line.length > 0 && FULL_OUTPUT_OPENER.startsWith(line) ? {} : undefined;
+  }
+  const rest = line.slice(FULL_OUTPUT_OPENER.length);
+  const whole = FULL_OUTPUT_TAIL.exec(rest);
+  if (whole !== null && SPILL_PATH.test(whole[1] ?? "")) {
+    return { shownBytes: Number(whole[2]), totalBytes: Number(whole[3]) };
+  }
+  return allowCut && isCutFullOutput(rest) ? {} : undefined;
+}
+
+/** Whether the text after the opener can be a spill-path marker the cap cut short. */
+function isCutFullOutput(rest: string): boolean {
+  let closedByOtherText = false;
+  for (let end = rest.indexOf(SPILL_EXTENSION); end >= 0; end = rest.indexOf(SPILL_EXTENSION, end + 1)) {
+    const pathEnd = end + SPILL_EXTENSION.length;
+    if (!SPILL_PATH.test(rest.slice(0, pathEnd))) continue;
+    const after = rest.slice(pathEnd);
+    if (followsSpillPath(after)) return true;
+    if (!SEPARATOR.test(after)) closedByOtherText = true;
+  }
+  return !closedByOtherText && couldStartSpillPath(rest);
+}
+
+/** Whether `after` is what follows a marker's path, cut anywhere: the fixed text, then the counts. */
+function followsSpillPath(after: string): boolean {
+  if (FULL_OUTPUT_DELIMITER.startsWith(after)) return true;
+  if (!after.startsWith(FULL_OUTPUT_DELIMITER)) return false;
+  return matchShape(after.slice(FULL_OUTPUT_DELIMITER.length), COUNTS_PARTS, true) !== undefined;
+}
+
+/** Whether a text with no complete spill path can still be the beginning of one. */
+function couldStartSpillPath(rest: string): boolean {
+  if (ABSOLUTE_START.test(rest)) return true;
+  const path = rest.replaceAll("\\", "/");
+  if (SPILL_DIRECTORY.startsWith(path)) return true;
+  return path.startsWith(SPILL_DIRECTORY) && CUT_SPILL_NAME.test(path.slice(SPILL_DIRECTORY.length));
 }
 
 /**
