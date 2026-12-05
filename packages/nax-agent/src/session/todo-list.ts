@@ -101,15 +101,22 @@ function successfulTodoCalls(messages: TranscriptDoc["messages"]): readonly { re
   const calls: { readonly input: unknown }[] = [];
   // Results belong to the round of the assistant message that precedes them.
   let round = new Map<string, unknown>();
+  let ok = new Set<string>();
+  // Flush in the assistant's toolCalls order (Map keeps insertion order).
+  const flush = () => {
+    for (const [id, input] of round) if (ok.has(id)) calls.push({ input });
+  };
   for (const m of messages) {
     if (m.role === "assistant") {
+      flush();
       round = new Map();
+      ok = new Set();
       for (const c of m.toolCalls ?? []) if (c.name === TODO_TOOL) round.set(c.id, c.input);
     } else if (m.role === "tool-result" && m.isError !== true && isSuccessText(m.content) && round.has(m.toolCallId)) {
-      calls.push({ input: round.get(m.toolCallId) });
-      round.delete(m.toolCallId);
+      ok.add(m.toolCallId);
     }
   }
+  flush();
   return calls;
 }
 

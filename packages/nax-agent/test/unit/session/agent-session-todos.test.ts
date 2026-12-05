@@ -109,6 +109,10 @@ describe("session.todos(): resume", () => {
     const s = await resumeWith([asst(call("1", OLD)), ok("1"), asst(call("1", NEW))]);
     expect(s.todos?.()).toEqual(OLD);
   });
+  test("B6: the later call in one round wins even when results are stored reversed", async () => {
+    const s = await resumeWith([asst(call("a", OLD), call("b", NEW)), ok("b"), ok("a")]);
+    expect(s.todos?.()).toEqual(NEW);
+  });
   test("AC-4: the newer successful call wins", async () => {
     const s = await resumeWith([
       { role: "user", content: "x" },
