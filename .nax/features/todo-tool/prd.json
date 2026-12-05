@@ -3,7 +3,7 @@
   "feature": "todo-tool",
   "branchName": "feat/todo-tool",
   "createdAt": "2026-12-05T03:20:19.990Z",
-  "updatedAt": "2026-12-05T04:11:56.354Z",
+  "updatedAt": "2026-12-05T04:18:02.052Z",
   "userStories": [
     {
       "id": "US-001",
@@ -238,14 +238,17 @@
       "dependencies": [
         "US-002"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Provider construction, option validation and facade event wiring cross session and permission/filter boundaries; strict security/session isolation applies."
+        "reasoning": "Provider construction, option validation and facade event wiring cross session and permission/filter boundaries; strict security/session isolation applies.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax-agent/src/session/native-backend.ts",
@@ -278,7 +281,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "7152bd75456e9edc5316d636861a33d8094d4e22"
     },
     {
       "id": "US-005",
