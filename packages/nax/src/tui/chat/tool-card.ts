@@ -14,6 +14,7 @@ import { bashCommandArg, bashCommandRows } from "./bash-command";
 import { firstNonEmptyLine, splitLines } from "./card-text";
 import { formatDuration } from "./duration";
 import { closeTruncatedJson, splitTruncationMarker, type TruncationMarker, truncationRow } from "./result-truncation";
+import { agentAnswerRows } from "./tool-card-agent";
 import { type DiffLine, diffLines } from "./tool-card-diff";
 import { errorRows } from "./tool-card-error";
 import { resultFieldLines } from "./tool-result-fields";
@@ -525,14 +526,16 @@ export function secondsBetween(startedAt: string, endedAt: string | undefined): 
 }
 
 /**
- * A finished agent card states its outcome; collapsed it withholds the children (the
- * layout advertises them through `hiddenLines`), expanded it lists them after the summary.
+ * A finished agent card states its outcome, then the answer the subagent returned. A replayed
+ * entry has no children or measured span to report, so it says `Done` and invents no counts.
  */
 function agentSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
+  const answer = agentAnswerRows(entry.preview, expanded);
   const span = formatDuration(secondsBetween(entry.startedAt, entry.endedAt) * MILLIS_PER_SECOND);
-  const done = muted(`${DONE} (${entry.children.length} tool uses · ${span})`);
-  if (!expanded) return { shown: [done], hidden: entry.children.length };
-  return { shown: [done, ...entry.children.map((item) => muted(childLine(item)))], hidden: 0 };
+  const done = muted(entry.replayed === true ? DONE : `${DONE} (${entry.children.length} tool uses · ${span})`);
+  if (!expanded) return { shown: [done, ...answer.shown], hidden: answer.hiddenLines + entry.children.length };
+  const children = entry.children.map((item) => muted(childLine(item)));
+  return { shown: [done, ...children, ...answer.shown], hidden: 0 };
 }
 
 /** `Todo · done/total` from the call's recorded input; `cleared` for none, `updated` when unreadable. */
