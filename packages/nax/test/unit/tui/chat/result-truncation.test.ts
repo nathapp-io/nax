@@ -107,16 +107,20 @@ describe("splitTruncationMarker at the preview boundary", () => {
     expect(split.marker).toEqual({});
   });
 
-  test.each(["", "/my work/[project]/", "C:\\my work\\", "/tmp/.nax/scratchpad/spill/workspace/"])(
-    'recognizes every cut of a spill marker rooted at "%s"',
-    (root) => {
-      const marker = SPILL_MARKER.replace(".nax", `${root}.nax`);
-      expect(splitTruncationMarker(marker)).toEqual({ body: "", marker: { shownBytes: 2178, totalBytes: 2879 } });
-      for (let end = 1; end < marker.length; end += 1) {
-        expect(splitTruncationMarker(cappedPreview(marker.slice(0, end))).marker).toEqual({});
-      }
-    },
-  );
+  test.each([
+    "",
+    "/my work/[project]/",
+    "C:\\my work\\",
+    "/tmp/.nax/scratchpad/spill/workspace/",
+    "/root/.nax/scratchpad/spill/Bash-c1.txt.backup/work/",
+    "/work\u2028tree/",
+  ])('recognizes every cut of a spill marker rooted at "%s"', (root) => {
+    const marker = SPILL_MARKER.replace(".nax", `${root}.nax`);
+    expect(splitTruncationMarker(marker)).toEqual({ body: "", marker: { shownBytes: 2178, totalBytes: 2879 } });
+    for (let end = 1; end < marker.length; end += 1) {
+      expect(splitTruncationMarker(cappedPreview(marker.slice(0, end))).marker).toEqual({});
+    }
+  });
 
   test("B2 takes a counted marker the cap cut between its two counts off the text", () => {
     const split = splitTruncationMarker(cappedPreview(CUT_COUNTED_MARKER));
@@ -184,11 +188,20 @@ describe("a last line that only looks like a marker the cap cut", () => {
     },
   );
 
-  test("keeps a whole line naming a path the producer cannot write", () => {
+  test("keeps a whole line naming a path the producer cannot write, short or at the cap", () => {
     const line =
       "... [truncated: full output at /abs/.nax/scratchpad/spill/<tool>-<call>.txt (open with Read or ScratchpadRead); showing 2 of 10 bytes]";
     expect(splitTruncationMarker(`a\n${line}`)).toEqual({ body: `a\n${line}` });
+    expect(splitTruncationMarker(cappedPreview(line))).toEqual({ body: cappedPreview(line) });
   });
+
+  test.each(["C:notes", ".nax/scratchpad/spill/.txt"])(
+    "keeps a capped line whose path no producer path starts: %s",
+    (path) => {
+      const text = cappedPreview(`... [truncated: full output at ${path}`);
+      expect(splitTruncationMarker(text)).toEqual({ body: text });
+    },
+  );
 
   test("takes a marker whose root holds a spill directory, cut inside the real one", () => {
     const split = splitTruncationMarker(

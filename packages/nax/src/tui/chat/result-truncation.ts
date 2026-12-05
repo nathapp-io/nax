@@ -104,22 +104,20 @@ const FULL_OUTPUT_OPENER = "... [truncated: full output at ";
 /** The fixed text between the path and the counts. */
 const FULL_OUTPUT_DELIMITER = " (open with Read or ScratchpadRead); showing ";
 /** The whole spill-path shape after its opener; the path is checked by `SPILL_PATH` separately. */
-const FULL_OUTPUT_TAIL = /^(.+) \(open with Read or ScratchpadRead\); showing (\d+) of (\d+) bytes\]$/;
+const FULL_OUTPUT_TAIL = /^(.+) \(open with Read or ScratchpadRead\); showing (\d+) of (\d+) bytes\]$/s;
 
 /**
  * A complete spill path as `packages/nax-agent/src/tools/spill.ts` writes it: the scratchpad's
  * `spill/` directory, relative or under an absolute root of any spelling, then a basename
  * `fileSafe` reduced to `[A-Za-z0-9_-]` and `.txt`.
  */
-const SPILL_PATH = /^(?:(?:[A-Za-z]:)?[\\/](?:.*[\\/])?)?\.nax[\\/]scratchpad[\\/]spill[\\/][\w-]+\.txt$/;
+const SPILL_PATH = /^(?:(?:[A-Za-z]:)?[\\/](?:.*[\\/])?)?\.nax[\\/]scratchpad[\\/]spill[\\/][\w-]+\.txt$/s;
 /** The relative spelling of the spill directory, which a cut relative path must still be a prefix of. */
 const SPILL_DIRECTORY = ".nax/scratchpad/spill/";
 /** What may follow the spill directory in a relative path cut before its `.txt` was complete. */
-const CUT_SPILL_NAME = /^[\w-]*(?:\.(?:t(?:xt?)?)?)?$/;
+const CUT_SPILL_NAME = /^(?:[\w-]+(?:\.(?:t(?:xt?)?)?)?)?$/;
 /** How an absolute path begins, down to a lone drive letter the cut left. */
-const ABSOLUTE_START = /^(?:[\\/]|[A-Za-z](?::|$))/;
-/** A path separator: what continues a spill path that was only part of the root. */
-const SEPARATOR = /^[\\/]/;
+const ABSOLUTE_START = /^(?:[\\/]|[A-Za-z](?::(?:[\\/]|$)|$))/;
 const SPILL_EXTENSION = ".txt";
 
 /** The bracket that closes each opener: the only two characters a repairable text can open with. */
@@ -180,8 +178,9 @@ function fullOutputMarker(line: string, allowCut: boolean): TruncationMarker | u
   }
   const rest = line.slice(FULL_OUTPUT_OPENER.length);
   const whole = FULL_OUTPUT_TAIL.exec(rest);
-  if (whole !== null && SPILL_PATH.test(whole[1] ?? "")) {
-    return { shownBytes: Number(whole[2]), totalBytes: Number(whole[3]) };
+  // A line that carries the fixed text and both counts is complete: only its path decides.
+  if (whole !== null) {
+    return SPILL_PATH.test(whole[1] ?? "") ? { shownBytes: Number(whole[2]), totalBytes: Number(whole[3]) } : undefined;
   }
   return allowCut && isCutFullOutput(rest) ? {} : undefined;
 }
@@ -194,9 +193,20 @@ function isCutFullOutput(rest: string): boolean {
     if (!SPILL_PATH.test(rest.slice(0, pathEnd))) continue;
     const after = rest.slice(pathEnd);
     if (followsSpillPath(after)) return true;
-    if (!SEPARATOR.test(after)) closedByOtherText = true;
+    if (closesMarker(rest, after)) closedByOtherText = true;
   }
   return !closedByOtherText && couldStartSpillPath(rest);
+}
+
+/**
+ * Whether a complete spill path followed by `after` (which is not the marker's own fixed text
+ * and counts) ends the marker, so the line is output. A relative path ends at its `.txt`. An
+ * absolute root may name any directory, `x.txt.backup/` included, so there the path is only
+ * known to be closed once the full fixed text after it is visible.
+ */
+function closesMarker(rest: string, after: string): boolean {
+  if (!ABSOLUTE_START.test(rest)) return true;
+  return after.startsWith(FULL_OUTPUT_DELIMITER);
 }
 
 /** Whether `after` is what follows a marker's path, cut anywhere: the fixed text, then the counts. */
