@@ -15,6 +15,7 @@ import { firstNonEmptyLine, splitLines } from "./card-text";
 import { formatDuration } from "./duration";
 import { closeTruncatedJson, splitTruncationMarker, type TruncationMarker, truncationRow } from "./result-truncation";
 import { type DiffLine, diffLines } from "./tool-card-diff";
+import { errorRows } from "./tool-card-error";
 import { resultFieldLines } from "./tool-result-fields";
 import { isProviderTool, providerToolTitle } from "./tool-titles";
 import type { ToolChild, TranscriptEntry } from "./transcript-model";
@@ -87,7 +88,6 @@ const TITLES: ReadonlyMap<string, string> = new Map([
 ]);
 /** The only tools whose card says where the command ran: Bash and the Exec branch of RunCommand. */
 const COMMAND_TOOLS: ReadonlySet<string> = new Set(["Bash", "RunCommand"]);
-const FAILED = "failed";
 /** What an ok card says when its tool reported no text of its own. */
 const DONE = "Done";
 
@@ -219,10 +219,6 @@ function muted(text: string): CardLine {
   return { text, tone: "muted" };
 }
 
-function danger(text: string): CardLine {
-  return { text, tone: "danger" };
-}
-
 /** A nested call, shown the way a top-level card is titled: `Title(arg)`. */
 function childLine(child: ToolChild): string {
   const arg = toolArg(child.name, child.input);
@@ -237,11 +233,18 @@ function childSummary(children: readonly ToolChild[]): readonly CardLine[] {
   return withheld === 0 ? lines : [muted(`+${withheld} more tool uses`), ...lines];
 }
 
-/** The summary of a call that has not succeeded: running (an agent's children) or error. */
-function nonResultSummary(entry: ToolEntry, tone: ToolCardModel["tone"]): readonly CardLine[] {
-  if (tone === "danger") return [danger(firstNonEmptyLine(entry.preview) ?? FAILED)];
-  if (tone === "running" && entry.name === AGENT_RUN_TOOL) return childSummary(entry.children);
-  return [];
+/**
+ * The summary of a call that has not succeeded: running (an agent's children) or error. A
+ * failed card's rows — the error output, its collapsed preview and its withheld count — are
+ * `tool-card-error.ts`'s, at the expansion the card is drawn with.
+ */
+function nonResultSummary(entry: ToolEntry, tone: ToolCardModel["tone"], expanded: boolean): Capped<CardLine> {
+  if (tone === "danger") {
+    const { shown, hiddenLines } = errorRows(entry.preview, expanded);
+    return { shown, hidden: hiddenLines };
+  }
+  if (tone === "running" && entry.name === AGENT_RUN_TOOL) return { shown: childSummary(entry.children), hidden: 0 };
+  return NOTHING;
 }
 
 /** One clipped row of a live tail: muted, and one row whatever its length. */
@@ -580,7 +583,7 @@ export function toolCardModel(entry: ToolEntry, options: { expanded: boolean }):
   const succeeded = tone === "success";
   const summary = succeeded
     ? okSummary(entry, options.expanded)
-    : (liveTailSummary(entry) ?? { shown: nonResultSummary(entry, tone), hidden: 0 });
+    : (liveTailSummary(entry) ?? nonResultSummary(entry, tone, options.expanded));
   const diff = succeeded ? okDiff(entry, options.expanded) : NOTHING;
   return {
     title: toolTitle(entry.name),

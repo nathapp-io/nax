@@ -297,7 +297,10 @@ describe("toolCardModel tone", () => {
 describe("toolCardModel error summary", () => {
   test("shows the first non-empty preview line", () => {
     const model = card({ status: "error", preview: "\n  boom\nmore" });
-    expect(model.summary).toEqual([{ text: "boom", tone: "danger" }]);
+    expect(model.summary).toEqual([
+      { text: "boom", tone: "danger" },
+      { text: "more", tone: "plain", clip: true },
+    ]);
   });
 
   test("says failed when the error carries no preview", () => {
