@@ -3,7 +3,7 @@
   "feature": "todo-tool",
   "branchName": "feat/todo-tool",
   "createdAt": "2026-12-05T03:20:19.990Z",
-  "updatedAt": "2026-12-05T04:09:05.868Z",
+  "updatedAt": "2026-12-05T04:11:56.354Z",
   "userStories": [
     {
       "id": "US-001",
@@ -171,14 +171,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Two existing translators and their suites use standard mappings; session protocol changes invoke the requested sessions override."
+        "reasoning": "Two existing translators and their suites use standard mappings; session protocol changes invoke the requested sessions override.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax-agent-acp/src/client/events.ts",
@@ -201,7 +204,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "280c33cee5a72d077af76b2843d77d42de6f3d5e"
     },
     {
       "id": "US-004",
