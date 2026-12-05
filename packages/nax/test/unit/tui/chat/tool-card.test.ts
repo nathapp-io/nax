@@ -443,9 +443,9 @@ describe("toolCardModel ok summary", () => {
   test("shows the first three lines of a Bash result while collapsed", () => {
     const model = okCard({ name: "Bash", input: { command: "ls" }, preview: FIVE_LINES });
     expect(model.summary).toEqual([
-      { text: "l1", tone: "plain" },
-      { text: "l2", tone: "plain" },
-      { text: "l3", tone: "plain" },
+      { text: "l1", tone: "plain", clip: true },
+      { text: "l2", tone: "plain", clip: true },
+      { text: "l3", tone: "plain", clip: true },
     ]);
   });
 
@@ -453,9 +453,9 @@ describe("toolCardModel ok summary", () => {
     expect(okCard({ name: "Bash", input: { command: "ls" }, preview: FIVE_LINES }).hiddenLines).toBe(2);
   });
 
-  test("shows every Bash line when expanded", () => {
+  test("shows the command and every Bash line when expanded", () => {
     const model = okCard({ name: "Bash", input: { command: "ls" }, preview: FIVE_LINES }, true);
-    expect(model.summary.map((line) => line.text)).toEqual(["l1", "l2", "l3", "l4", "l5"]);
+    expect(model.summary.map((line) => line.text)).toEqual(["$ ls", "l1", "l2", "l3", "l4", "l5"]);
     expect(model.hiddenLines).toBe(0);
   });
 

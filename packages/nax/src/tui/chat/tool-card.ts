@@ -10,10 +10,15 @@ import { TOOL_RESULT_PREVIEW_BYTES } from "@nathapp/nax-agent";
 import { GENERAL_AGENT_NAME } from "@/chat";
 import { describeImageParts } from "@/chat/images";
 import { SKILL_BASE_DIR_PREFIX } from "@/resources";
+import { bashCommandArg, bashCommandRows } from "./bash-command";
+import { firstNonEmptyLine, splitLines } from "./card-text";
 import { formatDuration } from "./duration";
+import { type DiffLine, diffLines } from "./tool-card-diff";
 import { resultFieldLines } from "./tool-result-fields";
 import { isProviderTool, providerToolTitle } from "./tool-titles";
 import type { ToolChild, TranscriptEntry } from "./transcript-model";
+
+export { type DiffLine, diffLines } from "./tool-card-diff";
 
 /** One tool call in the transcript; the only entry kind a card renders. */
 type ToolEntry = Extract<TranscriptEntry, { kind: "tool" }>;
@@ -32,11 +37,6 @@ export interface CardLine {
    * per line until the card is expanded.
    */
   readonly clip?: boolean;
-}
-
-export interface DiffLine {
-  readonly sign: "-" | "+" | " ";
-  readonly text: string;
 }
 
 export interface ToolCardModel {
@@ -101,20 +101,6 @@ function oneLine(value: string): string {
   return value.replace(/\r\n|[\r\n]/g, " ");
 }
 
-/** The first line of a multi-line value, or the value itself when it has one. */
-function firstLine(value: string | undefined): string | undefined {
-  return value?.split(/\r\n|[\r\n]/)[0];
-}
-
-/**
- * A text's lines: one trailing newline is taken off (a file's final line break does
- * not open an empty last line), and an empty text has none.
- */
-function splitLines(text: string): readonly string[] {
-  const body = text.endsWith("\n") ? text.slice(0, -1) : text;
-  return body === "" ? [] : body.split("\n");
-}
-
 /** The number of lines in `text`, by the same rule as `splitLines`. */
 function lineCount(text: string): number {
   return splitLines(text).length;
@@ -129,6 +115,12 @@ function lineCount(text: string): number {
  */
 export function toolTitle(name: string): string {
   return TITLES.get(name) ?? providerToolTitle(name) ?? name;
+}
+
+/** A Bash call's argument: the command without the agent's `cd <repo> && ` prefix. */
+function bashArg(input: unknown): string | undefined {
+  const command = stringField(input, "command");
+  return command === undefined ? undefined : bashCommandArg(command);
 }
 
 function grepArg(input: unknown): string | undefined {
@@ -199,7 +191,7 @@ function providerArg(input: unknown): string | undefined {
 /** The argument the call carries, derived per tool; undefined when it carries none. */
 function rawArg(name: string, input: unknown, call: CallModel): string | undefined {
   if (PATH_TOOLS.has(name)) return stringField(input, "path");
-  if (name === "Bash") return firstLine(stringField(input, "command"));
+  if (name === "Bash") return bashArg(input);
   if (name === "Grep") return grepArg(input);
   if (name === "Glob") return stringField(input, "pattern");
   if (name === "Git") return stringField(input, "subcommand");
@@ -242,16 +234,6 @@ function childSummary(children: readonly ToolChild[]): readonly CardLine[] {
   const lines = shown.map((child) => muted(childLine(child)));
   const withheld = children.length - shown.length;
   return withheld === 0 ? lines : [muted(`+${withheld} more tool uses`), ...lines];
-}
-
-/** The first line with content in it; undefined when the text is empty or blank. */
-function firstNonEmptyLine(text: string | undefined): string | undefined {
-  if (text === undefined) return undefined;
-  for (const line of text.split(/\r\n|[\r\n]/)) {
-    const trimmed = line.trim();
-    if (trimmed !== "") return trimmed;
-  }
-  return undefined;
 }
 
 /** The summary of a call that has not succeeded: running (an agent's children) or error. */
@@ -326,8 +308,8 @@ function providerResultLines(entry: ToolEntry): readonly string[] {
   return resultFieldLines(previewText(entry)) ?? previewLines(entry);
 }
 
-/** One row of a provider result: plain, and one row whatever its length while collapsed. */
-function providerRow(text: string, expanded: boolean): CardLine {
+/** One row of a result summary: plain, and clipped to a single row while the card is collapsed. */
+function resultRow(text: string, expanded: boolean): CardLine {
   return expanded ? plain(text) : { text, tone: "plain", clip: true };
 }
 
@@ -342,7 +324,7 @@ function providerSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> 
   const lines = providerResultLines(entry);
   if (lines.length === 0) return textSummary(entry);
   const rows = capped(lines, PROVIDER_PREVIEW_LINES, expanded);
-  return { shown: rows.shown.map((text) => providerRow(text, expanded)), hidden: rows.hidden };
+  return { shown: rows.shown.map((text) => resultRow(text, expanded)), hidden: rows.hidden };
 }
 
 function editSummary(entry: ToolEntry): Capped<CardLine> {
@@ -418,10 +400,31 @@ function skillSummary(entry: ToolEntry): Capped<CardLine> {
   return { shown: [countedLines("Loaded", body, preview)], hidden: 0 };
 }
 
+/**
+ * A Bash card's rows. Collapsed it shows the first `BASH_PREVIEW_LINES` result lines, each
+ * clipped to one row; expanded it lists the whole command above every result line. The command
+ * rows are never counted by `hiddenLines`, which withholds result lines only.
+ */
 function bashSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
+  const commandRows = expanded ? bashCommandRowsFor(entry) : [];
   const lines = previewLines(entry);
-  if (lines.length === 0) return textSummary(entry);
-  return capped(lines.map(plain), BASH_PREVIEW_LINES, expanded);
+  if (lines.length === 0) return withCommandRows(commandRows, textSummary(entry));
+  const rows = capped(lines, BASH_PREVIEW_LINES, expanded);
+  return withCommandRows(commandRows, {
+    shown: rows.shown.map((text) => resultRow(text, expanded)),
+    hidden: rows.hidden,
+  });
+}
+
+/** The whole command for an expanded card, muted; an input without a string `command` adds none. */
+function bashCommandRowsFor(entry: ToolEntry): readonly CardLine[] {
+  const command = stringField(entry.input, "command");
+  return command === undefined ? [] : bashCommandRows(command).map(muted);
+}
+
+/** A Bash card's summary behind its command rows; the withheld count stays the result lines'. */
+function withCommandRows(commandRows: readonly CardLine[], summary: Capped<CardLine>): Capped<CardLine> {
+  return commandRows.length === 0 ? summary : { shown: [...commandRows, ...summary.shown], hidden: summary.hidden };
 }
 
 /** An ask_human result is the answer text itself, with a bounded collapsed preview. */
@@ -492,53 +495,6 @@ function okDiff(entry: ToolEntry, expanded: boolean): Capped<DiffLine> {
   const newText = stringField(entry.input, "new_string");
   if (oldText === undefined || newText === undefined) return NOTHING;
   return capped(diffLines(oldText, newText), DIFF_PREVIEW_LINES, expanded);
-}
-
-/** How many lines the two texts share at their start. */
-function commonPrefixLength(oldLines: readonly string[], newLines: readonly string[]): number {
-  let shared = 0;
-  while (shared < oldLines.length && shared < newLines.length && oldLines[shared] === newLines[shared]) {
-    shared += 1;
-  }
-  return shared;
-}
-
-/** How many lines the two texts share at their end, counting only what the prefix left over. */
-function commonSuffixLength(oldLines: readonly string[], newLines: readonly string[], prefix: number): number {
-  let shared = 0;
-  while (
-    shared < oldLines.length - prefix &&
-    shared < newLines.length - prefix &&
-    oldLines[oldLines.length - 1 - shared] === newLines[newLines.length - 1 - shared]
-  ) {
-    shared += 1;
-  }
-  return shared;
-}
-
-function diffLine(sign: DiffLine["sign"], text: string): DiffLine {
-  return { sign, text };
-}
-
-/**
- * A line diff of two texts: the lines they share at the start and at the end stay
- * context, and between them the old text's remaining lines (removed) precede the new
- * text's (added). Edit carries no start line, so the diff is the replacement text
- * against the text it replaced rather than a marked-up file.
- */
-export function diffLines(oldText: string, newText: string): readonly DiffLine[] {
-  const oldLines = splitLines(oldText);
-  const newLines = splitLines(newText);
-  const prefix = commonPrefixLength(oldLines, newLines);
-  const suffix = commonSuffixLength(oldLines, newLines, prefix);
-  const oldChanged = oldLines.slice(prefix, oldLines.length - suffix);
-  const newChanged = newLines.slice(prefix, newLines.length - suffix);
-  return [
-    ...oldLines.slice(0, prefix).map((text) => diffLine(" ", text)),
-    ...oldChanged.map((text) => diffLine("-", text)),
-    ...newChanged.map((text) => diffLine("+", text)),
-    ...oldLines.slice(oldLines.length - suffix).map((text) => diffLine(" ", text)),
-  ];
 }
 
 /** The card for one tool entry. `expanded` lifts the line caps and widens the ok summary. */
