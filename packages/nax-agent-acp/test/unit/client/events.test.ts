@@ -116,11 +116,86 @@ describe("createTurnCollector: text and thoughts (spec §6.7, D5-g)", () => {
       content: { type: "image", data: "AA", mimeType: "image/png" },
     });
     collector.onUpdate({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "me" } });
-    collector.onUpdate({ sessionUpdate: "plan", entries: [] });
     collector.onUpdate({ sessionUpdate: "current_mode_update", currentModeId: "plan" });
     collector.finish();
     expect(events).toEqual([]);
     expect(collector.output()).toBe("");
+  });
+});
+
+describe("createTurnCollector: plan -> todo_list", () => {
+  type Status = "pending" | "in_progress" | "completed";
+  const plan = (entries: { content: string; status: Status }[]): SessionUpdate => ({
+    sessionUpdate: "plan",
+    entries: entries.map((e) => ({ priority: "medium", ...e })),
+  });
+  const entry = (content: string, status: Status = "pending") => ({ content, status });
+
+  test("AC-1: maps entries, dropping priority", () => {
+    const { events, collector } = setup();
+    collector.onUpdate({
+      sessionUpdate: "plan",
+      entries: [
+        { content: "Read", priority: "high", status: "completed" },
+        { content: "Fix", priority: "low", status: "in_progress" },
+      ],
+    });
+    expect(events).toEqual([
+      {
+        type: "todo_list",
+        source: "acp",
+        items: [
+          { text: "Read", status: "completed" },
+          { text: "Fix", status: "in_progress" },
+        ],
+      },
+    ]);
+  });
+
+  test("AC-2: empty plan emits one empty todo_list", () => {
+    const { events, collector } = setup();
+    collector.onUpdate({ sessionUpdate: "plan", entries: [] });
+    expect(events).toEqual([{ type: "todo_list", source: "acp", items: [] }]);
+  });
+
+  test("AC-3: keeps the first 30 of 32 entries", () => {
+    const { events, collector } = setup();
+    collector.onUpdate(plan(Array.from({ length: 32 }, (_, i) => entry(`T${i}`))));
+    expect(events).toHaveLength(1);
+    const e = events[0];
+    expect(e?.type === "todo_list" ? e.items.map((i) => i.text) : []).toEqual(
+      Array.from({ length: 30 }, (_, i) => `T${i}`),
+    );
+  });
+
+  test("AC-4: drops an empty-text entry", () => {
+    const { events, collector } = setup();
+    collector.onUpdate(plan([entry(""), entry("Keep")]));
+    expect(events).toEqual([{ type: "todo_list", source: "acp", items: [{ text: "Keep", status: "pending" }] }]);
+  });
+
+  test("AC-5: plan_update and plan_removed emit nothing", () => {
+    const { events, collector } = setup();
+    const loose: (update: unknown) => void = collector.onUpdate;
+    loose({ sessionUpdate: "plan_update" });
+    loose({ sessionUpdate: "plan_removed" });
+    expect(events).toEqual([]);
+  });
+
+  test("AC-8: truncates, drops empty and invalid status without throwing", () => {
+    const { events, collector } = setup();
+    const loose: (update: unknown) => void = collector.onUpdate;
+    loose({
+      sessionUpdate: "plan",
+      entries: [
+        { content: "x".repeat(250), priority: "medium", status: "pending" },
+        { content: "", priority: "medium", status: "pending" },
+        { content: "Bad", priority: "medium", status: "done" },
+      ],
+    });
+    expect(events).toEqual([
+      { type: "todo_list", source: "acp", items: [{ text: "x".repeat(200), status: "pending" }] },
+    ]);
   });
 });
 

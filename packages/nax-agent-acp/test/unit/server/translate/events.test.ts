@@ -42,6 +42,30 @@ describe("streamed text", () => {
   });
 });
 
+describe("todo_list", () => {
+  test("AC-6: becomes one plan update with medium priority", async () => {
+    const items = [
+      { text: "Read", status: "completed" as const },
+      { text: "Fix", status: "in_progress" as const },
+    ];
+    expect(await translator().translate(ev({ type: "todo_list", source: "tool", items }))).toEqual([
+      {
+        sessionUpdate: "plan",
+        entries: [
+          { content: "Read", priority: "medium", status: "completed" },
+          { content: "Fix", priority: "medium", status: "in_progress" },
+        ],
+      },
+    ]);
+  });
+
+  test("AC-7: an empty list becomes an empty plan", async () => {
+    expect(await translator().translate(ev({ type: "todo_list", source: "tool", items: [] }))).toEqual([
+      { sessionUpdate: "plan", entries: [] },
+    ]);
+  });
+});
+
 describe("tool input deltas", () => {
   const inputDelta = (chars: number) => ev({ type: "tool_input_delta", round: 1, callId: "c1", name: "Write", chars });
 

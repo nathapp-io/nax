@@ -181,6 +181,13 @@ export function createEventTranslator(deps: EventTranslatorDeps): EventTranslato
       case "context_usage":
         context = { used: event.used, size: event.size };
         return [{ sessionUpdate: "usage_update", used: event.used, size: event.size }];
+      case "todo_list":
+        return [
+          {
+            sessionUpdate: "plan",
+            entries: event.items.map((i) => ({ content: i.text, priority: "medium" as const, status: i.status })),
+          },
+        ];
       case "turn_start":
       case "question":
       case "turn_end":
