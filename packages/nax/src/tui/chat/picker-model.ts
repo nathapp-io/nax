@@ -14,7 +14,7 @@ import type { BackgroundTask } from "@/chat/background/task-types";
 import type { ChatJob } from "@/chat/jobs/job-types";
 import { HELP_TITLE, helpPickerModel } from "./help-picker";
 import { oneLine } from "./layout-lines";
-import { relativeTime } from "./relative-time";
+import { pickerTime } from "./relative-time";
 import type { PickerKind } from "./slash-commands";
 import { sanitizeText } from "./styled-line";
 
@@ -197,7 +197,7 @@ function modeEntries(input: PickerModelInput): readonly PickerEntry[] {
 /** One saved session: its title (or the id that stands in for one), its age and its holder. */
 function sessionEntry(row: ChatSessionRow, nowMs: number): PickerEntry {
   const title = sessionTitleText(row.title, row.sessionId);
-  const updated = relativeTime(row.updatedAt, nowMs);
+  const updated = pickerTime(row.updatedAt, nowMs);
   return {
     value: row.sessionId,
     label: displayText(title),
@@ -219,7 +219,7 @@ function resumeNote(input: PickerModelInput): PickerNote | undefined {
 
 /** The time part of a jobs row's detail, with its separator, or nothing when there is no time. */
 function ageSuffix(startedAt: string, nowMs: number): string {
-  const age = relativeTime(startedAt, nowMs);
+  const age = pickerTime(startedAt, nowMs);
   return age === "" ? "" : ` · ${age}`;
 }
 
@@ -245,6 +245,34 @@ export function taskEntry(task: BackgroundTask, nowMs: number): PickerEntry {
     label: displayText(`${task.kind === "agent" ? "agent" : "bash"} ${task.command}`),
     detail: `${task.state}${ageSuffix(task.startedAt, nowMs)}`,
   };
+}
+
+/** How many leading id characters a resume row appends: the span `untitled <id>` already shows. */
+const SHORT_ID_CHARS = 8;
+
+/**
+ * The entries with a short id added to the detail of every row whose label another returned row
+ * shares, and only those: two sessions saved under one title, or two jobs running the same target,
+ * are otherwise drawn as identical rows. Labels are counted among the rows the model returns, so a
+ * row the jobs picker's caps left out cannot make a drawn row look duplicated. A row that has no
+ * detail gets the id as its whole detail.
+ */
+function withSharedLabelIds(entries: readonly PickerEntry[], idOf: (value: string) => string): readonly PickerEntry[] {
+  const labels = new Map<string, number>();
+  for (const entry of entries) labels.set(entry.label, (labels.get(entry.label) ?? 0) + 1);
+  return entries.map((entry) => {
+    if ((labels.get(entry.label) ?? 0) < 2) return entry;
+    const id = idOf(entry.value);
+    return { ...entry, detail: entry.detail === undefined || entry.detail === "" ? id : `${entry.detail} · ${id}` };
+  });
+}
+
+/** The resume picker's disambiguation: the id's first characters, which the untitled label already shows. */
+function resumeEntries(rows: readonly ChatSessionRow[], nowMs: number): readonly PickerEntry[] {
+  return withSharedLabelIds(
+    rows.map((row) => sessionEntry(row, nowMs)),
+    (value) => value.slice(0, SHORT_ID_CHARS),
+  );
 }
 
 interface JobRow {
@@ -321,7 +349,9 @@ function jobsPickerModel(input: PickerModelInput): PickerModel {
       : rows.entries.length === 0
         ? { text: NO_JOBS, tone: "muted" }
         : jobsCountNote(rows);
-  return { kind: "jobs", title: TITLES.jobs, entries: rows.entries, ...(note === undefined ? {} : { note }) };
+  // A job or task's own id is what distinguishes two rows drawn under one label.
+  const entries = withSharedLabelIds(rows.entries, (value) => value);
+  return { kind: "jobs", title: TITLES.jobs, entries, ...(note === undefined ? {} : { note }) };
 }
 
 /** The rows one kind of picker offers. */
@@ -360,7 +390,7 @@ export function pickerModel(input: PickerModelInput): PickerModel {
   return {
     kind: "resume",
     title: TITLES.resume,
-    entries: sessions.map((row) => sessionEntry(row, nowMs)),
+    entries: resumeEntries(sessions, nowMs),
     ...(note === undefined ? {} : { note }),
   };
 }
