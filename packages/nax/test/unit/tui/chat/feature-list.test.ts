@@ -5,8 +5,10 @@
  * an empty list, any other failed scan is the caller's error.
  */
 import { afterEach, describe, expect, test } from "bun:test";
+import { utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { assertDefined, withTempDir } from "@test/helpers";
 import { _featureListDeps, listFeatures, MAX_FEATURE_PICKER_ROWS } from "@/tui/chat/feature-list";
 
 const ROOT = "/repo";
@@ -120,6 +122,55 @@ describe("listFeatures scans", () => {
   test("the default scan's ENOENT for a missing feature tree resolves no rows", async () => {
     const missing = join(tmpdir(), `nax-us004-missing-${crypto.randomUUID()}`);
     expect(await listFeatures(missing)).toEqual([]);
+  });
+});
+
+describe("the default reads", () => {
+  const AT = Date.parse("2026-05-01T12:00:00.000Z");
+
+  /**
+   * A repo with a real feature tree: `fresh` holds a spec and a prd, `aged` holds only a spec
+   * and is older, and `draft` holds neither a spec nor a prd. The spec times are set explicitly
+   * so the ordering is the fixture's, not the filesystem's write order.
+   */
+  async function writeFeatureTree(root: string): Promise<void> {
+    const features = join(root, ".nax", "features");
+    await Bun.write(join(features, "aged", "spec.md"), "# aged\n");
+    await Bun.write(join(features, "fresh", "spec.md"), "# fresh\n");
+    await Bun.write(join(features, "fresh", "prd.json"), "{}\n");
+    await Bun.write(join(features, "draft", "notes.md"), "# no spec here\n");
+    await utimes(join(features, "aged", "spec.md"), new Date(AT), new Date(AT));
+    await utimes(join(features, "fresh", "spec.md"), new Date(AT + 3 * HOUR_MS), new Date(AT + 3 * HOUR_MS));
+  }
+
+  test("the default scan finds each spec.md, newest first, and reads its time and prd", async () => {
+    await withTempDir(async (root) => {
+      await writeFeatureTree(root);
+      const rows = await listFeatures(root);
+      expect(rows.map((row) => row.name)).toEqual(["fresh", "aged"]);
+      expect(rows.map((row) => row.hasPrd)).toEqual([true, false]);
+      const times = rows.map((row) => Date.parse(row.specModifiedAt));
+      expect(times.every((time) => Number.isFinite(time))).toBe(true);
+      const freshMs = times[0];
+      const agedMs = times[1];
+      assertDefined(freshMs, "fresh's spec time");
+      assertDefined(agedMs, "aged's spec time");
+      expect(freshMs).toBeGreaterThan(agedMs);
+    });
+  });
+
+  test("the default lastModified resolves undefined for a spec that cannot be read", async () => {
+    await withTempDir(async (root) => {
+      expect(await _featureListDeps.lastModified(join(root, "gone", "spec.md"))).toBeUndefined();
+    });
+  });
+
+  test("the default exists is true for a prd that is there and false for one that is not", async () => {
+    await withTempDir(async (root) => {
+      await Bun.write(join(root, "prd.json"), "{}\n");
+      expect(await _featureListDeps.exists(join(root, "prd.json"))).toBe(true);
+      expect(await _featureListDeps.exists(join(root, "gone", "prd.json"))).toBe(false);
+    });
   });
 });
 
