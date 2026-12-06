@@ -13,18 +13,12 @@ import { bashCommandArg, bashCommandRows } from "./bash-command";
 import { contentLines, firstNonEmptyLine, splitLines } from "./card-text";
 import { formatDuration } from "./duration";
 import { providerArg } from "./provider-arg";
-import {
-  closeTruncatedJson,
-  filledPreviewCap,
-  splitTruncationMarker,
-  type TruncationMarker,
-  truncationRow,
-} from "./result-truncation";
+import { providerResultLines } from "./provider-result-lines";
+import { filledPreviewCap, splitTruncationMarker, type TruncationMarker, truncationRow } from "./result-truncation";
 import { agentAnswerRows } from "./tool-card-agent";
 import { deletedSummaryText } from "./tool-card-delete";
 import { type DiffLine, diffLines } from "./tool-card-diff";
 import { errorRows } from "./tool-card-error";
-import { resultFieldLines } from "./tool-result-fields";
 import { isProviderTool, providerToolTitle } from "./tool-titles";
 import type { ToolChild, TranscriptEntry } from "./transcript-model";
 
@@ -59,6 +53,11 @@ export interface ToolCardModel {
   readonly diff: readonly DiffLine[];
   /** Lines withheld while collapsed; 0 when expanded or nothing is withheld. */
   readonly hiddenLines: number;
+  /**
+   * The last summary line is the truncation row itself, which the layout folds into its
+   * hidden-lines row. Set by `toolCardModel`; absent for every card that draws no such row.
+   */
+  readonly endsInTruncationRow?: true;
 }
 
 /** Longest argument shown beside a tool's title; the rest is elided. */
@@ -69,6 +68,8 @@ export const BASH_PREVIEW_LINES = 3;
 export const ASK_PREVIEW_LINES = 4;
 /** A collapsed provider tool result shows this many field (or raw result) lines. */
 export const PROVIDER_PREVIEW_LINES = 3;
+/** A collapsed Grep or Glob result shows this many preview lines. */
+export const SEARCH_PREVIEW_LINES = 3;
 /** A collapsed Edit diff shows this many lines. */
 export const DIFF_PREVIEW_LINES = 12;
 /** A running agent card previews this many of its nested tool calls. */
@@ -346,30 +347,6 @@ function showsResultFields(name: string): boolean {
   return isProviderTool(name) && name !== AGENT_RUN_TOOL && name !== SKILL_LOAD_TOOL;
 }
 
-/**
- * The field lines of the JSON a body nax-agent cut short still closes to, or undefined when
- * repair recovers nothing to show — no value at all, or an empty `{}` / `[]`.
- */
-function repairedFields(body: string): readonly string[] | undefined {
-  const value = closeTruncatedJson(body)?.value;
-  const holdsSomething = Array.isArray(value)
-    ? value.length > 0
-    : isPlainObject(value) && Object.keys(value).length > 0;
-  return holdsSomething ? resultFieldLines(JSON.stringify(value)) : undefined;
-}
-
-/**
- * A provider result's lines: its fields when the text is JSON, otherwise — for a result
- * nax-agent cut short — the fields of the JSON it still closes to, and only then its own
- * lines. A result under the cap is never repaired: one that is not JSON is shown as it came.
- */
-function providerResultLines(result: CardResult): readonly string[] {
-  const fields = resultFieldLines(result.body);
-  if (fields !== undefined) return fields;
-  const repaired = result.truncated ? repairedFields(result.body) : undefined;
-  return repaired ?? textLines(result.body);
-}
-
 /** One row of a result summary: plain, and clipped to a single row while the card is collapsed. */
 function resultRow(text: string, expanded: boolean): CardLine {
   return expanded ? plain(text) : { text, tone: "plain", clip: true };
@@ -390,17 +367,35 @@ function resultRows(result: CardResult, lines: readonly string[], limit: number,
 
 /**
  * A provider tool's result: its fields (or, for a result that is not JSON, the fields a repair
- * recovers from it, and then its own lines), the first `PROVIDER_PREVIEW_LINES` of them while
- * collapsed. Every collapsed row is clipped, so a long minified line ends in an ellipsis
- * instead of growing the card by a paragraph; expanded, every line is drawn whole and a wide
- * one wraps. A result nax-agent cut short ends with the truncation row, and one that held
- * nothing but the marker keeps `Done` before it.
+ * recovers from it, and then its own lines — see `provider-result-lines.ts`), the first
+ * `PROVIDER_PREVIEW_LINES` of them while collapsed. Every collapsed row is clipped, so a long
+ * minified line ends in an ellipsis instead of growing the card by a paragraph; expanded, every
+ * line is drawn whole and a wide one wraps, and a field's all-scalar array reads one item per
+ * row. A result nax-agent cut short ends with the truncation row, and one that held nothing but
+ * the marker keeps `Done` before it.
  */
 function providerSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
   const result = resultOf(entry);
-  const lines = providerResultLines(result);
+  const lines = providerResultLines(result.body, { truncated: result.truncated, expanded });
   if (lines.length === 0) return emptyResult(result);
   return resultRows(result, lines, PROVIDER_PREVIEW_LINES, expanded);
+}
+
+/**
+ * A Grep or Glob result: its lines as they came, so a card never counts matches, groups them
+ * by file or splits a directory line per basename. Collapsed, only the non-blank lines are
+ * drawn — the first `SEARCH_PREVIEW_LINES` of them, each clipped to a single row — and the
+ * rest counted; a blank line is never drawn and never counted, so Grep's caveat line simply
+ * leads the preview and the blank after it is skipped. Expanded, every content line is drawn
+ * whole, inner blanks kept. A result with no line of content says `Done` like a provider
+ * card's, and a result nax-agent cut short ends with the truncation row.
+ */
+function searchSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
+  const result = resultOf(entry);
+  const lines = textLines(result.body);
+  const drawn = expanded ? lines : lines.filter((line) => line.trim() !== "");
+  if (drawn.length === 0) return emptyResult(result);
+  return resultRows(result, drawn, SEARCH_PREVIEW_LINES, expanded);
 }
 
 function editSummary(entry: ToolEntry): Capped<CardLine> {
@@ -549,6 +544,9 @@ function okSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
       return { shown: [muted(deletedSummaryText(previewText(entry)) ?? DONE)], hidden: 0 };
     case "Bash":
       return bashSummary(entry, expanded);
+    case "Grep":
+    case "Glob":
+      return searchSummary(entry, expanded);
     case "ask_human":
       return askHumanSummary(entry, expanded);
     case AGENT_RUN_TOOL:
@@ -580,6 +578,11 @@ export function toolCardModel(entry: ToolEntry, options: { expanded: boolean }):
     ? okSummary(entry, options.expanded)
     : (liveTailSummary(entry) ?? nonResultSummary(entry, tone, options.expanded));
   const diff = succeeded ? okDiff(entry, options.expanded) : NOTHING;
+  // The layout folds this row into the hidden-lines row, so a cut-short collapsed card ends
+  // with one more-row. Read off the summary the card built, so no summary has to report it.
+  const result = resultOf(entry);
+  const last = summary.shown.at(-1);
+  const foldsTruncation = result.truncated && last?.tone === "muted" && last.text === truncationRow(result.marker);
   return {
     title: toolTitle(entry.name),
     ...(arg === undefined ? {} : { arg }),
@@ -588,5 +591,6 @@ export function toolCardModel(entry: ToolEntry, options: { expanded: boolean }):
     summary: summary.shown,
     diff: diff.shown,
     hiddenLines: summary.hidden + diff.hidden,
+    ...(foldsTruncation ? { endsInTruncationRow: true } : {}),
   };
 }
