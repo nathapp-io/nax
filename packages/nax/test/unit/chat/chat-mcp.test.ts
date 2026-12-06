@@ -297,6 +297,53 @@ describe("createChatMcp", () => {
     const chat = await createChatMcp(input({ docs: server() }));
     expect(chat.state.servers[0]?.transport).toBe("stdio");
   });
+  test("US-003 AC-4 the pool receives the explicit sse transport of a configured server", async () => {
+    const f = install();
+    await createChatMcp(input({ s: server({ command: undefined, url: "https://x.test/sse", transport: "sse" }) }));
+    expect(f.createMcpPool.mock.calls[0]?.[0].servers.s?.transport).toBe("sse");
+  });
+  test("US-003 AC-5 a configured sse url server has an sse row", async () => {
+    install();
+    const chat = await createChatMcp(
+      input({ s: server({ command: undefined, url: "https://x.test/sse", transport: "sse" }) }),
+    );
+    expect(chat.state.servers).toEqual([{ id: "s", source: "config", transport: "sse", locked: true }]);
+  });
+  test("US-003 AC-6 a configured url server with no transport has an http row", async () => {
+    install();
+    const chat = await createChatMcp(input({ s: server({ command: undefined, url: "https://x.test/mcp" }) }));
+    expect(chat.state.servers).toEqual([{ id: "s", source: "config", transport: "http", locked: true }]);
+  });
+  test("a discovered sse server is attached with its transport kept when chat sets stages [*]", async () => {
+    const f = install();
+    _chatMcpDeps.readLock = async () => ({ version: 1, servers: { s: {} } });
+    const origin = { kind: "claude-project" } as const;
+    const entry: McpServerResource = {
+      kind: "mcp",
+      name: "s",
+      transport: "sse",
+      scope: "project",
+      server: { transport: "sse", url: "https://h.test/sse", headers: {} },
+      path: "/r/.mcp.json",
+      origin,
+    };
+    const catalog = buildResourceCatalog([
+      {
+        id: "claude-project",
+        origin,
+        root: "/r",
+        skills: [],
+        commands: [],
+        agents: [],
+        mcpServers: [entry],
+        hooks: [],
+        diagnostics: [],
+      },
+    ]);
+    const chat = await createChatMcp(input({}, catalog));
+    expect(chat.state.servers).toEqual([{ id: "s", source: "project", transport: "sse", locked: true }]);
+    expect(f.createMcpPool.mock.calls[0]?.[0].servers.s).toMatchObject({ transport: "sse", stages: ["*"] });
+  });
   test("US-008 AC-7 a plugin catalog server row carries the plugin name", async () => {
     install();
     _chatMcpDeps.readLock = async () => ({ version: 1, servers: { "chrome-server": {} } });

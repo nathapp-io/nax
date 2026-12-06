@@ -38,7 +38,7 @@ export interface ChatMcpServerRow {
   readonly id: string;
   readonly source: McpServerSource;
   readonly plugin?: string;
-  readonly transport: "stdio" | "http";
+  readonly transport: "stdio" | "http" | "sse";
   /** False for a catalog server the lock does not list; it is not connected. */
   readonly locked: boolean;
 }
@@ -111,7 +111,7 @@ export async function createChatMcp(input: {
       id,
       source: origin.source,
       ...(origin.plugin === undefined ? {} : { plugin: origin.plugin }),
-      transport: server.url === undefined ? "stdio" : "http",
+      transport: server.url === undefined ? "stdio" : (server.transport ?? "http"),
       locked,
     });
     // `stages` picks `nax run` stages; a chat session is not one.

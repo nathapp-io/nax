@@ -93,6 +93,8 @@ function buildHttp(spec: Extract<McpServerResource["server"], { transport: "http
   return {
     server: {
       url: url.value,
+      // Only an SSE server carries the key: an http one stays the streamable-HTTP default.
+      ...(spec.transport === "sse" ? { transport: "sse" as const } : {}),
       headers: headers.record,
       args: [],
       env: {},
@@ -145,10 +147,6 @@ export function mergeCatalogMcpServers(input: {
       const winner = sources.get(id);
       if (winner !== undefined) {
         drop("warn", entry, `mcp server ${id} from ${entry.path} is shadowed by ${describeSource(winner)}`);
-        continue;
-      }
-      if (entry.server.transport === "sse") {
-        drop("warn", entry, `mcp server ${id}: transport sse is not supported`);
         continue;
       }
       const vars = varsFor(entry, pkg, input.env);
