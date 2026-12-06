@@ -4,6 +4,21 @@ All notable changes to `@nathapp/nax-agent` are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While the version is `0.x`, a minor
 release may change the public API.
 
+## [Unreleased]
+
+### Added
+
+- The `transport` field of an `mcp` server config: `"http"` or `"sse"`, optional, with no schema
+  default. A `url` server without it stays streamable HTTP and carries no `transport` key;
+  `transport` together with `command` is refused (`transport applies only to a url server`), and
+  any other value is a schema error.
+- The `sse` connection kind, for MCP servers that offer only the 2024-11-05 HTTP+SSE transport.
+  `McpTransportConfig` gains `{ kind: "sse", url, headers, fetch? }`, built on the SDK's
+  `SSEClientTransport` with the injected `fetch`; `McpConnection.kind` is now
+  `"stdio" | "http" | "sse"`, `connectMcpServer` maps `transport: "sse"` to it, and the pool
+  forwards the server's `transport` to it. The MCP lock is unchanged: it pins tool input schemas
+  per server id, not the transport.
+
 ## [0.96.1] - 2026-12-06
 
 - No changes in this package. Released in lockstep with the other nax packages.

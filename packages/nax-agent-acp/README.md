@@ -348,7 +348,9 @@ Clients can pass MCP servers with `session/new`, `session/load` and `session/res
 (Zed passes its context servers). nax-agent connects them and offers their tools to the
 model as `<server>__<tool>`.
 
-- **Transports:** stdio and streamable HTTP. SSE and ACP-tunnelled servers are skipped with a notice.
+- **Transports:** stdio, streamable HTTP and SSE. Only ACP-tunnelled servers are skipped with a notice for their
+  transport; a server whose URL is invalid or not http(s), one with a duplicate name and one past the session
+  limits are still skipped, each with its own notice.
 - **Approval:** `ask` asks before every MCP tool call; `full` runs them without asking; `read` and `none` do not offer them
   (the servers stay connected, so switching back to `ask` or `full` brings the tools back).
 - **Startup:** servers connect in parallel when the session opens, each within

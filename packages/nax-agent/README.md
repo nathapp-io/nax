@@ -141,7 +141,9 @@ await connection.call("search", { q: "x" }, { signal, timeoutMs: 600_000, maxByt
 await connection.close();                           // waits for the process; SIGKILL after 3 s
 ```
 
-- Transports: `stdio` and streamable `http` (with `headers`). SSE is not supported.
+- Transports: `stdio`, streamable `http` and `sse` (a `url` server with `transport: "sse"`, the
+  2024-11-05 HTTP+SSE transport). Both `url` transports take static `headers`; a `url` server
+  without `transport` is streamable `http` and carries no `transport` key.
 - `env` is laid over the default environment, so `PATH` is kept. Server stderr is
   never inherited; its last 512 bytes are attached to a connect failure.
 - A server-side tool error is a result with `isError: true`; protocol errors,

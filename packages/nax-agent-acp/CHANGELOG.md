@@ -3,6 +3,17 @@
 All notable changes to `@nathapp/nax-agent-acp` are recorded here. Versions move in
 step with `@nathapp/nax-agent`.
 
+## [Unreleased]
+
+### Added
+
+- MCP servers a client sends with `type: "sse"` are connected over the 2024-11-05 HTTP+SSE
+  transport instead of being skipped, with the same url checks and header handling as
+  `type: "http"` (an invalid or non-http(s) url is still skipped with a notice, and an sse
+  server's header values are scrubbed from that notice).
+- `mcpCapabilities.sse` is advertised as `true` in the `initialize` response, alongside
+  `http: true`.
+
 ## [0.96.1] - 2026-12-06
 
 - No changes in this package. Released in lockstep with the other nax packages.
