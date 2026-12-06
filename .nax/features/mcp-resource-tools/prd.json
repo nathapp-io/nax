@@ -3,7 +3,7 @@
   "feature": "mcp-resource-tools",
   "branchName": "feat/mcp-resource-tools",
   "createdAt": "2026-12-06T15:41:40.461Z",
-  "updatedAt": "2026-12-06T16:06:49.188Z",
+  "updatedAt": "2026-12-06T16:27:17.430Z",
   "userStories": [
     {
       "id": "US-001",
@@ -116,14 +116,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Two production modules add a pure formatter and one-shot resource wrappers using the existing entry/deadline/redaction patterns, without changing connection state or retry policy; credential-bearing error redaction retains the mandatory strict security strategy."
+        "reasoning": "Two production modules add a pure formatter and one-shot resource wrappers using the existing entry/deadline/redaction patterns, without changing connection state or retry policy; credential-bearing error redaction retains the mandatory strict security strategy.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax-agent/src/mcp/pool.ts",
@@ -149,7 +152,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "daf2833bdacd9859b4e94fc2633b216887e0d34a"
     },
     {
       "id": "US-003",
