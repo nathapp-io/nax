@@ -8,7 +8,7 @@
  */
 import type { McpResourceContents, McpResourceList } from "#src/mcp/types";
 
-const REDACTED_NONE = "(no contents)";
+const NO_CONTENTS = "(no contents)";
 
 /** An absent part and an empty one read the same: the server sent nothing worth printing. */
 const present = (value: string | undefined): string | undefined =>
@@ -54,7 +54,7 @@ function contentHeader(uri: string, mimeType: string | undefined): string {
 
 /** One block per item, in the server's order, separated by a single newline. */
 export function formatResourceContents(contents: McpResourceContents): string {
-  if (contents.length === 0) return REDACTED_NONE;
+  if (contents.length === 0) return NO_CONTENTS;
   return contents
     .map((item) => {
       const header = contentHeader(item.uri, item.mimeType);
