@@ -82,6 +82,17 @@ function summary(job: ChatJob): Record<string, unknown> {
   return { id, kind, target, state, startedAt, endedAt, progress, cost, note };
 }
 
+/**
+ * A job's argv as the detail result shows it: the host's own entry — its `bun` and the nax
+ * bundle path, which the model has no use for — reads as the single word `nax`. Any other argv
+ * is returned untouched, including one that shares only a leading part of the entry.
+ */
+function detailArgv(argv: readonly string[], naxEntry: readonly string[]): readonly string[] {
+  if (naxEntry.length === 0) return argv;
+  const startsWithEntry = naxEntry.every((token, index) => argv[index] === token);
+  return startsWithEntry ? ["nax", ...argv.slice(naxEntry.length)] : argv;
+}
+
 async function cancelJob(job: ChatJob, options: JobsProviderOptions, signal?: AbortSignal): Promise<ToolResult> {
   const preflight = await options.jobs.canCancel(job.id);
   if (!preflight.ok) return { isError: true, content: `[chat] ${preflight.message}` };
@@ -129,7 +140,11 @@ function inspectionTool(name: "list" | "cancel", options: JobsProviderOptions): 
       return name === "cancel"
         ? cancelJob(job, options, ctx.signal)
         : {
-            content: JSON.stringify({ ...job, logTail: await options.jobs.logTail(id, JOB_LOG_TAIL_LINES) }),
+            content: JSON.stringify({
+              ...job,
+              argv: detailArgv(job.argv, options.naxEntry),
+              logTail: await options.jobs.logTail(id, JOB_LOG_TAIL_LINES),
+            }),
           };
     },
   };
