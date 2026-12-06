@@ -216,6 +216,100 @@ describe("createMcpPool readResource", () => {
   });
 });
 
+describe("createMcpPool resource errors stay inside the caller's byte cap", () => {
+  /** A server-controlled rejection text of 10,000 bytes, every character two bytes in UTF-8. */
+  const hugeMessage = `MCP resource read ${docsUri} failed: ${"\u00e9".repeat(5000)}`;
+
+  test("an oversized read rejection is cut to maxBytes and still reports its full length", async () => {
+    const pool = poolOver((args) =>
+      resourceConnection(args, {
+        readResource: async () => {
+          throw new McpCallError(hugeMessage);
+        },
+      }),
+    );
+    const answer = await pool.readResource("s", "/w", docsUri, { timeoutMs: 1000, maxBytes: 16 });
+    expect(answer.isError).toBe(true);
+    expect(Buffer.byteLength(answer.content, "utf8")).toBeLessThanOrEqual(16);
+    // Cut on a codepoint boundary: a partial character would decode as a replacement character.
+    expect(answer.content).not.toContain("\uFFFD");
+    expect(hugeMessage.startsWith(answer.content)).toBe(true);
+    expect(answer.bytesPreTruncation).toBe(Buffer.byteLength(hugeMessage, "utf8"));
+    await pool.close();
+  });
+
+  test("an oversized list rejection is cut to maxBytes and still reports its full length", async () => {
+    const pool = poolOver((args) =>
+      resourceConnection(args, {
+        listResources: async () => {
+          throw new McpCallError(hugeMessage);
+        },
+      }),
+    );
+    const answer = await pool.listResources("s", "/w", { timeoutMs: 1000, maxBytes: 16 });
+    expect(answer.isError).toBe(true);
+    expect(Buffer.byteLength(answer.content, "utf8")).toBeLessThanOrEqual(16);
+    expect(answer.content).not.toContain("\uFFFD");
+    expect(answer.bytesPreTruncation).toBe(Buffer.byteLength(hugeMessage, "utf8"));
+    await pool.close();
+  });
+
+  test("the byte cap applies after redaction, so a capped answer still hides the header secret", async () => {
+    const secret: McpServerConfig = {
+      ...stdioServer,
+      command: undefined,
+      headers: { Authorization: "Bearer res-secret-4242" },
+    };
+    const message = `MCP resource read ${docsUri} failed: 403 from res-secret-4242 ${"x".repeat(5000)}`;
+    const pool = poolOver(
+      (args) =>
+        resourceConnection(args, {
+          readResource: async () => {
+            throw new McpCallError(message);
+          },
+        }),
+      { s: secret },
+    );
+    const answer = await pool.readResource("s", "/w", docsUri, { timeoutMs: 1000, maxBytes: 60 });
+    expect(answer.isError).toBe(true);
+    expect(Buffer.byteLength(answer.content, "utf8")).toBeLessThanOrEqual(60);
+    expect(answer.content).not.toContain("res-secret-4242");
+    expect(answer.bytesPreTruncation).toBe(Buffer.byteLength(message, "utf8") - "res-secret-4242".length + 3);
+    await pool.close();
+  });
+
+  test("a read past its deadline is cut to maxBytes as well", async () => {
+    const pool = poolOver((args) =>
+      resourceConnection(args, {
+        readResource: () => new Promise<McpResourceContents>(() => {}),
+      }),
+    );
+    const longUri = `file:///docs/${"a".repeat(500)}.md`;
+    const answer = await pool.readResource("s", "/w", longUri, { timeoutMs: 20, maxBytes: 16 });
+    const full = `MCP resource read ${longUri} failed: timed out after 20 ms`;
+    expect(answer.isError).toBe(true);
+    expect(answer.content).toBe(full.slice(0, 16));
+    expect(answer.bytesPreTruncation).toBe(Buffer.byteLength(full, "utf8"));
+    await pool.close();
+  });
+
+  test("a failure under the cap is returned whole", async () => {
+    const pool = poolOver((args) =>
+      resourceConnection(args, {
+        readResource: async () => {
+          throw new McpCallError(`MCP resource read ${docsUri} failed: unknown uri`);
+        },
+      }),
+    );
+    const answer = await pool.readResource("s", "/w", docsUri, budget);
+    expect(answer.content).toBe(`MCP resource read ${docsUri} failed: unknown uri`);
+    expect(answer.bytesPreTruncation).toBe(
+      Buffer.byteLength(`MCP resource read ${docsUri} failed: unknown uri`, "utf8"),
+    );
+    await pool.close();
+  });
+});
+
 describe("createMcpPool listResources", () => {
   test("answers the formatted list of the connection's resources and templates", async () => {
     const pool = poolOver((args) => resourceConnection(args));

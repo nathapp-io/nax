@@ -155,6 +155,22 @@ describe("connectMcp resources", () => {
     expect(error.message).toContain("the resource is unavailable");
   });
 
+  test("a read error keeps the server's own error as the cause", async () => {
+    const { connection } = await connectTo({
+      list: [],
+      read: () => {
+        throw new ProtocolError(-32000, "the resource is unavailable");
+      },
+    });
+    const error = await connection.readResource?.(DOC_A, READ_OPTS).catch((e: unknown) => e);
+    assertCaughtInstanceOf(error, McpCallError);
+    const cause = error.context?.cause;
+    assertCaughtInstanceOf(cause, Error);
+    // The wrapper's own words are the message; the original error keeps its code and message.
+    expect(cause).toHaveProperty("code", -32000);
+    expect(cause.message).toContain("the resource is unavailable");
+  });
+
   test("AC-9: a read after close throws McpCallError saying the connection is closed", async () => {
     const { connection } = await connectTo(LISTED);
     await connection.close();

@@ -9,7 +9,7 @@ import { ProtocolError } from "@modelcontextprotocol/server";
 import { type AgentLogger, setAgentLogger } from "#src/infra/agent-logger";
 import type { McpServerConfig } from "#src/mcp/config-types";
 import { type McpLockFile, schemaHash } from "#src/mcp/lock";
-import { createMcpPool, type McpPool } from "#src/mcp/pool";
+import { createMcpPool, type McpPool, type McpServerEvent } from "#src/mcp/pool";
 import { createMcpProviders, type McpWithheldEntry } from "#src/mcp/provider";
 import type { McpServerCallResult, McpToolDescriptor } from "#src/mcp/server-types";
 import { _mcpTransportDeps, type TransportHandle } from "#src/mcp/transport";
@@ -323,6 +323,76 @@ describe("createMcpProviders resource tool run", () => {
     expect(result.isError).toBe(true);
     expect(result.content).toBe(failure.content);
     expect(result.resultBytesPreTruncation).toBe(failure.bytesPreTruncation);
+  });
+});
+
+/**
+ * A host pool written as a class — the shape a different embedder may bring. Its resource methods read
+ * instance state, so a copy of them that loses its receiver answers `undefined` from `resources()` and
+ * throws in the two dispatches.
+ */
+class ClassPool implements McpPool {
+  readonly listCalls: { maxBytes: number }[] = [];
+  readonly readCalls: { uri: string; maxBytes: number }[] = [];
+
+  constructor(
+    private readonly capability: boolean,
+    private readonly tools: readonly McpToolDescriptor[] = [search],
+  ) {}
+
+  async listTools(): Promise<readonly McpToolDescriptor[]> {
+    return this.tools;
+  }
+
+  async call(): Promise<McpServerCallResult> {
+    return { content: "ok", isError: false, bytesPreTruncation: 2 };
+  }
+
+  events(): readonly McpServerEvent[] {
+    return [];
+  }
+
+  async close(): Promise<void> {}
+
+  async resources(): Promise<boolean> {
+    return this.capability;
+  }
+
+  async listResources(_serverId: string, _workdir: string, opts: { maxBytes: number }): Promise<McpServerCallResult> {
+    this.listCalls.push({ maxBytes: opts.maxBytes });
+    return LIST_RESULT;
+  }
+
+  async readResource(
+    _serverId: string,
+    _workdir: string,
+    uri: string,
+    opts: { maxBytes: number },
+  ): Promise<McpServerCallResult> {
+    this.readCalls.push({ uri, maxBytes: opts.maxBytes });
+    return READ_RESULT;
+  }
+}
+
+describe("createMcpProviders resource tools over a class-based pool", () => {
+  test("a pool whose methods read instance state is discovered and both dispatches reach it", async () => {
+    const pool = new ClassPool(true);
+    const provider = providerOf({ pool, lock: lockOf(search) });
+    expect(await namesOf(provider)).toEqual(["search", "list_resources", "read_resource"]);
+
+    const listed = await (await toolNamed(provider, "list_resources")).run({}, ctxWith(50));
+    expect(listed).toEqual({ content: LIST_TEXT, resultBytesPreTruncation: LIST_RESULT.bytesPreTruncation });
+
+    const read = await (await toolNamed(provider, "read_resource")).run({ uri: DOC_A }, ctxWith(50));
+    expect(read).toEqual({ content: READ_TEXT, resultBytesPreTruncation: READ_RESULT.bytesPreTruncation });
+
+    expect(pool.listCalls).toEqual([{ maxBytes: 50 }]);
+    expect(pool.readCalls).toEqual([{ uri: DOC_A, maxBytes: 50 }]);
+  });
+
+  test("a class-based pool that does not advertise resources offers no built-ins", async () => {
+    const pool = new ClassPool(false);
+    expect(await namesOf(providerOf({ pool, lock: lockOf(search) }))).toEqual(["search"]);
   });
 });
 

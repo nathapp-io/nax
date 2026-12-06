@@ -228,11 +228,19 @@ type ResourcePool = Required<Pick<McpPool, "resources" | "listResources" | "read
  * The three optional resource operations as a whole, or nothing. Checked together because they are
  * one capability: a host's pool written before resources existed carries none of them, and a
  * half-implemented one has nothing coherent to answer either name with.
+ *
+ * Each verb is BOUND to the pool it came from: a host may implement `McpPool` as a class whose methods
+ * read instance state, and an unbound copy would run with this three-method object as its receiver
+ * (wrong answers from `resources`, a throw from either dispatch) rather than with the pool.
  */
 function resourcePoolOf(pool: McpPool): ResourcePool | undefined {
   const { resources, listResources, readResource } = pool;
   if (resources === undefined || listResources === undefined || readResource === undefined) return undefined;
-  return { resources, listResources, readResource };
+  return {
+    resources: resources.bind(pool),
+    listResources: listResources.bind(pool),
+    readResource: readResource.bind(pool),
+  };
 }
 
 /**

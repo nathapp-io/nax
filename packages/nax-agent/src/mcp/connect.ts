@@ -415,12 +415,17 @@ function callFailureReason(error: unknown, timeoutMs: number): string {
     : messageOf(error);
 }
 
-/** Runs one resource request, turning any failure into the `McpCallError` its label prefixes. */
+/**
+ * Runs one resource request, turning any failure into the `McpCallError` its label prefixes. The
+ * original request error is kept as the `cause` in the error's context — the same way
+ * `connectMcpServer` chains its own — so a diagnostic can still reach the protocol error's code and
+ * stack instead of only the sentence it was rendered into.
+ */
 async function resourceCall<T>(label: string, timeoutMs: number, work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (error) {
-    throw new McpCallError(`${label}: ${callFailureReason(error, timeoutMs)}`);
+    throw new McpCallError(`${label}: ${callFailureReason(error, timeoutMs)}`, { cause: error });
   }
 }
 

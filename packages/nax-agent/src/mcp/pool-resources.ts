@@ -50,21 +50,32 @@ function noResourcesResult(serverId: string): McpCallResult {
  * own `MCP resource read <uri> failed: …` message, redacted — so the answer carries no second, misleading
  * "server unavailable" prefix on top of it. `errorMessage` runs first: an `Error`'s own message is the
  * text, never `String(error)`, which would prefix `Error: `.
+ *
+ * The result is then cut to the caller's `maxBytes` like any other answer. Error text is
+ * SERVER-controlled — a 10,000-byte rejection is the server's choice of length, not the caller's —
+ * so without the cut the failure path would be the one reply that escapes the result budget.
  */
-function resourceFailureResult(error: unknown, server: McpServerConfig | undefined): McpCallResult {
+function resourceFailureResult(error: unknown, server: McpServerConfig | undefined, maxBytes: number): McpCallResult {
   const message = errorMessage(error);
+  // Redact BEFORE the cut: the cap can then never leave a partial secret behind.
   const content = server === undefined ? message : redactMcpReason(message, server);
-  return { content, isError: true, bytesPreTruncation: Buffer.byteLength(content, "utf8") };
+  return cappedResult(content, maxBytes, true);
 }
 
-/** A formatted resource text, cut to the caller's byte cap; `bytesPreTruncation` is the full length. */
-function resourceTextResult(text: string, maxBytes: number): McpCallResult {
+/**
+ * A text answer cut to the caller's byte cap, with `bytesPreTruncation` always the full length.
+ *
+ * Every resource answer goes through here, the failures included: a rejection's text is
+ * server-controlled, and a deadline's carries the caller's own URI, so neither may be the one reply that
+ * escapes the budget the caller set. `cutToByteCap` lands on a codepoint boundary and appends nothing:
+ * the cap is unconditional, exactly as it is for a tool result — this answer carries no truncation
+ * marker line.
+ */
+function cappedResult(text: string, maxBytes: number, isError: boolean): McpCallResult {
   const bytes = Buffer.byteLength(text, "utf8");
-  // `cutToByteCap` lands on a codepoint boundary and appends nothing: the cap is unconditional here,
-  // exactly as it is for a tool result — this answer carries no truncation marker line.
   return {
     content: bytes <= maxBytes ? text : cutToByteCap(text, maxBytes),
-    isError: false,
+    isError,
     bytesPreTruncation: bytes,
   };
 }
@@ -88,11 +99,12 @@ async function sendResource(args: {
   const deadline = cancellableDelay(args.timeoutMs, deadlineController.signal).catch(() => {});
   try {
     // A deadline is a RESULT, not a rejection: like a tool call's, it is dispatched once and reported.
-    const timedOut: McpCallResult = { content: args.deadlineContent, isError: true, bytesPreTruncation: 0 };
-    const sent = args.send().then((text) => resourceTextResult(text, args.maxBytes));
-    return await Promise.race([sent, deadline.then(() => timedOut)]);
+    // It goes through the same cap, because this message quotes the caller's URI.
+    const timedOut = (): McpCallResult => cappedResult(args.deadlineContent, args.maxBytes, true);
+    const sent = args.send().then((text) => cappedResult(text, args.maxBytes, false));
+    return await Promise.race([sent, deadline.then(timedOut)]);
   } catch (error) {
-    return resourceFailureResult(error, args.server);
+    return resourceFailureResult(error, args.server, args.maxBytes);
   } finally {
     deadlineController.abort();
   }
