@@ -3,7 +3,7 @@
   "feature": "chat-overlays",
   "branchName": "feat/chat-overlays",
   "createdAt": "2026-12-06T13:29:35.660Z",
-  "updatedAt": "2026-12-06T14:02:06.410Z",
+  "updatedAt": "2026-12-06T14:25:08.745Z",
   "userStories": [
     {
       "id": "US-001",
@@ -225,14 +225,17 @@
       "dependencies": [
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd-lite",
-        "reasoning": "A new injected filesystem discovery module crosses slash dispatch, picker state/model and rendered command/error seams with stale-load races; three-session-tdd-lite matches that integration risk without imposing security-critical isolation on unchanged session and path-validation behavior."
+        "reasoning": "A new injected filesystem discovery module crosses slash dispatch, picker state/model and rendered command/error seams with stale-load races; three-session-tdd-lite matches that integration risk without imposing security-critical isolation on unchanged session and path-validation behavior.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/slash-commands.ts",
@@ -261,7 +264,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "e75f8f2096430cc7e0f60f58b8469365c49de06d"
     },
     {
       "id": "US-005",
