@@ -20,7 +20,8 @@
  * - packages/nax-agent-acp (S4 spec section 4) reaches nax-agent only through
  *   `@nathapp/nax-agent` or `@nathapp/nax-agent/mcp` (S5-5), never `./internal`
  *   or a deep path, from src/ and test/ alike. Its src/ imports only the ACP SDK
- *   root, the MCP SDK, zod and node: builtins. nax imports it only through
+ *   root, `@modelcontextprotocol/server` (the v2 server package the tool host
+ *   serves each POST with), zod and node: builtins. nax imports it only through
  *   `@nathapp/nax-agent-acp/client` (S4b-2); no other package imports it.
  *
  * Scans src/, test/, bin/ and scripts/ of every package.
@@ -64,7 +65,7 @@ const REPO_TOOLING = "@nathapp/nax-repo-tooling";
 const ACP = "@nathapp/nax-agent-acp";
 const ACP_CLIENT = `${ACP}/client`;
 const ACP_SDK = "@agentclientprotocol/sdk";
-const ACP_SRC_DEPS = new Set([ACP_SDK, "@modelcontextprotocol/sdk", "zod"]);
+const ACP_SRC_DEPS = new Set([ACP_SDK, "@modelcontextprotocol/server", "zod"]);
 const NAX_PACKAGES = new Set(["@nathapp/nax", AGENT, "@nathapp/nax-ai", ACP, TEST_KIT, REPO_TOOLING]);
 
 function inDir(pkg: PackageInfo, file: string, dir: string): boolean {
