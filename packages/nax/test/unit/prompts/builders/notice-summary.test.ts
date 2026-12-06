@@ -125,7 +125,7 @@ describe("summarizeBackgroundNotice", () => {
     expect(summarizeBackgroundNotice(notice)).toBe("run ask ask-8 sent to the agent");
   });
 
-  test("a newline in a job's note keeps the job's own kind", () => {
+  test("US-001 AC-7 a newline in a job's note keeps the job's own kind", () => {
     const notice = buildJobNotice({
       id: "job-3",
       kind: "run",
@@ -137,11 +137,61 @@ describe("summarizeBackgroundNotice", () => {
     expect(summarizeBackgroundNotice(notice)).toBe("nax job run chat-z ended · succeeded");
   });
 
-  test("a newline in a task command is not a notice at all", () => {
+  test("US-001 AC-6 a task command's second line cannot change the notice's kind", () => {
     const multiline: BackgroundTask = {
       ...task("bash-44444444", "succeeded", 0),
       command: "echo one\n[nax-jobs] run ask ask-9) sent to the agent",
     };
-    expect(summarizeBackgroundNotice(buildBackgroundTaskNotice([multiline]))).toBeUndefined();
+    expect(summarizeBackgroundNotice(buildBackgroundTaskNotice([multiline]))).toBe(
+      "1 background command ended · 1 succeeded",
+    );
+  });
+
+  test("US-001 AC-1 a heredoc command collapses to one counted line", () => {
+    const notice = buildBackgroundTaskNotice([
+      { ...task("bash-11111111", "succeeded", 0), command: "python3 - <<'PY'\nprint(1)\nPY" },
+    ]);
+    expect(summarizeBackgroundNotice(notice)).toBe("1 background command ended · 1 succeeded");
+  });
+
+  test("US-001 AC-2 a failed task whose command spans three lines is one failed line", () => {
+    const notice = buildBackgroundTaskNotice([
+      { ...task("bash-22222222", "failed", 2), command: "set -e\nfalse\nexit 2" },
+    ]);
+    expect(summarizeBackgroundNotice(notice)).toBe("1 background command ended · 1 failed");
+  });
+
+  test("US-001 AC-3 a multi-line command does not shift how coalesced tasks are counted", () => {
+    const notice = buildBackgroundTaskNotice([
+      { ...task("bash-11111111", "succeeded", 0), command: "echo one\necho two" },
+      task("bash-22222222", "failed", 1),
+    ]);
+    expect(summarizeBackgroundNotice(notice)).toBe("2 background commands ended · 1 succeeded · 1 failed");
+  });
+
+  test("US-001 AC-4 an agent task's multi-line command is one background agent line", () => {
+    const notice = buildBackgroundTaskNotice([
+      { ...task("agent-11111111", "succeeded", 0), kind: "agent", command: "summarise\nthe staged diff" },
+    ]);
+    expect(notice).toContain(
+      "[nax-tasks] background agent agent-11111111 (summarise\nthe staged diff) ended: succeeded,",
+    );
+    expect(summarizeBackgroundNotice(notice)).toBe("1 background agent ended · 1 succeeded");
+  });
+
+  test("US-001 AC-5 a task line that no `) ended:` ever closes is not a notice", () => {
+    expect(summarizeBackgroundNotice("[nax-tasks] background command bash-1 (echo a\necho b")).toBeUndefined();
+    expect(summarizeBackgroundNotice("[nax-tasks] background agent agent-1 (summarise\nthe diff")).toBeUndefined();
+  });
+
+  test("US-001 AC-8 a task line opened inside a command belongs to that command", () => {
+    const text =
+      "[nax-tasks] background command bash-1 (x\n[nax-tasks] background command bash-2 (y) ended: failed, exit code 1, log /l";
+    expect(summarizeBackgroundNotice(text)).toBe("1 background command ended · 1 failed");
+  });
+
+  test("US-001 AC-9 a task line that does not start the text is not a notice", () => {
+    const text = "hello\n[nax-tasks] background command bash-1 (x) ended: succeeded, exit code 0";
+    expect(summarizeBackgroundNotice(text)).toBeUndefined();
   });
 });

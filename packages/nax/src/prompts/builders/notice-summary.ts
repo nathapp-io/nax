@@ -10,11 +10,20 @@
  * there, and a later line may be a value the builder embedded — a job's note, a task's
  * command — which is not newline-sanitised, so classifying by any line would let that value's
  * own newline flip the kind. Once the kind holds, the text is read whole: one coalesced task
- * notice carries one line per task.
+ * notice carries one line per task, and a task's command may itself span lines.
  */
 
-/** `buildBackgroundTaskNotice` line, for a shell command or a background agent run; the command may hold `)` and `(`. */
-const TASK_LINE = /^\[nax-tasks\] background (command|agent) \S+ \(.*?\) ended: (\S+?),/;
+/**
+ * How a `buildBackgroundTaskNotice` task line opens: its kind, its id, then `(`. The command
+ * follows, embedded as is, so it may hold `(`, `)` and newlines; the line ends at
+ * `) ended: <state>,`, which is therefore not on any one line. Both regexes below are built
+ * from this source so a change to the format cannot reach one and miss the other.
+ */
+const TASK_OPENER_SOURCE = "\\[nax-tasks\\] background (command|agent) \\S+ \\(";
+/** A task notice is one whose first line opens a task, whatever its command then spans. */
+const TASK_FIRST_LINE = new RegExp(`^${TASK_OPENER_SOURCE}`);
+/** One token of a task notice in text order: a task's opener, or the `) ended: <state>,` closing it. */
+const TASK_TOKEN = new RegExp(`${TASK_OPENER_SOURCE}|\\) ended: (\\S+?),`, "g");
 /** `buildJobNotice` line; `<state>` is the single word after `ended: `, cost/note/log follow. */
 const JOB_LINE = /^\[nax-jobs\] job \S+ \((\S+) (.+?)\) ended: (\S+)/;
 /** `buildRunAskNotice` first line. */
@@ -28,11 +37,20 @@ interface TaskLine {
   readonly state: string;
 }
 
-function taskLines(lines: readonly string[]): TaskLine[] {
+function taskLines(text: string): TaskLine[] {
   const found: TaskLine[] = [];
-  for (const line of lines) {
-    const match = TASK_LINE.exec(line);
-    if (match !== null) found.push({ kind: match[1] ?? "", state: match[2] ?? "" });
+  // The task whose opener has been read but whose `) ended: <state>,` has not.
+  let open: string | undefined;
+  for (const match of text.matchAll(TASK_TOKEN)) {
+    const kind = match[1];
+    if (kind !== undefined) {
+      // An opener inside an open task's command is part of that command, not a task of its own.
+      open ??= kind;
+      continue;
+    }
+    if (open === undefined) continue;
+    found.push({ kind: open, state: match[2] ?? "" });
+    open = undefined;
   }
   return found;
 }
@@ -58,15 +76,18 @@ function taskSummary(tasks: readonly TaskLine[]): string {
  *
  * Only the notice's first line names its kind — the run-ask check included, so a run ask's
  * run-authored prose, which sits in an untrusted block below that line, can never decide the
- * summary it is drawn as.
+ * summary it is drawn as. A task notice's first line only *opens* the task: the command that
+ * follows it may span lines, so the text is read whole to find where each task ends.
  */
 export function summarizeBackgroundNotice(text: string): string | undefined {
-  const lines = text.split("\n");
-  const first = lines[0] ?? "";
+  const [first = ""] = text.split("\n");
   const ask = RUN_ASK_LINE.exec(first);
   if (ask !== null) return `run ask ${ask[1]} sent to the agent`;
   const job = JOB_LINE.exec(first);
   if (job !== null) return [`nax job ${job[1]} ${job[2]} ended`, job[3]].join(SUMMARY_SEPARATOR);
-  if (!TASK_LINE.test(first)) return undefined;
-  return taskSummary(taskLines(lines));
+  if (!TASK_FIRST_LINE.test(first)) return undefined;
+  const tasks = taskLines(text);
+  // A task whose `) ended: <state>,` never arrives is a message, not a notice: keep its user row.
+  if (tasks.length === 0) return undefined;
+  return taskSummary(tasks);
 }

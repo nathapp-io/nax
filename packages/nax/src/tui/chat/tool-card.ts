@@ -12,6 +12,7 @@ import { SKILL_BASE_DIR_PREFIX } from "@/resources";
 import { bashCommandArg, bashCommandRows } from "./bash-command";
 import { contentLines, firstNonEmptyLine, splitLines } from "./card-text";
 import { formatDuration } from "./duration";
+import { providerArg } from "./provider-arg";
 import {
   closeTruncatedJson,
   filledPreviewCap,
@@ -20,6 +21,7 @@ import {
   truncationRow,
 } from "./result-truncation";
 import { agentAnswerRows } from "./tool-card-agent";
+import { deletedSummaryText } from "./tool-card-delete";
 import { type DiffLine, diffLines } from "./tool-card-diff";
 import { errorRows } from "./tool-card-error";
 import { resultFieldLines } from "./tool-result-fields";
@@ -86,6 +88,8 @@ const SKILL_LOAD_TOOL = "nax-skills__load";
 const TODO_TOOL = "nax-todo__todo";
 /** Tools whose argument is the file they touch. */
 const PATH_TOOLS: ReadonlySet<string> = new Set(["Read", "Write", "Edit", "Delete"]);
+/** The scratchpad tools, whose argument is the path inside the scratchpad. */
+const SCRATCHPAD_TOOLS: ReadonlySet<string> = new Set(["ScratchpadRead", "ScratchpadWrite"]);
 const TITLES: ReadonlyMap<string, string> = new Map([
   ["ask_human", "Asked"],
   [AGENT_RUN_TOOL, "Agent"],
@@ -174,34 +178,23 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** One field's value as the card's argument, or undefined when it does not read as one. */
-function fieldArg(value: unknown): string | undefined {
-  if (typeof value === "number") return Number.isFinite(value) ? String(value) : undefined;
-  if (typeof value !== "string" || value.trim() === "") return undefined;
-  return value;
-}
-
-/**
- * A provider tool's argument: the value of its input's first own field, in key order, that
- * reads as one — a non-blank string or a finite number, written as its decimal text. A call
- * whose input is not a plain object, and one with no such field, carries no argument.
- */
-function providerArg(input: unknown): string | undefined {
-  if (!isPlainObject(input)) return undefined;
-  for (const value of Object.values(input)) {
-    const arg = fieldArg(value);
-    if (arg !== undefined) return arg;
-  }
-  return undefined;
+/** An `ask_human` call's question: its non-blank `text`, else the first choice question's `question`. */
+function askHumanArg(input: unknown): string | undefined {
+  const text = stringField(input, "text");
+  const questions = isPlainObject(input) ? input.questions : undefined;
+  const first = Array.isArray(questions) ? questions[0] : undefined;
+  const asked = text !== undefined && text.trim() !== "" ? text : stringField(first, "question");
+  return asked === undefined || asked.trim() === "" ? undefined : asked;
 }
 
 /** The argument the call carries, derived per tool; undefined when it carries none. */
 function rawArg(name: string, input: unknown, call: CallModel): string | undefined {
-  if (PATH_TOOLS.has(name)) return stringField(input, "path");
+  if (PATH_TOOLS.has(name) || SCRATCHPAD_TOOLS.has(name)) return stringField(input, "path");
   if (name === "Bash") return bashArg(input);
   if (name === "Grep") return grepArg(input);
   if (name === "Glob") return stringField(input, "pattern");
   if (name === "Git") return stringField(input, "subcommand");
+  if (name === "ask_human") return askHumanArg(input);
   if (name === AGENT_RUN_TOOL) return agentArg(input, call);
   if (name === SKILL_LOAD_TOOL) return stringField(input, "name");
   if (isProviderTool(name)) return providerArg(input);
@@ -552,6 +545,8 @@ function okSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
       return writeSummary(entry);
     case "Read":
       return readSummary(entry);
+    case "Delete":
+      return { shown: [muted(deletedSummaryText(previewText(entry)) ?? DONE)], hidden: 0 };
     case "Bash":
       return bashSummary(entry, expanded);
     case "ask_human":

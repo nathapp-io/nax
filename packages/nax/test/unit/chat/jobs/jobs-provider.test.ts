@@ -219,4 +219,36 @@ describe("createJobsProvider", () => {
   test("AC-22 supplies canonical instructions", async () => {
     expect(await createJobsProvider(options).instructions?.(repoRoot)).toBe(buildJobsInstructions());
   });
+  test("US-001 AC-11 a detail names the host's nax entry as nax", async () => {
+    records = [record({ argv: ["/x/bin/bun", "/x/nax.js", "bot", "review", "200"] })];
+    options = { ...options, naxEntry: ["/x/bin/bun", "/x/nax.js"] };
+    expect(JSON.parse((await invoke("list", { job: "run-1a2b3c4d" })).content).argv).toEqual([
+      "nax",
+      "bot",
+      "review",
+      "200",
+    ]);
+  });
+  test.each([
+    ["US-001 AC-12", "an argv that does not start with the entry", ["other", "run"], ["/x/bin/bun", "/x/nax.js"]],
+    ["US-001 AC-13", "an argv with no entry to strip", ["bot", "review"], []],
+    [
+      "US-001 AC-12",
+      "an argv that starts with only part of the entry",
+      ["/x/bin/bun", "run"],
+      ["/x/bin/bun", "/x/nax.js"],
+    ],
+  ])("%s %s is shown as is", async (_ac, _case, argv, naxEntry) => {
+    records = [record({ argv })];
+    options = { ...options, naxEntry };
+    expect(JSON.parse((await invoke("list", { job: "run-1a2b3c4d" })).content).argv).toEqual(argv);
+  });
+  test("US-001 AC-14 a detail still carries the job's identity and its bounded log tail", async () => {
+    const job = record({ state: "succeeded", endedAt: "2026-10-01T00:05:00.000Z" });
+    records = [job];
+    const result = JSON.parse((await invoke("list", { job: job.id })).content);
+    expect(result).toMatchObject({ id: job.id, kind: job.kind, target: job.target, state: job.state });
+    expect(result.logTail).toBe("last log line");
+    expect(logTail).toHaveBeenCalledWith(job.id, JOB_LOG_TAIL_LINES);
+  });
 });

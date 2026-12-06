@@ -550,6 +550,62 @@ describe("toolCardModel ok summary", () => {
   });
 });
 
+describe("toolCardModel Scratchpad argument (chat-transcript-honesty US-003)", () => {
+  test("AC-14 names the file a ScratchpadRead reads", () => {
+    const model = okCard({ name: "ScratchpadRead", input: { path: "notes/plan.md" }, preview: "a\nb" });
+    expect(model.arg).toBe("notes/plan.md");
+  });
+
+  test("AC-15 names the file a ScratchpadWrite wrote, not what it wrote", () => {
+    const model = okCard({
+      name: "ScratchpadWrite",
+      input: { path: "ruling.txt", content: "x" },
+      preview: "wrote 1 bytes",
+    });
+    expect(model.arg).toBe("ruling.txt");
+  });
+
+  test("has no argument for a scratchpad call whose path is not a string", () => {
+    expect(okCard({ name: "ScratchpadRead", input: { offset: 2 }, preview: "x" }).arg).toBeUndefined();
+  });
+});
+
+describe("toolCardModel Delete card summary (chat-transcript-honesty US-003)", () => {
+  /** The result text nax-agent's Delete tool returns for a successful removal. */
+  const STAGING_HINT = "deleted src/a.ts -- stage the removal by passing the same path to GitCommit";
+
+  test("AC-21 drops the model's staging hint from a finished Delete card", () => {
+    const model = okCard({ name: "Delete", input: { path: "src/a.ts" }, preview: STAGING_HINT });
+    expect(model.summary).toEqual([{ text: "deleted src/a.ts", tone: "muted" }]);
+  });
+
+  test("AC-22 shows a result line with no hint as it is", () => {
+    const model = okCard({ name: "Delete", input: { path: "src/a.ts" }, preview: "deleted src/a.ts" });
+    expect(model.summary).toEqual([{ text: "deleted src/a.ts", tone: "muted" }]);
+  });
+
+  test("AC-24 leaves a Read whose preview holds a hint separator with its own summary", () => {
+    const model = okCard({ name: "Read", input: { path: "a.md" }, preview: "line one -- note\nline two" });
+    expect(model.summary).toEqual([{ text: "Read 2 lines", tone: "muted" }]);
+  });
+
+  test("says Done for a finished Delete card with no result", () => {
+    expect(okCard({ name: "Delete", input: { path: "src/a.ts" }, preview: "" }).summary).toEqual([
+      { text: "Done", tone: "muted" },
+    ]);
+  });
+
+  test("keeps a failed Delete card's error rows", () => {
+    const model = card({
+      name: "Delete",
+      input: { path: "src/a.ts" },
+      status: "error",
+      preview: '"a.ts" does not exist',
+    });
+    expect(model.summary).toEqual([{ text: '"a.ts" does not exist', tone: "danger" }]);
+  });
+});
+
 describe("toolCardModel Read and Write summary wording (#2991)", () => {
   function readText(preview: string): readonly string[] {
     return okCard({ name: "Read", input: { path: "a" }, preview }).summary.map((line) => line.text);

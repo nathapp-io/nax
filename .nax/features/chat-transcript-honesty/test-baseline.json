@@ -1,0 +1,10 @@
+{
+  "kind": "captured",
+  "source": "preflight",
+  "capturedAt": "2026-12-06T07:07:00.750Z",
+  "baseRef": "ab6cb34560e9b7de6e869cec6bee1205749df8f8",
+  "packageDirs": [
+    "packages/nax"
+  ],
+  "entries": []
+}

@@ -133,6 +133,21 @@ describe("sentEntries", () => {
     expect(sentEntries("[nax-tasks] something else")).toEqual([{ kind: "user", text: "[nax-tasks] something else" }]);
   });
 
+  test("US-001 AC-10 a notice for a multi-line command is still one background entry", () => {
+    const text = buildBackgroundTaskNotice([
+      {
+        ...TASK,
+        id: "bash-55555555",
+        command: "python3 - <<'PY'\nprint(1)\nPY",
+        state: "succeeded",
+        exitCode: 0,
+      },
+    ]);
+    expect(sentEntries(text)).toEqual([
+      { kind: "background", summary: "1 background command ended · 1 succeeded", text },
+    ]);
+  });
+
   test("a notice-shaped message that carries a picture keeps the picture's row", () => {
     const text = buildBackgroundTaskNotice([{ ...TASK, id: "bash-44444444", state: "succeeded", exitCode: 0 }]);
     expect(sentEntries(text, [IMAGE])).toEqual([

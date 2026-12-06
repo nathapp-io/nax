@@ -88,16 +88,18 @@ export type { FailureRecord, RectifierTrigger } from "./builders/rectifier-build
 // Rectifier prompt builder — cross-domain rectification for TDD, verify, and review triggers.
 export { CONTRADICTION_ESCAPE_HATCH, RectifierPromptBuilder } from "./builders/rectifier-builder";
 export { type ReviewerCommandEntry, reviewerCommandsSection } from "./builders/reviewer-commands-section";
-export type { ChangedFileRuleGroup, RulesIndexEntry } from "./builders/rules-index-builder";
+export type { ChangedFileRuleGroup, RuleHold, RulesIndexEntry } from "./builders/rules-index-builder";
 // US-003 (SPEC-lazy-rules-delivery) — the rules index section of a workflow brief.
 // US-005 and US-006 add the delivered-rule and changed-file sections here.
 // US-005 (SPEC-lazy-rules-delivery) — the delivered-rule text a native session
 // is handed for a governed file. US-006 — the changed-file rules section a
-// review package carries.
+// review package carries. US-002 (chat-transcript-honesty) — `summarizeRuleHold`
+// reads that text back for the chat's held-write card.
 export {
   buildChangedFileRulesSection,
   buildRuleDeliveryText,
   buildRulesIndexSection,
+  summarizeRuleHold,
   toRulesIndexEntry,
 } from "./builders/rules-index-builder";
 export { buildRunAskNotice } from "./builders/run-ask-builder";

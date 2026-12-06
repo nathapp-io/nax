@@ -38,6 +38,10 @@ const DELIVERY_INTRO = "Rules that apply to";
 const DELIVERY_LISTED_ONLY = "Also applies (not shown, open the file):";
 /** The refuse-once sentence a Write/Edit block ends with, so the retry is safe. */
 const DELIVERY_RETRY = "No files were changed. Review these rules and retry the tool call.";
+/** The only line break the delivery text is written with, so the only one it is read back on. */
+const DELIVERY_LINE_BREAK = "\n";
+/** What the delivery line says before the path it names. */
+const DELIVERY_PREFIX = `${DELIVERY_INTRO} `;
 
 /**
  * An ATX heading (`# Title`, `## Title ##`). Setext headings are not
@@ -167,4 +171,76 @@ export function buildRuleDeliveryText(input: {
   }
   if (input.mode === "write") blocks.push(DELIVERY_RETRY);
   return `${blocks.join("\n")}\n`;
+}
+
+/**
+ * What a held Write or Edit's result says (chat-transcript-honesty US-002): the
+ * path the delivery was for, and the rule ids the text still names in order of
+ * appearance.
+ */
+export interface RuleHold {
+  readonly path: string;
+  readonly ruleIds: readonly string[];
+}
+
+/** Whether a line carries anything: a blank one is a paragraph break, not a rule. */
+function isNotBlank(line: string): boolean {
+  return line.trim() !== "";
+}
+
+/** The path a delivery line names, or undefined when the line is not the delivery line. */
+function deliveryPath(line: string): string | undefined {
+  if (!line.startsWith(DELIVERY_PREFIX) || !line.endsWith(":")) return undefined;
+  const path = line.slice(DELIVERY_PREFIX.length, -1);
+  return path === "" ? undefined : path;
+}
+
+/** The `### <ruleId> (<displayPath>)` heading a delivered rule's body follows. */
+const DELIVERY_HEADING = "### ";
+
+/**
+ * A delivery line's id and display path, in the one shape the builder writes them: neither
+ * part carries a space or a parenthesis, so a rule body's own Markdown heading (`### API
+ * Client`) is not read as a rule id.
+ */
+const NAMED_RULE = /^([^\s()]+) \(([^\s()]+)\)$/;
+
+/** The id a line names, when the line is `prefix` followed by `<ruleId> (<displayPath>)`. */
+function ruleIdOn(line: string, prefix: string): string | undefined {
+  if (!line.startsWith(prefix)) return undefined;
+  return NAMED_RULE.exec(line.slice(prefix.length))?.[1];
+}
+
+/** The rule id a delivery line names: a delivered rule's heading, or a listed-only line. */
+function ruleIdOnDeliveryLine(line: string): string | undefined {
+  return ruleIdOn(line, DELIVERY_HEADING) ?? ruleIdOn(line, `${DELIVERY_LISTED_ONLY} `);
+}
+
+/** The rule ids the delivery lines after the first one name, in order of appearance. */
+function ruleIdsAfter(lines: readonly string[]): readonly string[] {
+  const ids: string[] = [];
+  for (const line of lines) {
+    const ruleId = ruleIdOnDeliveryLine(line);
+    if (ruleId !== undefined) ids.push(ruleId);
+  }
+  return ids;
+}
+
+/**
+ * The rule hold a Write or Edit's result text describes, or undefined for any
+ * other text — the reader `tool-card-error.ts` uses to draw a held card as one
+ * row.
+ *
+ * Read from the text rather than from the rules that produced it, so a result
+ * the preview byte cap cut short still reads: the headings the cut left are the
+ * ids the card can name. The format's one owner is this module, which writes it
+ * (`buildRuleDeliveryText`) and reads it back, so the two cannot drift.
+ */
+export function summarizeRuleHold(text: string): RuleHold | undefined {
+  const lines = text.split(DELIVERY_LINE_BREAK);
+  const start = lines.findIndex(isNotBlank);
+  const first = lines[start];
+  if (first === undefined) return undefined;
+  const path = deliveryPath(first);
+  return path === undefined ? undefined : { path, ruleIds: ruleIdsAfter(lines.slice(start + 1)) };
 }
