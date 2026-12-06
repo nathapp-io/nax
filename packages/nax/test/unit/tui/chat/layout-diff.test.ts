@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { layoutTranscript } from "@/tui/chat/layout";
 import { diffRows } from "@/tui/chat/layout-diff";
 import type { LayoutContext } from "@/tui/chat/layout-lines";
-import { plainText, type Span, type StyledLine } from "@/tui/chat/styled-line";
+import { displayWidth, plainText, type Span, type StyledLine } from "@/tui/chat/styled-line";
 import { type ChatTheme, resolveChatTheme } from "@/tui/chat/theme";
 import type { DiffLine } from "@/tui/chat/tool-card-diff";
 import type { TranscriptEntry } from "@/tui/chat/transcript-model";
@@ -34,14 +34,17 @@ function rows(sign: DiffLine["sign"], text: string, width = WIDTH, drawnTheme: C
   return texts(diffRows({ sign, text }, context(width, drawnTheme)));
 }
 
-/** An ok Edit replacing `x` with the over-wide added line. */
-function editEntry(): ToolEntry {
+/** A code line whose words, not its columns, decide where its rows end. */
+const CODE_TEXT = "const value = computeSomething(alpha, beta);";
+
+/** An ok Edit replacing `x` with `newText`, the over-wide line by default. */
+function editEntry(newText = LONG_TEXT): ToolEntry {
   return {
     kind: "tool",
     turnId: "t1",
     callId: "c1",
     name: "Edit",
-    input: { path: "x.ts", old_string: "x", new_string: LONG_TEXT },
+    input: { path: "x.ts", old_string: "x", new_string: newText },
     startedAt: "2026-10-01T00:00:00.000Z",
     status: "ok",
     children: [],
@@ -107,9 +110,78 @@ describe("diffRows", () => {
   });
 });
 
+describe("diffRows: a wide line breaks after a space", () => {
+  test("US-004 AC-1 ends a wide added line after the last space it can hold", () => {
+    expect(rows("+", "alpha beta gamma delta epsilon")).toEqual([
+      `${CARD_INDENT}+alpha beta gamma delta `,
+      `${CARD_INDENT} epsilon`,
+    ]);
+  });
+
+  test("US-004 AC-2 breaks a wide removed code line at its spaces", () => {
+    expect(rows("-", CODE_TEXT)).toEqual([
+      `${CARD_INDENT}-const value = `,
+      `${CARD_INDENT} computeSomething(alpha, `,
+      `${CARD_INDENT} beta);`,
+    ]);
+  });
+
+  test("US-004 AC-3 keeps every character of a broken code line", () => {
+    const joined = rows("-", CODE_TEXT)
+      .map((row) => row.slice(CARD_INDENT.length + 1))
+      .join("");
+    expect(joined).toBe(CODE_TEXT);
+  });
+
+  test("US-004 AC-4 keeps a line's own indentation when it breaks at a space", () => {
+    expect(rows("+", "    if (x) { return yes; } else { no(); }")).toEqual([
+      `${CARD_INDENT}+    if (x) { return `,
+      `${CARD_INDENT} yes; } else { no(); }`,
+    ]);
+  });
+
+  test("US-004 AC-5 cuts a line with no space at the budget, as the column cut gives", () => {
+    expect(rows("+", "a".repeat(30))).toEqual([`${CARD_INDENT}+${"a".repeat(24)}`, `${CARD_INDENT} ${"a".repeat(6)}`]);
+  });
+
+  test("US-004 AC-6 cuts leading spaces and one word at the budget, since no space has text before it", () => {
+    expect(rows("+", `    ${"a".repeat(26)}`)).toEqual([
+      `${CARD_INDENT}+    ${"a".repeat(20)}`,
+      `${CARD_INDENT} ${"a".repeat(6)}`,
+    ]);
+  });
+
+  test("US-004 AC-7 draws a line that fits as the one row it always was", () => {
+    expect(rows("+", "a b")).toEqual([`${CARD_INDENT}+a b`]);
+  });
+
+  test("US-004 AC-8 keeps every row of a hundred-word line no wider than the width", () => {
+    const hundredWords = Array.from({ length: 100 }, () => "word").join(" ");
+    const drawn = diffRows({ sign: "+", text: hundredWords }, context());
+    expect(drawn.length).toBeGreaterThan(1);
+    for (const row of drawn) expect(displayWidth(plainText(row))).toBeLessThanOrEqual(WIDTH);
+  });
+
+  test("US-004 AC-9 cuts a word as wide as the budget at the budget, so the next row starts with its space", () => {
+    expect(rows("+", "abcdefghijklmnopqrstuvwx yz")).toEqual([
+      `${CARD_INDENT}+abcdefghijklmnopqrstuvwx`,
+      `${CARD_INDENT}  yz`,
+    ]);
+  });
+});
+
 describe("layoutTranscript: an Edit card's diff rows", () => {
   test("AC-17 keeps a wrapped added line's continuation in the text column", () => {
     const drawn = texts(layoutTranscript([editEntry()], { width: WIDTH, theme, expanded: true }));
     expect(drawn).toContain(`${CARD_INDENT} yz0123`);
+  });
+
+  test("US-004 AC-10 draws an expanded Edit's added line as the rows its spaces give", () => {
+    const entry = editEntry("alpha beta gamma delta epsilon");
+    const drawn = texts(layoutTranscript([entry], { width: WIDTH, theme, expanded: true }));
+    expect(drawn.filter((row) => row.startsWith(`${CARD_INDENT}+`))).toEqual([
+      `${CARD_INDENT}+alpha beta gamma delta `,
+    ]);
+    expect(drawn).toContain(`${CARD_INDENT} epsilon`);
   });
 });
