@@ -3,6 +3,10 @@
 All notable changes to `@nathapp/nax-agent-acp` are recorded here. Versions move in
 step with `@nathapp/nax-agent`.
 
+## [0.96.1] - 2026-12-06
+
+- No changes in this package. Released in lockstep with the other nax packages.
+
 ## [0.96.0] - 2026-12-05
 
 - No changes in this package. Released in lockstep with the other nax packages.
