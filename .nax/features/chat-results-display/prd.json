@@ -3,7 +3,7 @@
   "feature": "chat-results-display",
   "branchName": "feat/chat-results-display",
   "createdAt": "2026-12-06T11:27:38.669Z",
-  "updatedAt": "2026-12-06T11:44:32.336Z",
+  "updatedAt": "2026-12-06T11:53:05.679Z",
   "userStories": [
     {
       "id": "US-001",
@@ -105,14 +105,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Small success-summary specialization reuses existing result/cap/clipping helpers, with a required existing fixture adjustment and new search model/layout tests. No producer or protocol change."
+        "reasoning": "Small success-summary specialization reuses existing result/cap/clipping helpers, with a required existing fixture adjustment and new search model/layout tests. No producer or protocol change.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/tool-card.ts",
@@ -134,7 +137,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "3b05df0a2b3be7df24947e85cb715679c8c3f100"
     },
     {
       "id": "US-003",
