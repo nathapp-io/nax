@@ -133,6 +133,86 @@ describe("connectMcpServer transport config", () => {
   });
 });
 
+describe("connectMcpServer transport selection", () => {
+  const guarded: typeof fetch = Object.assign(async () => new Response(null, { status: 204 }), {
+    preconnect: fetch.preconnect,
+  });
+
+  test("a url server with transport sse builds an sse config with the given url and headers", async () => {
+    const seen: Seen = { closes: 0 };
+    await connectMcpServer(
+      {
+        serverId: "s",
+        workdir: "/w",
+        url: "https://mcp.example.test/sse",
+        transport: "sse",
+        headers: { Authorization: "Bearer t" },
+        args: [],
+        env: {},
+        connectTimeoutMs: 1,
+      },
+      { connect: fakeConnect(seen) },
+    );
+    expect(seen.config).toEqual({
+      kind: "sse",
+      url: "https://mcp.example.test/sse",
+      headers: { Authorization: "Bearer t" },
+    });
+  });
+
+  test("a url server with no transport builds an http config", async () => {
+    const seen: Seen = { closes: 0 };
+    await connectMcpServer(
+      { serverId: "s", workdir: "/w", url: "https://mcp.example.test/mcp", args: [], env: {}, connectTimeoutMs: 1 },
+      { connect: fakeConnect(seen) },
+    );
+    expect(seen.config?.kind).toBe("http");
+    expect(seen.config).toEqual({ kind: "http", url: "https://mcp.example.test/mcp", headers: {} });
+  });
+
+  test("a url server with transport http builds an http config", async () => {
+    const seen: Seen = { closes: 0 };
+    await connectMcpServer(
+      {
+        serverId: "s",
+        workdir: "/w",
+        url: "https://mcp.example.test/mcp",
+        transport: "http",
+        args: [],
+        env: {},
+        connectTimeoutMs: 1,
+      },
+      { connect: fakeConnect(seen) },
+    );
+    expect(seen.config?.kind).toBe("http");
+    expect(seen.config).toEqual({ kind: "http", url: "https://mcp.example.test/mcp", headers: {} });
+  });
+
+  test("a url server with transport sse carries the fetch through to the sse config", async () => {
+    const seen: Seen = { closes: 0 };
+    await connectMcpServer(
+      {
+        serverId: "s",
+        workdir: "/w",
+        url: "https://mcp.example.test/sse",
+        transport: "sse",
+        args: [],
+        env: {},
+        connectTimeoutMs: 1,
+        fetch: guarded,
+      },
+      { connect: fakeConnect(seen) },
+    );
+    expect(seen.config?.kind).toBe("sse");
+    expect(seen.config).toEqual({
+      kind: "sse",
+      url: "https://mcp.example.test/sse",
+      headers: {},
+      fetch: guarded,
+    });
+  });
+});
+
 describe("connectMcpServer failure", () => {
   test("a rejecting connect is wrapped in an McpConnectError naming the server", async () => {
     const attempt = connectMcpServer(

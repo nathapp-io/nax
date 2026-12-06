@@ -70,7 +70,7 @@ export type McpServerSpec =
 
 export type McpServerScope = "local" | "project" | "user" | "plugin";
 
-/** Parsed with its connection spec; connecting is done elsewhere. SSE is retained only so it can be rejected. */
+/** Parsed with its connection spec; connecting is done elsewhere. `http` and `sse` differ only in wire protocol. */
 export interface McpServerResource {
   readonly kind: "mcp";
   readonly name: string;

@@ -158,6 +158,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   than a transient rate limit, so they fall back instead of retrying against a dead plan.
 - **Advisor `fallbackModels` ladder.** `advisor.fallbackModels` lists models tried in order when the primary advisor
   model fails or is cooling down; each attempt is recorded in the advisor audit entry.
+- **SSE MCP servers discovered from `.mcp.json`.** A Claude Code MCP JSON entry with `"type": "sse"` is built into
+  the merged MCP config with `transport: "sse"` instead of being dropped with a diagnostic — the same `${VAR}`
+  expansion and missing-variable error as an `http` entry, which still carries no `transport` key. The chat MCP
+  listing (`/mcp`) reports `sse` for such a server (a server with no `url` is stdio, else the server's `transport`,
+  defaulting to `http`), and `nax config` describes `mcp.servers.<id>.transport` next to the `url` and `headers`
+  keys it applies to.
 
 ### Breaking
 

@@ -36,8 +36,14 @@ export const McpServerSchema = z
   .object({
     /** stdio form: the executable to spawn. Exactly one of `command` and `url` is set. */
     command: z.string().min(1).optional(),
-    /** HTTP form: a streamable-HTTP MCP endpoint. `args` and `env` are ignored for it. */
+    /** HTTP form: an MCP endpoint, streamable HTTP unless `transport` says `"sse"`. `args` and `env` are ignored for it. */
     url: z.string().url().optional(),
+    /**
+     * A `url` server's wire protocol: `"sse"` for the 2024-11-05 HTTP+SSE transport. Absent means
+     * streamable HTTP, and carries no key (there is no schema default). A stdio server has no
+     * transport choice, so `command` together with it is refused below.
+     */
+    transport: z.enum(["http", "sse"]).optional(),
     /** Static request headers for an HTTP server; carried literally (no `${VAR}` expansion, no OAuth). */
     headers: z.record(z.string(), z.string()).default({}),
     instructions: z.string().min(1).optional(),
@@ -53,6 +59,12 @@ export const McpServerSchema = z
   .strict()
   .refine((server) => (server.command === undefined) !== (server.url === undefined), {
     message: "set exactly one of command or url",
+  })
+  // A stdio server has no transport choice: `command` picks stdio, and only a `url` server has a
+  // wire protocol to select. Refusing here means a config that says `transport` on a command fails
+  // at load instead of the key being silently meaningless.
+  .refine((server) => server.transport === undefined || server.url !== undefined, {
+    message: "transport applies only to a url server",
   });
 
 const McpServerIdSchema = z

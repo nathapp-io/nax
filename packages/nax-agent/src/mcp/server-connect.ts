@@ -30,18 +30,21 @@ function transportConfig(args: {
   workdir: string;
   command?: string;
   url?: string;
+  transport?: "http" | "sse";
   headers?: Record<string, string>;
   fetch?: typeof fetch;
   args: readonly string[];
   env: Record<string, string>;
 }): McpTransportConfig {
   if (args.url !== undefined) {
-    return {
-      kind: "http",
-      url: args.url,
-      headers: args.headers ?? {},
-      ...(args.fetch === undefined ? {} : { fetch: args.fetch }),
-    };
+    const url = args.url;
+    const headers = args.headers ?? {};
+    const guarded = args.fetch === undefined ? {} : { fetch: args.fetch };
+    // Only what `transport` says: an absent value is streamable HTTP, exactly as before the key
+    // existed, and nothing here tries one transport and falls back to the other.
+    return args.transport === "sse"
+      ? { kind: "sse", url, headers, ...guarded }
+      : { kind: "http", url, headers, ...guarded };
   }
   if (args.command === undefined) {
     throw new McpConnectError(`MCP server "${args.serverId}" sets neither command nor url`, undefined, {
@@ -64,8 +67,10 @@ export async function connectMcpServer(
     workdir: string;
     /** stdio form. A server sets exactly one of `command` and `url`. */
     command?: string;
-    /** Streamable-HTTP form; `args` and `env` are ignored when set. */
+    /** url form: the endpoint. `args` and `env` are ignored when set. */
     url?: string;
+    /** A url server's wire protocol; absent (and `"http"`) is streamable HTTP. */
+    transport?: "http" | "sse";
     headers?: Record<string, string>;
     args: readonly string[];
     env: Record<string, string>;
@@ -74,7 +79,7 @@ export async function connectMcpServer(
     onSpawn?: (pid: number) => void;
     /** The MCP `clientInfo.name` this host announces. Default `"nax-agent"`. */
     clientName?: string;
-    /** http only: every request goes through it (see `McpTransportConfig`). */
+    /** A url server only: every request (stream GET and POSTs) goes through it (see `McpTransportConfig`). */
     fetch?: typeof fetch;
   },
   deps: McpServerConnectDeps = DEFAULT_DEPS,

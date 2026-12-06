@@ -76,9 +76,16 @@ none. See the profile table in [Permissions](permissions.md#profiles).
 }
 ```
 
+A server is either stdio (`command`) or HTTP (`url`): exactly one of the two, and a block with
+both or with neither is refused (`set exactly one of command or url`). The first four rows below
+belong to the form the server picked; the rest apply to both.
+
 | Key | Default | Meaning |
 |:---|:---|:---|
-| `command` | *required* | stdio server binary. nax is a **client only**, never a server. |
+| `command` | *(omitted)* | stdio server binary. A server sets **exactly one** of `command` and `url`; `args` and `env` belong to this form. nax is a **client only**, never a server. |
+| `url` | *(omitted)* | HTTP form: the server's MCP endpoint. A server sets **exactly one** of `command` and `url`; `args` and `env` are ignored for this form, `headers` is not. |
+| `headers` | `{}` | Static request headers for a `url` server, both `http` and `sse` — `{ "Authorization": "Bearer <token>" }` and the like. Carried literally: no `${VAR}` expansion, no OAuth. |
+| `transport` | *(omitted)* | A `url` server's wire protocol: `"http"` (streamable HTTP, the default when omitted) or `"sse"` (the 2024-11-05 HTTP+SSE transport). Valid only with `url`. |
 | `args` | `[]` | Arguments passed to `command`. |
 | `env` | `{}` | Extra environment for the child process. |
 | `stages` | `[]` | Pipeline stages the server attaches to. `["*"]` = every stage. **An empty list attaches nowhere.** |
@@ -89,6 +96,39 @@ none. See the profile table in [Permissions](permissions.md#profiles).
 
 The schema is `.strict()` — a typo'd key is a load error, not a silent drop. In particular
 `stage:` for `stages:` would otherwise leave a server attached to nothing.
+
+A server that only speaks HTTP+SSE says so; everything else about it is an ordinary `url`
+server:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "legacy-docs": {
+        "url": "https://docs.example.com/sse",
+        "transport": "sse",
+        "headers": { "Authorization": "Bearer <token>" },
+        "stages": ["run"]
+      }
+    }
+  }
+}
+```
+
+`transport` is the wire protocol of a `url` server, and a `url` server is the only place it is
+accepted: together with `command` it is refused with `transport applies only to a url server`,
+because a stdio server has no transport to choose. Any value other than `"http"` and `"sse"` is
+a schema error.
+
+There is no default in the schema. An omitted `transport` on a `url` server means streamable
+HTTP, and the parsed server carries no `transport` key at all — nax never materialises a
+transport the config did not name. It also never probes the endpoint or falls back from one
+transport to the other: what you write is what nax speaks, so a server that offers only the
+2024-11-05 HTTP+SSE transport needs `"transport": "sse"` spelled out.
+
+Switching a server between `http` and `sse` invalidates nothing: the lock pins each tool's name
+and input-schema hash per server id, not the transport, so an unchanged tool surface keeps its
+entry.
 
 ### Server ids are namespaces
 

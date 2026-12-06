@@ -4,12 +4,15 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { JSONRPCMessageSchema } from "@modelcontextprotocol/core";
 import {
   type CallToolResult,
   InMemoryTransport,
+  type JSONRPCMessage,
   type ListToolsResult,
   ProtocolError,
   Server,
+  type Transport,
   WebStandardStreamableHTTPServerTransport,
 } from "@modelcontextprotocol/server";
 
@@ -159,6 +162,143 @@ export async function httpServer(): Promise<HttpFixture> {
     async close() {
       for (const t of transports.values()) await t.close().catch(() => undefined);
       await http.stop(true); // drop the connections the SSE streams still hold
+    },
+  };
+}
+
+export interface SseRequest {
+  readonly method: string;
+  readonly path: string;
+  /** Lowercased request headers, as the client sent them. */
+  readonly headers: Record<string, string>;
+}
+
+export interface SseFixture {
+  /** The stream URL, e.g. `http://127.0.0.1:<port>/sse`. */
+  readonly url: string;
+  /** One entry per HTTP request received, in order. */
+  readonly requests: SseRequest[];
+  /** Streams the client has not cancelled yet. */
+  openStreams(): number;
+  close(): Promise<void>;
+}
+
+/** One open event stream: the transport that writes to it and the server answering on it. */
+interface SseStream {
+  readonly transport: Transport;
+  readonly end: () => void;
+}
+
+/**
+ * A 2024-11-05 HTTP+SSE MCP server with one `echo` tool (the same one `httpServer()` serves).
+ * The v2 SDK ships no SSE *server* transport, so this hand-builds the shape the deprecated client
+ * transport expects: a GET answers an event stream whose first event is `endpoint`, every POST to
+ * that endpoint carries one JSON-RPC message in and gets 202 back, and replies are written to the
+ * stream as `message` events.
+ *
+ * `endpoint` overrides the `endpoint` event data (a foreign origin, say), `streamStatus` answers the
+ * GET with a bare status and no stream, and `redirectTo` answers it with a 302 to another origin.
+ */
+export async function sseServer(
+  opts: { endpoint?: string; streamStatus?: number; redirectTo?: string } = {},
+): Promise<SseFixture> {
+  const requests: SseRequest[] = [];
+  const streams = new Map<string, SseStream>();
+  const encoder = new TextEncoder();
+
+  const serveStream = (request: Request): Response => {
+    const sessionId = randomUUID();
+    let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+    let ended = false;
+    const end = (): void => {
+      if (ended) return;
+      ended = true;
+      streams.delete(sessionId);
+    };
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        controller = c;
+      },
+      // Bun cancels the body when the client drops the connection, and aborts `request.signal`
+      // with it: either listener marks the stream closed, and the count only drops once.
+      cancel() {
+        end();
+      },
+    });
+    request.signal.addEventListener("abort", end);
+    const write = (chunk: string): void => {
+      if (ended) return;
+      try {
+        controller?.enqueue(encoder.encode(chunk));
+      } catch {
+        // The body was cancelled under us: the stream is gone, so record it as closed rather than throw.
+        end();
+      }
+    };
+    const transport: Transport = {
+      sessionId,
+      async start() {},
+      async send(message) {
+        write(`event: message\ndata: ${JSON.stringify(message)}\n\n`);
+      },
+      async close() {
+        end();
+      },
+    };
+    const server = new Server({ name: "sse-fixture", version: "1.0.0" }, { capabilities: { tools: {} } });
+    server.setRequestHandler("tools/list", async () => ({
+      tools: [{ name: "echo", description: "echo", inputSchema: { type: "object", properties: {} } }],
+    }));
+    server.setRequestHandler("tools/call", async (request) => ({
+      content: [{ type: "text", text: JSON.stringify(request.params.arguments ?? {}) }],
+    }));
+    streams.set(sessionId, { transport, end });
+    // The endpoint event first, so the client can POST before the server has finished connecting.
+    write(`event: endpoint\ndata: ${opts.endpoint ?? `/messages?sessionId=${sessionId}`}\n\n`);
+    void server.connect(transport);
+    return new Response(stream, {
+      headers: { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform" },
+    });
+  };
+
+  const serve = async (request: Request): Promise<Response> => {
+    const url = new URL(request.url);
+    requests.push({
+      method: request.method,
+      path: url.pathname + url.search,
+      headers: Object.fromEntries(request.headers),
+    });
+    if (request.method === "GET" && url.pathname === "/sse") {
+      if (opts.redirectTo !== undefined) {
+        return new Response(null, { status: 302, headers: { location: opts.redirectTo } });
+      }
+      if (opts.streamStatus !== undefined) return new Response(null, { status: opts.streamStatus });
+      return serveStream(request);
+    }
+    if (request.method === "POST" && url.pathname === "/messages") {
+      const transport = streams.get(url.searchParams.get("sessionId") ?? "")?.transport;
+      let body: JSONRPCMessage;
+      try {
+        body = JSONRPCMessageSchema.parse(await request.json());
+      } catch {
+        // A malformed body is the client's bug: answer 400, as the SDK's own SSE server transport does.
+        return new Response(null, { status: 400 });
+      }
+      transport?.onmessage?.(body);
+      return new Response(null, { status: 202 });
+    }
+    return new Response(null, { status: 404 });
+  };
+
+  // idleTimeout 0: an SSE stream is open far longer than Bun's default request timeout.
+  const http = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: serve });
+  return {
+    url: `http://127.0.0.1:${http.port}/sse`,
+    requests,
+    openStreams: () => streams.size,
+    async close() {
+      for (const stream of [...streams.values()]) stream.end();
+      await http.stop(true); // drop the connections the event streams still hold
     },
   };
 }

@@ -1,8 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import type { McpServerConfig } from "#src/mcp/config-types";
 import { createMcpPool, MCP_MAX_RECONNECTS } from "#src/mcp/pool";
+import { connectMcpServer } from "#src/mcp/server-connect";
 import type { McpServerCallResult } from "#src/mcp/server-types";
-import { type FakeConnection, fakeConnection, okResult, stdioServer } from "#test/helpers/mcp-pool-fakes";
+import {
+  type ConnectArgs,
+  type FakeConnection,
+  fakeConnection,
+  okResult,
+  stdioServer,
+} from "#test/helpers/mcp-pool-fakes";
+import { type SseFixture, sseServer } from "#test/helpers/mcp-servers";
 
 const retry = { maxAttempts: 2, baseDelayMs: 1 };
 const budget = { timeoutMs: 1000, maxBytes: 100 };
@@ -135,6 +143,77 @@ function interruptedPool(next: (n: number) => FakeConnection["connection"]["call
   });
   return { pool, made, dispatches };
 }
+
+describe("createMcpPool transport pass-through", () => {
+  const sseConfig: McpServerConfig = {
+    url: "https://mcp.example.test/sse",
+    transport: "sse",
+    args: [],
+    env: {},
+    stages: ["*"],
+    timeoutMs: 1000,
+    enabled: true,
+  };
+
+  test("a server that sets a transport passes it to the connector, once, with its url", async () => {
+    const seen: ConnectArgs[] = [];
+    const pool = createMcpPool({
+      servers: { s: sseConfig },
+      retry,
+      connectServer: async (args) => {
+        seen.push(args);
+        return fakeConnection(args).connection;
+      },
+    });
+    expect((await pool.listTools("s", "/w")).map((t) => t.name)).toEqual(["t"]);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.transport).toBe("sse");
+    expect(seen[0]?.url).toBe("https://mcp.example.test/sse");
+    await pool.close();
+  });
+
+  test("a server that sets no transport passes none: the connector keeps its own default", async () => {
+    const seen: ConnectArgs[] = [];
+    const pool = createMcpPool({
+      servers: { s: { ...sseConfig, transport: undefined } },
+      retry,
+      connectServer: async (args) => {
+        seen.push(args);
+        return fakeConnection(args).connection;
+      },
+    });
+    await pool.listTools("s", "/w");
+    expect(seen[0]?.transport).toBeUndefined();
+    await pool.close();
+  });
+
+  test("a refused SSE stream is retried like any other connect failure", async () => {
+    const server: SseFixture = await sseServer({ streamStatus: 404 });
+    try {
+      const seen: ConnectArgs[] = [];
+      const pool = createMcpPool({
+        servers: { s: { ...sseConfig, url: server.url } },
+        retry: { maxAttempts: 2, baseDelayMs: 0 },
+        connectServer: async (args) => {
+          seen.push(args);
+          // The real connector: the failure this test counts has to be the transport's own.
+          return await connectMcpServer(args);
+        },
+      });
+      expect(await pool.listTools("s", "/w")).toEqual([]);
+      expect(seen).toHaveLength(2);
+      for (const args of seen) {
+        expect(args.transport).toBe("sse");
+        expect(args.url).toBe(server.url);
+      }
+      // Each attempt really opened the stream, and the fixture refused both.
+      expect(server.requests.map((r) => r.method)).toEqual(["GET", "GET"]);
+      await pool.close();
+    } finally {
+      await server.close();
+    }
+  });
+});
 
 describe("createMcpPool interrupted call", () => {
   test("a replay-safe call is re-dispatched once on a replacement connection", async () => {

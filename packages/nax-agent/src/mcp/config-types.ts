@@ -9,8 +9,13 @@ export type McpStage = "plan" | "run" | "setup" | "verify" | "review" | "complet
 export interface McpServerConfig {
   /** Executable spawned over stdio. Exactly one of `command` and `url` is set. */
   command?: string;
-  /** Streamable-HTTP endpoint. `args` and `env` are ignored for an HTTP server. */
+  /** A `url` endpoint: streamable HTTP unless `transport` says `"sse"`. `args` and `env` are ignored for it. */
   url?: string;
+  /**
+   * A `url` server's wire protocol. Absent means streamable HTTP; `"sse"` selects the
+   * 2024-11-05 HTTP+SSE transport. Never present on a stdio server.
+   */
+  transport?: "http" | "sse";
   /** Static headers for an HTTP server (the schema always fills it; optional here for typed literals). */
   headers?: Record<string, string>;
   /** Repository hint; every {workdir} is replaced with the hop root. */

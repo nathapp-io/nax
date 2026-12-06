@@ -262,6 +262,16 @@ describe("FIELD_DESCRIPTIONS workflow.publish (US-002)", () => {
   });
 });
 
+describe("FIELD_DESCRIPTIONS mcp.servers (US-003)", () => {
+  test("AC-7: mcp.servers.<id>.transport is a non-empty string naming http and sse", () => {
+    const description = FIELD_DESCRIPTIONS["mcp.servers.<id>.transport"];
+    expect(typeof description).toBe("string");
+    expect(description.length).toBeGreaterThan(0);
+    expect(description).toContain("http");
+    expect(description).toContain("sse");
+  });
+});
+
 describe("FIELD_DESCRIPTIONS memory.koda (US-012)", () => {
   test.each(["memory.koda", "memory.koda.url", "memory.koda.project", "memory.koda.headers"])(
     "AC-6..AC-9: %s has a non-empty description",

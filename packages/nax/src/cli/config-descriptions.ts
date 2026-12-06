@@ -377,9 +377,11 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
   "mcp.servers.<id>.command":
     "Executable to spawn for this MCP server (the stdio form; set exactly one of command or url)",
   "mcp.servers.<id>.url":
-    "Streamable-HTTP endpoint of this MCP server (the HTTP form; set exactly one of command or url)",
+    'Endpoint of this MCP server (the url form; set exactly one of command or url). It speaks streamable HTTP unless transport is "sse"',
+  "mcp.servers.<id>.transport":
+    'Wire protocol of a url server: "http" (streamable HTTP, the default) or "sse" (the 2024-11-05 HTTP+SSE transport). Absent means "http"; never set it on a command server',
   "mcp.servers.<id>.headers":
-    "Static request headers sent to an HTTP MCP server, carried literally with no environment-variable expansion (default: {})",
+    "Static request headers sent to an HTTP or SSE MCP server, carried literally with no environment-variable expansion (default: {})",
   "mcp.servers.<id>.args": "Arguments passed to the command (default: [])",
   "mcp.servers.<id>.env": "Environment overlaid on the inherited environment for this server (default: {})",
   "mcp.servers.<id>.stages":

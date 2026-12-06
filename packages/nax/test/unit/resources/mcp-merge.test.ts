@@ -209,6 +209,46 @@ describe("mergeCatalogMcpServers — http entries", () => {
     });
     expect(out.config.servers.k?.headers).toEqual({ "${T}": "v" });
   });
+  test("US-003 AC-2: an http entry's config carries no transport key", () => {
+    expect(result.config.servers.r?.url).toBe("https://h/mcp");
+    expect(Object.hasOwn(result.config.servers.r ?? {}, "transport")).toBe(false);
+  });
+});
+
+describe("mergeCatalogMcpServers — sse entries (US-003)", () => {
+  test("AC-1: an sse entry is built with transport sse and reports no diagnostic", () => {
+    const sse = entry("s", { transport: "sse", url: "https://h.test/sse", headers: {} });
+    const catalog = buildResourceCatalog([pkg("claude-project", [sse])]);
+    const result = mergeCatalogMcpServers({ mcp: undefined, catalog, env: noEnv });
+    expect(result.config.servers.s?.url).toBe("https://h.test/sse");
+    expect(result.config.servers.s?.transport).toBe("sse");
+    expect(result.diagnostics.filter((d) => d.message.includes("mcp server s"))).toEqual([]);
+  });
+
+  test("AC-1: the built sse server passes the config schema", () => {
+    const sse = entry("s", { transport: "sse", url: "https://h.test/sse", headers: {} });
+    const catalog = buildResourceCatalog([pkg("claude-project", [sse])]);
+    const result = mergeCatalogMcpServers({ mcp: undefined, catalog, env: noEnv });
+    expect(McpConfigSchema.safeParse({ servers: { s: result.config.servers.s } }).success).toBe(true);
+  });
+
+  test("an sse entry expands its url and headers like an http one", () => {
+    const sse = entry("s", { transport: "sse", url: "https://${H}/sse", headers: { A: "${T}" } });
+    const catalog = buildResourceCatalog([pkg("claude-project", [sse])]);
+    const result = mergeCatalogMcpServers({ mcp: undefined, catalog, env: { H: "h.test", T: "tok" } });
+    expect(result.config.servers.s?.url).toBe("https://h.test/sse");
+    expect(result.config.servers.s?.headers).toEqual({ A: "tok" });
+    expect(result.config.servers.s?.transport).toBe("sse");
+  });
+
+  test("AC-3: an sse entry with an unset variable drops with an error naming it", () => {
+    const sse = entry("s", { transport: "sse", url: "${MISSING_HOST}/sse", headers: {} });
+    const catalog = buildResourceCatalog([pkg("claude-project", [sse])]);
+    const result = mergeCatalogMcpServers({ mcp: undefined, catalog, env: noEnv });
+    expect(result.config.servers.s).toBeUndefined();
+    const error = result.diagnostics.find((d) => d.severity === "error");
+    expect(error?.message).toContain("mcp server s: ${MISSING_HOST} is not set");
+  });
 });
 
 describe("mergeCatalogMcpServers — dropped entries", () => {
@@ -219,15 +259,6 @@ describe("mergeCatalogMcpServers — dropped entries", () => {
     const error = result.diagnostics.find((d) => d.severity === "error");
     expect(error?.message).toContain("${NOPE} is not set");
     expect(error?.message).toBe("[resources] mcp server e: ${NOPE} is not set");
-  });
-
-  test("an sse entry is dropped with a warn", () => {
-    const sse = entry("s", { transport: "sse", url: "https://h/sse", headers: {} });
-    const catalog = buildResourceCatalog([pkg("claude-project", [sse])]);
-    const result = mergeCatalogMcpServers({ mcp: undefined, catalog, env: noEnv });
-    expect(result.config.servers.s).toBeUndefined();
-    const warn = result.diagnostics.find((d) => d.severity === "warn");
-    expect(warn?.message).toContain("mcp server s: transport sse is not supported");
   });
 
   test("a name with no usable id is dropped with an error", () => {

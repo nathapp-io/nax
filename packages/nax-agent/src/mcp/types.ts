@@ -19,6 +19,14 @@ export type McpTransportConfig =
        * may reach. Omitted: the global `fetch`.
        */
       readonly fetch?: typeof fetch;
+    }
+  | {
+      /** The 2024-11-05 HTTP+SSE transport: one event stream in, one POST per outbound message. */
+      readonly kind: "sse";
+      readonly url: string;
+      readonly headers: Readonly<Record<string, string>>;
+      /** The stream GET and every POST go through it, exactly as for `kind: "http"`. */
+      readonly fetch?: typeof fetch;
     };
 
 export interface McpToolInfo {
@@ -47,8 +55,8 @@ export interface McpCallOptions {
 }
 
 export interface McpConnection {
-  readonly kind: "stdio" | "http";
-  /** The stdio child process pid; null for HTTP. Read before close() — the SDK may clear it after. */
+  readonly kind: "stdio" | "http" | "sse";
+  /** The stdio child process pid; null for a url transport (HTTP or SSE). Read before close() — the SDK may clear it after. */
   readonly pid: number | null;
   readonly tools: readonly McpToolInfo[];
   /**

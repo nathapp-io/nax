@@ -365,6 +365,9 @@ export function createMcpPool(opts: {
           workdir,
           command: server.command,
           url: server.url,
+          // Absent for a streamable-HTTP or stdio server: the connector decides, and the pool never
+          // picks a transport on a server's behalf.
+          transport: server.transport,
           headers: server.headers,
           ...hostConnectArgs(server),
           args: server.args,

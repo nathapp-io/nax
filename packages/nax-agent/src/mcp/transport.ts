@@ -4,9 +4,10 @@
  * SDK's default environment (passing it explicitly keeps PATH if a later SDK
  * stops merging), and stderr is piped with a bounded tail kept for
  * connect-failure messages, never inherited (stdout may carry ACP frames).
- * http: streamable HTTP with the configured headers.
+ * http: streamable HTTP with the configured headers. sse: the deprecated HTTP+SSE transport, with
+ * the same headers and the same injected fetch.
  */
-import { StreamableHTTPClientTransport, type Transport } from "@modelcontextprotocol/client";
+import { SSEClientTransport, StreamableHTTPClientTransport, type Transport } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { McpTransportConfig } from "#src/mcp/types";
 
@@ -49,8 +50,23 @@ function httpHandle(config: Extract<McpTransportConfig, { kind: "http" }>): Tran
   };
 }
 
+/**
+ * The deprecated 2024-11-05 HTTP+SSE transport, used as the SDK ships it. `requestInit.headers`
+ * ride the stream GET and every POST, and `fetch` routes both, so a host's address guard sees the
+ * whole connection. Neither `redirectPolicy` nor `eventSourceInit` is set: the SDK's own defaults
+ * (an `endpoint` event from another origin is refused, and so is a redirect to one) are the
+ * behaviour we want. There is no MCP session to end, so the handle has no `terminate`.
+ */
+function sseHandle(config: Extract<McpTransportConfig, { kind: "sse" }>): TransportHandle {
+  const transport = new SSEClientTransport(new URL(config.url), {
+    requestInit: { headers: { ...config.headers } },
+    ...(config.fetch === undefined ? {} : { fetch: config.fetch }),
+  });
+  return { transport, pid: () => null, stderrTail: () => "" };
+}
+
 /** Injectable seam: unit tests return an in-memory transport. */
 export const _mcpTransportDeps = {
   create: (config: McpTransportConfig): TransportHandle =>
-    config.kind === "stdio" ? stdioHandle(config) : httpHandle(config),
+    config.kind === "stdio" ? stdioHandle(config) : config.kind === "sse" ? sseHandle(config) : httpHandle(config),
 };
