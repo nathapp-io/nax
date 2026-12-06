@@ -2,6 +2,10 @@
  * The todo panel's rows: a pure formatter from the session's checklist to the lines the
  * chat draws between the transcript and the status line. The caller allocates `maxRows`
  * (see `frame-layout.ts`) and passes the theme's glyphs.
+ *
+ * The panel reads as a panel rather than as transcript text: its header is flanked and
+ * filled by the theme's rule glyph, and its item rows and overflow row sit behind two
+ * spaces.
  */
 import type { TodoItem } from "@nathapp/nax-agent";
 import { displayWidth, sanitizeText } from "./styled-line";
@@ -9,12 +13,13 @@ import { displayWidth, sanitizeText } from "./styled-line";
 /** The most rows the panel ever draws, header included. */
 export const TODO_PANEL_MAX_ROWS = 6;
 
-/** The marks an item row and the overflow row use. */
+/** The marks an item row, the overflow row and the header's rules use. */
 export interface TodoGlyphs {
   readonly done: string;
   readonly active: string;
   readonly pending: string;
   readonly more: string;
+  readonly rule: string;
 }
 
 export interface TodoPanelOptions {
@@ -25,6 +30,9 @@ export interface TodoPanelOptions {
 
 /** Rows the header and the overflow row take away from the item window. */
 const CHROME_ROWS = 2;
+
+/** The columns an item row and the overflow row sit behind. */
+const ROW_INDENT = "  ";
 
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
@@ -57,6 +65,23 @@ function glyphFor(item: TodoItem, glyphs: TodoGlyphs): string {
   return item.status === "in_progress" ? glyphs.active : glyphs.pending;
 }
 
+/** The header from `── Todo 1/3 ` to `width`: a rule either side of the count, then the fill. */
+function headerRow(count: string, options: TodoPanelOptions): string {
+  const { rule } = options.glyphs;
+  const limit = Math.max(0, Math.floor(options.width));
+  const lead = clip(`${rule}${rule} Todo ${count} `, limit);
+  const ruleWidth = displayWidth(rule);
+  if (ruleWidth < 1) return lead;
+  let fill = "";
+  for (let used = displayWidth(lead); used + ruleWidth <= limit; used += ruleWidth) fill += rule;
+  return lead + fill;
+}
+
+/** A panel row: an item's or the overflow row's text behind the panel's indent. */
+function indentedRow(text: string, options: TodoPanelOptions): string {
+  return clip(`${ROW_INDENT}${text}`, options.width);
+}
+
 /** The panel's rows, or none for no list or no room. */
 export function todoPanelLines(list: readonly TodoItem[] | undefined, options: TodoPanelOptions): readonly string[] {
   if (list === undefined || list.length === 0) return [];
@@ -64,14 +89,14 @@ export function todoPanelLines(list: readonly TodoItem[] | undefined, options: T
   if (maxRows < 1) return [];
   const total = list.length;
   const completed = list.filter((item) => item.status === "completed").length;
-  if (completed === total) return [clip(`Todo ${total}/${total} done`, options.width)];
-  const rows = [clip(`Todo ${completed}/${total}`, options.width)];
+  if (completed === total) return [headerRow(`${total}/${total} done`, options)];
+  const rows = [headerRow(`${completed}/${total}`, options)];
   if (maxRows === 1) return rows;
-  const row = (item: TodoItem): string =>
-    clip(` ${glyphFor(item, options.glyphs)} ${sanitizeText(item.text)}`, options.width);
-  if (total <= maxRows - 1) return [...rows, ...list.map(row)];
+  const item = (entry: TodoItem): string =>
+    indentedRow(`${glyphFor(entry, options.glyphs)} ${sanitizeText(entry.text)}`, options);
+  if (total <= maxRows - 1) return [...rows, ...list.map(item)];
   const slots = maxRows - CHROME_ROWS;
   const start = Math.min(Math.max(focusIndex(list) - Math.floor((slots - 1) / 2), 0), total - slots);
   const shown = list.slice(start, start + slots);
-  return [...rows, ...shown.map(row), clip(`${options.glyphs.more} ${total - slots} more`, options.width)];
+  return [...rows, ...shown.map(item), indentedRow(`${options.glyphs.more} ${total - slots} more`, options)];
 }
