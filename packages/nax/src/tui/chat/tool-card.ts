@@ -13,18 +13,12 @@ import { bashCommandArg, bashCommandRows } from "./bash-command";
 import { contentLines, firstNonEmptyLine, splitLines } from "./card-text";
 import { formatDuration } from "./duration";
 import { providerArg } from "./provider-arg";
-import {
-  closeTruncatedJson,
-  filledPreviewCap,
-  splitTruncationMarker,
-  type TruncationMarker,
-  truncationRow,
-} from "./result-truncation";
+import { providerResultLines } from "./provider-result-lines";
+import { filledPreviewCap, splitTruncationMarker, type TruncationMarker, truncationRow } from "./result-truncation";
 import { agentAnswerRows } from "./tool-card-agent";
 import { deletedSummaryText } from "./tool-card-delete";
 import { type DiffLine, diffLines } from "./tool-card-diff";
 import { errorRows } from "./tool-card-error";
-import { resultFieldLines } from "./tool-result-fields";
 import { isProviderTool, providerToolTitle } from "./tool-titles";
 import type { ToolChild, TranscriptEntry } from "./transcript-model";
 
@@ -346,30 +340,6 @@ function showsResultFields(name: string): boolean {
   return isProviderTool(name) && name !== AGENT_RUN_TOOL && name !== SKILL_LOAD_TOOL;
 }
 
-/**
- * The field lines of the JSON a body nax-agent cut short still closes to, or undefined when
- * repair recovers nothing to show — no value at all, or an empty `{}` / `[]`.
- */
-function repairedFields(body: string): readonly string[] | undefined {
-  const value = closeTruncatedJson(body)?.value;
-  const holdsSomething = Array.isArray(value)
-    ? value.length > 0
-    : isPlainObject(value) && Object.keys(value).length > 0;
-  return holdsSomething ? resultFieldLines(JSON.stringify(value)) : undefined;
-}
-
-/**
- * A provider result's lines: its fields when the text is JSON, otherwise — for a result
- * nax-agent cut short — the fields of the JSON it still closes to, and only then its own
- * lines. A result under the cap is never repaired: one that is not JSON is shown as it came.
- */
-function providerResultLines(result: CardResult): readonly string[] {
-  const fields = resultFieldLines(result.body);
-  if (fields !== undefined) return fields;
-  const repaired = result.truncated ? repairedFields(result.body) : undefined;
-  return repaired ?? textLines(result.body);
-}
-
 /** One row of a result summary: plain, and clipped to a single row while the card is collapsed. */
 function resultRow(text: string, expanded: boolean): CardLine {
   return expanded ? plain(text) : { text, tone: "plain", clip: true };
@@ -390,15 +360,16 @@ function resultRows(result: CardResult, lines: readonly string[], limit: number,
 
 /**
  * A provider tool's result: its fields (or, for a result that is not JSON, the fields a repair
- * recovers from it, and then its own lines), the first `PROVIDER_PREVIEW_LINES` of them while
- * collapsed. Every collapsed row is clipped, so a long minified line ends in an ellipsis
- * instead of growing the card by a paragraph; expanded, every line is drawn whole and a wide
- * one wraps. A result nax-agent cut short ends with the truncation row, and one that held
- * nothing but the marker keeps `Done` before it.
+ * recovers from it, and then its own lines — see `provider-result-lines.ts`), the first
+ * `PROVIDER_PREVIEW_LINES` of them while collapsed. Every collapsed row is clipped, so a long
+ * minified line ends in an ellipsis instead of growing the card by a paragraph; expanded, every
+ * line is drawn whole and a wide one wraps, and a field's all-scalar array reads one item per
+ * row. A result nax-agent cut short ends with the truncation row, and one that held nothing but
+ * the marker keeps `Done` before it.
  */
 function providerSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
   const result = resultOf(entry);
-  const lines = providerResultLines(result);
+  const lines = providerResultLines(result.body, { truncated: result.truncated, expanded });
   if (lines.length === 0) return emptyResult(result);
   return resultRows(result, lines, PROVIDER_PREVIEW_LINES, expanded);
 }

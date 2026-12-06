@@ -226,3 +226,32 @@ describe("layoutTranscript provider result cards", () => {
     expect(rows[2]?.endsWith("… truncated")).toBe(true);
   });
 });
+
+/** A provider result whose one field holds an all-scalar array: the F26 case. */
+const ARGV = '{"argv":["nax","bot","review"]}';
+/** The same field, short enough to fit the layout whole at width 100. */
+const SHORT_ARGV = '{"argv":["a","b"]}';
+
+describe("provider result arrays", () => {
+  test("AC-14 expanded, lists an all-scalar array's items one per row", () => {
+    const model = card({ name: "nax-jobs__list", preview: ARGV }, true);
+    expect(texts(model)).toEqual(["argv:", "  - nax", "  - bot", "  - review"]);
+    expect(model.hiddenLines).toBe(0);
+  });
+
+  test("AC-15 collapsed, keeps the array inline on its field's own row", () => {
+    const model = card({ name: "nax-jobs__list", preview: ARGV });
+    expect(texts(model)).toEqual(["argv: [nax, bot, review]"]);
+    expect(model.summary[0]?.clip).toBe(true);
+  });
+
+  test("AC-16 draws each item under the card's result prefix and indent", () => {
+    const rows = layoutOf(toolEntry({ name: "nax-jobs__list", preview: SHORT_ARGV }), 100, true);
+    expect(rows).toEqual([`${theme.glyphs.bullet} nax jobs · list`, "  ⎿  argv:", "       - a", "       - b"]);
+  });
+
+  test("AC-17 an expanded card withholds nothing, so it draws no expand hint", () => {
+    const rows = layoutOf(toolEntry({ name: "nax-jobs__list", preview: SHORT_ARGV }), 100, true);
+    expect(rows.some((row) => row.includes("lines (ctrl+o to expand)"))).toBe(false);
+  });
+});

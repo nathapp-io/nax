@@ -62,6 +62,27 @@ const RENDERED: Rendered[] = [
   { ac: "AC-20", text: '{"argv":["x\\n","y"]}', expected: ["argv: [x, y]"] },
 ];
 
+/** A case the expanded view renders to exact lines: the AC it covers, the text, and the lines. */
+interface ExpandedRendered {
+  readonly ac: string;
+  readonly text: string;
+  readonly expected: readonly string[];
+}
+
+const EXPANDED: ExpandedRendered[] = [
+  {
+    ac: "AC-3",
+    text: '{"argv":["nax","bot","review"]}',
+    expected: ["argv:", "  - nax", "  - bot", "  - review"],
+  },
+  { ac: "AC-4", text: '{"job":{"argv":["a","b"]}}', expected: ["job:", "  argv:", "    - a", "    - b"] },
+  { ac: "AC-5", text: '{"ids":[1,true,null]}', expected: ["ids:", "  - 1", "  - true", "  - null"] },
+  { ac: "AC-6", text: '{"tags":[]}', expected: ["tags: []"] },
+  { ac: "AC-7", text: '{"rows":[[1,2],"x"]}', expected: ["rows:", "  - [1, 2]", "  - x"] },
+  { ac: "AC-8", text: '{"log":["a\\nb","c"]}', expected: ["log:", "  - a", "    b", "  - c"] },
+  { ac: "AC-10", text: '{"jobs":[{"argv":["a"]}]}', expected: ["jobs:", "  - argv:", "      - a"] },
+];
+
 describe("resultFieldLines", () => {
   test.each(RENDERED)("US-001 $ac renders the tool result as its field lines", ({ text, expected }) => {
     expect(resultFieldLines(text)).toEqual(expected);
@@ -125,5 +146,30 @@ describe("resultFieldLines", () => {
 
   test("US-001 AC-19 reads a result that is only JSON from its trimmed text, so blanks above it go", () => {
     expect(resultFieldLines('{"a":1}\n\n\n')).toEqual(["a: 1"]);
+  });
+});
+
+describe("resultFieldLines expanded", () => {
+  test("US-001 AC-1 lists an all-scalar array inline when the card passes no option", () => {
+    expect(resultFieldLines('{"argv":["nax","bot","review"]}')).toEqual(["argv: [nax, bot, review]"]);
+  });
+
+  test("US-001 AC-2 lists it inline when the card is collapsed", () => {
+    expect(resultFieldLines('{"argv":["nax","bot","review"]}', { expanded: false })).toEqual([
+      "argv: [nax, bot, review]",
+    ]);
+  });
+
+  test.each(EXPANDED)("US-001 $ac lists the array's items one per row", ({ text, expected }) => {
+    expect(resultFieldLines(text, { expanded: true })).toEqual(expected);
+  });
+
+  test("US-001 AC-9 returns undefined for text that is not JSON, even when expanded", () => {
+    expect(resultFieldLines("not json", { expanded: true })).toBeUndefined();
+  });
+
+  test("US-001 AC-18 returns undefined for text that is not JSON, as today", () => {
+    expect(resultFieldLines("not json")).toBeUndefined();
+    expect(resultFieldLines("not json", { expanded: false })).toBeUndefined();
   });
 });
