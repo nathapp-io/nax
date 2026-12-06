@@ -1,7 +1,6 @@
 /** What `/agents` shows: each catalog agent with the model and tools it would run with. */
 import type { NaxConfig } from "@/config";
-import { cleanIndexDescription } from "@/prompts";
-import type { ResourceCatalog } from "@/resources";
+import { listingDescription, type ResourceCatalog } from "@/resources";
 import { resolveSubagentModel, type SubagentModelSource } from "./subagent-model";
 import { type DroppedSubagentTool, mapSubagentTools } from "./subagent-tools";
 
@@ -51,11 +50,24 @@ function toolsLabel(tools: ChatAgentRow["tools"]): string {
   return tools.length === 0 ? "none" : tools.join(", ");
 }
 
+/**
+ * One row per distinct reason the agent's tools list lost entries, in the order the reasons
+ * first appear and with the tool names in their original order, so a Claude Code agent that
+ * names seven unknown tools costs one row rather than seven.
+ */
+function droppedLines(dropped: readonly DroppedSubagentTool[]): string[] {
+  const byReason = new Map<string, string[]>();
+  for (const tool of dropped) {
+    const names = byReason.get(tool.reason);
+    if (names) names.push(tool.name);
+    else byReason.set(tool.reason, [tool.name]);
+  }
+  return [...byReason].map(([reason, names]) => `  dropped (${reason}): ${names.join(", ")}`);
+}
+
 function agentLines(row: ChatAgentRow): string[] {
-  return [
-    `${row.name}  ${row.model} (${row.modelSource})  tools ${toolsLabel(row.tools)}  ${cleanIndexDescription(row.description)}`,
-    ...row.dropped.map((tool) => `  dropped: ${tool.name} (${tool.reason})`),
-  ];
+  const head = `${row.name}  ${row.model} (${row.modelSource})  tools ${toolsLabel(row.tools)}  ${listingDescription(row.description)}`;
+  return [head.trimEnd(), ...droppedLines(row.dropped)];
 }
 
 export function formatAgentsListing(rows: readonly ChatAgentRow[]): string {
