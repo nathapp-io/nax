@@ -1,7 +1,7 @@
 /**
  * Span fitting — the column engine the chat models lay their text out with: segment styled
  * spans into grapheme clusters, group them into words, and fit the result to a column count
- * by wrapping, cutting or bounding a prefix.
+ * by wrapping, cutting, chunking or bounding a prefix.
  *
  * Everything here is measured in terminal columns with `displayWidth`, never in code units,
  * and a wrap never splits a cluster that fits on a line. `spansWidth` measures a line's
@@ -462,6 +462,43 @@ export function cutSpans(spans: readonly Span[], columns: number): StyledLine {
     used += width;
   }
   return spansOf(kept);
+}
+
+/**
+ * Break styled spans into rows fitted to the column `budgets` given: row *i* is fitted to
+ * `budgets[min(i, budgets.length - 1)]`, so a block whose continuation rows carry a wider
+ * prefix states one budget for its first row and one for the rest.
+ *
+ * Unlike `wrap` this is not a word wrap: nothing is dropped or moved, so a run of spaces —
+ * a code line's own indentation — is content and lands on exactly one row. Joining the rows
+ * restores the text, and every style rides along with its glyphs, so a highlighted span
+ * keeps its colour on both sides of a break. Breaks fall between grapheme clusters, and a
+ * cluster wider than a whole row falls back to `splitGlyph`, as a wrap does, so no row
+ * overflows the budget it was given.
+ */
+export function chunkSpans(spans: readonly Span[], budgets: readonly number[]): readonly StyledLine[] {
+  const requested = budgets.length === 0 ? [1] : budgets;
+  const budgetAt = (row: number): number => Math.max(1, requested[Math.min(row, requested.length - 1)]);
+  // A cluster is split against the narrowest budget so it can never overflow whichever row
+  // it lands on; only a cluster wider than a whole row takes this path at all.
+  const narrowest = Math.max(1, Math.min(...requested));
+  const rows: StyledLine[] = [];
+  let current: Glyph[] = [];
+  let used = 0;
+  for (const glyph of glyphsOf(spans)) {
+    for (const piece of glyphPieces(glyph, narrowest)) {
+      const pieceWidth = glyphWidth(piece);
+      if (current.length > 0 && used + pieceWidth > budgetAt(rows.length)) {
+        rows.push(spansOf(current));
+        current = [];
+        used = 0;
+      }
+      current.push(piece);
+      used += pieceWidth;
+    }
+  }
+  if (current.length > 0) rows.push(spansOf(current));
+  return rows;
 }
 
 /**

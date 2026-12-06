@@ -65,6 +65,8 @@ function replayCall(
   result: StoredResult | undefined,
   timing: { turnId: string; timestamp: string },
 ): TranscriptEntry {
+  // `replayed` is the card's provenance: a resume rebuilds no children and no measured span,
+  // so an Agent card says only `Done` and shows the stored answer (US-005).
   return {
     kind: "tool",
     turnId: timing.turnId,
@@ -76,6 +78,7 @@ function replayCall(
     startedAt: timing.timestamp,
     endedAt: timing.timestamp,
     children: [],
+    replayed: true,
   };
 }
 

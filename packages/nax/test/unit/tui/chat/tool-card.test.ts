@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { toolResultPreview } from "@nathapp/nax-agent";
 import {
   CARD_TAIL_LINE_MAX_CHARS,
   CARD_TAIL_LINES,
@@ -297,7 +298,10 @@ describe("toolCardModel tone", () => {
 describe("toolCardModel error summary", () => {
   test("shows the first non-empty preview line", () => {
     const model = card({ status: "error", preview: "\n  boom\nmore" });
-    expect(model.summary).toEqual([{ text: "boom", tone: "danger" }]);
+    expect(model.summary).toEqual([
+      { text: "boom", tone: "danger" },
+      { text: "more", tone: "plain", clip: true },
+    ]);
   });
 
   test("says failed when the error carries no preview", () => {
@@ -434,8 +438,14 @@ describe("toolCardModel ok summary", () => {
     expect(model.summary.map((line) => line.text)).toEqual(["Read 50+ lines"]);
   });
 
-  test("does not mark a Read whose preview stayed under the byte cap", () => {
-    const preview = previewOfSize(4095, 50);
+  test("marks a Read whose preview the cap cut inside a multibyte codepoint", () => {
+    const preview = toolResultPreview("日".repeat(2000));
+    const model = okCard({ name: "Read", input: { path: "a.ts" }, preview });
+    expect(model.summary.map((line) => line.text)).toEqual(["Read 1+ line"]);
+  });
+
+  test("does not mark a Read whose preview stayed clear of the byte cap", () => {
+    const preview = previewOfSize(4092, 50);
     const model = okCard({ name: "Read", input: { path: "a.ts" }, preview });
     expect(model.summary.map((line) => line.text)).toEqual(["Read 50 lines"]);
   });
@@ -443,9 +453,9 @@ describe("toolCardModel ok summary", () => {
   test("shows the first three lines of a Bash result while collapsed", () => {
     const model = okCard({ name: "Bash", input: { command: "ls" }, preview: FIVE_LINES });
     expect(model.summary).toEqual([
-      { text: "l1", tone: "plain" },
-      { text: "l2", tone: "plain" },
-      { text: "l3", tone: "plain" },
+      { text: "l1", tone: "plain", clip: true },
+      { text: "l2", tone: "plain", clip: true },
+      { text: "l3", tone: "plain", clip: true },
     ]);
   });
 
@@ -453,9 +463,9 @@ describe("toolCardModel ok summary", () => {
     expect(okCard({ name: "Bash", input: { command: "ls" }, preview: FIVE_LINES }).hiddenLines).toBe(2);
   });
 
-  test("shows every Bash line when expanded", () => {
+  test("shows the command and every Bash line when expanded", () => {
     const model = okCard({ name: "Bash", input: { command: "ls" }, preview: FIVE_LINES }, true);
-    expect(model.summary.map((line) => line.text)).toEqual(["l1", "l2", "l3", "l4", "l5"]);
+    expect(model.summary.map((line) => line.text)).toEqual(["$ ls", "l1", "l2", "l3", "l4", "l5"]);
     expect(model.hiddenLines).toBe(0);
   });
 
