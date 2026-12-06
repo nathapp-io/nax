@@ -3,7 +3,7 @@
   "feature": "mcp-sdk-v2",
   "branchName": "feat/mcp-sdk-v2",
   "createdAt": "2026-12-06T07:24:34.391Z",
-  "updatedAt": "2026-12-06T09:00:56.828Z",
+  "updatedAt": "2026-12-06T09:39:00.854Z",
   "userStories": [
     {
       "id": "US-001",
@@ -130,14 +130,17 @@
         "security"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Multiple SDK integration modules plus paginated raw metadata, schema validation and HTTP fixture lifecycle; authorization-header forwarding, guarded fetch and MCP sessions trigger strict security-isolated TDD."
+        "reasoning": "Multiple SDK integration modules plus paginated raw metadata, schema validation and HTTP fixture lifecycle; authorization-header forwarding, guarded fetch and MCP sessions trigger strict security-isolated TDD.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax-agent/src/mcp/connect.ts",
@@ -176,7 +179,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "d21674ea90022a5a5cdd7443f4fd32e7450b9010"
     },
     {
       "id": "US-003",
