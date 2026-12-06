@@ -1,0 +1,12 @@
+{
+  "kind": "no-baseline",
+  "reason": "unparseable",
+  "capturedAt": "2026-12-06T08:46:07.584Z",
+  "evidence": {
+    "command": "bun run test",
+    "cwd": "packages/nax",
+    "exitCode": 1,
+    "durationMs": 182,
+    "outputTail": "\n# Unhandled error between tests\n-------------------------------\n\ntest/unit/logger/formatters.test.ts:\n\n# Unhandled error between tests\n-------------------------------\n-------------------------------\n\n\n# Unhandled error between tests\n-------------------------------\n\ntest/unit/pipeline/greenfield.test.ts:\n\n# Unhandled error between tests\n-------------------------------\n-------------------------------\n\n\n# Unhandled error between tests\n-------------------------------\n-------------------------------\n\n-------------------------------\n\n\n# Unhandled error between tests\n-------------------------------\n-------------------------------\n\n-------------------------------\n\n\n 0 pass\n 1900 fail\n 1900 errors\nRan 1900 tests across 1900 files. [160.00ms]\nerror: script \"test\" exited with code 1"
+  }
+}
