@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import type { NaxPlugin } from "@/plugins";
+import { padToColumns, widestColumns } from "@/utils/text-columns";
 import type { ResourceCatalog, ResourceDiagnostic, ResourceOrigin, ResourcePackage } from "./types";
 
 /** Display label of an origin; exported for the built-in agent, which no listing prints. */
@@ -53,12 +54,12 @@ export function formatSkillsListing(catalog: ResourceCatalog): string {
 }
 
 function packageLines(pkg: ResourcePackage, idColumns: number): string[] {
-  return [`${pkg.id.padEnd(idColumns)}  ${packageCounts(pkg)}`, ...pkg.diagnostics.map(diagnosticLine)];
+  return [`${padToColumns(pkg.id, idColumns)}  ${packageCounts(pkg)}`, ...pkg.diagnostics.map(diagnosticLine)];
 }
 
-/** The widest id of `pkgs`: a package id is a plugin and marketplace name, drawn as typed. */
+/** The widest id of `pkgs` in display columns: a package id is a plugin and marketplace name. */
 function widestId(pkgs: readonly ResourcePackage[]): number {
-  return pkgs.reduce((widest, pkg) => Math.max(widest, pkg.id.length), 0);
+  return widestColumns(pkgs.map((pkg) => pkg.id));
 }
 
 /**
@@ -122,8 +123,8 @@ export function formatPluginsListing(
       .map(diagnosticLine)
       .filter((line) => !printed.has(line)),
   );
-  const nameColumns = naxPlugins.reduce((widest, plugin) => Math.max(widest, plugin.name.length), 0);
-  const nax = naxPlugins.map((plugin) => `${plugin.name.padEnd(nameColumns)}  ${plugin.provides.join(", ")}`);
+  const nameColumns = widestColumns(naxPlugins.map((plugin) => plugin.name));
+  const nax = naxPlugins.map((plugin) => `${padToColumns(plugin.name, nameColumns)}  ${plugin.provides.join(", ")}`);
   return [
     "Claude Code plugins",
     ...(claude.length ? claude : ["(none)"]),

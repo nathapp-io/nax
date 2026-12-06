@@ -4,7 +4,7 @@
  *
  * The three columns are aligned rather than ragged: the title cell is padded to the widest
  * title in the list, and the time cell to the widest time. Padding is measured in display
- * columns (`displayWidth`), never in code units, so a CJK title is padded by the columns a
+ * columns (`columnWidth`), never in code units, so a CJK title is padded by the columns a
  * terminal actually draws and the times after it still line up.
  *
  * The title column is capped at `SESSION_TITLE_COLUMNS`: a wider title is cut to 23 columns
@@ -18,9 +18,9 @@
  * to the screen.
  */
 import { type ChatSessionRow, sessionTitleText } from "@/chat";
+import { columnWidth, padToColumns, widestColumns } from "@/utils/text-columns";
 import { singleRow } from "./layout-lines";
 import { relativeTime } from "./relative-time";
-import { displayWidth } from "./styled-line";
 import { headColumns } from "./wrap";
 
 /** The widest title column; a wider title is cut to 23 columns plus `…`. */
@@ -46,7 +46,7 @@ function heldSuffix(heldByPid: number | undefined): string {
 /** One row's title cell: one row, and no wider than the title column's cap. */
 function titleCell(row: ChatSessionRow): string {
   const title = singleRow(sessionTitleText(row.title, row.sessionId));
-  if (displayWidth(title) <= SESSION_TITLE_COLUMNS) return title;
+  if (columnWidth(title) <= SESSION_TITLE_COLUMNS) return title;
   return `${headColumns(title, SESSION_TITLE_COLUMNS - 1).text}${ELLIPSIS}`;
 }
 
@@ -54,16 +54,6 @@ function titleCell(row: ChatSessionRow): string {
 function timeCell(updatedAt: string | null, nowMs: number): string {
   const time = relativeTime(updatedAt, nowMs);
   return time === "" ? NO_TIME : time;
-}
-
-/** `text` followed by the blank columns that bring it to `columns` display columns. */
-function padToColumns(text: string, columns: number): string {
-  return text + " ".repeat(Math.max(0, columns - displayWidth(text)));
-}
-
-/** The width of the widest of `texts`, in display columns. */
-function widestWidth(texts: readonly string[]): number {
-  return texts.reduce((widest, text) => Math.max(widest, displayWidth(text)), 0);
 }
 
 /**
@@ -76,8 +66,8 @@ export function formatSessionsListing(rows: readonly ChatSessionRow[], nowMs: nu
   if (rows.length === 0) return NO_SESSIONS;
   const titles = rows.map(titleCell);
   const times = rows.map((row) => timeCell(row.updatedAt, nowMs));
-  const titleColumns = widestWidth(titles);
-  const timeColumns = widestWidth(times);
+  const titleColumns = widestColumns(titles);
+  const timeColumns = widestColumns(times);
   return rows
     .map((row, at) => {
       const title = padToColumns(titles[at] ?? "", titleColumns);

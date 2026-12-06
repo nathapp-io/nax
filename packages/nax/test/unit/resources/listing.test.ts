@@ -273,4 +273,32 @@ describe("formatPluginsListing", () => {
     expect(lines).toContain("kit       resources");
     expect(lines).toContain("longname  loop-handlers");
   });
+  /** The display column a line's `text` starts at, counting from 0. */
+  function textColumn(line: string, text: string): number {
+    return displayWidth(line.slice(0, line.indexOf(text)));
+  }
+  test("B2 nax plugin names are padded by display columns, so Unicode names align", () => {
+    const lines = resources
+      .formatPluginsListing(buildResourceCatalog([]), [
+        { name: "kit", provides: ["resources"] },
+        { name: "日本", provides: ["loop-handlers"] },
+      ])
+      .split("\n");
+    const kit = lines.find((line) => line.startsWith("kit ")) ?? "";
+    const wide = lines.find((line) => line.startsWith("日本")) ?? "";
+    expect(kit).toBe("kit   resources");
+    expect(wide).toBe("日本  loop-handlers");
+    expect(textColumn(kit, "resources")).toBe(6);
+    expect(textColumn(wide, "loop-handlers")).toBe(6);
+  });
+  test("B2 package ids are padded by display columns, so Unicode ids align", () => {
+    const wide: ResourcePackage = { ...emptyPackage("日本@m"), hooks: [hookDeclaration("/w/hooks.json")] };
+    const listing = resources.formatPluginsListing(buildResourceCatalog([{ ...pkg, hooks: [] }, wide]), []);
+    const declared = packageLineOf(listing, "sp@m") ?? "";
+    const hooked = packageLineOf(listing, "日本@m") ?? "";
+    expect(declared).toBe("sp@m    skills 1, agents 2, mcp 1");
+    expect(hooked).toBe("日本@m  hooks 1 (not run by nax)");
+    expect(countsColumn(declared, "skills")).toBe(8);
+    expect(countsColumn(hooked, "hooks")).toBe(8);
+  });
 });
