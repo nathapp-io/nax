@@ -189,6 +189,59 @@ describe("connectMcp", () => {
     await connection.close();
   });
 
+  test("two connections that share an outputSchema $id each validate against their own schema", async () => {
+    // The SDK's validator resolves a schema that carries an `$id` through its engine's
+    // `getSchema($id)` before compiling it, so one validator shared by every connection
+    // would let the first server's schema answer the second server's `$id`.
+    const numericSchema = {
+      $id: "https://fixture.invalid/shape.json",
+      type: "object",
+      properties: { n: { type: "number" } },
+      required: ["n"],
+    };
+    const stringSchema = {
+      $id: "https://fixture.invalid/shape.json",
+      type: "object",
+      properties: { n: { type: "string" } },
+      required: ["n"],
+    };
+    const numeric = await inMemoryServer([{ name: "shape", outputSchema: numericSchema, structuredContent: { n: 3 } }]);
+    const textual = await inMemoryServer([
+      { name: "label", outputSchema: stringSchema, structuredContent: { n: "ok" } },
+      {
+        name: "wrong",
+        outputSchema: stringSchema,
+        run: async () => ({
+          content: [{ type: "text", text: "label failed" }],
+          structuredContent: { n: 42 },
+          isError: true,
+        }),
+      },
+    ]);
+    cleanups.push(
+      () => numeric.server.close(),
+      () => textual.server.close(),
+    );
+    const transports = [numeric.clientTransport, textual.clientTransport];
+    _mcpTransportDeps.create = () => {
+      const transport = transports.shift();
+      if (transport === undefined) throw new Error("no fixture transport left");
+      return { transport, pid: () => null, stderrTail: () => "" };
+    };
+    const first = await connectMcp(CONFIG, OPTS);
+    cleanups.push(() => first.close());
+    // The first connection compiles `shape.json` as the numeric schema.
+    expect((await first.call("shape", {}, CALL)).isError).toBe(false);
+    const second = await connectMcp(CONFIG, OPTS);
+    cleanups.push(() => second.close());
+    // A string payload is valid for the second server's own schema…
+    expect(await second.call("label", {}, CALL)).toEqual({ text: "ran label", isError: false, bytesBeforeCap: 9 });
+    // …and a number is not, including in an isError result the wrapper validates itself.
+    const error = await second.call("wrong", {}, CALL).catch((e: unknown) => e);
+    assertCaughtInstanceOf(error, McpCallError);
+    expect(error.message).toMatch(/does not match the tool's output schema/);
+  });
+
   test("an isError result whose structuredContent does not match the outputSchema throws McpCallError", async () => {
     // SDK v2 skips outputSchema validation when isError is true; v1 validated a supplied
     // structuredContent either way. The migration must not turn a mismatch into data.
