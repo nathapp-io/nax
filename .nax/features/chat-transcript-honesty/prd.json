@@ -3,7 +3,7 @@
   "feature": "chat-transcript-honesty",
   "branchName": "feat/chat-transcript-honesty",
   "createdAt": "2026-12-06T07:02:33.469Z",
-  "updatedAt": "2026-12-06T07:17:56.992Z",
+  "updatedAt": "2026-12-06T07:27:59.454Z",
   "userStories": [
     {
       "id": "US-001",
@@ -99,14 +99,17 @@
         "tool-cards"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Three existing source files gain a format reader, barrel export and small collapsed error branch. The rule enforcement and session delivery machinery remain untouched; tests exercise the real builder and outer toolCardModel seam first."
+        "reasoning": "Three existing source files gain a format reader, barrel export and small collapsed error branch. The rule enforcement and session delivery machinery remain untouched; tests exercise the real builder and outer toolCardModel seam first.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/prompts/builders/rules-index-builder.ts",
@@ -125,7 +128,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "8c8a6b031cb1430d1732ed12faae8979875e9c9d"
     },
     {
       "id": "US-003",
