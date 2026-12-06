@@ -3,7 +3,7 @@
   "feature": "chat-polish",
   "branchName": "feat/chat-polish",
   "createdAt": "2026-12-06T02:07:42.216Z",
-  "updatedAt": "2026-12-06T02:07:42.216Z",
+  "updatedAt": "2026-12-06T02:26:52.820Z",
   "userStories": [
     {
       "id": "US-001",
@@ -30,14 +30,17 @@
         "tool-card"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "simple",
         "testStrategy": "tdd-simple",
-        "reasoning": "Two existing leaf/consumer modules get a small additive helper and three changed string literals, plus three assertion updates; the only difficulty is the 600/600 line budget on tool-card.ts, which needs no new abstraction."
+        "reasoning": "Two existing leaf/consumer modules get a small additive helper and three changed string literals, plus three assertion updates; the only difficulty is the 600/600 line budget on tool-card.ts, which needs no new abstraction.",
+        "initialComplexity": "simple",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/card-text.ts",
@@ -50,10 +53,6 @@
         "`splitLines(\"a\\n\\n\")` still returns `[\"a\", \"\"]`: the new helper sits beside `splitLines` and leaves its one-trailing-newline rule unchanged.",
         "`contentLines` of a text whose only content is at the start keeps every inner line, so a result with a deliberate blank line between two outputs still draws that blank row."
       ],
-      "outOfScope": [
-        "The todo panel's rows and header (US-003): this story changes only the card's summary text, not `todoPanelLines`.",
-        "Tool results, stored transcripts and model-facing text do not change: `contentLines` is display-only and the stored preview string is untouched."
-      ],
       "modifiedFiles": [
         {
           "path": "packages/nax/test/unit/tui/chat/tool-card-todo.test.ts",
@@ -61,7 +60,15 @@
         }
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "1d711ea1c0024adbf822ff9e3ef48cd4e96510d8",
+      "outOfScope": [
+        "The todo panel's rows and header (US-003): this story changes only the card's summary text, not `todoPanelLines`.",
+        "Tool results, stored transcripts and model-facing text do not change: `contentLines` is display-only and the stored preview string is untouched."
+      ]
     },
     {
       "id": "US-002",
@@ -120,13 +127,14 @@
         "`wrap` of `hello world` at width 20 still returns one row whose text is `hello world`: ordinary prose that fits is untouched by the break-point rule.",
         "`diffRows` of a line whose sanitized text carries a newline, at a width that fits the flattened text, returns one row in which the newline renders as a space."
       ],
-      "outOfScope": [
-        "`layout-lines.ts` `wrapText` and `cutWord` keep their current hard cut of an over-wide word; break points apply only to `wrap.ts` `fill`.",
-        "Fenced code blocks keep wrapping by display width (`wrapCode`), never at break characters.",
-        "Diff lines are cut by display width when they do not fit, never at word or break-character boundaries, and get no line numbers."
-      ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "outOfScope": [
+        "`layout-lines.ts` `wrapText` and `cutWord` keep their current hard cut of an over-wide word; break points apply only to `wrap.ts` `fill`."
+      ]
     },
     {
       "id": "US-003",
@@ -170,10 +178,6 @@
         "`todoPanelLines` with a `maxRows` above `TODO_PANEL_MAX_ROWS` still draws at most 6 rows, so the panel's cap and the screen's row allocation stay unchanged.",
         "`todoPanelRows` of an `undefined` list returns no rows, so an empty session draws no header row."
       ],
-      "outOfScope": [
-        "The todo panel's row allocation, maximum rows and windowing do not change, and no blank row is added above it.",
-        "The todo card's own title and summary text (US-001) are untouched by this story."
-      ],
       "modifiedFiles": [
         {
           "path": "packages/nax/test/unit/tui/chat/layout-todo.test.ts",
@@ -181,7 +185,13 @@
         }
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "outOfScope": [
+        "The todo card's own title and summary text (US-001) are untouched by this story."
+      ]
     },
     {
       "id": "US-004",
@@ -237,11 +247,6 @@
         "`formatSessionsListing` of two rows whose titles are both null prints each `untitled <first 8 of id>` title on its own line with the time columns aligned.",
         "`formatPluginsListing` keeps the order of package lines, diagnostic lines, the hooks note and the nax plugin section, with diagnostic lines and the hooks note text unchanged."
       ],
-      "outOfScope": [
-        "`/sessions` keeps the host's row order and adds no sorting, filtering or paging; `/resume` still takes the full id.",
-        "`nax plugins` and every CLI output outside the chat are unchanged except through the shared `formatPluginsListing`.",
-        "Listings stay at column 0 under their bold title; no listing gains an indent."
-      ],
       "modifiedFiles": [
         {
           "path": "packages/nax/test/ui/chat/slash-commands.test.tsx",
@@ -253,7 +258,10 @@
         }
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1
     },
     {
       "id": "US-005",
@@ -301,12 +309,6 @@
         "`helpPickerModel({})` has `COMMANDS.length + 1 + CHAT_KEYS.length` (34) entries, so the heading plus fifteen keys follow the built-ins with no spacer entry.",
         "`pickerLayout` of the help picker at a budget that draws every entry still draws its closing rule row with no cue text, and the row count it reports equals the rows it draws."
       ],
-      "outOfScope": [
-        "The help cue adds no keys and no rows; scrolling the overlay works exactly as today.",
-        "Only the `/help` overlay gets the withheld-rows cue; the model, mode, effort, resume and jobs pickers keep their plain closing rule, and no picker title changes.",
-        "`docs/guides/chat.md` keeps its `ctrl+b ctrl+b` wording; the shorter `(twice in tmux)` help text is deliberate and the guide is not edited by this feature.",
-        "`pickerRows` and `measurePicker` are unchanged, and the entry window is not re-sized by the cue."
-      ],
       "modifiedFiles": [
         {
           "path": "packages/nax/test/unit/tui/chat/help-text.test.ts",
@@ -326,7 +328,13 @@
         }
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "outOfScope": [
+        "`pickerRows` and `measurePicker` are unchanged, and the entry window is not re-sized by the cue."
+      ]
     }
   ],
   "analysis": "## Where the code lives\n\nEvery file this feature touches is under `packages/nax`. The chat screen's pure layout/model layer is `packages/nax/src/tui/chat/`; the plugins listing is `packages/nax/src/resources/listing.ts` and the `/sessions` case is in `packages/nax/src/tui/chat/slash-commands.ts`. Nothing a model sees changes: tool results, transcripts, session storage and the catalog are untouched — these are display-only edits reachable through `toolCardModel`/`layoutTranscript` and the mounted `ChatApp`.\n\n### Files to modify (with the baseline code each one replaces)\n\n- `packages/nax/src/tui/chat/card-text.ts:14` `splitLines` — a leaf module (imports nothing at all, see its header at `card-text.ts:1-9`), so `contentLines` is added here as a sibling and stays cycle-free. It removes only ONE trailing newline today, which is the F6 cause.\n- `packages/nax/src/tui/chat/tool-card.ts:298` `textLines` (`text.trim() === \"\" ? [] : splitLines(text)`) — the only consumer that must change for F6; it also feeds provider results (`tool-card.ts:377`) and agent answers (`tool-card.ts:494`), which the spec applies the fix to on purpose.\n- `packages/nax/src/tui/chat/tool-card.ts:542` `todoSummary` — three literals `Todo · updated`, `Todo · cleared`, `Todo · done/total`; the duplicate title against `TITLES` (`tool-card.ts:89`) is F12.\n- `packages/nax/src/tui/chat/wrap.ts:263` `fill` (private; fed by `splitWords` at `wrap.ts:181` and `glyphPieces`, reached through `wrap` and `wrapSpans`) — greedy word wrap over `Glyph`/`Word` internals that splits only at spaces and cuts a wider word glyph by glyph, which is F7. `fill` is shared by card rows, reply paragraphs and headings, table cells, the job panel and choice questions.\n- `packages/nax/src/tui/chat/layout.ts:262` `toolDiffLines` plus the private `diffStyle` at `layout.ts:253` — F8; both move to a new `layout-diff.ts` (the same shape as the existing `tool-card-diff.ts:1-10`, which was itself split out for the 600-line budget). `layout.ts` imports `DiffLine` from `./tool-card` (`layout.ts:68`), which re-exports it from `tool-card-diff.ts`; the new module should import it from `./tool-card-diff` to keep the leaf direction.\n- `packages/nax/src/tui/chat/layout-todo.ts:61` `todoPanelLines` and `TodoGlyphs` at `:12` — F13; header at column 0, items at column 1, no rule, no colour.\n- `packages/nax/src/tui/chat/todo-panel.ts:10` `todoPanelRows` — returns `readonly string[]` today; must return `readonly StyledLine[]`. Its only call sites are `ChatApp.tsx:489` (`.length`, unchanged), `ChatApp.tsx:512`, and the `FixedRow` map at `ChatApp.tsx:1425-1430` which draws `line={[{ text }]}` and becomes `line={row}`.\n- `packages/nax/src/tui/chat/slash-commands.ts:408` the `sessions` case — loops `await host.listSessions()` and calls `show` once per row, printing nothing when the list is empty (F14). `sessionTitleText` is imported at `slash-commands.ts:12` and used ONLY at `:411`, so after the move to `session-listing.ts` that import must go or lint fails on an unused import.\n- `packages/nax/src/resources/listing.ts:55` `packageLines`, `:78` `packageCounts`, `:94` `formatPluginsListing` — F15; `packageCounts` prints all four counts including zeros and `packageLines` pads nothing.\n- `packages/nax/src/tui/chat/help-text.ts:2` `CHAT_KEYBOARD_HELP` — a ten-line literal string with several `key  action` pairs per line (F16).\n- `packages/nax/src/tui/chat/help-picker.ts:56` private `keyboardEntries()` — one picker entry per line of that block; `KEYBOARD_LINES`/`KEYBOARD_HEADING` at `:40-42`.\n- `packages/nax/src/tui/chat/Picker.tsx:219` `pickerLayout` — the closing row is `ruleRow(options.theme, columns)`; the help kind needs a withheld-rows cue. `windowStart` (`:200`), `visibleEntries` (`:169`), `fixedRows`, `measurePicker` and `pickerRows` must not change.\n\n### Symbols read unchanged (verify before use)\n\n`cardIndent(theme)` (`layout-lines.ts:234`, five columns at the default glyphs — `resultPrefix` at `:229` is `  ⎿  `), `prefixedLine` (`:203`), `oneLine` (`:214`), `singleRow` (`:225`), `LayoutContext` (`layout-lines.ts:23`), `chunkSpans` (in `wrap.ts`, cuts styled spans into rows by display width keeping every space), `DiffLine`/`diffLines` (`tool-card-diff.ts`), `SpanStyle` (exported by `wrap.ts`), `relativeTime` (`relative-time.ts`), `sessionTitleText` (`src/chat/session-title.ts:4`), `ChatSessionRow` (`src/chat/chat-host-types.ts:75`), `displayWidth`/`sanitizeText` (`styled-line.ts`), and `theme.glyphs.rule` (`theme.ts:69`, `─` and ASCII `-`).\n\n### Size gates (real, and they constrain the design)\n\n`packages/repo-tooling/scripts/check-file-sizes.ts` scans only `src/**/*.ts` (limit 600, failing on `lines > 600`) and `test/**/*.test.ts` (limit 800) — `.tsx` files, `src` or `test`, are not scanned at all. So:\n- `packages/nax/src/tui/chat/tool-card.ts` is exactly 600 lines and is NOT in `packages/nax/scripts/baselines/file-sizes-baseline.json`, so line 601 fails CI. The `contentLines` symbol must join the existing `./card-text` import (`tool-card.ts:13`) rather than a new import statement, and the `todoSummary` rewrite must not grow the function.\n- `ChatApp.tsx` is 1551 lines and the gate does not see it, but the design still requires net-zero lines: change `line={[{ text }]}` to `line={row}` in place, add no row, no helper and no import.\n- Every new module is a new file in the 600-line scope; keep them single-purpose.\n\n### Test surface\n\nThe pipeline runs `bun run typecheck`, `bun run lint` and `bun run test` from `packages/nax`. Affected existing suites: `test/unit/tui/chat/{tool-card-todo,tool-card-bash,wrap,layout,layout-todo,todo-panel,help-text,help-picker}.test.ts`, `test/unit/resources/listing.test.ts`, and `test/ui/chat/{chat-todo-panel,chat-help-overlay-keys,chat-steering,slash-commands}.test.tsx`. The spec pins exactly which of those assertions change; every other assertion in them is a regression anchor and must keep passing. Two of them are count-sensitive in a way that is easy to miss: `chat-help-overlay-keys.test.tsx` pins `HELP_ENTRIES` length 28 and `chat-steering.test.tsx` pins a 80x40 terminal — both must move to 34 and 80x50 once the keyboard entries grow from 9 to 15, or the help overlay silently withholds the row they assert. `test:coverage` is not part of the pipeline but is a per-file CI floor, which is why the two new modules get their own test files.\n\n### Risks and ordering\n\nAll five stories are independent (no dependencies) and touch mostly disjoint files, so they can run in parallel; the only shared file is `layout.ts` (US-002 only) and `ChatApp.tsx` (US-003 only). Real risks: (1) `tool-card.ts` at 600/600 — an added line breaks a gate invisible to the unit tests; (2) `todoPanelRows` changing its return type is an in-package API change with exactly one consumer (`ChatApp.tsx`); (3) the help overlay growing to 34 entries changes which rows fit at 80x24 and 80x40, so two `.tsx` UI tests must be resized rather than asserted against a withheld row; (4) `fill` is shared, so a regression there reaches every wrap in the chat — hence the explicit regression ACs on words that fit and on kept leading/trailing spaces.",
