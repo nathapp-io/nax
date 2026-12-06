@@ -3,7 +3,7 @@
   "feature": "chat-overlays",
   "branchName": "feat/chat-overlays",
   "createdAt": "2026-12-06T13:29:35.660Z",
-  "updatedAt": "2026-12-06T13:52:20.224Z",
+  "updatedAt": "2026-12-06T14:02:06.410Z",
   "userStories": [
     {
       "id": "US-001",
@@ -157,14 +157,17 @@
         "sessions"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Two source modules change using pure formatting and existing row-selection patterns; strict isolation follows the session-related security override for resume-session rows and metadata preservation."
+        "reasoning": "Two source modules change using pure formatting and existing row-selection patterns; strict isolation follows the session-related security override for resume-session rows and metadata preservation.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/picker-model.ts",
@@ -180,7 +183,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "ae0d27a5839259ca6d890531657e1f3f4ca871d3"
     },
     {
       "id": "US-004",
