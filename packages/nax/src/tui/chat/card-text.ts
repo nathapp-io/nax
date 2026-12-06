@@ -16,6 +16,13 @@ export function splitLines(text: string): readonly string[] {
   return body === "" ? [] : body.split("\n");
 }
 
+/** A text's content lines, with trailing blank lines removed and inner blank lines kept. */
+export function contentLines(text: string): readonly string[] {
+  const lines = [...splitLines(text)];
+  while (lines.length > 0 && lines.at(-1)?.trim() === "") lines.pop();
+  return lines;
+}
+
 /** The first of a value's lines, or the value itself when it has one; undefined for no value. */
 export function firstLine(value: string | undefined): string | undefined {
   return value?.split(/\r\n|[\r\n]/)[0];
