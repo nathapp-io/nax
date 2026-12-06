@@ -13,11 +13,15 @@
  * commands with nothing between them: the picker draws one row per entry, and an empty spacer
  * would have to be an entry the pointer could land on.
  *
+ * One row per key is the third thing (US-005): a row holding several `key  action` pairs
+ * aligns none of them, so each key gets a row of its own with its key padded to the widest
+ * (`shift+up/down`, thirteen columns) and its action two columns after.
+ *
  * `summary` is the note under the rows: `helpSummary` builds it from the catalog the menu lists,
  * so `/help` counts the rows `/` would offer rather than every copy a package ships.
  */
 import type { ChatHost } from "@/chat";
-import { CHAT_KEYBOARD_HELP, resourceHelp } from "./help-text";
+import { CHAT_KEYBOARD_HELP, CHAT_KEYS, resourceHelp } from "./help-text";
 import type { PickerEntry, PickerModel } from "./picker-model";
 import { acpBrainOf, COMMAND_DESCRIPTIONS, COMMANDS } from "./slash-commands";
 import { catalogMenuEntries } from "./slash-menu";
@@ -35,9 +39,14 @@ const SLASH = "/";
  */
 const BUILTIN_LABEL_COLUMNS = Math.max(...COMMANDS.map((name) => name.length + SLASH.length));
 
-/** The keyboard block's own lines: its heading first, then one row per key. */
-const KEYBOARD_LINES = CHAT_KEYBOARD_HELP.split("\n");
-const KEYBOARD_HEADING = KEYBOARD_LINES[0] ?? "";
+/**
+ * The columns every keyboard key is padded to: the widest one, `shift+up/down`. Read from
+ * `CHAT_KEYS` for the same reason the built-in column is read from `COMMANDS`.
+ */
+const KEY_COLUMNS = Math.max(...CHAT_KEYS.map((entry) => entry.key.length));
+
+/** The keyboard block's own heading: the row that separates the commands from the keys. */
+const KEYBOARD_HEADING = CHAT_KEYBOARD_HELP.split("\n")[0] ?? "";
 
 /**
  * One row per built-in, in `COMMANDS` order: its slash name as the value a choice names, the
@@ -52,9 +61,13 @@ function builtinEntries(): readonly PickerEntry[] {
   }));
 }
 
-/** The keyboard rows: every line of the block after its heading, in the block's own order. */
+/**
+ * The keyboard rows: one per `CHAT_KEYS` entry, its key padded to `KEY_COLUMNS`, two columns
+ * and its action — so every action starts in the same column. A keyboard row carries no
+ * `detail`, so it never widens the column the built-ins' descriptions are measured against.
+ */
 function keyboardEntries(): readonly PickerEntry[] {
-  return KEYBOARD_LINES.slice(1).map((line) => ({ value: "", label: line }));
+  return CHAT_KEYS.map((entry) => ({ value: "", label: `${entry.key.padEnd(KEY_COLUMNS)}  ${entry.action}` }));
 }
 
 /**

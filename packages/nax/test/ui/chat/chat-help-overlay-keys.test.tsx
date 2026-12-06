@@ -1,12 +1,13 @@
 /**
  * US-004 — paging the pickers, and running a command chosen from the `/help` overlay.
  *
- * The overlay lists twenty-eight rows: eighteen built-ins, the `Keyboard` heading and nine key
- * rows. A 24-row terminal draws fewer of them than that, so it is the overlay's own window —
- * not the list — that pageUp and pageDown move through, one window at a time. The other half of
- * the story is what Return does on a row that names a command: it closes the overlay and runs
- * the line the row names through the same submit path a typed line takes. A row whose value is
- * empty — the `Keyboard` heading and every key under it — only closes; nothing is sent.
+ * The overlay lists thirty-four rows: eighteen built-ins, the `Keyboard` heading and fifteen
+ * key rows. A 24-row terminal draws fewer of them than that, so it is the overlay's own window —
+ * not the list — that pageUp and pageDown move through, one window at a time, and the closing
+ * rule says how many rows the window withholds. The other half of the story is what Return does
+ * on a row that names a command: it closes the overlay and runs the line the row names through
+ * the same submit path a typed line takes. A row whose value is empty — the `Keyboard` heading
+ * and every key under it — only closes; nothing is sent.
  *
  * Every frame here is the screen's own output at 80x24, the terminal size the story is about.
  * Keys are the sequences a terminal sends, the rows are read back off the frame, and the host
@@ -40,8 +41,8 @@ const MODEL_TITLE = "Switch model";
 const MODE_TITLE = "Permission mode";
 /** The placeholder an idle prompt draws: the screen's proof that the input is back. */
 const INPUT_PLACEHOLDER = 'Try "explain how nax run picks a model" · / for commands';
-/** The overlay's last row: what paging to the end has to land on. */
-const LAST_KEYBOARD_ROW = "up  edit queued messages (empty prompt)";
+/** The overlay's last row: `up` padded to thirteen key columns, two spaces, then its action. */
+const LAST_KEYBOARD_ROW = `up${" ".repeat(13)}edit queued messages (empty prompt)`;
 /** The overlay's rows in list order, so a case can say which row the pointer should be on. */
 const HELP_ENTRIES = helpPickerModel({}).entries;
 
@@ -94,13 +95,13 @@ function mountAt(options: Parameters<typeof mount>[0] = {}) {
 }
 
 describe("paging the help overlay at 80x24", () => {
-  test("AC-1 the overlay draws fewer than 28 help entry rows", async () => {
+  test("AC-1 the overlay draws fewer than 34 help entry rows", async () => {
     const ui = mountAt();
     await ui.resize(80, 24);
     await ui.submit("/help");
     const drawn = ui.helpRows();
-    // The whole list is 28 rows, so a shorter window is what makes paging mean anything.
-    expect(HELP_ENTRIES).toHaveLength(28);
+    // The whole list is 34 rows, so a shorter window is what makes paging mean anything.
+    expect(HELP_ENTRIES).toHaveLength(34);
     expect(drawn.length).toBeGreaterThan(0);
     expect(drawn.length).toBeLessThan(HELP_ENTRIES.length);
   });
@@ -131,7 +132,7 @@ describe("paging the help overlay at 80x24", () => {
     const ui = mountAt();
     await ui.resize(80, 24);
     await ui.submit("/help");
-    // Two pages reach past the end of a 28-row list drawn a window at a time; the clamp the
+    // Two pages reach past the end of a 34-row list drawn a window at a time; the clamp the
     // arrows use then holds the pointer on the last row however many more arrive.
     for (let page = 0; page < 4; page++) ui.press(PAGE_DOWN);
     expect(pointerRow(ui.helpRows())).toBe(`${POINTER} ${LAST_KEYBOARD_ROW}`);
@@ -139,6 +140,17 @@ describe("paging the help overlay at 80x24", () => {
     ui.press(PAGE_DOWN);
     expect(pointerRow(ui.helpRows())).toBe(`${POINTER} ${LAST_KEYBOARD_ROW}`);
     expect(HELP_ENTRIES.at(-1)?.label).toBe(LAST_KEYBOARD_ROW);
+  });
+
+  test("AC-13 the closing rule says how many rows the window withholds", async () => {
+    const ui = mountAt();
+    await ui.resize(80, 24);
+    await ui.submit("/help");
+    // The overlay is a block of text with no paging affordance of its own, so the rule under
+    // the window is the only row that says rows were withheld — and which side of it they are.
+    const rule = ui.rows().find((row) => row.startsWith("── ") && row.includes("more below"));
+    assertDefined(rule, "the help overlay's closing rule with its withheld-rows cue");
+    expect(rule).toContain("more below");
   });
 });
 
