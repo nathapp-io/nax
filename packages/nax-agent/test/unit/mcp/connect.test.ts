@@ -189,6 +189,63 @@ describe("connectMcp", () => {
     await connection.close();
   });
 
+  test("an isError result whose structuredContent does not match the outputSchema throws McpCallError", async () => {
+    // SDK v2 skips outputSchema validation when isError is true; v1 validated a supplied
+    // structuredContent either way. The migration must not turn a mismatch into data.
+    const { connection, fixture } = await connectTo([
+      {
+        name: "count",
+        outputSchema: { type: "object", properties: { n: { type: "number" } }, required: ["n"] },
+        run: async () => ({
+          content: [{ type: "text", text: "count failed" }],
+          structuredContent: { n: "not a number" },
+          isError: true,
+        }),
+      },
+    ]);
+    const error = await connection.call("count", {}, CALL).catch((e: unknown) => e);
+    assertCaughtInstanceOf(error, McpCallError);
+    expect(error.message).toMatch(/does not match the tool's output schema/);
+    expect(fixture.calls.map((c) => c.name)).toEqual(["count"]);
+    await connection.close();
+  });
+
+  test("an isError result with no structuredContent is data, not a throw", async () => {
+    const { connection } = await connectTo([
+      {
+        name: "count",
+        outputSchema: { type: "object", properties: { n: { type: "number" } }, required: ["n"] },
+        run: async () => ({ content: [{ type: "text", text: "count failed" }], isError: true }),
+      },
+    ]);
+    expect(await connection.call("count", {}, CALL)).toEqual({
+      text: "count failed",
+      isError: true,
+      bytesBeforeCap: 12,
+    });
+    await connection.close();
+  });
+
+  test("an isError result whose structuredContent matches the outputSchema is data", async () => {
+    const { connection } = await connectTo([
+      {
+        name: "count",
+        outputSchema: { type: "object", properties: { n: { type: "number" } }, required: ["n"] },
+        run: async () => ({
+          content: [{ type: "text", text: "count failed" }],
+          structuredContent: { n: 1 },
+          isError: true,
+        }),
+      },
+    ]);
+    expect(await connection.call("count", {}, CALL)).toEqual({
+      text: "count failed",
+      isError: true,
+      bytesBeforeCap: 12,
+    });
+    await connection.close();
+  });
+
   test("an outputSchema that cannot be compiled connects, then fails the call before the request", async () => {
     const { connection, fixture } = await connectTo([
       // `pattern: "["` is a valid JSON Schema shape and an invalid regular expression: the

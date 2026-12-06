@@ -10,10 +10,17 @@
  * that tool's `outputSchema`, and compiles it lazily on the call, so an
  * `outputSchema` the validator rejects costs that one tool its calls rather
  * than the connection its listing. No private member of `Client` is read.
+ *
+ * Two v2 behaviours are restored in this wrapper rather than inherited: v2
+ * dropped v1's refusal of a `taskSupport: "required"` tool (`assertCallable`),
+ * and it skips `outputSchema` validation for an `isError` result, where v1
+ * validated a supplied `structuredContent` either way
+ * (`assertErrorStructuredContent`).
  */
 
 import type { Tool } from "@modelcontextprotocol/client";
 import { Client, SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv";
 import { ListToolsResultSchema, ToolSchema } from "@modelcontextprotocol/core";
 import { z } from "zod";
 import { McpCallError, McpConnectError } from "#src/mcp/errors";
@@ -130,6 +137,58 @@ function assertCallable(name: string, definition: Tool | undefined): void {
   );
 }
 
+type OutputSchema = NonNullable<Tool["outputSchema"]>;
+type OutputValidator = (input: unknown) => { readonly valid: boolean; readonly errorMessage: string | undefined };
+
+/**
+ * The JSON-Schema engine every `Client` here is built with, so the wrapper's own
+ * validation (below) runs on the very instance the SDK compiles a tool's
+ * `outputSchema` with — the same `$id` cache, the same dialect dispatch. It is
+ * the class the SDK's Node shim defaults to, and nax-agent's runtime is Node;
+ * constructing it is free, because the ajv engine and its formats are created
+ * on the first `getValidator` call.
+ */
+const jsonSchemaValidator = new AjvJsonSchemaValidator();
+
+/** Compiled validators by schema identity; `null` records a schema the engine rejected. */
+const compiledOutputSchemas = new WeakMap<OutputSchema, OutputValidator | null>();
+
+function outputValidatorFor(schema: OutputSchema): OutputValidator | undefined {
+  const cached = compiledOutputSchemas.get(schema);
+  if (cached !== undefined) return cached ?? undefined;
+  let compiled: OutputValidator | undefined;
+  try {
+    compiled = jsonSchemaValidator.getValidator(schema);
+  } catch {
+    // The SDK compiled this same schema once already, before sending the call, so
+    // reaching here means the engine failed twice: report no validation rather than
+    // turn a result the call itself produced into a failure.
+  }
+  compiledOutputSchemas.set(schema, compiled ?? null);
+  return compiled;
+}
+
+/**
+ * v1 validated a supplied `structuredContent` against the tool's `outputSchema`
+ * whatever `isError` said; v2 returns an error result unvalidated, which would
+ * turn a mismatch v1 rejected into data. The error path is therefore validated
+ * here, with the same check the SDK applies to a successful result. An error
+ * result that carries no `structuredContent` stays allowed — v1 allowed that
+ * too, and so does the SDK's own rule.
+ */
+function assertErrorStructuredContent(name: string, raw: unknown, definition: Tool | undefined): void {
+  if (definition?.outputSchema === undefined || !isRaw(raw) || raw.isError !== true) return;
+  const structured = raw.structuredContent;
+  if (structured === undefined) return;
+  const validate = outputValidatorFor(definition.outputSchema);
+  if (validate === undefined) return;
+  const outcome = validate(structured);
+  if (outcome.valid) return;
+  throw new McpCallError(
+    `MCP call ${name} failed: Structured content does not match the tool's output schema: ${outcome.errorMessage ?? "validation failed"}`,
+  );
+}
+
 function listPage(client: Client, cursor: string | undefined, signal: AbortSignal, timeout: number) {
   return client.request(
     { method: "tools/list", ...(cursor !== undefined ? { params: { cursor } } : {}) },
@@ -186,7 +245,7 @@ function serverInstructions(client: Client): string | undefined {
 
 export async function connectMcp(config: McpTransportConfig, opts: ConnectMcpOptions): Promise<McpConnection> {
   const handle = createHandle(config);
-  const client = new Client({ name: opts.clientInfo.name, version: opts.clientInfo.version });
+  const client = new Client({ name: opts.clientInfo.name, version: opts.clientInfo.version }, { jsonSchemaValidator });
   const graceMs = opts.closeGraceMs ?? DEFAULT_CLOSE_GRACE_MS;
   const life = trackLife(client, config.kind);
   const deadline = AbortSignal.timeout(opts.timeoutMs);
@@ -241,9 +300,12 @@ async function callTool(
         ...(definition !== undefined ? { toolDefinition: definition } : {}),
       },
     );
+    // v2's own validation skipped this result: an `isError` result is returned
+    // unchecked, so the structured-content contract is enforced here.
+    assertErrorStructuredContent(name, raw, definition);
     return resultText(raw, opts.maxBytes);
   } catch (error) {
-    throw new McpCallError(`MCP call ${name} failed: ${messageOf(error)}`);
+    throw error instanceof McpCallError ? error : new McpCallError(`MCP call ${name} failed: ${messageOf(error)}`);
   }
 }
 
