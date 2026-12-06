@@ -148,6 +148,12 @@ describe("Bash expanded result", () => {
     expect(model.hiddenLines).toBe(0);
   });
 
+  test("F1 preserves the truncation notice for a blank-only result", () => {
+    const model = card({ input: { command: "ls" }, preview: "  \n... [truncated: showing 10 of 20 bytes]" }, true);
+    expect(texts(model)).toEqual(["$ ls", "… truncated · showing 10 of 20 bytes"]);
+    expect(model.summary.at(-1)?.tone).toBe("muted");
+  });
+
   test("AC-19 lists the whole command above the result", () => {
     expect(card({ input: { command: "cd /r && ls" }, preview: "l1\nl2" }, true).summary).toEqual([
       { text: "$ cd /r && ls", tone: "muted" },

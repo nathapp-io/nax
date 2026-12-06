@@ -486,7 +486,9 @@ function bashSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
   const commandRows = expanded ? bashCommandRowsFor(entry) : [];
   const result = resultOf(entry);
   const lines = textLines(result.body);
-  if (lines.length === 0 && result.body !== "" && result.body.trim() === "") return { shown: commandRows, hidden: 0 };
+  if (lines.length === 0 && result.body !== "" && result.body.trim() === "") {
+    return { shown: [...commandRows, ...truncationTail(result)], hidden: 0 };
+  }
   if (lines.length === 0) return withCommandRows(commandRows, emptyResult(result));
   return withCommandRows(commandRows, resultRows(result, lines, BASH_PREVIEW_LINES, expanded));
 }
