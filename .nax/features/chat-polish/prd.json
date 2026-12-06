@@ -3,7 +3,7 @@
   "feature": "chat-polish",
   "branchName": "feat/chat-polish",
   "createdAt": "2026-12-06T02:07:42.216Z",
-  "updatedAt": "2026-12-06T03:02:39.646Z",
+  "updatedAt": "2026-12-06T03:22:48.420Z",
   "userStories": [
     {
       "id": "US-001",
@@ -301,14 +301,17 @@
         "help"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "A data table plus a derived string, a padded-label entry builder and one conditional closing row inside an existing layout function — three source files, no new abstraction beyond a small interface, while the exact window arithmetic makes a test-first pass worthwhile."
+        "reasoning": "A data table plus a derived string, a padded-label entry builder and one conditional closing row inside an existing layout function — three source files, no new abstraction beyond a small interface, while the exact window arithmetic makes a test-first pass worthwhile.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/help-text.ts",
@@ -344,6 +347,7 @@
       "priorErrors": [],
       "priorFailures": [],
       "storyPoints": 1,
+      "storyGitRef": "36009b37e63f7f50fecc26153cdc6e58065c9465",
       "outOfScope": [
         "`pickerRows` and `measurePicker` are unchanged, and the entry window is not re-sized by the cue."
       ]
