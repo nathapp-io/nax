@@ -207,6 +207,22 @@ Measured against `codebase-memory-mcp`:
 Narrowing to three tools cuts the per-hop tax by ~64% (≈1,900 tokens/hop instead of
 ≈5,400). Grant the tools you expect to be called, not the whole surface.
 
+### Resource tools
+
+For each enabled MCP server, nax can also offer `<server>__list_resources` and
+`<server>__read_resource`. Both are read-only: the first lists resources and resource
+templates, and the second reads a resource by URI.
+
+These built-ins are offered only when the server advertised the `resources` capability
+in its initialize response **and** the MCP lock admits at least one of that server's own
+tools. A server that did not advertise resources is offered neither built-in resource
+tool, and a server with no lock-admitted tool is likewise not eligible. If `allowedTools`
+is set, it also filters these tools by their local names (`list_resources` and
+`read_resource`). A discovered server tool with either of those names wins the name: the
+matching built-in is omitted, even if the server tool is not admitted. Resource tools are
+built-ins rather than discovered server tools, so the MCP lock format and `nax mcp lock`
+are unchanged; they are not pinned or reported as withheld.
+
 ### Verifying it actually attached
 
 Three independent signals, in increasing strength:
