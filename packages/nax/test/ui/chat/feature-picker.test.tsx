@@ -55,6 +55,17 @@ function stubFeatures(names: readonly string[], modifiedMs: Readonly<Record<stri
   _featureListDeps.exists = async () => false;
 }
 
+/**
+ * A listing whose scan is the one thing still outstanding: `scan` is the case's own promise, and
+ * the per-row reads stay the sinks `stubFeatures` installs. A listing deferred this way settles on
+ * the turn its scan's promise resolves, rather than waiting on the filesystem's own reads — which
+ * one event-loop turn is not enough to guarantee.
+ */
+function deferredListing(scan: () => Promise<readonly string[]>): void {
+  stubFeatures([]);
+  _featureListDeps.specDirs = scan;
+}
+
 /** The frame as one string, for the assertions that are about a notice rather than a row. */
 const text = (ui: ReturnType<typeof mount>): string => ui.rows().join("\n");
 
@@ -150,7 +161,7 @@ describe("a feature listing that fails or settles late", () => {
 
   test("AC-23 a listing that settles after the picker closed opens nothing", async () => {
     const gate = Promise.withResolvers<readonly string[]>();
-    _featureListDeps.specDirs = () => gate.promise;
+    deferredListing(() => gate.promise);
     const ui = mount();
     await ui.submit("/feature");
     await ui.settle();
@@ -170,7 +181,7 @@ describe("a feature listing that fails or settles late", () => {
     const second = Promise.withResolvers<readonly string[]>();
     const reads = [first, second];
     let read = 0;
-    _featureListDeps.specDirs = () => reads[read++]?.promise ?? Promise.resolve([]);
+    deferredListing(() => reads[read++]?.promise ?? Promise.resolve([]));
     const ui = mount();
     await ui.submit("/feature");
     await ui.settle();
