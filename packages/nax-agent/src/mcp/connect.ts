@@ -4,9 +4,17 @@
  * caller's signal; a call honours its signal and timeout (reset on progress);
  * close is idempotent, bounded by closeGraceMs, and for stdio resolves only
  * once the process is gone. A failed connect is closed the same way.
+ *
+ * On SDK v2 the listed tool definitions are kept by name and passed back as the
+ * `toolDefinition` call option: `callTool` validates `structuredContent` against
+ * that tool's `outputSchema`, and compiles it lazily on the call, so an
+ * `outputSchema` the validator rejects costs that one tool its calls rather
+ * than the connection its listing. No private member of `Client` is read.
  */
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { ErrorCode, ListToolsResultSchema, McpError, ToolSchema } from "@modelcontextprotocol/sdk/types.js";
+
+import type { Tool } from "@modelcontextprotocol/client";
+import { Client, SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
+import { ListToolsResultSchema, ToolSchema } from "@modelcontextprotocol/core";
 import { z } from "zod";
 import { McpCallError, McpConnectError } from "#src/mcp/errors";
 import { resultText } from "#src/mcp/result-text";
@@ -86,33 +94,54 @@ const LenientListToolsSchema = ListToolsResultSchema.extend({
   tools: z.array(ToolSchema.extend({ annotations: z.record(z.string(), z.unknown()).optional() })),
 });
 
-async function listPage(client: Client, cursor: string | undefined, signal: AbortSignal, timeout: number) {
-  const page = await client.request(
+type ListedTool = z.infer<typeof LenientListToolsSchema>["tools"][number];
+
+/**
+ * What `callTool` needs from a listed entry: its `inputSchema` (SEP-2243 header
+ * mirroring) and its `outputSchema` (structured-content validation). Annotations
+ * play no part in a call, so they are not carried over — which is also why a
+ * malformed hint does not disable the tool.
+ */
+function toolDefinition(raw: ListedTool): Tool {
+  return {
+    name: raw.name,
+    inputSchema: raw.inputSchema,
+    ...(raw.description !== undefined ? { description: raw.description } : {}),
+    ...(raw.outputSchema !== undefined ? { outputSchema: raw.outputSchema } : {}),
+  };
+}
+
+function listPage(client: Client, cursor: string | undefined, signal: AbortSignal, timeout: number) {
+  return client.request(
     { method: "tools/list", ...(cursor !== undefined ? { params: { cursor } } : {}) },
     LenientListToolsSchema,
     { signal, timeout },
   );
-  // What Client.listTools does after its own request: the SDK reads these caches in callTool.
-  client["cacheToolMetadata"](page.tools);
-  return page;
 }
 
-async function listAll(client: Client, signal: AbortSignal, timeout: number): Promise<McpToolInfo[]> {
+async function listAll(
+  client: Client,
+  signal: AbortSignal,
+  timeout: number,
+): Promise<{ tools: McpToolInfo[]; definitions: Map<string, Tool> }> {
   const tools: McpToolInfo[] = [];
+  const definitions = new Map<string, Tool>();
   let cursor: string | undefined;
   do {
     const page = await listPage(client, cursor, signal, timeout);
     for (const raw of page.tools ?? []) {
       const info = toolInfo(raw);
-      if (info !== undefined) tools.push(info);
+      if (info === undefined) continue;
+      tools.push(info);
+      definitions.set(raw.name, toolDefinition(raw));
     }
     cursor = typeof page.nextCursor === "string" && page.nextCursor !== "" ? page.nextCursor : undefined;
   } while (cursor !== undefined);
-  return tools;
+  return { tools, definitions };
 }
 
 function connectFailure(error: unknown, deadline: AbortSignal, opts: ConnectMcpOptions, handle: TransportHandle) {
-  const timedOut = deadline.aborted || (error instanceof McpError && error.code === ErrorCode.RequestTimeout);
+  const timedOut = deadline.aborted || (error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout);
   const reason = timedOut ? `timed out after ${opts.timeoutMs} ms` : messageOf(error);
   const tail = handle.stderrTail().trim();
   return new McpConnectError(`MCP connect failed: ${reason}`, tail === "" ? undefined : tail);
@@ -158,8 +187,8 @@ export async function connectMcp(config: McpTransportConfig, opts: ConnectMcpOpt
       };
     }
     await client.connect(handle.transport, { signal, timeout: opts.timeoutMs });
-    const tools = await listAll(client, signal, opts.timeoutMs);
-    return liveConnection(config, client, handle, tools, {
+    const listed = await listAll(client, signal, opts.timeoutMs);
+    return liveConnection(config, client, handle, listed, {
       graceMs,
       life,
       instructions: serverInstructions(client),
@@ -170,16 +199,28 @@ export async function connectMcp(config: McpTransportConfig, opts: ConnectMcpOpt
   }
 }
 
-async function callTool(client: Client, name: string, input: unknown, opts: McpCallOptions) {
+async function callTool(
+  client: Client,
+  name: string,
+  input: unknown,
+  opts: McpCallOptions,
+  definition: Tool | undefined,
+) {
   try {
-    const raw = await client.callTool({ name, arguments: isRaw(input) ? { ...input } : {} }, undefined, {
-      signal: opts.signal,
-      timeout: opts.timeoutMs,
-      resetTimeoutOnProgress: true,
-      // The SDK sends a progressToken (so servers can report progress and reset
-      // the timeout) only when onprogress is set (shared/protocol.js:643-650).
-      onprogress: () => undefined,
-    });
+    const raw = await client.callTool(
+      { name, arguments: isRaw(input) ? { ...input } : {} },
+      {
+        signal: opts.signal,
+        timeout: opts.timeoutMs,
+        resetTimeoutOnProgress: true,
+        // The SDK sends a progressToken (so servers can report progress and reset
+        // the timeout) only when onprogress is set.
+        onprogress: () => undefined,
+        // The listed entry, so the SDK validates `structuredContent` against this
+        // tool's own `outputSchema` without a metadata cache.
+        ...(definition !== undefined ? { toolDefinition: definition } : {}),
+      },
+    );
     return resultText(raw, opts.maxBytes);
   } catch (error) {
     throw new McpCallError(`MCP call ${name} failed: ${messageOf(error)}`);
@@ -190,7 +231,7 @@ function liveConnection(
   config: McpTransportConfig,
   client: Client,
   handle: TransportHandle,
-  tools: readonly McpToolInfo[],
+  listed: { readonly tools: readonly McpToolInfo[]; readonly definitions: ReadonlyMap<string, Tool> },
   state: { readonly graceMs: number; readonly life: Life; readonly instructions: string | undefined },
 ): McpConnection {
   let closing: Promise<void> | undefined;
@@ -200,12 +241,12 @@ function liveConnection(
     get pid() {
       return handle.pid();
     },
-    tools,
+    tools: listed.tools,
     ...(state.instructions !== undefined ? { instructions: state.instructions } : {}),
     call(name, input, opts) {
       if (closing !== undefined || life.exited)
         return Promise.reject(new McpCallError(`MCP call ${name} failed: the connection is closed`));
-      return callTool(client, name, input, opts);
+      return callTool(client, name, input, opts, listed.definitions.get(name));
     },
     onClose(listener) {
       // An exit before anyone listened (spec §4.5, plan review I3) is still reported, once.

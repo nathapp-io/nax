@@ -1,14 +1,13 @@
 /**
  * The SDK transport for one McpTransportConfig (S5-5 spec §3.1). The only file
  * besides connect.ts that imports the SDK. stdio: the env is an overlay on the
- * SDK's default environment (SDK 1.30.0 already merges; passing it explicitly
- * keeps PATH if a later SDK stops), and stderr is piped with a bounded tail
- * kept for connect-failure messages, never inherited (stdout may carry ACP
- * frames). http: streamable HTTP with the configured headers.
+ * SDK's default environment (passing it explicitly keeps PATH if a later SDK
+ * stops merging), and stderr is piped with a bounded tail kept for
+ * connect-failure messages, never inherited (stdout may carry ACP frames).
+ * http: streamable HTTP with the configured headers.
  */
-import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { StreamableHTTPClientTransport, type Transport } from "@modelcontextprotocol/client";
+import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { McpTransportConfig } from "#src/mcp/types";
 
 export const STDERR_TAIL_BYTES = 512;

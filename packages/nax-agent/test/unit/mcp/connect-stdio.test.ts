@@ -36,6 +36,19 @@ const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 // Each case owns its server process, connection and cleanup. Concurrent cases
 // preserve the real process boundary while overlapping startup and grace waits.
 describe("connectMcp over stdio", () => {
+  test.concurrent("lists the fixture's tools and returns its text result", async () => {
+    const connection = await connectMcp(stdio([], { FIXTURE_VAR: "from-the-parent" }), OPTS);
+    let pid = -1;
+    try {
+      pid = await pidOf(connection);
+      expect(connection.tools.map((t) => t.name)).toEqual(["env", "pid", "crash"]);
+      expect((await connection.call("env", { name: "FIXTURE_VAR" }, CALL)).text).toBe("from-the-parent");
+    } finally {
+      await connection.close().catch(() => undefined);
+      killQuietly(pid);
+    }
+  }, 20_000);
+
   test.concurrent("env is an overlay: PATH survives and configured vars arrive", async () => {
     const connection = await connectMcp(stdio([], { FIXTURE_VAR: "x1" }), OPTS);
     let pid = -1;

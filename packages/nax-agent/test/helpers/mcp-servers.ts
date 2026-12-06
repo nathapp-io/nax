@@ -4,11 +4,14 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { createServer, type IncomingMessage } from "node:http";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { CallToolRequestSchema, type CallToolResult, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import {
+  type CallToolResult,
+  InMemoryTransport,
+  type ListToolsResult,
+  ProtocolError,
+  Server,
+  WebStandardStreamableHTTPServerTransport,
+} from "@modelcontextprotocol/server";
 
 export interface FixtureCtx {
   readonly signal: AbortSignal;
@@ -20,9 +23,32 @@ export interface FixtureTool {
   readonly name: string;
   readonly description?: string;
   readonly inputSchema?: Record<string, unknown>;
+  /** Listed verbatim as the tool's `outputSchema`; the key is absent when unset. */
+  readonly outputSchema?: Record<string, unknown>;
+  /** Returned by the default handler as the result's `structuredContent`; absent when unset. */
+  readonly structuredContent?: unknown;
   /** Listed verbatim as the tool's `annotations`; the key is absent when unset. Loosely typed so a test can send a malformed hint. */
   readonly annotations?: Record<string, unknown>;
   readonly run?: (args: Record<string, unknown>, ctx: FixtureCtx) => Promise<CallToolResult>;
+}
+
+/** A `tools/list` that answers a JSON-RPC error instead of a page. */
+export interface FixtureListError {
+  readonly code: number;
+  readonly message: string;
+}
+
+/**
+ * The page as the SDK types it. The implementation signature is deliberately
+ * the loose one: a fixture has to be able to list a tool the SDK's own types
+ * forbid — an `annotations.readOnlyHint` of `"yes"`, an `outputSchema` the
+ * JSON-Schema validator cannot compile — because surviving exactly that is what
+ * the lenient client listing exists for. Only the caller-facing signature is the
+ * SDK's.
+ */
+function wireTools(page: readonly Record<string, unknown>[]): ListToolsResult["tools"];
+function wireTools(page: readonly Record<string, unknown>[]): unknown {
+  return page;
 }
 
 export interface InMemoryFixture {
@@ -37,6 +63,7 @@ export async function inMemoryServer(
   tools: readonly FixtureTool[],
   pageSize = 1000,
   instructions?: string,
+  listError?: FixtureListError,
 ): Promise<InMemoryFixture> {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const server = new Server(
@@ -44,34 +71,41 @@ export async function inMemoryServer(
     { capabilities: { tools: {} }, ...(instructions !== undefined ? { instructions } : {}) },
   );
   const calls: { name: string; args: Record<string, unknown> }[] = [];
-  server.setRequestHandler(ListToolsRequestSchema, async (request) => {
+  server.setRequestHandler("tools/list", async (request) => {
+    if (listError !== undefined) throw new ProtocolError(listError.code, listError.message);
     const start = Number(request.params?.cursor ?? "0");
     const page = tools.slice(start, start + pageSize).map((t) => ({
       name: t.name,
       description: t.description ?? "",
       inputSchema: t.inputSchema ?? { type: "object", properties: {} },
+      ...(t.outputSchema !== undefined ? { outputSchema: t.outputSchema } : {}),
       ...(t.annotations !== undefined ? { annotations: t.annotations } : {}),
     }));
     const next = start + pageSize < tools.length ? String(start + pageSize) : undefined;
-    return { tools: page, ...(next !== undefined ? { nextCursor: next } : {}) };
+    return { tools: wireTools(page), ...(next !== undefined ? { nextCursor: next } : {}) };
   });
-  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+  server.setRequestHandler("tools/call", async (request, ctx) => {
     const args = request.params.arguments ?? {};
     calls.push({ name: request.params.name, args });
     const token = request.params._meta?.progressToken;
-    const ctx: FixtureCtx = {
-      signal: extra.signal,
+    const fixture: FixtureCtx = {
+      signal: ctx.mcpReq.signal,
       progress: async (n) => {
         if (token === undefined) return;
-        await extra.sendNotification({
+        await ctx.mcpReq.notify({
           method: "notifications/progress",
           params: { progressToken: token, progress: n },
         });
       },
     };
     const tool = tools.find((t) => t.name === request.params.name);
-    if (tool?.run === undefined) return { content: [{ type: "text", text: `ran ${request.params.name}` }] };
-    return tool.run(args, ctx);
+    if (tool?.run === undefined) {
+      return {
+        content: [{ type: "text", text: `ran ${request.params.name}` }],
+        ...(tool?.structuredContent !== undefined ? { structuredContent: tool.structuredContent } : {}),
+      };
+    }
+    return tool.run(args, fixture);
   });
   await server.connect(serverTransport);
   return { clientTransport, calls, server };
@@ -85,51 +119,43 @@ export interface HttpFixture {
   close(): Promise<void>;
 }
 
-function flatHeaders(req: IncomingMessage): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(req.headers).map(([k, v]) => [k, Array.isArray(v) ? v.join(",") : (v ?? "")]),
-  );
-}
-
 /** A stateful streamable-HTTP MCP server with one `echo` tool. */
 export async function httpServer(): Promise<HttpFixture> {
   const headers: Record<string, string>[] = [];
   let deletes = 0;
-  const transports = new Map<string, StreamableHTTPServerTransport>();
-  const http = createServer(async (req, res) => {
-    headers.push(flatHeaders(req));
-    if (req.method === "DELETE") deletes += 1;
-    const id = req.headers["mcp-session-id"];
-    let transport = typeof id === "string" ? transports.get(id) : undefined;
+  const transports = new Map<string, WebStandardStreamableHTTPServerTransport>();
+  const serve = async (request: Request): Promise<Response> => {
+    headers.push(Object.fromEntries(request.headers));
+    if (request.method === "DELETE") deletes += 1;
+    const id = request.headers.get("mcp-session-id");
+    let transport = id !== null ? transports.get(id) : undefined;
     if (transport === undefined) {
-      transport = new StreamableHTTPServerTransport({
+      transport = new WebStandardStreamableHTTPServerTransport({
         sessionIdGenerator: () => randomUUID(),
         onsessioninitialized: (sid) => {
           if (transport !== undefined) transports.set(sid, transport);
         },
       });
       const server = new Server({ name: "http-fixture", version: "1.0.0" }, { capabilities: { tools: {} } });
-      server.setRequestHandler(ListToolsRequestSchema, async () => ({
+      server.setRequestHandler("tools/list", async () => ({
         tools: [{ name: "echo", description: "echo", inputSchema: { type: "object", properties: {} } }],
       }));
-      server.setRequestHandler(CallToolRequestSchema, async (request) => ({
+      server.setRequestHandler("tools/call", async (request) => ({
         content: [{ type: "text", text: JSON.stringify(request.params.arguments ?? {}) }],
       }));
       await server.connect(transport);
     }
-    await transport.handleRequest(req, res);
-  });
-  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
-  const address = http.address();
-  const port = typeof address === "object" && address !== null ? address.port : 0;
+    return transport.handleRequest(request);
+  };
+  // idleTimeout 0: the SSE streams this fixture keeps open are longer-lived than Bun's default.
+  const http = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: serve });
   return {
-    url: `http://127.0.0.1:${port}/mcp`,
+    url: `http://127.0.0.1:${http.port}/mcp`,
     headers,
     deletes: () => deletes,
     async close() {
       for (const t of transports.values()) await t.close().catch(() => undefined);
-      http.closeAllConnections(); // Bun: before close(), or close() hangs on an open request
-      await new Promise<void>((resolve) => http.close(() => resolve()));
+      await http.stop(true); // drop the connections the SSE streams still hold
     },
   };
 }

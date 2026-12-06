@@ -52,10 +52,17 @@ describe("entry isolation", () => {
   });
 
   test("the ./mcp entry does reach the SDK (the walker sees it)", () => {
-    // Guards against a walker that silently resolves nothing: after Task 2 the
-    // mcp entry imports connect.ts, which imports the SDK.
+    // Guards against a walker that silently resolves nothing: the mcp entry
+    // imports connect.ts and transport.ts, which import the SDK.
     const { files, packages } = reach(join(SRC, "mcp/index.ts"));
     expect(files.size).toBeGreaterThanOrEqual(4);
-    expect([...packages]).toContain("@modelcontextprotocol/sdk/client/index.js");
+    const mcpPackages = [...packages].filter((p) => p.startsWith("@modelcontextprotocol/"));
+    expect(mcpPackages).toContain("@modelcontextprotocol/client");
+    expect(mcpPackages).toContain("@modelcontextprotocol/client/stdio");
+    expect(mcpPackages).toContain("@modelcontextprotocol/core");
+    // The old SDK stays unreachable: the move is complete, not widened.
+    expect(
+      mcpPackages.filter((p) => p === "@modelcontextprotocol/sdk" || p.startsWith("@modelcontextprotocol/sdk/")),
+    ).toEqual([]);
   });
 });
