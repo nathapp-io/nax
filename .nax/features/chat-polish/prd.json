@@ -1,0 +1,348 @@
+{
+  "project": "nax-monorepo",
+  "feature": "chat-polish",
+  "branchName": "feat/chat-polish",
+  "createdAt": "2026-12-06T02:07:42.216Z",
+  "updatedAt": "2026-12-06T02:07:42.216Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Cards drop trailing blank result lines and the todo card states its count once",
+      "description": "**Goal** — A tool card no longer draws a result's trailing blank lines, and the todo card states its count once (`1/3 done`, `cleared`, `updated`) instead of repeating its title.\n\n**Motivation** — A Bash card is followed by two blank rows instead of one: a `gh pr checks` result is stored as `exit 0\\n[{\"bucket\":\"pass\",\"n\":11}]\\n\\n`, and `splitLines` removes only ONE trailing newline, so the result keeps an empty last line; that line is drawn as an indent-only row and then `layoutTranscript` adds its one-row separator between entries. And the todo card reads `Todo ⎿ Todo · 2/3` because the card title is `Todo` (`TITLES`) and `todoSummary` starts its summary with `Todo · ` again.\n\n**Approach** — verbatim from the spec's § Integration, for the three symbols this story changes:\n\n- `splitLines` in `card-text.ts`. Baseline: the only text-splitting helper; it removes one trailing newline. Target: unchanged, and a new sibling `contentLines(text: string): readonly string[]` in the same leaf module returns `splitLines(text)` with every trailing line that is empty or whitespace-only removed (inner blank lines are kept). A blank text has none.\n- `textLines` in `tool-card.ts`. Baseline: `text.trim() === \"\" ? [] : splitLines(text)`. Target: returns `contentLines(text)`. The import of `card-text.ts` gains `contentLines`, so the file's line count does not grow. `textLines` also feeds provider results and agent answers, and the change applies to them on purpose: no card draws a result's trailing blank lines.\n- `todoSummary` in `tool-card.ts`. Baseline: `Todo · done/total`, `Todo · cleared`, `Todo · updated`. Target: `done/total done` (for example `1/3 done`), `cleared`, `updated`, still one muted line, and its doc comment says so in place. The card title stays `Todo`.\n\nFailure behaviour this story must honour: a result made only of blank lines yields no result rows — the card's own empty-result rule applies, as today (`textLines` already returns `[]` for blank text through its `trim()` guard, and `contentLines` keeps that true).\n\n**Test updates this story requires** (verbatim from the spec's Modifies section) — `packages/nax/test/unit/tui/chat/tool-card-todo.test.ts`: the tests 'AC-18 counts completed over total', 'AC-19 empty list is cleared' and 'AC-21 truncated input is updated' assert the summaries 'Todo · 1/3', 'Todo · cleared' and 'Todo · updated'. This feature states the word Todo only in the title. Replace them with '1/3 done', 'cleared' and 'updated'; the invariant that the summary is one muted line counting completed over total stays, and 'AC-20 title' is unchanged.\n\n**Scope** — In: `packages/nax/src/tui/chat/card-text.ts` (add `contentLines`), `packages/nax/src/tui/chat/tool-card.ts` (`textLines` returns `contentLines`, `todoSummary`'s three texts), and `packages/nax/test/unit/tui/chat/tool-card-todo.test.ts` (the three summaries named above). Out: the todo panel's rows and header (US-003) — this story changes only the card's summary text, not `todoPanelLines`; wrapping and diff rows (US-002); the listings and `/help` (US-004, US-005); and anything a model sees — tool results, stored transcripts and model-facing text do not change, and an unreported or blank preview is still the empty string.\n\n**Interface**\n```typescript\n// packages/nax/src/tui/chat/card-text.ts\nexport function splitLines(text: string): readonly string[]; // unchanged\nexport function contentLines(text: string): readonly string[];\n\n// packages/nax/src/tui/chat/tool-card.ts (signatures unchanged)\nfunction textLines(text: string): readonly string[];              // now returns contentLines(text)\nfunction todoSummary(entry: ToolEntry): Capped<CardLine>;         // texts: `d/t done` | `cleared` | `updated`\n```\n\n**Hard constraint** — `packages/nax/src/tui/chat/tool-card.ts` is at exactly 600 lines against a 600-line limit enforced by `bun run check:file-sizes` and is not grandfathered in `packages/nax/scripts/baselines/file-sizes-baseline.json`. It must not grow past 600 lines: add `contentLines` to the existing `./card-text` import (line 13) rather than a new import statement, and keep the `todoSummary` rewrite the same size.",
+      "acceptanceCriteria": [
+        "[unit] `contentLines(\"a\\nb\\n\\n\")`, imported from `card-text.ts`, returns `[\"a\", \"b\"]`.",
+        "[unit] `contentLines(\"a\\n\\n  \\n\")` returns `[\"a\"]`.",
+        "[unit] `contentLines(\"a\\n\\nb\\n\")` returns `[\"a\", \"\", \"b\"]`: an inner blank line is kept.",
+        "[unit] `contentLines(\"\\n \\n\")` returns `[]`.",
+        "[unit] `toolCardModel` of an ok, collapsed Bash entry whose preview is `exit 0\\n[{\"n\":11}]\\n\\n` has the summary texts `[\"exit 0\", \"[{\\\"n\\\":11}]\"]` and `hiddenLines` 0.",
+        "[unit] `toolCardModel` of an ok, expanded Bash entry with input command `ls` whose preview is `a\\n\\n\\n` has the summary texts `[\"$ ls\", \"a\"]`.",
+        "[unit] `layoutTranscript` at width 80, collapsed, of an ok Bash entry whose preview is `exit 0\\nok\\n\\n` followed by a reply entry `next` has exactly one empty row between the card's `ok` row and the reply's first row.",
+        "[unit] `toolCardModel` of an ok `nax-todo__todo` entry whose input `items` holds three items, one with status `completed`, has title `Todo` and the summary texts `[\"1/3 done\"]`, tone `muted`.",
+        "[unit] `toolCardModel` of an ok `nax-todo__todo` entry whose input `items` is empty has the summary texts `[\"cleared\"]`.",
+        "[unit] `toolCardModel` of an ok `nax-todo__todo` entry whose input has no `items` array has the summary texts `[\"updated\"]`.",
+        "[unit] `layoutTranscript` at width 80 of an ok `nax-todo__todo` entry whose input `items` holds three items, one completed, draws `Todo` exactly once across all of the card's rows.",
+        "[unit] `toolCardModel` of an ok, expanded Bash entry with input command `ls` whose preview is `\\n  \\n` (blank lines only) has the summary texts `[\"$ ls\"]` and `hiddenLines` 0: a result made only of blank lines adds no result rows."
+      ],
+      "tags": [
+        "tui",
+        "chat",
+        "display",
+        "tool-card"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "simple",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Two existing leaf/consumer modules get a small additive helper and three changed string literals, plus three assertion updates; the only difficulty is the 600/600 line budget on tool-card.ts, which needs no new abstraction."
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/card-text.ts",
+        "packages/nax/src/tui/chat/tool-card.ts",
+        "packages/nax/src/tui/chat/layout.ts",
+        "packages/nax/test/unit/tui/chat/tool-card-bash.test.ts",
+        "packages/nax/test/unit/tui/chat/tool-card-todo.test.ts"
+      ],
+      "suggestedCriteria": [
+        "`splitLines(\"a\\n\\n\")` still returns `[\"a\", \"\"]`: the new helper sits beside `splitLines` and leaves its one-trailing-newline rule unchanged.",
+        "`contentLines` of a text whose only content is at the start keeps every inner line, so a result with a deliberate blank line between two outputs still draws that blank row."
+      ],
+      "outOfScope": [
+        "The todo panel's rows and header (US-003): this story changes only the card's summary text, not `todoPanelLines`.",
+        "Tool results, stored transcripts and model-facing text do not change: `contentLines` is display-only and the stored preview string is untouched."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/tui/chat/tool-card-todo.test.ts",
+          "reason": "the tests 'AC-18 counts completed over total', 'AC-19 empty list is cleared' and 'AC-21 truncated input is updated' assert the summaries 'Todo · 1/3', 'Todo · cleared' and 'Todo · updated'. This feature states the word Todo only in the title. Replace them with '1/3 done', 'cleared' and 'updated'; the invariant that the summary is one muted line counting completed over total stays, and 'AC-20 title' is unchanged."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-002",
+      "title": "Long tokens wrap after punctuation and wrapped diff lines keep their column",
+      "description": "**Goal** — An over-wide token wraps after a break character instead of mid-word, and a wrapped `-`/`+` diff line keeps its marker column and its band on every row.\n\n**Motivation** — An expanded Bash row of minified JSON or a long URL breaks mid-word (`SUCC|ESS`, `ht|tps`) because `wrap.ts` `fill` splits words only at spaces and cuts an over-wide token glyph by glyph; a wrapped `-`/`+` diff line loses its marker column because `layout.ts` `toolDiffLines` draws `sign + text` as one span behind the card indent and wraps it with `prefixedLine`, so continuation rows get unstyled blanks only as wide as the indent and the text continues in the sign column, outside the diff band.\n\n**Approach** — verbatim from the spec's § Break points and § Diff rows.\n\n### Break points\n\n`fill` gains one rule, applied only to a word wider than the whole row (`width`). A word that fits within `width` is placed exactly as today, even when it contains a break character.\n\nAn over-wide word is split into pieces after each break character. The break characters are `,` `;` `/` `&` `?` `|`, and the break character stays at the end of its piece. The first piece carries the word's separator and the later pieces carry none. Each piece is then placed by the ordinary greedy rule: it joins the current row when it fits, otherwise it starts a new row. A piece that is itself wider than `width` is cut at the row width exactly as an over-wide word is cut today. No other character is a break point. `:` `.` `-` `=` and `\"` are not, so `\"conclusion\":\"SUCCESS\"` never breaks inside its quotes.\n\n### Diff rows\n\n`diffRows(line: DiffLine, context: LayoutContext): readonly StyledLine[]` in the new `packages/nax/src/tui/chat/layout-diff.ts`. With `indent = cardIndent(context.theme)`, `style = diffStyle(line.sign, context.theme)` and `text = oneLine(sanitizeText(line.text))`:\n\n- When `indent`, the sign and `text` fit in `context.width` display columns, the result is one row, `indent` + `line.sign` + `text`, exactly as today: leading and trailing spaces are kept.\n- Otherwise `text` is cut into pieces by display width with `chunkSpans`, every piece fitted to `max(1, context.width - displayWidth(indent) - 1)` columns. This is the code-line rule, not a word wrap: no space is dropped or moved, and joining the pieces restores `text`.\n- The first row is `indent`, then `line.sign`, then the first piece. Every continuation row is `indent`, then one space in the sign column, then the next piece, so its text starts in the same column as the first row's text.\n- Every span of every row, indent and sign column included, carries `style`. A banded line is banded across its whole drawn width on every row.\n- An empty text is one row: `indent` and the sign.\n\n`diffStyle` moves unchanged: no style for `\" \"`, the `diffRemove`/`diffAdd` background when the theme defines it, otherwise the `danger`/`success` colour.\n\n**Integration** — `fill` is shared, so the rule applies everywhere it wraps: card rows, reply paragraphs and headings, table cells, the job panel and choice questions. `layout.ts` `toolDiffLines` becomes `model.diff.flatMap((line) => diffRows(line, context))`, with `diffRows` and the moved `diffStyle` in `layout-diff.ts` (mirror the `tool-card-diff.ts` leaf pattern: import only from leaf modules — `card-text.ts`, `layout-lines.ts`, `wrap.ts`, `styled-line.ts`, `theme.ts`, `tool-card-diff.ts` — never from `layout.ts` or `tool-card.ts`).\n\nFailure behaviour this story must honour: an over-wide word with no break character is cut at the row width, as today; a diff line at a width that leaves no text column yields pieces of one column each, and every row still starts with the indent and the sign column.\n\n**Test updates this story requires** — none, with reasons: the spec records that no existing test wraps a word wider than its row that contains a break character (`wrap.test.ts` has no such case), and that the Edit diff tests in `layout.test.ts` use lines that fit, which `diffRows` draws exactly as today. The new cases go into the created `layout-diff.test.ts` plus new cases in `wrap.test.ts` and `layout.test.ts`.\n\n**Scope** — In: `packages/nax/src/tui/chat/wrap.ts` (`fill`), the new `packages/nax/src/tui/chat/layout-diff.ts` (`diffRows`, `diffStyle`), `packages/nax/src/tui/chat/layout.ts` (`toolDiffLines` call site only), and tests in `packages/nax/test/unit/tui/chat/{layout-diff,wrap,layout}.test.ts`. Out: `layout-lines.ts` `wrapText` and `cutWord`, which keep their current hard cut of an over-wide word — break points apply only to `wrap.ts` `fill`; fenced code blocks, which keep wrapping by display width (`wrapCode`) and never break at break characters; diff lines broken at word or break-character boundaries, and any line numbers on a diff; and every other card/panel layout in this feature.\n\n**Interface**\n```typescript\n// packages/nax/src/tui/chat/layout-diff.ts (new)\nimport type { DiffLine } from \"./tool-card-diff\";\nimport type { LayoutContext } from \"./layout-lines\";\nimport type { SpanStyle } from \"./wrap\";\nimport type { ChatTheme } from \"./theme\";\nimport type { StyledLine } from \"./styled-line\";\n\nfunction diffStyle(sign: DiffLine[\"sign\"], theme: ChatTheme): SpanStyle;\nexport function diffRows(line: DiffLine, context: LayoutContext): readonly StyledLine[];\n\n// packages/nax/src/tui/chat/wrap.ts (private, unchanged signature)\nfunction fill(glyphs: readonly Glyph[], width: number): Glyph[][];\n```\n\n**Hard constraint** — `layout.ts` must not grow: the diff-line logic moves out of it wholesale (`diffStyle` and `toolDiffLines` leave the file), and the 600-line limit still applies to `layout.ts`, `wrap.ts` and the new `layout-diff.ts`.",
+      "acceptanceCriteria": [
+        "[unit] `wrap` of the one span `{\"conclusion\":\"SUCCESS\",\"name\":\"nax\"}` at width 30 returns two rows whose texts are `{\"conclusion\":\"SUCCESS\",` and `\"name\":\"nax\"}`.",
+        "[unit] `wrap` of the one span `see https://example.com/a/b/c` at width 16 returns three rows whose texts are `see https://`, `example.com/a/b/` and `c`.",
+        "[unit] For each break character `,` `;` `/` `&` `?` `|`, `wrap` of `aaa<c>bbb` at width 5 returns the rows `aaa<c>` and `bbb`.",
+        "[unit] `wrap` of `aaa:bbb` at width 5 returns the rows `aaa:b` and `bb`: `:` is not a break character.",
+        "[unit] `wrap` of `ab,cd ef` at width 5 returns the rows `ab,cd` and `ef`: a word that fits is never split at a break character.",
+        "[unit] `wrap` of `aaaaaaaaaa,b` at width 4 returns the rows `aaaa`, `aaaa` and `aa,b`: a piece wider than the row is cut at the row width.",
+        "[unit] `wrap` of one span styled `bold` holding `x,y` at width 2 returns the rows `x,` and `y`, and every span of both rows is `bold`.",
+        "[unit] `layoutTranscript` at width 40, expanded, of an ok Bash entry with command `gh` whose preview is `{\"conclusion\":\"SUCCESS\",\"name\":\"nax\",\"url\":\"https://example.com/x\"}` draws a row containing `\"SUCCESS\",`, and every row is at most 40 display columns wide.",
+        "[unit] `diffRows`, imported from `layout-diff.ts`, of `{ sign: \"+\", text: \"abcdefghijklmnopqrstuvwxyz0123\" }` at width 30 with the default glyphs returns two rows whose texts are the five-column card indent followed by `+abcdefghijklmnopqrstuvwx`, and the card indent followed by one space and `yz0123`.",
+        "[unit] With a theme that defines `diffAdd`, every span of both rows of `diffRows` of `{ sign: \"+\", text: \"abcdefghijklmnopqrstuvwxyz0123\" }` at width 30 has background `diffAdd`, indent and sign column included.",
+        "[unit] With a theme that defines neither `diffAdd` nor `diffRemove`, every span of every row of `diffRows` of `{ sign: \"-\", text: \"abcdefghijklmnopqrstuvwxyz0123\" }` at width 30 has colour `danger`.",
+        "[unit] `diffRows` of `{ sign: \"-\", text: \"    x\" }` at width 30 returns one row: the card indent followed by `-    x`, its four leading spaces kept.",
+        "[unit] `diffRows` of `{ sign: \"+\", text: \"   \" }` at width 30 returns one row: the card indent followed by `+` and three spaces.",
+        "[unit] `diffRows` of `{ sign: \"+\", text: <four spaces then 26 a characters> }` at width 30 returns two rows whose texts are the card indent, `+`, four spaces and 20 `a`; and the card indent, one space and 6 `a`.",
+        "[unit] `diffRows` of `{ sign: \" \", text: \"short\" }` at width 30 returns one row: the card indent, a space and `short`, with no style.",
+        "[unit] `diffRows` of `{ sign: \"-\", text: \"\" }` at width 30 returns one row: the card indent and `-`.",
+        "[unit] `layoutTranscript` at width 30, expanded, of an ok Edit entry with `old_string` `x` and `new_string` `abcdefghijklmnopqrstuvwxyz0123` draws a row that is the card indent, one space and `yz0123`.",
+        "[unit] `wrap` of the one span `aaaaaaaaaa` at width 4, a word with no break character, returns three rows whose texts are `aaaa`, `aaaa` and `aa`: an over-wide word is still cut at the row width.",
+        "[unit] `diffRows` of `{ sign: \"+\", text: \"abcdef\" }` at width 6, where the five-column indent and the sign column leave one text column, returns six rows each starting with the card indent: the first is the indent, `+` and `a`, and the other five are the indent, one space and the next letter."
+      ],
+      "tags": [
+        "tui",
+        "chat",
+        "display",
+        "wrapping",
+        "diff"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "The break-point rule has to be threaded through `fill`'s `Word`/`Glyph` internals (per-piece separators, `glyphPieces` fallback, style carried per fragment) and lands in the one wrap engine the whole chat shares, alongside a new module and a call-site migration — 19 exact column-width assertions make test-first isolation worth the extra session."
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/wrap.ts",
+        "packages/nax/src/tui/chat/layout.ts",
+        "packages/nax/src/tui/chat/layout-lines.ts",
+        "packages/nax/test/unit/tui/chat/wrap.test.ts",
+        "packages/nax/test/unit/tui/chat/layout.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/tui/chat/layout-diff.ts",
+        "packages/nax/test/unit/tui/chat/layout-diff.test.ts"
+      ],
+      "suggestedCriteria": [
+        "`wrap` of `hello world` at width 20 still returns one row whose text is `hello world`: ordinary prose that fits is untouched by the break-point rule.",
+        "`diffRows` of a line whose sanitized text carries a newline, at a width that fits the flattened text, returns one row in which the newline renders as a space."
+      ],
+      "outOfScope": [
+        "`layout-lines.ts` `wrapText` and `cutWord` keep their current hard cut of an over-wide word; break points apply only to `wrap.ts` `fill`.",
+        "Fenced code blocks keep wrapping by display width (`wrapCode`), never at break characters.",
+        "Diff lines are cut by display width when they do not fit, never at word or break-character boundaries, and get no line numbers."
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-003",
+      "title": "The todo panel opens with a rule header and indents its items",
+      "description": "**Goal** — The todo panel is drawn as a framed panel — a rule-filled header carrying the count, items behind two spaces, an indented overflow row — so it no longer reads as transcript text.\n\n**Motivation** — The todo panel is currently drawn as plain rows directly under the transcript: the header `Todo 1/3` at column 0 and items at column 1, with no rule or colour; under a `※ resumed` line it reads as transcript text rather than as a panel.\n\n**Approach** — verbatim from the spec's § Todo panel and its two integration bullets.\n\n### Todo panel\n\n`todoPanelLines(list, { maxRows, width, glyphs })`, with `R = glyphs.rule`:\n\n- The header is `R R Todo d/t ` (two rules, a space, the count, a space) followed by `R` repeated to fill `width` display columns. When every item is done the count reads `Todo t/t done`, as now. A header wider than `width` is cut at `width`.\n- An item row is two spaces, the item's glyph, a space and the sanitized text, cut to `width`.\n- The overflow row is two spaces, then `<more> N more`, cut to `width`.\n- Row counts, windowing, focus and the all-done single row are unchanged.\n\n### Integration\n\n- `TodoGlyphs` and `todoPanelLines` in `layout-todo.ts`. Baseline: glyphs `done`, `active`, `pending`, `more`; header `Todo d/t` (or `Todo t/t done`) at column 0, item rows ` <glyph> <text>`, overflow row `<more> N more`. Target: `TodoGlyphs` gains `rule: string`, and the rows are as § Todo panel states. `TODO_PANEL_MAX_ROWS` (6) and the windowing are unchanged.\n- `todoPanelRows` in `todo-panel.ts`. Baseline: returns `readonly string[]`. Target: returns `readonly StyledLine[]`. Row 0 (the header) is one span coloured `muted`, and every other row is one span with no colour. It passes `rule: theme.glyphs.rule` in the glyphs (`theme.ts:69`; ASCII themes supply `-`). `ChatApp.tsx` draws each row with `line={row}` in place of `line={[{ text }]}`, and keeps using `.length` for the desired panel rows.\n\n**Test updates this story requires** (verbatim from the spec's Modifies section) — `packages/nax/test/unit/tui/chat/layout-todo.test.ts`: the tests 'AC-2' through 'AC-11', 'clips wide characters by display width without splitting them' and 'B2: control characters and tabs are sanitized' assert rows in the old shape: header 'Todo d/t' at column 0, items ' <glyph> <text>', overflow '<more> N more'. Every fixture's glyph set gains 'rule'. Replace the expected rows with § Todo panel's shape for the same list and width (header 'R R Todo d/t ' filled with 'R' to the width, items and overflow behind two spaces); the invariants on row counts, windowing, focus, the all-done row, clipping by display width and sanitizing stay.\n\n**Scope** — In: `packages/nax/src/tui/chat/layout-todo.ts` (`TodoGlyphs` gains `rule`, `todoPanelLines` rows), `packages/nax/src/tui/chat/todo-panel.ts` (`todoPanelRows` returns `readonly StyledLine[]`, passes `rule`), `packages/nax/src/tui/chat/ChatApp.tsx` (the panel's `FixedRow` map draws `line={row}`; net zero lines), and the panel tests whose expected rows change shape: `packages/nax/test/unit/tui/chat/layout-todo.test.ts` and `packages/nax/test/ui/chat/chat-todo-panel.test.tsx`. Out: the panel's row allocation, `TODO_PANEL_MAX_ROWS`, windowing, focus and the all-done single row (all unchanged); any blank row above the panel; the todo card's title and summary (US-001); and the other layout changes in this feature (US-002, US-004, US-005).\n\n**Interface**\n```typescript\n// packages/nax/src/tui/chat/layout-todo.ts\nexport const TODO_PANEL_MAX_ROWS = 6; // unchanged\n\nexport interface TodoGlyphs {\n  readonly done: string;\n  readonly active: string;\n  readonly pending: string;\n  readonly more: string;\n  readonly rule: string;\n}\n\nexport interface TodoPanelOptions {\n  readonly maxRows: number;\n  readonly width: number;\n  readonly glyphs: TodoGlyphs;\n}\n\nexport function todoPanelLines(\n  list: readonly TodoItem[] | undefined,\n  options: TodoPanelOptions,\n): readonly string[];\n\n// packages/nax/src/tui/chat/todo-panel.ts\nexport function todoPanelRows(\n  list: readonly TodoItem[] | undefined,\n  maxRows: number,\n  width: number,\n  theme: ChatTheme,\n): readonly StyledLine[];\n```\n\nAt the default theme the glyphs are `done: \"✓\"`, `active: \"▸\"`, `pending: \"○\"`, `more: \"…\"`, `rule: \"─\"`; the ASCII theme uses `+`, `>`, `-`, `...`, `-`.\n\n**Hard constraint** — `ChatApp.tsx` must not grow: change `line={[{ text }]}` to `line={row}` in the existing `FixedRow` map (around `ChatApp.tsx:1425`) with no new helper, no new row and no new import. `ChatApp.tsx:489` keeps reading `.length` for the desired rows and `:512` keeps passing `regions.todo.rows`.",
+      "acceptanceCriteria": [
+        "[unit] `todoPanelLines` of the items `a` completed, `b` in_progress, `c` pending with `maxRows` 6, width 20 and glyphs done `✓`, active `▸`, pending `○`, more `…`, rule `─` returns `[\"── Todo 1/3 ────────\", \"  ✓ a\", \"  ▸ b\", \"  ○ c\"]`.",
+        "[unit] `todoPanelLines` of two completed items at width 20 with glyphs done `✓`, active `▸`, pending `○`, more `…`, rule `─` returns the one row `── Todo 2/2 done ───`.",
+        "[unit] `todoPanelLines` of ten pending items, the second in_progress, with `maxRows` 6 and width 20 returns six rows whose last is `  … 6 more`.",
+        "[unit] `todoPanelLines` of one pending item at width 8 returns a header row of exactly 8 display columns starting with `── Todo`.",
+        "[unit] `todoPanelLines` of one pending item `a` at width 16 with ASCII glyphs (pending `-`, rule `-`) returns `[\"-- Todo 0/1 ----\", \"  - a\"]`.",
+        "[unit] `todoPanelLines` of one pending item whose text is 30 `x` characters at width 10 returns an item row of exactly 10 display columns starting with two spaces.",
+        "[unit] `todoPanelLines` of three pending items with `maxRows` 1 returns only the header row.",
+        "[unit] `todoPanelRows` of the items `a` completed, `b` in_progress, `c` pending with the default theme returns styled rows whose header row is one span coloured `muted` and whose item rows carry no colour.",
+        "[integration] A mounted chat that receives a `todo_list` event with `Read` completed and `Fix` in_progress draws a row starting with `── Todo 1/2`, and the next rows start with `  ✓ Read` and `  ▸ Fix`."
+      ],
+      "tags": [
+        "tui",
+        "chat",
+        "display",
+        "todo-panel"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "A glyph set gains a field, one formatter changes its row shape and its callers switch to a styled return type — three existing modules and no new abstraction, but the mounted-chat test and the exact padded header widths make a test-first pass worth it."
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/layout-todo.ts",
+        "packages/nax/src/tui/chat/todo-panel.ts",
+        "packages/nax/src/tui/chat/ChatApp.tsx",
+        "packages/nax/test/unit/tui/chat/layout-todo.test.ts",
+        "packages/nax/test/ui/chat/chat-todo-panel.test.tsx"
+      ],
+      "suggestedCriteria": [
+        "`todoPanelLines` with a `maxRows` above `TODO_PANEL_MAX_ROWS` still draws at most 6 rows, so the panel's cap and the screen's row allocation stay unchanged.",
+        "`todoPanelRows` of an `undefined` list returns no rows, so an empty session draws no header row."
+      ],
+      "outOfScope": [
+        "The todo panel's row allocation, maximum rows and windowing do not change, and no blank row is added above it.",
+        "The todo card's own title and summary text (US-001) are untouched by this story."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/tui/chat/layout-todo.test.ts",
+          "reason": "the tests 'AC-2' through 'AC-11', 'clips wide characters by display width without splitting them' and 'B2: control characters and tabs are sanitized' assert rows in the old shape: header 'Todo d/t' at column 0, items ' <glyph> <text>', overflow '<more> N more'. Every fixture's glyph set gains 'rule'. Replace the expected rows with § Todo panel's shape for the same list and width (header 'R R Todo d/t ' filled with 'R' to the width, items and overflow behind two spaces); the invariants on row counts, windowing, focus, the all-done row, clipping by display width and sanitizing stay."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-004",
+      "title": "/sessions and /plugins list aligned columns",
+      "description": "**Goal** — `/sessions` says when there are none and otherwise lists title, relative time and full id in aligned columns; `/plugins` aligns its columns and drops zero counts.\n\n**Motivation** — `/sessions` prints nothing when there are no sessions (the `sessions` case loops over the rows and calls `show` once per row), and otherwise prints raw `<uuid> <title>` lines with no time and nothing aligned; `/plugins` prints `<id>  skills 1, commands 0, agents 2, mcp 1`, so ids of different lengths leave the counts ragged and every zero count is printed.\n\n**Approach** — verbatim from the spec's § Sessions listing and § Plugins listing.\n\n### Sessions listing\n\n`formatSessionsListing(rows: readonly ChatSessionRow[], nowMs: number): string` in the new `packages/nax/src/tui/chat/session-listing.ts`:\n\n- No rows: the single line `no saved sessions in this directory`.\n- Otherwise one line per row, in the given order: title column, two spaces, time column, two spaces, the full `sessionId`, then `  in use by pid N` when `heldByPid` is set.\n- The title is `singleRow(sessionTitleText(title, sessionId))` (controls stripped, line breaks made spaces). A title wider than `SESSION_TITLE_COLUMNS` (24) display columns is cut to 23 columns plus `…`. Titles are padded with spaces to the widest displayed title in the list. With a 36-character id and the widest time (`NN min ago`, 10 columns) a row is at most 74 columns, so it fits an 80-column chat without wrapping; a held row's `  in use by pid N` suffix may wrap.\n- The time is `relativeTime(updatedAt, nowMs)`, or `-` when that is empty, padded to the widest time in the list.\n- Padding is measured in display columns, so a wide-character title still aligns.\n\n### Plugins listing\n\nIn `formatPluginsListing`:\n\n- A Claude Code package line is `<id padded>  <counts>`. Ids are padded to the widest package id in the Claude Code section. Diagnostic lines and the hooks note are unchanged.\n- `<counts>` lists only the non-zero counts of `skills`, `commands`, `agents`, `mcp`, in that order, joined by `, `. A package with hooks still ends with `hooks N (not run by nax)`. A package with no non-zero count and no hooks reads `nothing declared`.\n- A nax plugin line is `<name padded>  <provides joined by \", \">`, names padded to the widest nax plugin name.\n\n**Integration** — the `sessions` case of `runSlashCommand` in `slash-commands.ts` becomes exactly one `show(formatSessionsListing(await host.listSessions(), Date.now()))`; the now-unused `sessionTitleText` import at `slash-commands.ts:12` is removed (it is used only by the code being replaced, at `:411`). `ChatSessionRow` is `{ sessionId, title, updatedAt, heldByPid? }` from `@/chat` (`packages/nax/src/chat/chat-host-types.ts`); `sessionTitleText(title, sessionId)` is exported from `@/chat` (`packages/nax/src/chat/session-title.ts`) and yields `untitled <first 8 of id>` for a null title; `relativeTime(updatedAt, nowMs)` lives in `packages/nax/src/tui/chat/relative-time.ts` and returns `\"\"` for a null or unparsable time.\n\n**Test updates this story requires** (verbatim from the spec's Modifies section):\n\n- `packages/nax/test/ui/chat/slash-commands.test.tsx` — the test 'AC-16 sessions renders null and legacy titles' asserts the frame contains 'fba63185-0000 untitled fba63185' and 'legacy /superpowers:brainstorming' (id, one space, title). This feature puts the title first in an aligned column, then the time, then the id. Replace the two expectations with: the frame contains 'untitled fba63185', 'brainstorm', 'fba63185-0000' and 'legacy' (the legacy title is 26 columns and is cut to 23 plus '…' by the 24-column cap), and the row holding 'fba63185-0000' holds 'untitled fba63185' before it. 'AC-9 AC-10' stays.\n- `packages/nax/test/unit/resources/listing.test.ts` — the tests 'US-015 AC-4/5 lists package counts, deferred capabilities, diagnostics and nax extensions', 'US-005 AC-1 a hook-declaring package ends its line with the hook count', 'US-005 AC-2 a package with no hooks ends its line at the mcp count' and 'US-005 AC-4 the note follows every package and diagnostic line' assert package lines that print every zero count with unpadded ids ('sp@m  skills 1, commands 0, agents 2, mcp 1, hooks 1 (not run by nax)', 'sp@m  skills 1, commands 0, agents 2, mcp 0', 'other@m  skills 0, commands 0, agents 0, mcp 0, hooks 1 (not run by nax)'). Replace each expected line with § Plugins listing's shape for the same packages (for example 'sp@m  skills 1, agents 2, mcp 1, hooks 1 (not run by nax)' alone, the same with 'hooks 2' for the two-hook fixture, 'sp@m  skills 1, agents 2' for the no-hooks, no-MCP fixture, 'sp@m     skills 1, agents 2, mcp 1, hooks 1 (not run by nax)' beside 'other@m  hooks 1 (not run by nax)'); the order of package, diagnostic, note and nax lines stays.\n\n**Scope** — In: the new `packages/nax/src/tui/chat/session-listing.ts` (`formatSessionsListing`, `SESSION_TITLE_COLUMNS`), the `sessions` case of `runSlashCommand`, `packageLines`/`packageCounts`/`formatPluginsListing` in `packages/nax/src/resources/listing.ts`, and the two test files named above plus the new `packages/nax/test/unit/tui/chat/session-listing.test.ts`. Out: sorting, filtering or paging of the sessions list — the host's row order is kept and `/resume` still takes the full id; `nax plugins` and every CLI output outside the chat, which are unchanged except through the shared `formatPluginsListing`; the listing's diagnostic lines and hooks note; and any indent — listings stay at column 0 under their bold title.\n\n**Interface**\n```typescript\n// packages/nax/src/tui/chat/session-listing.ts (new)\nimport type { ChatSessionRow } from \"@/chat\";\n\n/** The widest title column; a wider title is cut to 23 columns plus `…`. */\nexport const SESSION_TITLE_COLUMNS = 24;\n\nexport function formatSessionsListing(rows: readonly ChatSessionRow[], nowMs: number): string;\n\n// packages/nax/src/resources/listing.ts (signatures unchanged)\nfunction packageLines(pkg: ResourcePackage): string[];   // `<id padded>  <counts>` + its diagnostics\nfunction packageCounts(pkg: ResourcePackage): string;     // non-zero counts, then the hooks note\n```",
+      "acceptanceCriteria": [
+        "[unit] `formatSessionsListing([], 0)` returns `no saved sessions in this directory`.",
+        "[unit] `formatSessionsListing` of rows `{ sessionId: \"abc\", title: \"first title\", updatedAt: <5 minutes before nowMs> }` and `{ sessionId: \"def\", title: \"a\", updatedAt: null }` returns two lines: `first title  5 min ago  abc` and `a` padded to 11 columns, two spaces, `-` padded to 9 columns, two spaces, `def`.",
+        "[unit] A row with `heldByPid` 4242 ends its line with `  in use by pid 4242`.",
+        "[unit] A row whose title is 50 `t` characters shows a title of 23 `t` characters followed by `…`.",
+        "[unit] A row with a null title and id `fba63185-0000` shows the title `untitled fba63185`.",
+        "[unit] Rows titled `日本` and `ab` pad both titles to 4 display columns, so both times start at display column 6, counting from 0.",
+        "[unit] A row whose title is `two\\nlines` shows the title `two lines` on one line.",
+        "[unit] A row with a 50-character title, `updatedAt` 5 minutes before `nowMs` and a 36-character id is at most 73 display columns wide.",
+        "[integration] Running the `/sessions` slash command through `runSlashCommand` against a host whose `listSessions` resolves `[]` calls `show` exactly once, with `no saved sessions in this directory`.",
+        "[integration] Running `/sessions` against a host whose `listSessions` resolves the rows `{ sessionId: \"abc\", title: \"first title\", updatedAt: null }` and `{ sessionId: \"def\", title: \"a\", updatedAt: null }` calls `show` exactly once, with a two-line text whose first line starts with `first title` and ends with `abc`.",
+        "[unit] `formatPluginsListing` of a Claude Code package `sp@m` with one skill, no commands, two agents, one MCP server and no hooks prints the package line `sp@m  skills 1, agents 2, mcp 1`.",
+        "[unit] `formatPluginsListing` of a Claude Code package `z@m` with no skills, commands, agents, MCP servers or hooks prints the package line `z@m  nothing declared`.",
+        "[unit] `formatPluginsListing` of a Claude Code package `other@m` with only one hook prints the package line `other@m  hooks 1 (not run by nax)`.",
+        "[unit] `formatPluginsListing` of Claude Code packages `sp@m` and `other@m` prints both package lines with their counts starting at display column 9, counting from 0.",
+        "[unit] `formatPluginsListing` of nax plugins `kit` providing `resources` and `longname` providing `loop-handlers` prints `kit       resources` and `longname  loop-handlers`."
+      ],
+      "tags": [
+        "tui",
+        "chat",
+        "display",
+        "listings"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "One new pure formatter plus edits to two existing listing formatters and one slash-command case (with its now-unused import), standard string padding measured in display columns — no new abstraction crosses a module boundary."
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/slash-commands.ts",
+        "packages/nax/src/resources/listing.ts",
+        "packages/nax/src/tui/chat/relative-time.ts",
+        "packages/nax/test/ui/chat/slash-commands.test.tsx",
+        "packages/nax/test/unit/resources/listing.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/tui/chat/session-listing.ts",
+        "packages/nax/test/unit/tui/chat/session-listing.test.ts"
+      ],
+      "suggestedCriteria": [
+        "`formatSessionsListing` keeps the host's row order: the output lines follow the order of the `rows` array, with no sorting applied.",
+        "`formatSessionsListing(rows, nowMs).split(\"\\n\")` has exactly `rows.length` elements for a non-empty list, so the text carries no trailing newline.",
+        "`formatSessionsListing` of two rows whose titles are both null prints each `untitled <first 8 of id>` title on its own line with the time columns aligned.",
+        "`formatPluginsListing` keeps the order of package lines, diagnostic lines, the hooks note and the nax plugin section, with diagnostic lines and the hooks note text unchanged."
+      ],
+      "outOfScope": [
+        "`/sessions` keeps the host's row order and adds no sorting, filtering or paging; `/resume` still takes the full id.",
+        "`nax plugins` and every CLI output outside the chat are unchanged except through the shared `formatPluginsListing`.",
+        "Listings stay at column 0 under their bold title; no listing gains an indent."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/ui/chat/slash-commands.test.tsx",
+          "reason": "the test 'AC-16 sessions renders null and legacy titles' asserts the frame contains 'fba63185-0000 untitled fba63185' and 'legacy /superpowers:brainstorming' (id, one space, title). This feature puts the title first in an aligned column, then the time, then the id. Replace the two expectations with: the frame contains 'untitled fba63185', 'brainstorm', 'fba63185-0000' and 'legacy' (the legacy title is 26 columns and is cut to 23 plus '…' by the 24-column cap), and the row holding 'fba63185-0000' holds 'untitled fba63185' before it. 'AC-9 AC-10' stays."
+        },
+        {
+          "path": "packages/nax/test/unit/resources/listing.test.ts",
+          "reason": "the tests 'US-015 AC-4/5 lists package counts, deferred capabilities, diagnostics and nax extensions', 'US-005 AC-1 a hook-declaring package ends its line with the hook count', 'US-005 AC-2 a package with no hooks ends its line at the mcp count' and 'US-005 AC-4 the note follows every package and diagnostic line' assert package lines that print every zero count with unpadded ids ('sp@m  skills 1, commands 0, agents 2, mcp 1, hooks 1 (not run by nax)', 'sp@m  skills 1, commands 0, agents 2, mcp 0', 'other@m  skills 0, commands 0, agents 0, mcp 0, hooks 1 (not run by nax)'). This feature drops zero counts and pads ids to the widest in the section. Replace each expected line with § Plugins listing's shape for the same packages (for example 'sp@m  skills 1, agents 2, mcp 1, hooks 1 (not run by nax)' alone, the same with 'hooks 2' for the two-hook fixture, 'sp@m  skills 1, agents 2' for the no-hooks, no-MCP fixture, 'sp@m     skills 1, agents 2, mcp 1, hooks 1 (not run by nax)' beside 'other@m  hooks 1 (not run by nax)'); the order of package, diagnostic, note and nax lines stays."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-005",
+      "title": "/help lists one key per row and says how many rows its window withholds",
+      "description": "**Goal** — `/help` shows one key per row with its action in one aligned column, and its bottom rule says how many rows the window withholds.\n\n**Motivation** — `/help` at 80x24 shows the built-ins and hides the keyboard rows below the window with nothing saying rows were withheld, and each keyboard row is a whole line of several `key  action` pairs, so no key column lines up.\n\n**Approach** — verbatim from the spec's § Help keys and § Help window cue.\n\n### Help keys\n\n`CHAT_KEYS`, in this order:\n\n| key | action |\n|:---|:---|\n| `enter` | `send` |\n| `shift+enter` | `newline (also alt+enter, ctrl+j)` |\n| `pgup/pgdn` | `scroll a page` |\n| `shift+up/down` | `scroll a line` |\n| `home/end` | `top / latest` |\n| `ctrl+o` | `expand/collapse details` |\n| `ctrl+g` | `jobs` |\n| `shift+tab` | `cycle mode` |\n| `ctrl+t` | `cycle reasoning effort` |\n| `ctrl+v` | `paste image` |\n| `esc` | `close overlay or interrupt turn` |\n| `ctrl+b` | `move the running command to the background (twice in tmux)` |\n| `ctrl+c` | `quit when idle; interrupt when running (again to quit)` |\n| `ctrl+s` | `steer the running turn (or interrupt and send)` |\n| `up` | `edit queued messages (empty prompt)` |\n\nEach keyboard entry's label is the key padded to `KEY_COLUMNS` (13), two spaces and the action, so every action starts at the same column. The longest row is `ctrl+b`'s: the 2-column pointer, 13, 2 and 58 columns, 75 in all, so it fits 80 columns.\n\n### Help window cue\n\nFor the `help` picker kind only, `pickerLayout` computes `first` and `rows` as today. With `above = first` and `below = entries.length - first - rows`, the closing rule row becomes:\n\n- Both zero: `ruleRow` across the picker, as today.\n- Otherwise: two rule glyphs, a space, the cue, a space, then the rule glyph repeated to the picker's columns. The cue is `N more below` (only `below`), `N more above` (only `above`) or `A above · B below` (both). The rule glyphs keep the `border` colour; the cue and the spaces around it are `muted`.\n- The row is cut to the picker's columns like every row. No row is added, and `pickerRows`/`measurePicker` are unchanged. Every other picker kind draws its closing rule as today.\n\n### Integration (verbatim from § Integration)\n\n- `CHAT_KEYBOARD_HELP` in `help-text.ts`. Baseline: a literal ten-line string. Target: derived from the new export `CHAT_KEYS: readonly KeyHelp[]` (`interface KeyHelp { readonly key: string; readonly action: string }`) as `Keyboard` followed by one `<key>  <action>` line per entry.\n- `keyboardEntries` in `help-picker.ts`. Baseline: `{ value: \"\", label: <whole line> }` per line of the block. Target: `{ value: \"\", label: <key padded to KEY_COLUMNS>  <action> }` per `CHAT_KEYS` entry, with no `detail`, where `KEY_COLUMNS` is the widest key in `CHAT_KEYS` (13, `shift+up/down`). Keyboard entries carry no `detail`, so `labelColumns` still measures only the built-ins and their descriptions stay at the column they use today. The heading entry `{ value: \"\", label: \"Keyboard\" }` stays.\n- `pickerLayout` in `Picker.tsx`. Baseline: the closing rule is `ruleRow` across the picker. Target: for the `help` kind only, § Help window cue.\n\nFailure behaviour this story must honour: a help picker with every entry drawn draws a plain closing rule (no cue).\n\n**Test updates this story requires** (verbatim from the spec's Modifies section):\n\n- `packages/nax/test/unit/tui/chat/help-text.test.ts` — the tests 'AC-1 is the ten-line block the spec fixes, joined with newlines' and 'names the ten rows the block has, Keyboard first' pin the old ten-line literal. Replace the target with 'Keyboard' followed by the fifteen '<key>  <action>' lines of § Help keys, and the row count with 16; 'AC-13' (last row 'up  edit queued messages (empty prompt)') stays.\n- `packages/nax/test/unit/tui/chat/help-picker.test.ts` — the tests 'AC-9 the keyboard rows follow it, one per line of the block after its first' and 'the entries are the built-ins, the heading and the nine keyboard rows' assert keyboard entries '{ value: \"\", label: <whole line> }' and 28 entries. Replace them with one entry per 'CHAT_KEYS' entry whose label is the key padded to 13 columns, two spaces and the action, with no detail, and a total of 'COMMANDS.length + 1 + CHAT_KEYS.length' (34); 'AC-15' keeps its forty-row budget with its count updated from 28 to 34, and 'AC-16' (built-in descriptions at column 13) is unchanged.\n- `packages/nax/test/ui/chat/chat-help-overlay-keys.test.tsx` — the constant 'LAST_KEYBOARD_ROW' is 'up  edit queued messages (empty prompt)', the whole last keyboard line, and the test that pages to the end asserts the pointer row and 'HELP_ENTRIES.at(-1)?.label' equal it. Set the constant to 'up', eleven spaces, two spaces and 'edit queued messages (empty prompt)'; the invariants that paging lands on the last row and that one more page moves nothing stay. The test 'AC-1 the overlay draws fewer than 28 help entry rows' asserts 'HELP_ENTRIES' has length 28 and its comment says the list is 28 rows; the list is now 34, so rename it 'AC-1 the overlay draws fewer than 34 help entry rows' and change the length and the comment to 34; its assertions that the window draws some rows and fewer than all stay.\n- `packages/nax/test/ui/chat/chat-steering.test.tsx` — the constant 'STEER_HINT' is 'ctrl+s  steer the running turn (or interrupt and send)', and the tests 'AC-20' and 'AC-21' of '%s ends with the ctrl+s line, after the built-in commands' resize to 80x40 and require an overlay row equal to it. Set the constant to 'ctrl+s', seven spaces, two spaces and 'steer the running turn (or interrupt and send)', and resize to 80x50 so the whole overlay is drawn; the invariants that the hint follows the last built-in and that no built-in comes after it stay.\n\n**Scope** — In: `packages/nax/src/tui/chat/help-text.ts` (`CHAT_KEYS`, derived `CHAT_KEYBOARD_HELP`), `packages/nax/src/tui/chat/help-picker.ts` (keyboard entries from `CHAT_KEYS`), `packages/nax/src/tui/chat/Picker.tsx` (`pickerLayout`'s closing rule for `kind === \"help\"`), and the four test files named above. Out: adding keys or rows — the cue adds none and scrolling the overlay is unchanged; the model, mode, effort, resume and jobs pickers, which keep their plain closing rule, and any picker title change; `pickerRows` and `measurePicker`, which are untouched; and `docs/guides/chat.md`, which keeps its `ctrl+b ctrl+b` wording and is not edited.\n\n**Interface**\n```typescript\n// packages/nax/src/tui/chat/help-text.ts\nexport interface KeyHelp {\n  readonly key: string;\n  readonly action: string;\n}\n\nexport const CHAT_KEYS: readonly KeyHelp[];             // the fifteen pairs above, in that order\nexport const CHAT_KEYBOARD_HELP: string;                // \"Keyboard\" then one \"<key>  <action>\" line per entry, joined by \"\\n\"\n\n// packages/nax/src/tui/chat/help-picker.ts (private)\nconst KEY_COLUMNS = Math.max(...CHAT_KEYS.map((entry) => entry.key.length)); // 13 — \"shift+up/down\"\nfunction keyboardEntries(): readonly PickerEntry[];      // { value: \"\", label: `${key.padEnd(KEY_COLUMNS)}  ${action}` }, no detail\n\n// packages/nax/src/tui/chat/Picker.tsx\nfunction ruleRow(theme: ChatTheme, columns: number): StyledLine;                     // unchanged\nfunction closingRuleRow(model: PickerModel, theme: ChatTheme, columns: number,\n  window: { readonly first: number; readonly rows: number }): StyledLine;            // help kind: the cue; others: ruleRow\nexport function pickerLayout(model: PickerModel, options: PickerLayoutOptions): PickerLayout;\n```\n\nAt an 80-column budget of 20 with no note the help picker's `fixedRows` is 3, so `visibleEntries` is 17 and the cue reads `17 more below` at `selected` 0, `17 more above` at `selected` 33 and `4 above · 13 below` at `selected` 20.",
+      "acceptanceCriteria": [
+        "[unit] `CHAT_KEYS`, imported from `help-text.ts`, equals the fifteen `{ key, action }` pairs of § Help keys in that order.",
+        "[unit] `CHAT_KEYBOARD_HELP` is `Keyboard` followed by one `<key>  <action>` line per `CHAT_KEYS` entry, sixteen lines joined by newlines.",
+        "[unit] `helpPickerModel({})` entries after the `Keyboard` heading are one per `CHAT_KEYS` entry in order, each `{ value: \"\", label }` with no `detail`, the label being the key padded to 13 columns, two spaces and the action (`enter` gives `enter          send`).",
+        "[unit] `pickerLayout` of `helpPickerModel({})` at width 80 with budget 40 starts every key action at display column 17, counting from 0.",
+        "[unit] `pickerLayout` of `helpPickerModel({})` at width 80 with budget 40 starts every built-in description at display column 13, counting from 0, as today.",
+        "[unit] `pickerLayout` of `helpPickerModel({})` at width 80 with budget 40 draws the `ctrl+b` row whole, ending with `(twice in tmux)`, and no row wider than 80 display columns.",
+        "[unit] `pickerLayout` of `helpPickerModel({})` at width 80, budget 20 and selected 0 draws its closing rule row as `── 17 more below ` followed by `─` to 80 display columns: three frame rows leave 17 of the 34 entries.",
+        "[unit] The same help picker with selected 33 draws its closing rule row as `── 17 more above ` followed by `─` to 80 columns.",
+        "[unit] The same help picker with selected 20 draws its closing rule row as `── 4 above · 13 below ` followed by `─` to 80 columns.",
+        "[unit] In the help picker at width 80, budget 20 and selected 0, the closing rule row's cue text is coloured `muted` and its rule glyphs `border`.",
+        "[unit] `pickerLayout` of `helpPickerModel({})` at width 80 with budget 40 draws its closing rule row as `─` across 80 columns.",
+        "[unit] `pickerLayout` of a `model` picker with 20 entries at width 80 and budget 12 draws its closing rule row as `─` across 80 columns: only the help picker carries the cue.",
+        "[integration] A mounted chat at 80 columns and 24 rows that runs `/help` draws a row that starts with `── ` and contains `more below`."
+      ],
+      "tags": [
+        "tui",
+        "chat",
+        "display",
+        "help"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "A data table plus a derived string, a padded-label entry builder and one conditional closing row inside an existing layout function — three source files, no new abstraction beyond a small interface, while the exact window arithmetic makes a test-first pass worthwhile."
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/help-text.ts",
+        "packages/nax/src/tui/chat/help-picker.ts",
+        "packages/nax/src/tui/chat/Picker.tsx",
+        "packages/nax/test/unit/tui/chat/help-picker.test.ts",
+        "packages/nax/test/ui/chat/chat-help-overlay-keys.test.tsx"
+      ],
+      "suggestedCriteria": [
+        "`helpPickerModel({})` has `COMMANDS.length + 1 + CHAT_KEYS.length` (34) entries, so the heading plus fifteen keys follow the built-ins with no spacer entry.",
+        "`pickerLayout` of the help picker at a budget that draws every entry still draws its closing rule row with no cue text, and the row count it reports equals the rows it draws."
+      ],
+      "outOfScope": [
+        "The help cue adds no keys and no rows; scrolling the overlay works exactly as today.",
+        "Only the `/help` overlay gets the withheld-rows cue; the model, mode, effort, resume and jobs pickers keep their plain closing rule, and no picker title changes.",
+        "`docs/guides/chat.md` keeps its `ctrl+b ctrl+b` wording; the shorter `(twice in tmux)` help text is deliberate and the guide is not edited by this feature.",
+        "`pickerRows` and `measurePicker` are unchanged, and the entry window is not re-sized by the cue."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/tui/chat/help-text.test.ts",
+          "reason": "the tests 'AC-1 is the ten-line block the spec fixes, joined with newlines' and 'names the ten rows the block has, Keyboard first' pin the old ten-line literal. This feature derives the block from 'CHAT_KEYS'. Replace the target with 'Keyboard' followed by the fifteen '<key>  <action>' lines of § Help keys, and the row count with 16; 'AC-13' (last row 'up  edit queued messages (empty prompt)') stays."
+        },
+        {
+          "path": "packages/nax/test/unit/tui/chat/help-picker.test.ts",
+          "reason": "the tests 'AC-9 the keyboard rows follow it, one per line of the block after its first' and 'the entries are the built-ins, the heading and the nine keyboard rows' assert keyboard entries '{ value: \"\", label: <whole line> }' and 28 entries. This feature builds them from 'CHAT_KEYS'. Replace them with one entry per 'CHAT_KEYS' entry whose label is the key padded to 13 columns, two spaces and the action, with no detail, and a total of 'COMMANDS.length + 1 + CHAT_KEYS.length' (34); 'AC-15' keeps its forty-row budget with its count updated from 28 to 34, and 'AC-16' (built-in descriptions at column 13) is unchanged."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/chat-help-overlay-keys.test.tsx",
+          "reason": "the constant 'LAST_KEYBOARD_ROW' is 'up  edit queued messages (empty prompt)', the whole last keyboard line, and the test that pages to the end asserts the pointer row and 'HELP_ENTRIES.at(-1)?.label' equal it. This feature pads each key to 13 columns. Set the constant to 'up', eleven spaces, two spaces and 'edit queued messages (empty prompt)'; the invariants that paging lands on the last row and that one more page moves nothing stay. The test 'AC-1 the overlay draws fewer than 28 help entry rows' asserts 'HELP_ENTRIES' has length 28 and its comment says the list is 28 rows; the list is now 34, so rename it 'AC-1 the overlay draws fewer than 34 help entry rows' and change the length and the comment to 34; its assertions that the window draws some rows and fewer than all stay."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/chat-steering.test.tsx",
+          "reason": "the constant 'STEER_HINT' is 'ctrl+s  steer the running turn (or interrupt and send)', and the tests 'AC-20' and 'AC-21' of '%s ends with the ctrl+s line, after the built-in commands' resize to 80x40 and require an overlay row equal to it. This feature pads each key to 13 columns and grows the overlay to 34 entries, which no longer fit 40 rows, so the hint row is withheld. Set the constant to 'ctrl+s', seven spaces, two spaces and 'steer the running turn (or interrupt and send)', and resize to 80x50 so the whole overlay is drawn; the invariants that the hint follows the last built-in and that no built-in comes after it stay."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    }
+  ],
+  "analysis": "## Where the code lives\n\nEvery file this feature touches is under `packages/nax`. The chat screen's pure layout/model layer is `packages/nax/src/tui/chat/`; the plugins listing is `packages/nax/src/resources/listing.ts` and the `/sessions` case is in `packages/nax/src/tui/chat/slash-commands.ts`. Nothing a model sees changes: tool results, transcripts, session storage and the catalog are untouched — these are display-only edits reachable through `toolCardModel`/`layoutTranscript` and the mounted `ChatApp`.\n\n### Files to modify (with the baseline code each one replaces)\n\n- `packages/nax/src/tui/chat/card-text.ts:14` `splitLines` — a leaf module (imports nothing at all, see its header at `card-text.ts:1-9`), so `contentLines` is added here as a sibling and stays cycle-free. It removes only ONE trailing newline today, which is the F6 cause.\n- `packages/nax/src/tui/chat/tool-card.ts:298` `textLines` (`text.trim() === \"\" ? [] : splitLines(text)`) — the only consumer that must change for F6; it also feeds provider results (`tool-card.ts:377`) and agent answers (`tool-card.ts:494`), which the spec applies the fix to on purpose.\n- `packages/nax/src/tui/chat/tool-card.ts:542` `todoSummary` — three literals `Todo · updated`, `Todo · cleared`, `Todo · done/total`; the duplicate title against `TITLES` (`tool-card.ts:89`) is F12.\n- `packages/nax/src/tui/chat/wrap.ts:263` `fill` (private; fed by `splitWords` at `wrap.ts:181` and `glyphPieces`, reached through `wrap` and `wrapSpans`) — greedy word wrap over `Glyph`/`Word` internals that splits only at spaces and cuts a wider word glyph by glyph, which is F7. `fill` is shared by card rows, reply paragraphs and headings, table cells, the job panel and choice questions.\n- `packages/nax/src/tui/chat/layout.ts:262` `toolDiffLines` plus the private `diffStyle` at `layout.ts:253` — F8; both move to a new `layout-diff.ts` (the same shape as the existing `tool-card-diff.ts:1-10`, which was itself split out for the 600-line budget). `layout.ts` imports `DiffLine` from `./tool-card` (`layout.ts:68`), which re-exports it from `tool-card-diff.ts`; the new module should import it from `./tool-card-diff` to keep the leaf direction.\n- `packages/nax/src/tui/chat/layout-todo.ts:61` `todoPanelLines` and `TodoGlyphs` at `:12` — F13; header at column 0, items at column 1, no rule, no colour.\n- `packages/nax/src/tui/chat/todo-panel.ts:10` `todoPanelRows` — returns `readonly string[]` today; must return `readonly StyledLine[]`. Its only call sites are `ChatApp.tsx:489` (`.length`, unchanged), `ChatApp.tsx:512`, and the `FixedRow` map at `ChatApp.tsx:1425-1430` which draws `line={[{ text }]}` and becomes `line={row}`.\n- `packages/nax/src/tui/chat/slash-commands.ts:408` the `sessions` case — loops `await host.listSessions()` and calls `show` once per row, printing nothing when the list is empty (F14). `sessionTitleText` is imported at `slash-commands.ts:12` and used ONLY at `:411`, so after the move to `session-listing.ts` that import must go or lint fails on an unused import.\n- `packages/nax/src/resources/listing.ts:55` `packageLines`, `:78` `packageCounts`, `:94` `formatPluginsListing` — F15; `packageCounts` prints all four counts including zeros and `packageLines` pads nothing.\n- `packages/nax/src/tui/chat/help-text.ts:2` `CHAT_KEYBOARD_HELP` — a ten-line literal string with several `key  action` pairs per line (F16).\n- `packages/nax/src/tui/chat/help-picker.ts:56` private `keyboardEntries()` — one picker entry per line of that block; `KEYBOARD_LINES`/`KEYBOARD_HEADING` at `:40-42`.\n- `packages/nax/src/tui/chat/Picker.tsx:219` `pickerLayout` — the closing row is `ruleRow(options.theme, columns)`; the help kind needs a withheld-rows cue. `windowStart` (`:200`), `visibleEntries` (`:169`), `fixedRows`, `measurePicker` and `pickerRows` must not change.\n\n### Symbols read unchanged (verify before use)\n\n`cardIndent(theme)` (`layout-lines.ts:234`, five columns at the default glyphs — `resultPrefix` at `:229` is `  ⎿  `), `prefixedLine` (`:203`), `oneLine` (`:214`), `singleRow` (`:225`), `LayoutContext` (`layout-lines.ts:23`), `chunkSpans` (in `wrap.ts`, cuts styled spans into rows by display width keeping every space), `DiffLine`/`diffLines` (`tool-card-diff.ts`), `SpanStyle` (exported by `wrap.ts`), `relativeTime` (`relative-time.ts`), `sessionTitleText` (`src/chat/session-title.ts:4`), `ChatSessionRow` (`src/chat/chat-host-types.ts:75`), `displayWidth`/`sanitizeText` (`styled-line.ts`), and `theme.glyphs.rule` (`theme.ts:69`, `─` and ASCII `-`).\n\n### Size gates (real, and they constrain the design)\n\n`packages/repo-tooling/scripts/check-file-sizes.ts` scans only `src/**/*.ts` (limit 600, failing on `lines > 600`) and `test/**/*.test.ts` (limit 800) — `.tsx` files, `src` or `test`, are not scanned at all. So:\n- `packages/nax/src/tui/chat/tool-card.ts` is exactly 600 lines and is NOT in `packages/nax/scripts/baselines/file-sizes-baseline.json`, so line 601 fails CI. The `contentLines` symbol must join the existing `./card-text` import (`tool-card.ts:13`) rather than a new import statement, and the `todoSummary` rewrite must not grow the function.\n- `ChatApp.tsx` is 1551 lines and the gate does not see it, but the design still requires net-zero lines: change `line={[{ text }]}` to `line={row}` in place, add no row, no helper and no import.\n- Every new module is a new file in the 600-line scope; keep them single-purpose.\n\n### Test surface\n\nThe pipeline runs `bun run typecheck`, `bun run lint` and `bun run test` from `packages/nax`. Affected existing suites: `test/unit/tui/chat/{tool-card-todo,tool-card-bash,wrap,layout,layout-todo,todo-panel,help-text,help-picker}.test.ts`, `test/unit/resources/listing.test.ts`, and `test/ui/chat/{chat-todo-panel,chat-help-overlay-keys,chat-steering,slash-commands}.test.tsx`. The spec pins exactly which of those assertions change; every other assertion in them is a regression anchor and must keep passing. Two of them are count-sensitive in a way that is easy to miss: `chat-help-overlay-keys.test.tsx` pins `HELP_ENTRIES` length 28 and `chat-steering.test.tsx` pins a 80x40 terminal — both must move to 34 and 80x50 once the keyboard entries grow from 9 to 15, or the help overlay silently withholds the row they assert. `test:coverage` is not part of the pipeline but is a per-file CI floor, which is why the two new modules get their own test files.\n\n### Risks and ordering\n\nAll five stories are independent (no dependencies) and touch mostly disjoint files, so they can run in parallel; the only shared file is `layout.ts` (US-002 only) and `ChatApp.tsx` (US-003 only). Real risks: (1) `tool-card.ts` at 600/600 — an added line breaks a gate invisible to the unit tests; (2) `todoPanelRows` changing its return type is an in-package API change with exactly one consumer (`ChatApp.tsx`); (3) the help overlay growing to 34 entries changes which rows fit at 80x24 and 80x40, so two `.tsx` UI tests must be resized rather than asserted against a withheld row; (4) `fill` is shared, so a regression there reaches every wrap in the chat — hence the explicit regression ACs on words that fit and on kept leading/trailing spaces.",
+  "outOfScope": [
+    "Audit item F17 (the `[Image #N]` placeholder runs into typed text, and the image's name is not shown before send) is not part of this feature: the image-attachments design deliberately shows no path in the prompt, and adding a space around the placeholder changes about 40 exact prompt-text assertions across seven UI test files; it gets its own spec if wanted.",
+    "`layout-lines.ts` `wrapText` and `cutWord` (used by listings and wrapped source text) keep their current hard cut of an over-wide word; break points apply only to `wrap.ts` `fill`.",
+    "Fenced code blocks keep wrapping by display width (`wrapCode`), never at break characters.",
+    "Listings stay at column 0 under their bold title; no listing gains an indent.",
+    "The todo panel's row allocation, maximum rows and windowing do not change, and no blank row is added above it.",
+    "`/sessions` keeps the host's row order and adds no sorting, filtering or paging; `/resume` still takes the full id.",
+    "`docs/guides/chat.md` keeps its `ctrl+b ctrl+b` wording; the shorter `(twice in tmux)` help text is deliberate and the guide is not edited by this feature.",
+    "Only the `/help` overlay gets the withheld-rows cue; the model, mode, effort, resume and jobs pickers keep their plain closing rule, and no picker title changes.",
+    "The help cue adds no keys and no rows; scrolling the overlay works exactly as today.",
+    "Diff lines are cut by display width when they do not fit, never at word or break-character boundaries, and get no line numbers.",
+    "`nax plugins` and every CLI output outside the chat are unchanged except through the shared `formatPluginsListing`.",
+    "Tool results, stored transcripts and model-facing text do not change."
+  ],
+  "routingProfile": "default"
+}
