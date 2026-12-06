@@ -97,18 +97,37 @@ const LenientListToolsSchema = ListToolsResultSchema.extend({
 type ListedTool = z.infer<typeof LenientListToolsSchema>["tools"][number];
 
 /**
- * What `callTool` needs from a listed entry: its `inputSchema` (SEP-2243 header
- * mirroring) and its `outputSchema` (structured-content validation). Annotations
- * play no part in a call, so they are not carried over — which is also why a
- * malformed hint does not disable the tool.
+ * The listed entry as the `Tool` a call is made with: every field the listing
+ * carried is kept, so the SDK sees the same definition the server advertised —
+ * `execution.taskSupport` included, which is what marks a tool as needing
+ * task-based execution. Annotations are the one exception: the listing accepts a
+ * malformed hint on purpose (see `LenientListToolsSchema`), and a call reads only
+ * `inputSchema` and `outputSchema` off the definition, so dropping them keeps the
+ * leniency without weakening anything a call uses.
  */
 function toolDefinition(raw: ListedTool): Tool {
   return {
     name: raw.name,
     inputSchema: raw.inputSchema,
+    ...(raw.title !== undefined ? { title: raw.title } : {}),
     ...(raw.description !== undefined ? { description: raw.description } : {}),
     ...(raw.outputSchema !== undefined ? { outputSchema: raw.outputSchema } : {}),
+    ...(raw.execution !== undefined ? { execution: raw.execution } : {}),
+    ...(raw.icons !== undefined ? { icons: raw.icons } : {}),
+    ...(raw._meta !== undefined ? { _meta: raw._meta } : {}),
   };
+}
+
+/**
+ * A tool that marks task-based execution as `required` cannot be served by a
+ * plain `tools/call`. SDK v1 refused it for us; v2 dropped that guard, so the
+ * refusal lives here — before any request, so the server never sees the call.
+ */
+function assertCallable(name: string, definition: Tool | undefined): void {
+  if (definition?.execution?.taskSupport !== "required") return;
+  throw new McpCallError(
+    `MCP call ${name} failed: the tool marks task-based execution as required, which this client does not support`,
+  );
 }
 
 function listPage(client: Client, cursor: string | undefined, signal: AbortSignal, timeout: number) {
@@ -206,6 +225,7 @@ async function callTool(
   opts: McpCallOptions,
   definition: Tool | undefined,
 ) {
+  assertCallable(name, definition);
   try {
     const raw = await client.callTool(
       { name, arguments: isRaw(input) ? { ...input } : {} },

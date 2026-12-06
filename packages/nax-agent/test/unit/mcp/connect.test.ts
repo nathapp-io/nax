@@ -213,6 +213,28 @@ describe("connectMcp", () => {
     await connection.close();
   });
 
+  test("a tool that marks task-based execution as required is never called", async () => {
+    const { connection, fixture } = await connectTo([
+      { name: "task", execution: { taskSupport: "required" } },
+      { name: "plain" },
+    ]);
+    // The listing keeps it — it is a listed tool — but a plain call cannot serve it.
+    expect(connection.tools.map((t) => t.name)).toEqual(["task", "plain"]);
+    const error = await connection.call("task", {}, CALL).catch((e: unknown) => e);
+    assertCaughtInstanceOf(error, McpCallError);
+    expect(error.message.startsWith("MCP call task failed: ")).toBe(true);
+    expect(error.message).toContain("task-based execution");
+    expect(fixture.calls).toEqual([]);
+    await connection.close();
+  });
+
+  test("a tool whose taskSupport is optional is called normally", async () => {
+    const { connection, fixture } = await connectTo([{ name: "maybe", execution: { taskSupport: "optional" } }]);
+    expect((await connection.call("maybe", {}, CALL)).text).toBe("ran maybe");
+    expect(fixture.calls.map((c) => c.name)).toEqual(["maybe"]);
+    await connection.close();
+  });
+
   test("an aborted call throws McpCallError", async () => {
     const { connection } = await connectTo([
       {

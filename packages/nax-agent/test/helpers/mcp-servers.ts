@@ -27,6 +27,8 @@ export interface FixtureTool {
   readonly outputSchema?: Record<string, unknown>;
   /** Returned by the default handler as the result's `structuredContent`; absent when unset. */
   readonly structuredContent?: unknown;
+  /** Listed verbatim as the tool's `execution` block (e.g. `{ taskSupport: "required" }`); absent when unset. */
+  readonly execution?: Record<string, unknown>;
   /** Listed verbatim as the tool's `annotations`; the key is absent when unset. Loosely typed so a test can send a malformed hint. */
   readonly annotations?: Record<string, unknown>;
   readonly run?: (args: Record<string, unknown>, ctx: FixtureCtx) => Promise<CallToolResult>;
@@ -79,6 +81,7 @@ export async function inMemoryServer(
       description: t.description ?? "",
       inputSchema: t.inputSchema ?? { type: "object", properties: {} },
       ...(t.outputSchema !== undefined ? { outputSchema: t.outputSchema } : {}),
+      ...(t.execution !== undefined ? { execution: t.execution } : {}),
       ...(t.annotations !== undefined ? { annotations: t.annotations } : {}),
     }));
     const next = start + pageSize < tools.length ? String(start + pageSize) : undefined;
