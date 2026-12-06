@@ -3,7 +3,7 @@
   "feature": "mcp-resource-tools",
   "branchName": "feat/mcp-resource-tools",
   "createdAt": "2026-12-06T15:41:40.461Z",
-  "updatedAt": "2026-12-06T16:27:17.430Z",
+  "updatedAt": "2026-12-06T16:41:53.674Z",
   "userStories": [
     {
       "id": "US-001",
@@ -195,14 +195,17 @@
         "US-001",
         "US-002"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "One production provider module appends two tools using existing lock, logger and mapping patterns, with fixture-based integration tests; lock admission and allowedTools are access-control boundaries requiring strict isolated TDD despite the localized change."
+        "reasoning": "One production provider module appends two tools using existing lock, logger and mapping patterns, with fixture-based integration tests; lock admission and allowedTools are access-control boundaries requiring strict isolated TDD despite the localized change.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax-agent/src/mcp/provider.ts",
@@ -225,7 +228,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "de2d9ef39a2f11d9003c8d036a8d3b3e3863a5e2"
     },
     {
       "id": "US-004",
