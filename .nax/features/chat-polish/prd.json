@@ -3,7 +3,7 @@
   "feature": "chat-polish",
   "branchName": "feat/chat-polish",
   "createdAt": "2026-12-06T02:07:42.216Z",
-  "updatedAt": "2026-12-06T02:51:33.193Z",
+  "updatedAt": "2026-12-06T03:02:39.646Z",
   "userStories": [
     {
       "id": "US-001",
@@ -229,14 +229,17 @@
         "listings"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "One new pure formatter plus edits to two existing listing formatters and one slash-command case (with its now-unused import), standard string padding measured in display columns — no new abstraction crosses a module boundary."
+        "reasoning": "One new pure formatter plus edits to two existing listing formatters and one slash-command case (with its now-unused import), standard string padding measured in display columns — no new abstraction crosses a module boundary.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/slash-commands.ts",
@@ -269,7 +272,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "1578224e2fde0e31db28a9e7af7c849996ad96a6"
     },
     {
       "id": "US-005",
