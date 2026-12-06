@@ -3,7 +3,7 @@
   "feature": "mcp-sse-transport",
   "branchName": "feat/mcp-sse-transport",
   "createdAt": "2026-12-06T13:55:56.575Z",
-  "updatedAt": "2026-12-06T14:25:40.155Z",
+  "updatedAt": "2026-12-06T14:31:05.526Z",
   "userStories": [
     {
       "id": "US-001",
@@ -105,14 +105,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Existing parser, connector and capability patterns need only additive wiring, but static authorization secrets in session failure notices require security-override strict three-session TDD."
+        "reasoning": "Existing parser, connector and capability patterns need only additive wiring, but static authorization secrets in session failure notices require security-override strict three-session TDD.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax-agent-acp/src/server/mcp/parse.ts",
@@ -139,7 +142,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "9b23f117418c2b9abe2c52e00d316f1e419f158d"
     },
     {
       "id": "US-003",
