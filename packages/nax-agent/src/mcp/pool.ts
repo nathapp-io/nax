@@ -25,6 +25,7 @@
 import { getSafeLogger } from "#src/infra/agent-logger";
 import type { McpServerConfig } from "#src/mcp/config-types";
 import { cancellableDelay } from "#src/mcp/delay";
+import { createResourceOperations, type McpResourceOperations } from "#src/mcp/pool-resources";
 import { redactMcpReason } from "#src/mcp/redact";
 import { connectMcpServer } from "#src/mcp/server-connect";
 import type {
@@ -54,7 +55,7 @@ export type McpServerEvent = { readonly serverId: string; readonly workdir: stri
   | { readonly kind: "closed" }
 );
 
-export interface McpPool {
+export interface McpPool extends Partial<McpResourceOperations> {
   instructions?(serverId: string, workdir: string): Promise<string | undefined>;
   listTools(serverId: string, workdir: string): Promise<readonly McpToolDescriptor[]>;
   call(
@@ -438,7 +439,15 @@ export function createMcpPool(opts: {
     return pending;
   }
 
+  /**
+   * The resource operations, wired to this pool's own `entry()` and per-hop failure: they reuse the
+   * connection cache, never `call()`, because a resource request has no replay declaration and is never
+   * re-dispatched (spec US-002).
+   */
+  const resourceOperations = createResourceOperations({ entry, servers: opts.servers, unavailable: unavailableForHop });
+
   return {
+    ...resourceOperations,
     async instructions(serverId, workdir) {
       return (await entry(serverId, workdir))?.connection.instructions;
     },
