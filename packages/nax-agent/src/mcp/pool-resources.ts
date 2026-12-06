@@ -81,6 +81,21 @@ function cappedResult(text: string, maxBytes: number, isError: boolean): McpCall
 }
 
 /**
+ * An answer the POOL built before any request was sent — `unavailable` (no connection could take the
+ * request) and `offers no resources` (a live one carries no resource verb) — cut to the caller's
+ * `maxBytes` like everything else the resource path returns.
+ *
+ * These answers are not server text, but they quote the server id and are answered on the same call, so
+ * they belong to the same budget: a caller that asked for 16 bytes must not receive 34. The pool's own
+ * fields survive the cut (`isError`, and `dispatch: "never"` on the unavailable answer — a resource
+ * request that never reached the wire), and `bytesPreTruncation` stays the FULL length exactly as the
+ * pool set it.
+ */
+function cappedAnswer(answer: McpCallResult, maxBytes: number): McpCallResult {
+  return { ...answer, ...cappedResult(answer.content, maxBytes, answer.isError) };
+}
+
+/**
  * One resource request under its OWN deadline, answered as data either way.
  *
  * The deadline lives here for the same reason a tool call attempt's does: the `finally` clears
@@ -120,17 +135,19 @@ export function createResourceOperations(args: {
   /**
    * The connection a request goes on, or the answer that replaces it: the pool's pinned unavailable
    * result when nothing connects, and `offers no resources` when the live connection either never
-   * advertised the capability or carries no verb for it.
+   * advertised the capability or carries no verb for it. Both answers are cut to the caller's
+   * `maxBytes` on the way out, like every other answer on this path.
    */
   async function reach<F>(
     serverId: string,
     workdir: string,
+    maxBytes: number,
     verb: (connection: McpConnection) => F | undefined,
   ): Promise<{ connection: McpConnection; forward: F } | { answer: McpCallResult }> {
     const held = await args.entry(serverId, workdir);
-    if (held === undefined) return { answer: args.unavailable(serverId) };
+    if (held === undefined) return { answer: cappedAnswer(args.unavailable(serverId), maxBytes) };
     const forward = held.connection.resources === true ? verb(held.connection) : undefined;
-    if (forward === undefined) return { answer: noResourcesResult(serverId) };
+    if (forward === undefined) return { answer: cappedAnswer(noResourcesResult(serverId), maxBytes) };
     return { connection: held.connection, forward };
   }
 
@@ -140,7 +157,7 @@ export function createResourceOperations(args: {
     },
 
     async listResources(serverId, workdir, opts) {
-      const reached = await reach(serverId, workdir, (connection) => connection.listResources);
+      const reached = await reach(serverId, workdir, opts.maxBytes, (connection) => connection.listResources);
       if ("answer" in reached) return reached.answer;
       const { connection, forward } = reached;
       return sendResource({
@@ -153,7 +170,7 @@ export function createResourceOperations(args: {
     },
 
     async readResource(serverId, workdir, uri, opts) {
-      const reached = await reach(serverId, workdir, (connection) => connection.readResource);
+      const reached = await reach(serverId, workdir, opts.maxBytes, (connection) => connection.readResource);
       if ("answer" in reached) return reached.answer;
       const { connection, forward } = reached;
       return sendResource({

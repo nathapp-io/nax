@@ -310,6 +310,74 @@ describe("createMcpPool resource errors stay inside the caller's byte cap", () =
   });
 });
 
+/**
+ * The two answers the POOL builds itself — no connection took the request, and a live connection that
+ * offers no resources — are answered on the same call as a server failure, so they obey the same
+ * `maxBytes` (B1). Neither reached the wire, so both stay `isError` and report their FULL length.
+ */
+describe("createMcpPool resource answers it builds itself stay inside the caller's byte cap", () => {
+  const noResources = 'MCP server "s" offers no resources';
+  const unavailable = 'MCP server "s" is unavailable; its tools cannot be called for this hop.';
+
+  test("readResource cuts the no-resources answer to maxBytes and still reports its full length", async () => {
+    const pool = poolOver((args) => fakeConnection(args).connection);
+    const answer = await pool.readResource("s", "/w", docsUri, { timeoutMs: 1000, maxBytes: 16 });
+    expect(answer.isError).toBe(true);
+    expect(Buffer.byteLength(answer.content, "utf8")).toBeLessThanOrEqual(16);
+    expect(answer.content).toBe(noResources.slice(0, 16));
+    expect(answer.bytesPreTruncation).toBe(Buffer.byteLength(noResources, "utf8"));
+    await pool.close();
+  });
+
+  test("listResources cuts the no-resources answer to maxBytes and still reports its full length", async () => {
+    const pool = poolOver((args) => fakeConnection(args).connection);
+    const answer = await pool.listResources("s", "/w", { timeoutMs: 1000, maxBytes: 16 });
+    expect(answer.isError).toBe(true);
+    expect(Buffer.byteLength(answer.content, "utf8")).toBeLessThanOrEqual(16);
+    expect(answer.content).toBe(noResources.slice(0, 16));
+    expect(answer.bytesPreTruncation).toBe(Buffer.byteLength(noResources, "utf8"));
+    await pool.close();
+  });
+
+  test("readResource cuts the unavailable answer to maxBytes and keeps its never-dispatched marker", async () => {
+    const pool = poolOverFailure();
+    const answer = await pool.readResource("s", "/w", docsUri, { timeoutMs: 1000, maxBytes: 16 });
+    expect(answer.isError).toBe(true);
+    expect(Buffer.byteLength(answer.content, "utf8")).toBeLessThanOrEqual(16);
+    expect(answer.content).toBe(unavailable.slice(0, 16));
+    expect(answer.bytesPreTruncation).toBe(Buffer.byteLength(unavailable, "utf8"));
+    expect(answer.dispatch).toBe("never");
+    await pool.close();
+  });
+
+  test("listResources cuts the unavailable answer to maxBytes and keeps its never-dispatched marker", async () => {
+    const pool = poolOverFailure();
+    const answer = await pool.listResources("s", "/w", { timeoutMs: 1000, maxBytes: 16 });
+    expect(answer.isError).toBe(true);
+    expect(Buffer.byteLength(answer.content, "utf8")).toBeLessThanOrEqual(16);
+    expect(answer.content).toBe(unavailable.slice(0, 16));
+    expect(answer.bytesPreTruncation).toBe(Buffer.byteLength(unavailable, "utf8"));
+    expect(answer.dispatch).toBe("never");
+    await pool.close();
+  });
+
+  test("an early answer under the cap is returned whole, cut on a codepoint boundary when it is not", async () => {
+    const wide = poolOver((args) => fakeConnection(args).connection);
+    const whole = await wide.readResource("s", "/w", docsUri, budget);
+    expect(whole.content).toBe(noResources);
+    expect(whole.bytesPreTruncation).toBe(Buffer.byteLength(noResources, "utf8"));
+    // The server id occupies the tail, so a cap that lands inside a 2-byte character would leave a
+    // replacement character behind: the cut lands on a codepoint boundary instead.
+    const twoByte: McpServerConfig = { ...stdioServer };
+    const pool = poolOver((args) => fakeConnection(args).connection, { "s\u00e9": twoByte });
+    const answer = await pool.readResource("s\u00e9", "/w", docsUri, { timeoutMs: 1000, maxBytes: 33 });
+    expect(Buffer.byteLength(answer.content, "utf8")).toBeLessThanOrEqual(33);
+    expect(answer.content).not.toContain("\uFFFD");
+    await pool.close();
+    await wide.close();
+  });
+});
+
 describe("createMcpPool listResources", () => {
   test("answers the formatted list of the connection's resources and templates", async () => {
     const pool = poolOver((args) => resourceConnection(args));
