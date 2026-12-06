@@ -258,9 +258,13 @@ function mount(options: HostOptions = {}) {
     readClipboard.mockResolvedValue({ kind: "image", bytes });
     await pressAndSettle(CTRL_V);
   };
-  /** Delete the placeholder `[Image #1]` the prompt holds, leaving the text around it. */
+  /**
+   * Delete the placeholder `[Image #1]` the prompt holds and the separating space the attach
+   * left after it, leaving the text around it — the prompt an attach into empty text gives is
+   * `[Image #1] `, so the cursor starts one past the placeholders' own characters.
+   */
   const deletePlaceholder = (): void => {
-    for (let step = 0; step < PLACEHOLDER_CHARS; step++) press(BACKSPACE);
+    for (let step = 0; step < PLACEHOLDER_CHARS + 1; step++) press(BACKSPACE);
   };
   return {
     ...ui,
@@ -297,7 +301,7 @@ describe("the rows a sent image leaves in the transcript", () => {
   test("AC-3 draws the user row and the image's note row", async () => {
     const ui = mount({ accepts: async () => true });
     await ui.pasteImage(png(2, 3));
-    ui.type(" look");
+    ui.type("look");
     await ui.pressAndSettle(RETURN);
     expect(ui.send).toHaveBeenCalledTimes(1);
     const rows = ui.rows();
@@ -331,7 +335,7 @@ describe("a send empties the image draft", () => {
   test("AC-4 the next ctrl+v starts again at [Image #1]", async () => {
     const ui = mount({ accepts: async () => true });
     await ui.pasteImage(png(2, 3));
-    ui.type(" look");
+    ui.type("look");
     await ui.pressAndSettle(RETURN);
     expect(ui.send).toHaveBeenCalledTimes(1);
     expect(sentImages(ui.send)).toHaveLength(1);
@@ -353,7 +357,7 @@ describe("a send empties the image draft", () => {
   test("AC-7 a rejecting send still resets the draft it consumed", async () => {
     const ui = mount({ accepts: async () => true, reject: new Error(TURN_FAILED) });
     await ui.pasteImage(png(2, 3));
-    ui.type(" look");
+    ui.type("look");
     await ui.pressAndSettle(RETURN);
     expect(ui.send).toHaveBeenCalledTimes(1);
     expect(ui.frame()).toContain(TURN_FAILED);
@@ -366,7 +370,7 @@ describe("a send empties the image draft", () => {
     const capability = Promise.withResolvers<boolean>();
     const ui = mount({ accepts: () => capability.promise });
     await ui.pasteImage(png(2, 3));
-    ui.type(" look");
+    ui.type("look");
     await ui.pressAndSettle(RETURN);
     expect(ui.send).not.toHaveBeenCalled();
     await ui.pasteImage(png(2, 4));
@@ -381,7 +385,7 @@ describe("a send empties the image draft", () => {
     await ui.pressAndSettle(RETURN);
     expect(ui.send).toHaveBeenCalledTimes(2);
     const second = callAt(ui.send, 1);
-    expect(second[0]).toBe("[Image #1]");
+    expect(second[0]).toBe("[Image #1] ");
     expect(second[2]?.images).toHaveLength(1);
     expect(second[2]?.images?.[0]?.height).toBe(4);
   });
@@ -392,7 +396,7 @@ describe("a background notice leaves the pending image alone", () => {
     const { jobs, queue } = fakeJobs();
     const ui = mount({ accepts: async () => true, jobs });
     await ui.pasteImage(png(2, 3));
-    ui.type(" look");
+    ui.type("look");
     expect(ui.promptRow()).toBe("> [Image #1] look");
     await ui.settleAfter(() => queue(JOB_NOTICE));
     await ui.settle();
@@ -411,7 +415,7 @@ describe("history keeps text only", () => {
   test("AC-5 up recalls the sent line as text, and sending it carries no image", async () => {
     const ui = mount({ accepts: async () => true });
     await ui.pasteImage(png(2, 3));
-    ui.type(" look");
+    ui.type("look");
     await ui.pressAndSettle(RETURN);
     expect(ui.send).toHaveBeenCalledTimes(1);
     ui.press(UP);

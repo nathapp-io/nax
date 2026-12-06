@@ -175,6 +175,15 @@ function promptRow(rows: readonly string[]): string {
   return row;
 }
 
+/**
+ * How many image placeholders the frame holds. The prompt row wraps once a few spaced
+ * placeholders are on it — and wraps *inside* one placeholder, between `[Image` and `#9` —
+ * so they are counted by their opening bracket on the whole frame, not read off one row.
+ */
+function placeholderCount(frame: string): number {
+  return frame.match(/\[Image/gu)?.length ?? 0;
+}
+
 describe("ctrl+v reads an image from the clipboard", () => {
   test("AC-1 shows [Image #1] for a 2×3 PNG on the clipboard", async () => {
     const readClipboard = spyOn(_imageAttachDeps, "readClipboard").mockResolvedValue({
@@ -187,13 +196,21 @@ describe("ctrl+v reads an image from the clipboard", () => {
     expect(promptRow(ui.rows())).toBe("> [Image #1]");
   });
 
-  test("AC-2 a second ctrl+v puts [Image #2] at the cursor after typing ' and '", async () => {
+  test("AC-2 a second ctrl+v puts [Image #2] at the cursor after typing 'and '", async () => {
     spyOn(_imageAttachDeps, "readClipboard").mockResolvedValue({ kind: "image", bytes: png(2, 3) });
     const ui = mount();
     await ui.pressAndSettle(CTRL_V);
-    ui.type(" and ");
+    ui.type("and ");
     await ui.pressAndSettle(CTRL_V);
     expect(promptRow(ui.rows())).toBe("> [Image #1] and [Image #2]");
+  });
+
+  test("AC-11 typing straight after an attach leaves the prompt's text apart from the placeholder", async () => {
+    spyOn(_imageAttachDeps, "readClipboard").mockResolvedValue({ kind: "image", bytes: png(2, 3) });
+    const ui = mount();
+    await ui.pressAndSettle(CTRL_V);
+    ui.type("what");
+    expect(promptRow(ui.rows())).toBe("> [Image #1] what");
   });
 
   test("AC-3 an empty clipboard notices and leaves the prompt empty", async () => {
@@ -233,10 +250,11 @@ describe("ctrl+v reads an image from the clipboard", () => {
     spyOn(_imageAttachDeps, "readClipboard").mockResolvedValue({ kind: "image", bytes: png(2, 3) });
     const ui = mount();
     for (let image = 0; image < 10; image++) await ui.pressAndSettle(CTRL_V);
-    expect(ui.frame()).toContain("[Image #9]");
+    // Ten spaced placeholders wrap the prompt row, so they are counted rather than read as text.
+    expect(placeholderCount(ui.frame())).toBe(10);
     await ui.pressAndSettle(CTRL_V);
     expect(ui.frame()).toContain("image not attached: at most 10 images per message");
-    expect(ui.frame()).not.toContain("[Image #11]");
+    expect(placeholderCount(ui.frame())).toBe(10);
   });
 
   test("AC-8 an ask card on screen keeps ctrl+v away from the clipboard", async () => {
@@ -310,7 +328,7 @@ describe("attaches wait their turn", () => {
         pending.resolve({ kind: "image", bytes: png(2, 3) });
       }),
     );
-    expect(promptRow(ui.rows())).toBe("> ab[Image #1]");
+    expect(promptRow(ui.rows())).toBe("> ab [Image #1]");
   });
 
   test("AC-15 a second ctrl+v reads only after the first resolved, and its placeholder follows", async () => {
@@ -329,7 +347,7 @@ describe("attaches wait their turn", () => {
       }),
     );
     expect(readClipboard).toHaveBeenCalledTimes(2);
-    expect(promptRow(ui.rows())).toBe("> [Image #1][Image #2]");
+    expect(promptRow(ui.rows())).toBe("> [Image #1] [Image #2]");
   });
 });
 

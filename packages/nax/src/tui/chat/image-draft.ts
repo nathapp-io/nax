@@ -7,7 +7,8 @@
  * stays a pure text reducer and nothing in the input has to know about attachments.
  *
  * Each attachment is given the draft's next number, starting at 1, and shows in the prompt
- * as the placeholder `[Image #N]`. The number is what ties a picture to its place in the
+ * as the placeholder `[Image #N]`, spaced from the text around it as a word so the next thing
+ * typed does not run into it. The number is what ties a picture to its place in the
  * text: `imagesForSend` keeps only the images whose placeholder is still in the message and
  * renumbers them `1..k` in the order their placeholders first appear, so "image 1" in the
  * text the model reads is always the first image part. A placeholder the user deleted takes
@@ -60,6 +61,12 @@ const LEADING_PLACEHOLDERS = /^([^\S\n]*(?:\[Image #\d+\][^\S\n]*)+)(\/[\s\S]*)$
 
 /** A run of whitespace, so a removed placeholder does not leave its spacing doubled. */
 const WHITESPACE_RUN = /\s+/gu;
+
+/**
+ * One character of whitespace, as the spacing rule reads it. A line break counts: the
+ * placeholder starts a new line rather than butting against the end of the one above.
+ */
+const WHITESPACE = /\s/u;
 
 /** What a message that was nothing but pictures is titled. */
 const IMAGE_TITLE = "image";
@@ -128,6 +135,28 @@ function insertAt(text: string, cursor: number, insertion: string): EditorState 
 }
 
 /**
+ * The placeholder for image `number` at the code-point `cursor`, spaced from the text around
+ * it as a word: one space before it when the character before the cursor exists and is not
+ * whitespace, and one space after it when the cursor ends the text or the character there is
+ * not whitespace.
+ *
+ * The prompt holds the picture as an ordinary word, so a placeholder with nothing beside it
+ * swallows the next thing typed (`[Image #1]what is this`). Only the spaces that separate it
+ * are added: text the user typed is never rewritten, and a space or line break already
+ * standing beside the cursor is not doubled. The cursor ends past the placeholder and any
+ * space added after it, so the next keystroke lands where the picture's word ends.
+ */
+function insertPlaceholder(text: string, cursor: number, number: number): EditorState {
+  const chars = Array.from(text);
+  const at = Math.min(Math.max(cursor, 0), chars.length);
+  const before = chars[at - 1];
+  const after = chars[at];
+  const lead = before !== undefined && !WHITESPACE.test(before) ? " " : "";
+  const trail = after === undefined || !WHITESPACE.test(after) ? " " : "";
+  return insertAt(text, cursor, `${lead}${imagePlaceholder(number)}${trail}`);
+}
+
+/**
  * The draft with `image` attached and the prompt with its placeholder inserted at the
  * cursor, or the reason it cannot be attached.
  *
@@ -147,7 +176,7 @@ export function attachToDraft(
   if (total > MAX_REQUEST_IMAGE_BASE64_CHARS) return { refusal: SIZE_REFUSAL };
   return {
     draft: { next: draft.next + 1, images: [...draft.images, { number: draft.next, image }] },
-    editor: insertAt(editor.text, editor.cursor, imagePlaceholder(draft.next)),
+    editor: insertPlaceholder(editor.text, editor.cursor, draft.next),
   };
 }
 
