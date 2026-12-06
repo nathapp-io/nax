@@ -1,0 +1,115 @@
+import { describe, expect, test } from "bun:test";
+import { layoutTranscript } from "@/tui/chat/layout";
+import { diffRows } from "@/tui/chat/layout-diff";
+import type { LayoutContext } from "@/tui/chat/layout-lines";
+import { plainText, type Span, type StyledLine } from "@/tui/chat/styled-line";
+import { type ChatTheme, resolveChatTheme } from "@/tui/chat/theme";
+import type { DiffLine } from "@/tui/chat/tool-card-diff";
+import type { TranscriptEntry } from "@/tui/chat/transcript-model";
+
+const theme: ChatTheme = resolveChatTheme({ env: {}, colorLevel: 3 });
+/** The 16-colour theme: it defines neither `diffAdd` nor `diffRemove`. */
+const ansiTheme: ChatTheme = resolveChatTheme({ env: {}, colorLevel: 1 });
+
+/** The five columns a card's later summary lines and its diff lines start at. */
+const CARD_INDENT = "     ";
+/** One added line longer than the 24 text columns a diff has at width 30. */
+const LONG_TEXT = "abcdefghijklmnopqrstuvwxyz0123";
+const WIDTH = 30;
+
+type ToolEntry = Extract<TranscriptEntry, { kind: "tool" }>;
+
+/** A layout context at `width`, drawn with `drawnTheme`. */
+function context(width = WIDTH, drawnTheme: ChatTheme = theme): LayoutContext {
+  return { width, theme: drawnTheme, expanded: true };
+}
+
+/** The plain text of every row. */
+function texts(rows: readonly StyledLine[]): readonly string[] {
+  return rows.map(plainText);
+}
+
+/** The rows `diffRows` draws for one diff line at `width`. */
+function rows(sign: DiffLine["sign"], text: string, width = WIDTH, drawnTheme: ChatTheme = theme): readonly string[] {
+  return texts(diffRows({ sign, text }, context(width, drawnTheme)));
+}
+
+/** An ok Edit replacing `x` with the over-wide added line. */
+function editEntry(): ToolEntry {
+  return {
+    kind: "tool",
+    turnId: "t1",
+    callId: "c1",
+    name: "Edit",
+    input: { path: "x.ts", old_string: "x", new_string: LONG_TEXT },
+    startedAt: "2026-10-01T00:00:00.000Z",
+    status: "ok",
+    children: [],
+  };
+}
+
+/** Every span of every row, flattened, so a whole-line style assertion is one loop. */
+function spansOf(rows: readonly StyledLine[]): readonly Span[] {
+  return rows.flat();
+}
+
+describe("diffRows", () => {
+  test("AC-9 wraps an added line that does not fit and keeps its text column", () => {
+    expect(rows("+", LONG_TEXT)).toEqual([`${CARD_INDENT}+abcdefghijklmnopqrstuvwx`, `${CARD_INDENT} yz0123`]);
+  });
+
+  test("AC-10 bands every span of every row, indent and sign column included", () => {
+    const drawn = diffRows({ sign: "+", text: LONG_TEXT }, context());
+    expect(drawn).toHaveLength(2);
+    for (const span of spansOf(drawn)) expect(span.background).toBe("diffAdd");
+  });
+
+  test("AC-11 colours a removed line danger where the theme has no diff background", () => {
+    const drawn = diffRows({ sign: "-", text: LONG_TEXT }, context(WIDTH, ansiTheme));
+    expect(drawn).toHaveLength(2);
+    for (const span of spansOf(drawn)) expect(span.color).toBe("danger");
+  });
+
+  test("AC-12 keeps a removed line's leading spaces when it fits", () => {
+    expect(rows("-", "    x")).toEqual([`${CARD_INDENT}-    x`]);
+  });
+
+  test("AC-13 keeps a whitespace-only added line's spaces when it fits", () => {
+    expect(rows("+", "   ")).toEqual([`${CARD_INDENT}+   `]);
+  });
+
+  test("AC-14 keeps every space of a line it has to cut, and starts the text in the same column", () => {
+    expect(rows("+", `    ${"a".repeat(26)}`)).toEqual([
+      `${CARD_INDENT}+    ${"a".repeat(20)}`,
+      `${CARD_INDENT} ${"a".repeat(6)}`,
+    ]);
+  });
+
+  test("AC-15 draws a context line's sign column unstyled", () => {
+    const drawn = diffRows({ sign: " ", text: "short" }, context());
+    expect(texts(drawn)).toEqual([`${CARD_INDENT} short`]);
+    for (const span of spansOf(drawn))
+      expect({ color: span.color, background: span.background }).toEqual({
+        color: undefined,
+        background: undefined,
+      });
+  });
+
+  test("AC-16 draws an empty text as the indent and the sign alone", () => {
+    expect(rows("-", "")).toEqual([`${CARD_INDENT}-`]);
+  });
+
+  test("AC-19 yields one-column pieces where the indent and sign leave no text column", () => {
+    const drawn = rows("+", "abcdef", 6);
+    expect(drawn).toHaveLength(6);
+    expect(drawn[0]).toBe(`${CARD_INDENT}+a`);
+    expect(drawn.slice(1)).toEqual([..."bcdef"].map((character) => `${CARD_INDENT} ${character}`));
+  });
+});
+
+describe("layoutTranscript: an Edit card's diff rows", () => {
+  test("AC-17 keeps a wrapped added line's continuation in the text column", () => {
+    const drawn = texts(layoutTranscript([editEntry()], { width: WIDTH, theme, expanded: true }));
+    expect(drawn).toContain(`${CARD_INDENT} yz0123`);
+  });
+});

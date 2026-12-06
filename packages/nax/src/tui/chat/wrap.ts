@@ -15,6 +15,11 @@
  * Styles ride along with the glyphs, so a bold word, a link's muted suffix or a highlighted
  * code span survives a wrap intact. `markdown.ts` builds its lines with this engine, and
  * `layout.ts` re-wraps a line a model left wide with `wrapSpans`.
+ *
+ * A word wider than the whole row is split after its break characters before it is placed, so
+ * a minified JSON result or a long URL wraps where a reader can follow it instead of mid-word.
+ * A word that fits the row is never split, and a word with no break character is still cut at
+ * the row width.
  */
 import { displayWidth, MIN_LAYOUT_WIDTH, type Span, type StyledLine } from "./styled-line";
 
@@ -202,10 +207,58 @@ function glyphsWidth(glyphs: readonly Glyph[]): number {
   return glyphs.reduce((total, glyph) => total + glyphWidth(glyph), 0);
 }
 
-/** One ended line of glyphs. */
-function flush(lines: Glyph[][], current: Glyph[]): Glyph[] {
-  if (current.length > 0) lines.push(current);
-  return [];
+/** The row `fill` is filling: its glyphs, and the columns they take. */
+interface Row {
+  glyphs: Glyph[];
+  used: number;
+}
+
+/** End the row being filled — an empty row is no row — and open the next one empty. */
+function endRow(lines: Glyph[][], row: Row): void {
+  if (row.glyphs.length > 0) lines.push(row.glyphs);
+  row.glyphs = [];
+  row.used = 0;
+}
+
+/**
+ * The characters an over-wide word may be split after. Each stays at the end of its piece, so
+ * a wrap keeps a URL's `//` and a JSON member's `,` on the row before the break — which is
+ * where a reader expects them. `:` `.` `-` `=` and `"` are deliberately absent: they sit
+ * inside a token (`"conclusion":"SUCCESS"`) and breaking there reads as corruption.
+ */
+const BREAK_GLYPHS: ReadonlySet<string> = new Set([",", ";", "/", "&", "?", "|"]);
+
+/**
+ * An over-wide word as the pieces it may be placed in — split after each break character,
+ * with only the first piece keeping the word's separator — or undefined when it holds no
+ * break character, and is therefore cut at the row width as any over-wide word is.
+ */
+function breakPieces(word: Word): readonly Word[] | undefined {
+  if (!word.glyphs.some((glyph) => BREAK_GLYPHS.has(glyph.glyph))) return undefined;
+  const pieces: Word[] = [];
+  let glyphs: Glyph[] = [];
+  for (const glyph of word.glyphs) {
+    glyphs.push(glyph);
+    if (!BREAK_GLYPHS.has(glyph.glyph)) continue;
+    pieces.push({ separator: pieces.length === 0 ? word.separator : [], glyphs });
+    glyphs = [];
+  }
+  if (glyphs.length > 0) pieces.push({ separator: [], glyphs });
+  return pieces;
+}
+
+/**
+ * What the greedy rule places for one word: the word itself, or — only when it is wider than
+ * the whole row — the pieces its break characters give. A word that fits the row is never
+ * split, however many break characters it contains.
+ */
+function placedWords(word: Word, width: number): readonly Word[] {
+  return glyphsWidth(word.glyphs) > width ? (breakPieces(word) ?? [word]) : [word];
+}
+
+/** Every run the fill places, in order: one per word, or the pieces an over-wide word breaks into. */
+function runsOf(glyphs: readonly Glyph[], width: number): readonly Word[] {
+  return splitWords(glyphs).flatMap((word) => placedWords(word, width));
 }
 
 /**
@@ -254,39 +307,54 @@ function glyphPieces(glyph: Glyph, width: number): readonly Glyph[] {
 }
 
 /**
+ * End the row being filled and open a new one when `run` does not fit where the fill has got
+ * to. A run that opens a row carries no separator: the spaces before it are the wrap point.
+ */
+function openRow(lines: Glyph[][], row: Row, run: Word, width: number): void {
+  if (row.glyphs.length === 0) return;
+  if (row.used + glyphsWidth(run.separator) + glyphsWidth(run.glyphs) <= width) return;
+  endRow(lines, row);
+}
+
+/**
+ * Place one run on the row: its separator first — a run that joins a row mid-line keeps the
+ * spaces before it — then its glyphs, cutting a cluster the row cannot hold at all between
+ * code points.
+ */
+function placeRun(lines: Glyph[][], row: Row, run: Word, width: number): void {
+  if (row.glyphs.length > 0) {
+    row.glyphs.push(...run.separator);
+    row.used += glyphsWidth(run.separator);
+  }
+  for (const glyph of run.glyphs) {
+    for (const part of glyphPieces(glyph, width)) {
+      const partWidth = glyphWidth(part);
+      if (row.glyphs.length > 0 && row.used + partWidth > width) endRow(lines, row);
+      row.glyphs.push(part);
+      row.used += partWidth;
+    }
+  }
+}
+
+/**
  * Greedy word wrap over grapheme clusters: a word that does not fit starts a new line,
  * and a single word wider than the line is cut at the line's width so no line overflows.
  * A cluster is never split when it fits — `MIN_CONTENT_WIDTH` guarantees room for the
  * widest one a terminal draws — and a cluster wider than the whole line falls back to
  * `splitGlyph`.
+ *
+ * A word wider than the whole line (a minified JSON result, a long URL) is first split after
+ * its break characters, and the ordinary greedy rule places each piece — so a wrap lands where
+ * a reader can follow it rather than mid-token.
  */
 function fill(glyphs: readonly Glyph[], width: number): Glyph[][] {
   const lines: Glyph[][] = [];
-  let current: Glyph[] = [];
-  let used = 0;
-  for (const word of splitWords(glyphs)) {
-    const gap = glyphsWidth(word.separator);
-    if (current.length > 0 && used + gap + glyphsWidth(word.glyphs) > width) {
-      current = flush(lines, current);
-      used = 0;
-    }
-    if (current.length > 0) {
-      current.push(...word.separator);
-      used += gap;
-    }
-    for (const glyph of word.glyphs) {
-      for (const piece of glyphPieces(glyph, width)) {
-        const pieceWidth = glyphWidth(piece);
-        if (current.length > 0 && used + pieceWidth > width) {
-          current = flush(lines, current);
-          used = 0;
-        }
-        current.push(piece);
-        used += pieceWidth;
-      }
-    }
+  const row: Row = { glyphs: [], used: 0 };
+  for (const run of runsOf(glyphs, width)) {
+    openRow(lines, row, run, width);
+    placeRun(lines, row, run, width);
   }
-  flush(lines, current);
+  endRow(lines, row);
   return lines;
 }
 
