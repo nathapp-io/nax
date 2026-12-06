@@ -322,6 +322,7 @@ describe("createMcpProviders resource tool run", () => {
     );
     expect(result.isError).toBe(true);
     expect(result.content).toBe(failure.content);
+    expect(result.resultBytesPreTruncation).toBe(failure.bytesPreTruncation);
   });
 });
 
