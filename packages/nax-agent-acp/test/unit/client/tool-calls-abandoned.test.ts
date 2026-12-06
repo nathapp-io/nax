@@ -11,7 +11,7 @@
  * native backend.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import { type EmbedderTool, type EmbedderToolContext, NaxError, type SessionAskPort } from "@nathapp/nax-agent";
 import { waitForCondition } from "@nathapp/nax-test-kit/bun/timeout";
 import { createTurnCollector } from "#src/client/events";

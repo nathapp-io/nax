@@ -4,18 +4,18 @@
  * request reaches MCP it passes the gate (D4-e): path, method, Host (DNS
  * rebinding), Origin, the bearer token (constant time) and the 1 MiB body cap.
  * Each POST then gets a fresh stateless MCP server and transport (D4-d): the SDK
- * refuses to reuse a stateless transport. The token exists before the host
- * listens, so it joins the session's redaction set from the start (D4-i). stop()
- * revokes the token, aborts calls, drops open connections and closes the port
- * (D4-l). The host's `initialize` result carries the session's provider
- * instructions when the backend supplied them (#2517).
+ * refuses to reuse a stateless transport. The transport is the web-standard one,
+ * so the request is bridged from `node:http` to `Request`, carrying the body the
+ * gate already read and capped. The token exists before the host listens, so it
+ * joins the session's redaction set from the start (D4-i). stop() revokes the
+ * token, aborts calls, drops open connections and closes the port (D4-l). The
+ * host's `initialize` result carries the session's provider instructions when
+ * the backend supplied them (#2517).
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type Server as HttpServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { McpServer } from "@agentclientprotocol/sdk";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { Server, WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/server";
 import { NaxError } from "@nathapp/nax-agent";
 import { TOOL_HOST_SERVER_NAME } from "#src/client/pre-approval";
 import { race } from "#src/client/race";
@@ -150,26 +150,79 @@ function readBody(req: IncomingMessage): Promise<Body> {
   });
 }
 
-/** One stateless MCP server per request (D4-d). Its calls abort when the response closes or the host stops. */
-async function serveMcp(state: HostState, req: IncomingMessage, res: ServerResponse, body: unknown): Promise<void> {
-  const gone = new AbortController();
-  const signal = AbortSignal.any([gone.signal, state.stopped.signal]);
+/** One stateless MCP server per request (D4-d): the session's tools, and nothing else. */
+function mcpServerFor(state: HostState, signal: AbortSignal): Server {
   const server = new Server(SERVER_INFO, {
     capabilities: { tools: {} },
     ...(state.instructions === undefined ? {} : { instructions: state.instructions }),
   });
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: state.calls.list() }));
-  server.setRequestHandler(CallToolRequestSchema, (request) =>
+  server.setRequestHandler("tools/list", async () => ({ tools: state.calls.list() }));
+  server.setRequestHandler("tools/call", (request) =>
     state.calls.call(request.params.name, request.params.arguments, signal),
   );
-  const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
-  res.on("close", () => {
-    gone.abort(new TurnEndAbort("the agent closed the tool request"));
-    void transport.close().catch(() => undefined);
-    void server.close().catch(() => undefined);
+  return server;
+}
+
+/** The headers that framed the body the gate already read; MCP receives that body as `parsedBody`. */
+const FRAMING_HEADERS: ReadonlySet<string> = new Set(["content-length", "transfer-encoding"]);
+
+/** The web-standard request the transport reads: the gate's headers, and the body it capped. */
+function webRequestOf(state: HostState, req: IncomingMessage): Request {
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(req.headers)) {
+    if (value === undefined || FRAMING_HEADERS.has(name)) continue;
+    if (Array.isArray(value)) for (const one of value) headers.append(name, one);
+    else headers.set(name, value);
+  }
+  return new Request(`http://${LOOPBACK}:${state.port}${req.url ?? TOOL_HOST_PATH}`, {
+    method: req.method ?? "POST",
+    headers,
   });
-  await server.connect(transport);
-  await transport.handleRequest(req, res, body);
+}
+
+/** The transport's answer as the node response: its status, its headers and its body. */
+async function answer(res: ServerResponse, response: Response): Promise<void> {
+  if (res.destroyed || res.writableEnded) return;
+  // The body first: a body that cannot be read is a 500, not a head sent for a body that never comes.
+  const body = response.body === null ? undefined : Buffer.from(await response.arrayBuffer());
+  if (res.destroyed || res.writableEnded) return;
+  res.writeHead(response.status, Object.fromEntries(response.headers));
+  res.end(body);
+}
+
+/**
+ * One stateless MCP server per request (D4-d). Its calls abort when the response
+ * closes or the host stops. The answer is raced against that close: v2's JSON
+ * response promise is not settled by `transport.close()`, so a closed request
+ * stops waiting here instead, and a late answer is dropped.
+ */
+async function serveMcp(state: HostState, req: IncomingMessage, res: ServerResponse, body: unknown): Promise<void> {
+  const gone = new AbortController();
+  const signal = AbortSignal.any([gone.signal, state.stopped.signal]);
+  const server = mcpServerFor(state, signal);
+  // JSON responses, not an SSE stream: the agent's MCP client answers each POST with one body,
+  // and the bridge copies that `Response` to the node response as it stands.
+  const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
+  const closed = new Promise<"closed">((resolve) => {
+    res.once("close", () => {
+      gone.abort(new TurnEndAbort("the agent closed the tool request"));
+      void transport.close().catch(() => undefined);
+      void server.close().catch(() => undefined);
+      resolve("closed");
+    });
+  });
+  const answered = server
+    .connect(transport)
+    .then(() => transport.handleRequest(webRequestOf(state, req), { parsedBody: body }));
+  const outcome = await Promise.race([
+    answered.then(
+      (response) => ({ kind: "answered" as const, response }),
+      (error: unknown) => ({ kind: "failed" as const, error }),
+    ),
+    closed.then((kind) => ({ kind })),
+  ]);
+  if (outcome.kind === "answered") await answer(res, outcome.response);
+  else if (outcome.kind === "failed") throw outcome.error;
 }
 
 async function handle(state: HostState, req: IncomingMessage, res: ServerResponse): Promise<void> {

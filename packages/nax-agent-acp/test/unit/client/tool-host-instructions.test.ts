@@ -13,7 +13,7 @@
  * exact third argument.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
+import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/server";
 import {
   buildSandboxPolicy,
   EMPTY_OWNED_PATHS_POLICY,
@@ -90,13 +90,13 @@ async function initialize(options?: ToolHostOptions): Promise<RawResponse> {
 }
 
 describe("the tool host's MCP instructions (#2517)", () => {
-  test("AC-1: instructions given to createToolHost come back as the initialize result's instructions", async () => {
+  test("AC-1 (mcp-sdk-v2 AC-4): instructions given to createToolHost come back as the initialize result's instructions", async () => {
     const res = await initialize({ instructions: INSTRUCTIONS });
     expect(res.status).toBe(200);
     expect(JSON.parse(res.body).result.instructions).toBe(INSTRUCTIONS);
   });
 
-  test("AC-2: a host created without instructions answers initialize with no instructions field", async () => {
+  test("AC-2 (mcp-sdk-v2 AC-5): a host created without instructions answers initialize with no instructions field", async () => {
     const res = await initialize();
     expect(res.status).toBe(200);
     expect("instructions" in JSON.parse(res.body).result).toBe(false);

@@ -131,7 +131,7 @@ const approvals = (events: readonly SessionEvent[]) => events.filter((e) => e.ty
 const call = (input: Record<string, unknown> = { q: "acp" }): FakeStep => ({ kind: "mcpCall", tool: "lookup", input });
 
 describe("approval never (spec §6.6)", () => {
-  test("full: session/new carries the host and the pre-approval rule; the agent's call runs the tool", async () => {
+  test("full: session/new carries the host and the pre-approval rule; the agent's call runs the tool (mcp-sdk-v2 AC-18)", async () => {
     const ran: Ran[] = [];
     const o = await open("full", [call(), { kind: "text", text: "done" }], [lookupTool("never", ran)]);
     // structuredClone: Bun's toMatchObject with asymmetric matchers mutates the

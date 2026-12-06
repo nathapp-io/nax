@@ -10,7 +10,7 @@ test("the real manifest stages with a caret peer on its own version and keeps wo
   expect(source.peerDependencies).toEqual({ "@nathapp/nax-agent": "workspace:*" });
   expect(Object.keys(source.dependencies).sort()).toEqual([
     "@agentclientprotocol/sdk",
-    "@modelcontextprotocol/sdk",
+    "@modelcontextprotocol/server",
     "zod",
   ]);
   const staged = buildStagedManifest(source, {

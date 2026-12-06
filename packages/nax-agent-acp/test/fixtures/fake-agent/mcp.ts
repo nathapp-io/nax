@@ -4,8 +4,7 @@
  * adapter would. Erasable TypeScript only: Node runs it with type stripping.
  */
 import type { McpServer } from "@agentclientprotocol/sdk";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { FakeHooks, McpCallStep } from "./script.ts";
 
 interface HttpTarget {

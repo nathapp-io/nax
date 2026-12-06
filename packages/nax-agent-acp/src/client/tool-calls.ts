@@ -8,7 +8,7 @@
  * tools' only approval point. Every failure reaches the agent as an MCP tool error
  * (isError), never as a protocol error.
  */
-import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult, Tool } from "@modelcontextprotocol/server";
 import {
   type ApprovalDecidedBy,
   ASK_CANCELLED_REASON,

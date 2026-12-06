@@ -25,7 +25,11 @@ const source = {
   type: "module",
   exports: { "./client": "./src/client/index.ts", "./server": "./src/server/index.ts" },
   scripts: { build: "tsc" },
-  dependencies: { "@agentclientprotocol/sdk": "~1.7.0", "@modelcontextprotocol/sdk": "^1.30.0", zod: "^4.3.6" },
+  dependencies: {
+    "@agentclientprotocol/sdk": "~1.7.0",
+    "@modelcontextprotocol/server": "^2.4.0",
+    zod: "^4.3.6",
+  },
   peerDependencies: { "@nathapp/nax-agent": "workspace:*" },
   devDependencies: { "@nathapp/nax-agent": "workspace:*", typescript: "7.0.2" },
 };
