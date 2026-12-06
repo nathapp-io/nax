@@ -186,6 +186,30 @@ describe("slash command routing", () => {
     for (const text of ["abc", "first title", "def", "second title", "in use by pid 4242"])
       expect(ui.lastFrame()).toContain(text);
   });
+  test("US-004 AC-9 /sessions with no saved sessions shows one line", async () => {
+    const { runSlashCommand } = await import("@/tui/chat/slash-commands");
+    const ui = mount();
+    ui.host.listSessions = async () => [];
+    const show = mock((_text: string) => {});
+    expect(await runSlashCommand({ name: "sessions", args: [], rest: "" }, { host: ui.host, show })).toBeUndefined();
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(show).toHaveBeenCalledWith("no saved sessions in this directory");
+  });
+  test("US-004 AC-10 /sessions shows the whole list as one text, a line per row", async () => {
+    const { runSlashCommand } = await import("@/tui/chat/slash-commands");
+    const ui = mount();
+    ui.host.listSessions = async () => [
+      { sessionId: "abc", title: "first title", updatedAt: null },
+      { sessionId: "def", title: "a", updatedAt: null },
+    ];
+    const show = mock((_text: string) => {});
+    expect(await runSlashCommand({ name: "sessions", args: [], rest: "" }, { host: ui.host, show })).toBeUndefined();
+    expect(show).toHaveBeenCalledTimes(1);
+    const lines = (show.mock.calls[0]?.[0] ?? "").split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]?.startsWith("first title")).toBe(true);
+    expect(lines[0]?.endsWith("abc")).toBe(true);
+  });
   test("AC-16 sessions renders null and legacy titles", async () => {
     const ui = mount();
     ui.host.listSessions = async () => [
@@ -193,8 +217,14 @@ describe("slash command routing", () => {
       { sessionId: "legacy", title: '<skill name="superpowers:brainstorming" location="/a', updatedAt: null },
     ];
     await ui.line("/sessions");
-    expect(ui.lastFrame()).toContain("fba63185-0000 untitled fba63185");
-    expect(ui.lastFrame()).toContain("legacy /superpowers:brainstorming");
+    // Title first, then the time and the id: the legacy title is 26 columns and is cut to
+    // 23 plus an ellipsis by the 24-column cap.
+    for (const text of ["untitled fba63185", "brainstorm", "fba63185-0000", "legacy"]) {
+      expect(ui.lastFrame()).toContain(text);
+    }
+    const row = ui.rows().find((line) => line.includes("fba63185-0000")) ?? "";
+    expect(row.indexOf("untitled fba63185")).toBeGreaterThanOrEqual(0);
+    expect(row.indexOf("untitled fba63185")).toBeLessThan(row.indexOf("fba63185-0000"));
   });
   test("AC-11 US-026 AC-6 resumes explicit id", async () => {
     const ui = mount();
