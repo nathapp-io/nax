@@ -63,10 +63,28 @@ function rowWindow(budget: number): number {
   return budget * MAX_CLUSTER_CODE_UNITS + 1;
 }
 
-/** The text `chunkSpans` fits to `budget` from the line at `start`: the row's own column cut. */
-function fittedHead(text: string, start: number, budget: number, style: SpanStyle): string {
-  const window = text.slice(start, start + rowWindow(budget));
-  return plainText(chunkSpans([styled(window, style)], [budget])[0] ?? []);
+/** The first half of a surrogate pair: `slice` can end on one where it counts code units. */
+const HIGH_SURROGATE_MIN = 0xd800;
+const HIGH_SURROGATE_MAX = 0xdbff;
+
+/**
+ * Where the window handed to `chunkSpans` ends: {@link rowWindow} code units past `start`,
+ * brought back onto a whole code point. `slice` counts code units, so the window can end
+ * between the two halves of a supplementary character, and a row taken from such a window emits
+ * a lone surrogate — a string no terminal can draw and no later row can put back together.
+ * `windowOf` in `wrap.ts` steps back for the same reason. A window holds a whole budget's worth
+ * of clusters, so the step back never empties it.
+ */
+function windowEnd(text: string, start: number, budget: number): number {
+  const end = Math.min(text.length, start + rowWindow(budget));
+  if (end === text.length) return end;
+  const last = text.charCodeAt(end - 1);
+  return last >= HIGH_SURROGATE_MIN && last <= HIGH_SURROGATE_MAX ? end - 1 : end;
+}
+
+/** The text `chunkSpans` fits to `budget` from the window it is given: the row's own column cut. */
+function fittedHead(window: readonly Span[], budget: number): string {
+  return plainText(chunkSpans(window, [budget])[0] ?? []);
 }
 
 /**
@@ -89,15 +107,17 @@ function rowEnd(head: string): number {
  * and nothing else, so joining the pieces gives the line back exactly, and every piece fits the
  * column budget: the head `chunkSpans` fits is at most `budget` wide and a row ends inside it.
  * A row that holds everything the line has left takes it whole — the break search is for a row
- * that has to stop short, not for the line's last one. The head of a window that is not empty
- * always holds at least one cluster, so each pass advances and the loop terminates.
+ * that has to stop short, not for the line's last one. The window ends on a whole code point, so
+ * no head is cut through a character either. The head of a window that is not empty always
+ * holds at least one cluster, so each pass advances and the loop terminates.
  */
 function breakPieces(text: string, style: SpanStyle, budget: number): readonly (readonly Span[])[] {
   const pieces: Span[][] = [];
   let start = 0;
   while (start < text.length) {
     const remaining = text.length - start;
-    const head = fittedHead(text, start, budget, style);
+    const window = text.slice(start, windowEnd(text, start, budget));
+    const head = fittedHead([styled(window, style)], budget);
     const end = start + (head.length === remaining ? remaining : rowEnd(head));
     pieces.push([styled(text.slice(start, end), style)]);
     start = end;

@@ -170,6 +170,30 @@ describe("diffRows: a wide line breaks after a space", () => {
   });
 });
 
+/**
+ * A zero-width combining mark (`U+1D185`, MUSICAL SYMBOL COMBINING DOIT). It joins the `a`
+ * before it into one cluster of surrogate pairs far wider in code units than in columns, so the
+ * window the break search hands `chunkSpans` is the first place a code-unit cut can land between
+ * the two halves of a character.
+ */
+const COMBINING = "\u{1D185}";
+/** A line of surrogate pairs with a sentence after it, so the window and the break search both run. */
+const PAIRED_TEXT = `aa${COMBINING.repeat(100)} abcdefghijklmnopqrstuvwxy`;
+
+describe("diffRows: a row is text a terminal can draw", () => {
+  test("US-004 B2 emits only well-formed rows of a line a code-unit cut can split mid-character", () => {
+    const drawn = rows("+", PAIRED_TEXT);
+    expect(drawn.length).toBeGreaterThan(1);
+    for (const row of drawn) expect(row.isWellFormed()).toBe(true);
+  });
+
+  test("US-004 B2 still gives the line back exactly and keeps every row inside the width", () => {
+    const drawn = rows("+", PAIRED_TEXT);
+    expect(drawn.map((row) => row.slice(CARD_INDENT.length + 1)).join("")).toBe(PAIRED_TEXT);
+    for (const row of drawn) expect(displayWidth(row)).toBeLessThanOrEqual(WIDTH);
+  });
+});
+
 describe("layoutTranscript: an Edit card's diff rows", () => {
   test("AC-17 keeps a wrapped added line's continuation in the text column", () => {
     const drawn = texts(layoutTranscript([editEntry()], { width: WIDTH, theme, expanded: true }));
