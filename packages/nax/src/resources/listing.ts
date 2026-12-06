@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import type { NaxPlugin } from "@/plugins";
 import { padToColumns, widestColumns } from "@/utils/text-columns";
-import type { ResourceCatalog, ResourceDiagnostic, ResourceOrigin, ResourcePackage } from "./types";
+import type { ResourceCatalog, ResourceDiagnostic, ResourceOrigin, ResourcePackage, SkillResource } from "./types";
 
 /** The cap on a listing description, in code points; a longer one is cut and ends in `…`. */
 export const LISTING_DESCRIPTION_CHARS = 120;
@@ -70,11 +70,20 @@ function discoveryDiagnostics(catalog: ResourceCatalog): readonly ResourceDiagno
   );
 }
 
+/** One skill row: padded name and origin, then its one-line description; a blank one ends at the origin. */
+function skillLine(skill: SkillResource, nameColumns: number, originColumns: number): string {
+  const origin = padToColumns(originLabel(skill.origin), originColumns);
+  const description = listingDescription(skill.description);
+  return `${padToColumns(skill.qualifiedName, nameColumns)}  ${origin}  ${description}`.trimEnd();
+}
+
 /** Includes shadowed skills, malformed skills and discovery failures, in catalog order. */
 export function formatSkillsListing(catalog: ResourceCatalog): string {
   const discovery = new Set(discoveryDiagnostics(catalog));
+  const nameColumns = widestColumns(catalog.skills.map((skill) => skill.qualifiedName));
+  const originColumns = widestColumns(catalog.skills.map((skill) => originLabel(skill.origin)));
   return [
-    ...catalog.skills.map((skill) => `${skill.qualifiedName}  ${originLabel(skill.origin)}  ${skill.path}`),
+    ...catalog.skills.map((skill) => skillLine(skill, nameColumns, originColumns)),
     ...catalog.diagnostics
       .filter((entry) => basename(entry.path) === "SKILL.md" || discovery.has(entry))
       .map(diagnosticLine),

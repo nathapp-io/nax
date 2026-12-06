@@ -3,6 +3,8 @@ import * as resources from "@/resources";
 import {
   buildResourceCatalog,
   type HookResource,
+  type ResourceCatalog,
+  type ResourceDiagnostic,
   type ResourceOrigin,
   type ResourcePackage,
   type SkillResource,
@@ -61,6 +63,28 @@ const pkg: ResourcePackage = {
 function hookDeclaration(path: string): HookResource {
   return { kind: "hooks", events: ["Start"], path, origin };
 }
+/** A skill resource with one description and one origin, for the /skills row cases. */
+function skillResource(name: string, description: string, skillOrigin: ResourceOrigin): SkillResource {
+  return {
+    kind: "skill",
+    name,
+    qualifiedName: name,
+    description,
+    body: "",
+    baseDir: `/${name}`,
+    path: `/${name}/SKILL.md`,
+    modelInvocable: true,
+    origin: skillOrigin,
+  };
+}
+/** A catalog holding `listed` skills in order, and the diagnostics a case names. */
+function skillsCatalog(listed: SkillResource[], diagnostics: ResourceDiagnostic[] = []): ResourceCatalog {
+  return buildResourceCatalog([{ ...pkg, skills: listed, diagnostics }]);
+}
+/** The display column `text` starts at on `line`, counting from 0. */
+function columnOf(line: string, text: string): number {
+  return displayWidth(line.slice(0, line.indexOf(text)));
+}
 /** The package line `id` is listed with, or `undefined` when no line starts that way. */
 function packageLineOf(listing: string, id: string): string | undefined {
   return listing.split("\n").find((line) => line.startsWith(`${id}  `));
@@ -81,15 +105,12 @@ describe("originLabel", () => {
 });
 
 describe("formatSkillsListing", () => {
-  test("US-015 AC-1/2 lists qualified names, all four origin labels and paths", () => {
+  test("US-015 AC-1/2 lists all four origin labels, and qualified names", () => {
     const catalog = buildResourceCatalog([{ ...pkg, skills, diagnostics: [] }]);
     expect(resources.formatSkillsListing(catalog)).toBe(
-      [
-        "qualified0  project  /s0/SKILL.md",
-        "qualified1  user  /s1/SKILL.md",
-        "qualified2  plugin superpowers  /s2/SKILL.md",
-        "qualified3  nax-plugin kit  /s3/SKILL.md",
-      ].join("\n"),
+      ["qualified0  project", "qualified1  user", "qualified2  plugin superpowers", "qualified3  nax-plugin kit"].join(
+        "\n",
+      ),
     );
   });
   test("US-015 AC-3 appends only SKILL.md diagnostics after skills", () => {
@@ -105,8 +126,63 @@ describe("formatSkillsListing", () => {
       },
     ]);
     expect(resources.formatSkillsListing(catalog)).toBe(
-      "qualified0  project  /s0/SKILL.md\nerror  /bad/SKILL.md  bad skill\nwarn  /other/SKILL.md  other skill",
+      "qualified0  project\nerror  /bad/SKILL.md  bad skill\nwarn  /other/SKILL.md  other skill",
     );
+  });
+  test("US-002 AC-1 pads the name and origin columns and ends each row with its description", () => {
+    const catalog = skillsCatalog([
+      skillResource("a", "Does A", { kind: "claude-project" }),
+      skillResource("bb-long", "Does B", origin),
+    ]);
+    expect(resources.formatSkillsListing(catalog)).toBe("a        project    Does A\nbb-long  plugin sp  Does B");
+  });
+  test("US-002 AC-2 a skill with no description ends its row at the origin, without trailing spaces", () => {
+    const catalog = skillsCatalog([
+      skillResource("a", "", { kind: "claude-project" }),
+      skillResource("bb-long", "Does B", origin),
+    ]);
+    expect(resources.formatSkillsListing(catalog)).toBe("a        project\nbb-long  plugin sp  Does B");
+  });
+  test("US-002 AC-3 a multi-line description reads as one line on its row", () => {
+    const catalog = skillsCatalog([skillResource("a", "Line one\nline two", { kind: "claude-project" })]);
+    expect(resources.formatSkillsListing(catalog)).toBe("a  project  Line one line two");
+  });
+  test("US-002 AC-4 a 130-character description ends with 119 characters and a cut mark", () => {
+    const catalog = skillsCatalog([skillResource("a", "x".repeat(130), { kind: "claude-project" })]);
+    expect(resources.formatSkillsListing(catalog)).toBe(`a  project  ${"x".repeat(119)}…`);
+  });
+  test("US-002 AC-5 no skill row carries the skill's path", () => {
+    const listed = [
+      skillResource("a", "Does A", { kind: "claude-project" }),
+      skillResource("bb-long", "Does B", origin),
+    ];
+    const listing = resources.formatSkillsListing(skillsCatalog(listed));
+    for (const skill of listed) expect(listing).not.toContain(skill.path);
+  });
+  test("US-002 AC-6 SKILL.md diagnostics keep their paths after the skill rows", () => {
+    const diagnostics: ResourceDiagnostic[] = [
+      { severity: "error", path: "/bad/SKILL.md", message: "bad skill", origin },
+    ];
+    const listed = [skillResource("a", "Does A", { kind: "claude-project" })];
+    const listing = resources.formatSkillsListing(skillsCatalog(listed, diagnostics));
+    expect(listing).toBe("a  project  Does A\nerror  /bad/SKILL.md  bad skill");
+    expect(listing.split("\n").at(-1)).toBe("error  /bad/SKILL.md  bad skill");
+  });
+  test("US-002 AC-7 a catalog with no skills and no diagnostics is empty", () => {
+    expect(resources.formatSkillsListing(buildResourceCatalog([]))).toBe("");
+  });
+  test("US-002 names and origins are padded by display columns, so Unicode names align", () => {
+    const lines = resources
+      .formatSkillsListing(
+        skillsCatalog([
+          skillResource("a", "Does A", { kind: "claude-project" }),
+          skillResource("日本", "Does B", { kind: "claude-user" }),
+        ]),
+      )
+      .split("\n");
+    expect(lines[0]).toBe("a     project  Does A");
+    expect(lines[1]).toBe("日本  user     Does B");
+    expect(columnOf(lines[0] ?? "", "Does A")).toBe(columnOf(lines[1] ?? "", "Does B"));
   });
 });
 describe("formatPluginsListing", () => {

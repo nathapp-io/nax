@@ -1,6 +1,7 @@
 /** The text `/mcp` shows: one line per attached server, then the diagnostics. */
 import type { McpServerEvent } from "@/mcp";
 import type { ResourceDiagnostic } from "@/resources";
+import { padToColumns, widestColumns } from "@/utils/text-columns";
 import type { ChatMcpServerRow, ChatMcpState } from "./chat-mcp";
 
 const NO_SERVERS = "(no MCP servers)";
@@ -36,6 +37,13 @@ function diagnosticLine(diagnostic: ResourceDiagnostic): string {
 
 export function formatMcpListing(state: ChatMcpState | undefined): string {
   if (state === undefined) return NO_SERVERS;
-  const servers = state.servers.map((row) => `${row.id}  ${sourceLabel(row)}  ${row.transport}  ${status(row, state)}`);
+  const listed = state.servers.map((row) => ({ row, source: sourceLabel(row) }));
+  const idColumns = widestColumns(listed.map(({ row }) => row.id));
+  const sourceColumns = widestColumns(listed.map(({ source }) => source));
+  const transportColumns = widestColumns(listed.map(({ row }) => row.transport));
+  const servers = listed.map(
+    ({ row, source }) =>
+      `${padToColumns(row.id, idColumns)}  ${padToColumns(source, sourceColumns)}  ${padToColumns(row.transport, transportColumns)}  ${status(row, state)}`,
+  );
   return [...(servers.length > 0 ? servers : [NO_SERVERS]), ...state.diagnostics.map(diagnosticLine)].join("\n");
 }
