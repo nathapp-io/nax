@@ -11,6 +11,7 @@ import {
   type JSONRPCMessage,
   type ListToolsResult,
   ProtocolError,
+  type ReadResourceResult,
   Server,
   type Transport,
   WebStandardStreamableHTTPServerTransport,
@@ -63,17 +64,47 @@ export interface InMemoryFixture {
   readonly server: Server;
 }
 
+export interface FixtureResource {
+  readonly uri: string;
+  readonly name: string;
+  readonly mimeType?: string;
+  readonly description?: string;
+}
+
+export interface FixtureResourceTemplate {
+  readonly uriTemplate: string;
+  readonly name: string;
+  readonly mimeType?: string;
+  readonly description?: string;
+}
+
+/**
+ * The fixture's resource side. `templates` omitted leaves the server with no
+ * `resources/templates/list` handler, so it answers the JSON-RPC method-not-found
+ * error a server without that verb sends. `read` may reject with a `ProtocolError`
+ * to send a JSON-RPC error, or never settle to exercise a client timeout.
+ */
+export interface FixtureResources {
+  readonly list: readonly FixtureResource[];
+  readonly templates?: readonly FixtureResourceTemplate[];
+  readonly read: (uri: string) => ReadResourceResult | Promise<ReadResourceResult>;
+}
+
 /** `pageSize` splits tools/list into pages to exercise nextCursor; `instructions` is the server's `initialize` hint (#2517). */
 export async function inMemoryServer(
   tools: readonly FixtureTool[],
   pageSize = 1000,
   instructions?: string,
   listError?: FixtureListError,
+  resources?: FixtureResources,
 ): Promise<InMemoryFixture> {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const server = new Server(
     { name: "fixture", version: "1.0.0" },
-    { capabilities: { tools: {} }, ...(instructions !== undefined ? { instructions } : {}) },
+    {
+      capabilities: { tools: {}, ...(resources !== undefined ? { resources: {} } : {}) },
+      ...(instructions !== undefined ? { instructions } : {}),
+    },
   );
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   server.setRequestHandler("tools/list", async (request) => {
@@ -113,8 +144,37 @@ export async function inMemoryServer(
     }
     return tool.run(args, fixture);
   });
+  if (resources !== undefined) setResourceHandlers(server, resources);
   await server.connect(serverTransport);
   return { clientTransport, calls, server };
+}
+
+/**
+ * The resource verbs a resources-capable fixture answers. `resources/templates/list`
+ * is registered only when the fixture has templates, so an absent `templates` leaves
+ * the server answering the method-not-found error a resources-only server sends.
+ */
+function setResourceHandlers(server: Server, resources: FixtureResources): void {
+  server.setRequestHandler("resources/list", async () => ({
+    resources: resources.list.map((entry) => ({
+      uri: entry.uri,
+      name: entry.name,
+      ...(entry.mimeType !== undefined ? { mimeType: entry.mimeType } : {}),
+      ...(entry.description !== undefined ? { description: entry.description } : {}),
+    })),
+  }));
+  const templates = resources.templates;
+  if (templates !== undefined) {
+    server.setRequestHandler("resources/templates/list", async () => ({
+      resourceTemplates: templates.map((entry) => ({
+        uriTemplate: entry.uriTemplate,
+        name: entry.name,
+        ...(entry.mimeType !== undefined ? { mimeType: entry.mimeType } : {}),
+        ...(entry.description !== undefined ? { description: entry.description } : {}),
+      })),
+    }));
+  }
+  server.setRequestHandler("resources/read", async (request) => resources.read(request.params.uri));
 }
 
 export interface HttpFixture {

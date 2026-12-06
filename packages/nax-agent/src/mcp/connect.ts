@@ -16,10 +16,16 @@
  * and it skips `outputSchema` validation for an `isError` result, where v1
  * validated a supplied `structuredContent` either way
  * (`assertErrorStructuredContent`).
+ *
+ * Resources ride the same connection: `listResources` asks for `resources/list`
+ * and `resources/templates/list` (a server without the templates verb answers
+ * method-not-found, which means "no templates"), `readResource` reduces a blob to
+ * its byte count, and both bypass the SDK's response cache so every call reaches
+ * the server.
  */
 
-import type { Tool } from "@modelcontextprotocol/client";
-import { Client, SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
+import type { CacheableRequestOptions, Tool } from "@modelcontextprotocol/client";
+import { Client, ProtocolError, SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv";
 import { ListToolsResultSchema, ToolSchema } from "@modelcontextprotocol/core";
 import { z } from "zod";
@@ -27,11 +33,23 @@ import { McpCallError, McpConnectError } from "#src/mcp/errors";
 import { resultText } from "#src/mcp/result-text";
 import { waitForStdioExit } from "#src/mcp/stdio-close";
 import { _mcpTransportDeps, type TransportHandle } from "#src/mcp/transport";
-import type { ConnectMcpOptions, McpCallOptions, McpConnection, McpToolInfo, McpTransportConfig } from "#src/mcp/types";
+import type {
+  ConnectMcpOptions,
+  McpCallOptions,
+  McpConnection,
+  McpResourceCallOptions,
+  McpResourceContents,
+  McpResourceList,
+  McpToolInfo,
+  McpTransportConfig,
+} from "#src/mcp/types";
 import type { JSONSchema } from "#src/session/tool-descriptor";
 
 export const DEFAULT_CLOSE_GRACE_MS = 3000;
 const EXIT_REASON = "the server process exited";
+const CLOSED_REASON = "the connection is closed";
+/** JSON-RPC method-not-found: a server that declares resources may still have no templates. */
+const METHOD_NOT_FOUND = -32601;
 
 type Raw = Readonly<Record<string, unknown>>;
 const isRaw = (v: unknown): v is Raw => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -333,6 +351,79 @@ async function callTool(
   }
 }
 
+/**
+ * A resource request is never answered from the SDK's response cache: a server
+ * may attach `ttlMs` to a list or a body, and nax still asks for the live answer
+ * on every call ("bypass" neither reads nor writes the cache).
+ */
+function resourceRequestOptions(opts: McpResourceCallOptions): CacheableRequestOptions {
+  return { signal: opts.signal, timeout: opts.timeoutMs, cacheMode: "bypass" };
+}
+
+/**
+ * `resources/templates/list`. A server that declares `resources` is not obliged to
+ * have templates, and its "method not found" answer means exactly that: no
+ * templates. Every other failure is the list's failure.
+ */
+async function listTemplates(client: Client, options: CacheableRequestOptions) {
+  try {
+    const listed = await client.listResourceTemplates(undefined, options);
+    return listed.resourceTemplates.map((entry) => ({
+      uriTemplate: entry.uriTemplate,
+      name: entry.name,
+      ...(entry.mimeType !== undefined ? { mimeType: entry.mimeType } : {}),
+      ...(entry.description !== undefined ? { description: entry.description } : {}),
+    }));
+  } catch (error) {
+    if (error instanceof ProtocolError && error.code === METHOD_NOT_FOUND) return [];
+    throw error;
+  }
+}
+
+async function listResourcesAll(client: Client, opts: McpResourceCallOptions): Promise<McpResourceList> {
+  const options = resourceRequestOptions(opts);
+  const listed = await client.listResources(undefined, options);
+  return {
+    resources: listed.resources.map((entry) => ({
+      uri: entry.uri,
+      name: entry.name,
+      ...(entry.mimeType !== undefined ? { mimeType: entry.mimeType } : {}),
+      ...(entry.description !== undefined ? { description: entry.description } : {}),
+    })),
+    templates: await listTemplates(client, options),
+  };
+}
+
+/** `resources/read` in the server's own order; a blob is reduced to its decoded byte count. */
+async function readContents(client: Client, uri: string, opts: McpResourceCallOptions): Promise<McpResourceContents> {
+  const result = await client.readResource({ uri }, resourceRequestOptions(opts));
+  return result.contents.map((entry) => {
+    const base = { uri: entry.uri, ...(entry.mimeType !== undefined ? { mimeType: entry.mimeType } : {}) };
+    return "text" in entry
+      ? { ...base, text: entry.text }
+      : { ...base, blobBytes: Buffer.from(entry.blob, "base64").length };
+  });
+}
+
+/**
+ * Why a resource request failed, in nax's words: an SDK request timeout names the
+ * budget it gave up on, and anything else keeps the SDK's own message.
+ */
+function callFailureReason(error: unknown, timeoutMs: number): string {
+  return error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout
+    ? `timed out after ${timeoutMs} ms`
+    : messageOf(error);
+}
+
+/** Runs one resource request, turning any failure into the `McpCallError` its label prefixes. */
+async function resourceCall<T>(label: string, timeoutMs: number, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    throw new McpCallError(`${label}: ${callFailureReason(error, timeoutMs)}`);
+  }
+}
+
 function liveConnection(
   config: McpTransportConfig,
   client: Client,
@@ -347,6 +438,8 @@ function liveConnection(
 ): McpConnection {
   let closing: Promise<void> | undefined;
   const { life } = state;
+  /** A connection that is closing or whose process has exited takes no new request. */
+  const closed = (): boolean => closing !== undefined || life.exited;
   return {
     kind: config.kind,
     get pid() {
@@ -354,9 +447,17 @@ function liveConnection(
     },
     tools: listed.tools,
     ...(state.instructions !== undefined ? { instructions: state.instructions } : {}),
+    resources: client.getServerCapabilities()?.resources !== undefined,
+    listResources(opts) {
+      if (closed()) return Promise.reject(new McpCallError(`MCP resource list failed: ${CLOSED_REASON}`));
+      return resourceCall("MCP resource list failed", opts.timeoutMs, () => listResourcesAll(client, opts));
+    },
+    readResource(uri, opts) {
+      if (closed()) return Promise.reject(new McpCallError(`MCP resource read ${uri} failed: ${CLOSED_REASON}`));
+      return resourceCall(`MCP resource read ${uri} failed`, opts.timeoutMs, () => readContents(client, uri, opts));
+    },
     call(name, input, opts) {
-      if (closing !== undefined || life.exited)
-        return Promise.reject(new McpCallError(`MCP call ${name} failed: the connection is closed`));
+      if (closed()) return Promise.reject(new McpCallError(`MCP call ${name} failed: ${CLOSED_REASON}`));
       return callTool(client, name, input, opts, listed.definitions.get(name), state.validation);
     },
     onClose(listener) {

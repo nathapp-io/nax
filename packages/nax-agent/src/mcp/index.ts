@@ -46,6 +46,8 @@ export type {
   McpCallOptions,
   McpCallResult,
   McpConnection,
+  McpResourceContents,
+  McpResourceList,
   McpToolInfo,
   McpTransportConfig,
 } from "#src/mcp/types";

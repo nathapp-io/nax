@@ -5,6 +5,7 @@
  * the names `McpCallResult` and `McpConnection`, so these carry a `Server` prefix and nax re-exports them
  * under its old names.
  */
+import type { McpResourceContents, McpResourceList } from "#src/mcp/types";
 import type { JSONSchema } from "#src/session/tool-descriptor";
 
 export interface McpToolDescriptor {
@@ -40,6 +41,15 @@ export interface McpServerConnection {
   /** Child pid, for the runtime's PidRegistry. Null before start or after close. */
   readonly pid: number | null;
   listTools(): Promise<readonly McpToolDescriptor[]>;
+  /**
+   * The connection layer's `resources` capability flag, forwarded. Optional for the
+   * same reason it is there: a fake written before resources existed still type-checks.
+   */
+  readonly resources?: boolean;
+  /** The connection layer's `listResources`, forwarded under this layer's own timeout budget. */
+  listResources?(opts: { timeoutMs: number }): Promise<McpResourceList>;
+  /** The connection layer's `readResource`, forwarded under this layer's own timeout budget. */
+  readResource?(uri: string, opts: { timeoutMs: number }): Promise<McpResourceContents>;
   callTool(
     name: string,
     input: Record<string, unknown>,

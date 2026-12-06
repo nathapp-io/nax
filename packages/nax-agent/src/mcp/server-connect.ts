@@ -8,9 +8,16 @@
  * `McpConnectError` wrap for connect failures.
  */
 import { connectMcp } from "#src/mcp/connect";
-import { McpConnectError } from "#src/mcp/errors";
+import { McpCallError, McpConnectError } from "#src/mcp/errors";
 import type { McpServerConnection } from "#src/mcp/server-types";
 import type { ConnectMcpOptions, McpTransportConfig } from "#src/mcp/types";
+
+/**
+ * A `deps.connect` stub written before resources existed has no resource verbs. Production
+ * `connectMcp` always sets them, so this reason is reachable only through such a stub — and an
+ * explicit failure beats silently reporting a server with no resources.
+ */
+const NO_RESOURCES = "the connection does not support resources";
 
 function truncateToBytes(value: string, maxBytes: number): string {
   if (Buffer.byteLength(value, "utf8") <= maxBytes) return value;
@@ -111,6 +118,20 @@ export async function connectMcpServer(
     // connect.
     listTools() {
       return Promise.resolve(shared.tools);
+    },
+    resources: shared.resources === true,
+    // The two resource verbs are forwarded, never re-implemented: this layer has no
+    // SDK. The signal is this layer's own deadline, exactly as `callTool` above.
+    listResources(opts) {
+      const forward = shared.listResources;
+      if (forward === undefined) return Promise.reject(new McpCallError(`MCP resource list failed: ${NO_RESOURCES}`));
+      return forward({ signal: AbortSignal.timeout(opts.timeoutMs), timeoutMs: opts.timeoutMs });
+    },
+    readResource(uri, opts) {
+      const forward = shared.readResource;
+      if (forward === undefined)
+        return Promise.reject(new McpCallError(`MCP resource read ${uri} failed: ${NO_RESOURCES}`));
+      return forward(uri, { signal: AbortSignal.timeout(opts.timeoutMs), timeoutMs: opts.timeoutMs });
     },
     // The pool's only way to learn that the stdio server exited; the reason is
     // the shared layer's own, passed through unredacted for the pool to redact.
