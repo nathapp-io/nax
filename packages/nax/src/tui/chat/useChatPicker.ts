@@ -12,6 +12,7 @@ import {
   isEffortLevel,
   withEffort,
 } from "@/chat";
+import { type FeatureRow, listFeatures } from "./feature-list";
 import { helpSummary } from "./help-picker";
 import { type PickerEntry, type PickerModel, pickerModel } from "./picker-model";
 import type { PickerKind } from "./slash-commands";
@@ -25,15 +26,21 @@ const NO_OUTPUT = "(no output yet)";
 function pickerMode(value: string): ChatMode {
   return value === "full" ? "full" : "guarded";
 }
+
 interface PickerState {
   readonly kind: PickerKind;
   readonly query: string;
   readonly pending: ReadonlyMap<string, EffortLevel>;
   /** The saved sessions; absent while `listSessions()` has not settled. */
   readonly sessions?: readonly ChatSessionRow[];
+  /** The repository's features; absent while `listFeatures()` has not settled. */
+  readonly features?: readonly FeatureRow[];
   /** What a choice warned about, drawn under the entries until the picker closes. */
   readonly warning?: string;
 }
+
+/** A picker's rows that arrive asynchronously: the saved sessions, or the repository's features. */
+type PickerList = Pick<PickerState, "sessions" | "features">;
 
 export interface ChatPickerOptions {
   readonly host: ChatHost;
@@ -123,6 +130,7 @@ function modelOf(state: PickerState, current: ChatHostState, host: ChatHost): Pi
     // The help overlay counts what the slash menu lists, which only the host's catalog knows.
     ...(state.kind === "help" ? { helpSummary: helpSummary(host) } : {}),
     ...(state.sessions === undefined ? {} : { sessions: state.sessions }),
+    ...(state.features === undefined ? {} : { features: state.features }),
     ...(state.warning === undefined ? {} : { warning: state.warning }),
   });
 }
@@ -157,17 +165,17 @@ export function useChatPicker({
     setState(undefined);
   }, []);
 
-  const open = useCallback(
-    (kind: PickerKind): void => {
-      openings.current += 1;
-      const opening = openings.current;
-      pending.current = new Map();
-      setState({ kind, query: "", pending: pending.current });
-      if (kind !== "resume") return;
-      void host.listSessions().then(
-        (sessions) => {
+  /**
+   * One picker's asynchronous list: drawn under the picker it was opened for, or — when the
+   * read fails — closing the picker and handing the error to the screen, the way a failed
+   * session listing has always been reported.
+   */
+  const loadList = useCallback(
+    (opening: number, rows: Promise<PickerList>): void => {
+      void rows.then(
+        (loaded) => {
           if (openings.current !== opening) return;
-          setState((current) => (current === undefined ? current : { ...current, sessions }));
+          setState((current) => (current === undefined ? current : { ...current, ...loaded }));
         },
         (error: unknown) => {
           if (openings.current !== opening) return;
@@ -177,7 +185,31 @@ export function useChatPicker({
         },
       );
     },
-    [host, onError],
+    [onError],
+  );
+
+  const open = useCallback(
+    (kind: PickerKind): void => {
+      openings.current += 1;
+      const opening = openings.current;
+      pending.current = new Map();
+      setState({ kind, query: "", pending: pending.current });
+      // Both lists are read after the picker is already drawn, so it says `loading…` while the
+      // read runs; a feature row is a repository feature, a resume row a saved session.
+      if (kind === "feature") {
+        loadList(
+          opening,
+          listFeatures(host.repoRoot).then((features) => ({ features })),
+        );
+        return;
+      }
+      if (kind !== "resume") return;
+      loadList(
+        opening,
+        host.listSessions().then((sessions) => ({ sessions })),
+      );
+    },
+    [host, loadList],
   );
 
   /** One listing with the row's output, or a notice when the row has gone; a failed read is an error entry. */
@@ -230,6 +262,15 @@ export function useChatPicker({
         openings.current += 1;
         setState(undefined);
         if (entry.value !== "") runCommand?.(entry.value);
+        return;
+      }
+      // A feature row names a feature, not a session: the row goes and the screen runs the line
+      // a typed `/feature <name>` would, so the command's own checks — a spec that was deleted
+      // between listing and choosing, an invalid name — are the ones that answer (US-004).
+      if (kind === "feature") {
+        openings.current += 1;
+        setState(undefined);
+        runCommand?.(`feature ${entry.value}`);
         return;
       }
       // A session another process holds is not resumed from here: the row warns instead, and

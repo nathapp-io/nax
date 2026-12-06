@@ -12,6 +12,7 @@ import {
 } from "@/chat";
 import type { BackgroundTask } from "@/chat/background/task-types";
 import type { ChatJob } from "@/chat/jobs/job-types";
+import { type FeatureRow, MAX_FEATURE_PICKER_ROWS } from "./feature-list";
 import { HELP_TITLE, helpPickerModel } from "./help-picker";
 import { oneLine } from "./layout-lines";
 import { pickerTime } from "./relative-time";
@@ -21,6 +22,7 @@ import { sanitizeText } from "./styled-line";
 const LOADING = "loading…";
 const NO_SESSIONS = "no saved sessions";
 const NO_JOBS = "no jobs or tasks";
+const NO_FEATURES = "no features with a spec.md";
 /** The most jobs-picker rows built from the registries; the Picker's viewport cap is separate. */
 export const MAX_JOB_PICKER_ROWS = 20;
 /** Ended jobs and tasks the picker keeps after the running ones; older ended rows are counted, not drawn (#2817). */
@@ -38,6 +40,7 @@ const TITLES = {
   effort: "Reasoning effort",
   jobs: "Jobs and tasks · enter output · ctrl+x stop",
   help: HELP_TITLE,
+  feature: "Load a feature",
 } as const satisfies Record<PickerKind, string>;
 
 /** The permission modes in the order the picker offers them, with what each one means. */
@@ -108,6 +111,8 @@ export interface PickerModelInput {
   readonly jobs?: readonly ChatJob[];
   /** The host's background tasks — the jobs picker's rows alongside the jobs. */
   readonly tasks?: readonly BackgroundTask[];
+  /** The repository's features; absent while `listFeatures()` has not settled. */
+  readonly features?: readonly FeatureRow[];
   /** Why a model's row cannot be used right now (an ACP agent that is not installed), if it cannot. */
   readonly modelNote?: (model: string) => string | undefined;
   /** The catalog summary the help overlay draws under its rows; absent on an empty catalog or an ACP brain. */
@@ -354,11 +359,45 @@ function jobsPickerModel(input: PickerModelInput): PickerModel {
   return { kind: "jobs", title: TITLES.jobs, entries, ...(note === undefined ? {} : { note }) };
 }
 
+/** One feature: its name, and when its spec last changed followed by whether it has a PRD. */
+function featureEntry(row: FeatureRow, nowMs: number): PickerEntry {
+  const when = pickerTime(row.specModifiedAt, nowMs);
+  const prd = row.hasPrd ? "prd" : "spec only";
+  return {
+    value: row.name,
+    label: displayText(row.name),
+    // A spec whose time could not be read has no time part, so nothing precedes the separator.
+    detail: when === "" ? prd : `${when} · ${prd}`,
+  };
+}
+
+/**
+ * The row a feature list draws under its entries: a list still loading says so, an empty one
+ * notes that no feature has a spec, and the rows the cap left out are counted — the count says
+ * how to reach them, since the picker does not filter and there is no second page.
+ */
+function featureNote(features: readonly FeatureRow[] | undefined, shown: number): PickerNote | undefined {
+  if (features === undefined) return { text: LOADING, tone: "muted" };
+  if (features.length === 0) return { text: NO_FEATURES, tone: "muted" };
+  const hidden = features.length - shown;
+  return hidden === 0 ? undefined : { text: `${hidden} older not shown · type /feature <name>`, tone: "muted" };
+}
+
+/** The feature picker: no filtering, no current row; newest spec first is the reader's order. */
+function featurePickerModel(input: PickerModelInput): PickerModel {
+  const nowMs = input.nowMs ?? _pickerDeps.now();
+  const features = input.features;
+  const entries = (features ?? []).slice(0, MAX_FEATURE_PICKER_ROWS).map((row) => featureEntry(row, nowMs));
+  const note = featureNote(features, entries.length);
+  return { kind: "feature", title: TITLES.feature, entries, ...(note === undefined ? {} : { note }) };
+}
+
 /** The rows one kind of picker offers. */
 export function pickerModel(input: PickerModelInput): PickerModel {
   // The help overlay is its own list — built-ins, keys and a summary note (US-003).
   if (input.kind === "help") return helpPickerModel({ summary: input.helpSummary });
   if (input.kind === "jobs") return jobsPickerModel(input);
+  if (input.kind === "feature") return featurePickerModel(input);
   if (input.kind === "mode") return { kind: "mode", title: TITLES.mode, entries: modeEntries(input) };
   if (input.kind === "effort") {
     const current = modelEffort(input.currentModel);

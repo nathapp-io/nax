@@ -79,6 +79,7 @@ describe("escHintText", () => {
     [{ kind: "picker", picker: "mode" }, "esc to close mode picker"],
     [{ kind: "picker", picker: "effort" }, "esc to close effort picker"],
     [{ kind: "picker", picker: "jobs" }, "esc to close jobs"],
+    [{ kind: "picker", picker: "feature" }, "esc to close features"],
   ];
 
   test.each(PICKER_CASES)("US-006 AC-10 names the picker of $0 as $1", (layer, expected) => {

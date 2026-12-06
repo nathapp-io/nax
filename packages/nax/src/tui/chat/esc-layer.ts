@@ -58,6 +58,7 @@ const PICKER_HINTS: Readonly<Record<PickerKind, string>> = {
   effort: "esc to close effort picker",
   jobs: "esc to close jobs",
   help: "esc to close help",
+  feature: "esc to close features",
 };
 
 const ESC_CLOSE = "esc to close";
