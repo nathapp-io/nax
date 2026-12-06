@@ -63,6 +63,8 @@ export const BASH_PREVIEW_LINES = 3;
 export const ASK_PREVIEW_LINES = 4;
 /** A collapsed provider tool result shows this many field (or raw result) lines. */
 export const PROVIDER_PREVIEW_LINES = 3;
+/** A collapsed Grep or Glob result shows this many preview lines. */
+export const SEARCH_PREVIEW_LINES = 3;
 /** A collapsed Edit diff shows this many lines. */
 export const DIFF_PREVIEW_LINES = 12;
 /** A running agent card previews this many of its nested tool calls. */
@@ -374,6 +376,23 @@ function providerSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> 
   return resultRows(result, lines, PROVIDER_PREVIEW_LINES, expanded);
 }
 
+/**
+ * A Grep or Glob result: its lines as they came, so a card never counts matches, groups them
+ * by file or splits a directory line per basename. Collapsed, only the non-blank lines are
+ * drawn — the first `SEARCH_PREVIEW_LINES` of them, each clipped to a single row — and the
+ * rest counted; a blank line is never drawn and never counted, so Grep's caveat line simply
+ * leads the preview and the blank after it is skipped. Expanded, every content line is drawn
+ * whole, inner blanks kept. A result with no line of content says `Done` like a provider
+ * card's, and a result nax-agent cut short ends with the truncation row.
+ */
+function searchSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
+  const result = resultOf(entry);
+  const lines = textLines(result.body);
+  const drawn = expanded ? lines : lines.filter((line) => line.trim() !== "");
+  if (drawn.length === 0) return emptyResult(result);
+  return resultRows(result, drawn, SEARCH_PREVIEW_LINES, expanded);
+}
+
 function editSummary(entry: ToolEntry): Capped<CardLine> {
   const path = stringField(entry.input, "path");
   const oldText = stringField(entry.input, "old_string");
@@ -520,6 +539,9 @@ function okSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
       return { shown: [muted(deletedSummaryText(previewText(entry)) ?? DONE)], hidden: 0 };
     case "Bash":
       return bashSummary(entry, expanded);
+    case "Grep":
+    case "Glob":
+      return searchSummary(entry, expanded);
     case "ask_human":
       return askHumanSummary(entry, expanded);
     case AGENT_RUN_TOOL:

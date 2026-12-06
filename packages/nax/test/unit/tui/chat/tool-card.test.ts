@@ -540,7 +540,7 @@ describe("toolCardModel ok summary", () => {
   });
 
   test("shows the first non-empty preview line of any other tool", () => {
-    const model = okCard({ name: "Glob", input: { pattern: "src/**/*.ts" }, preview: "3 files\na\nb" });
+    const model = okCard({ name: "Git", input: { subcommand: "status" }, preview: "3 files\na\nb" });
     expect(model.summary).toEqual([{ text: "3 files", tone: "muted" }]);
   });
 
