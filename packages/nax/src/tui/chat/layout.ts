@@ -22,7 +22,8 @@
  * while collapsed, the count of the lines ctrl+o would reveal. The model reports tones, not
  * colours, so the same card draws on a truecolour, a 16-colour or a colourless terminal —
  * a diff line falls back to `danger`/`success` when the theme has no background to band it
- * with.
+ * with. `layout-diff.ts` draws those diff rows: a code line that does not fit is cut by
+ * display width, and every row repeats the card's indent and its sign column.
  *
  * One entry's lines are computed once per `(width, expanded)` pair and reused while the
  * entry object is the same one: the reducer replaces only the entries an event touched, so
@@ -34,6 +35,7 @@
 import { formatDuration } from "./duration";
 import { attachmentLines } from "./layout-attachment";
 import { backgroundLines } from "./layout-background";
+import { diffRows } from "./layout-diff";
 import { imageLines } from "./layout-image";
 import { jobPanelLines } from "./layout-job";
 import {
@@ -65,7 +67,7 @@ import { interruptedLines, statusLines, turnStatsLines, welcomeLines } from "./l
 import { renderMarkdown } from "./markdown";
 import { displayWidth, MIN_LAYOUT_WIDTH, type Span, type StyledLine, sanitizeText } from "./styled-line";
 import type { ChatColorToken, ChatTheme } from "./theme";
-import { type CardLine, type DiffLine, secondsBetween, type ToolCardModel, toolCardModel } from "./tool-card";
+import { type CardLine, secondsBetween, type ToolCardModel, toolCardModel } from "./tool-card";
 import type { TranscriptEntry } from "./transcript-model";
 import { elideSpansEnd } from "./wrap";
 
@@ -245,29 +247,6 @@ function toolSummaryLines(model: ToolCardModel, context: LayoutContext): readonl
   });
 }
 
-/**
- * A diff line's style: the theme's background band when it has one, and the tone's colour
- * when it does not — a 16-colour terminal has no background to spare for a diff, and a
- * diff drawn in no colour at all would be unreadable.
- */
-function diffStyle(sign: DiffLine["sign"], theme: ChatTheme): SpanStyle {
-  if (sign === " ") return {};
-  const background: ChatColorToken = sign === "-" ? "diffRemove" : "diffAdd";
-  if (theme.colors[background] !== undefined) return { background };
-  const color: ChatColorToken = sign === "-" ? "danger" : "success";
-  return { color };
-}
-
-/** An Edit's diff behind the card's indent, each line banded by what it did to the file. */
-function toolDiffLines(model: ToolCardModel, context: LayoutContext): readonly StyledLine[] {
-  const indent = cardIndent(context.theme);
-  return model.diff.flatMap((line) => {
-    const style = diffStyle(line.sign, context.theme);
-    const text = `${line.sign}${oneLine(sanitizeText(line.text))}`;
-    return prefixedLine([styled(text, style)], [styled(indent, style)], context);
-  });
-}
-
 /** The last row of a collapsed card: how many lines ctrl+o would reveal. */
 function toolHiddenLine(model: ToolCardModel, context: LayoutContext): readonly StyledLine[] {
   if (model.hiddenLines === 0) return [];
@@ -286,7 +265,7 @@ function toolLines(entry: ToolEntry, context: LayoutContext): readonly StyledLin
   return [
     ...toolHeader(model, context),
     ...toolSummaryLines(model, context),
-    ...toolDiffLines(model, context),
+    ...model.diff.flatMap((diffLine) => diffRows(diffLine, context)),
     ...toolHiddenLine(model, context),
   ];
 }

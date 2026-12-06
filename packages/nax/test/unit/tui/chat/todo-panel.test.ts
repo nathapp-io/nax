@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { SessionEvent, TodoItem } from "@nathapp/nax-agent";
-import { reduceTodoPanel } from "@/tui/chat/todo-panel";
+import { TODO_PANEL_MAX_ROWS } from "@/tui/chat/layout-todo";
+import { resolveChatTheme } from "@/tui/chat/theme";
+import { reduceTodoPanel, todoPanelRows } from "@/tui/chat/todo-panel";
 
 const base = { sessionId: "s", turnId: "t", at: "now", metadata: {} };
 const a: TodoItem = { text: "Read", status: "pending" };
@@ -44,5 +46,23 @@ describe("reduceTodoPanel", () => {
       costUsd: 0,
     };
     expect(reduceTodoPanel(list, end)).toBe(list);
+  });
+});
+
+describe("todoPanelRows", () => {
+  test("US-003 AC-8 the header is one muted span and every item row carries no colour", () => {
+    const theme = resolveChatTheme({ env: {}, colorLevel: 3 });
+    const rows = todoPanelRows(
+      [
+        { text: "a", status: "completed" },
+        { text: "b", status: "in_progress" },
+        { text: "c", status: "pending" },
+      ],
+      TODO_PANEL_MAX_ROWS,
+      20,
+      theme,
+    );
+    expect(rows[0]).toEqual([{ text: "── Todo 1/3 ────────", color: "muted" }]);
+    expect(rows.slice(1)).toEqual([[{ text: "  ✓ a" }], [{ text: "  ▸ b" }], [{ text: "  ○ c" }]]);
   });
 });

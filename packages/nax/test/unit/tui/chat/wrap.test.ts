@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { layoutTranscript } from "@/tui/chat/layout";
 import { displayWidth, plainText, type Span, type StyledLine } from "@/tui/chat/styled-line";
+import { type ChatTheme, resolveChatTheme } from "@/tui/chat/theme";
+import type { TranscriptEntry } from "@/tui/chat/transcript-model";
 import {
   cutSpans,
   elideSpansEnd,
@@ -257,5 +260,78 @@ describe("spansWidth", () => {
 
   test("keeps a split cluster whole when cutSpans is asked for the room it already takes", () => {
     expect(textOf(cutSpans(SPLIT_EMOJI, 2))).toBe("👍🏽");
+  });
+});
+
+/** The five columns a card's later summary rows and its diff lines start at. */
+const CARD_INDENT = "     ";
+/** A minified JSON result: one token, wider than the card's columns, with commas and slashes. */
+const JSON_PREVIEW = `{"conclusion":"SUCCESS","name":"nax","url":"https://example.com/x"}`;
+const CARD_THEME: ChatTheme = resolveChatTheme({ env: {}, colorLevel: 3 });
+
+type ToolEntry = Extract<TranscriptEntry, { kind: "tool" }>;
+
+/** An expanded ok Bash card whose whole result is the one long JSON token. */
+function bashEntry(): ToolEntry {
+  return {
+    kind: "tool",
+    turnId: "t1",
+    callId: "c1",
+    name: "Bash",
+    input: { command: "gh" },
+    startedAt: "2026-10-01T00:00:00.000Z",
+    status: "ok",
+    children: [],
+    preview: JSON_PREVIEW,
+  };
+}
+
+describe("wrap: break points", () => {
+  test("AC-1 wraps an over-wide JSON token after its commas", () => {
+    const lines = wrap([{ text: '{"conclusion":"SUCCESS","name":"nax"}' }], 30);
+    expect(lines.map(textOf)).toEqual(['{"conclusion":"SUCCESS",', '"name":"nax"}']);
+  });
+
+  test("AC-2 wraps an over-wide URL after its slashes, one piece per row that fills", () => {
+    const lines = wrap([{ text: "see https://example.com/a/b/c" }], 16);
+    expect(lines.map(textOf)).toEqual(["see https://", "example.com/a/b/", "c"]);
+  });
+
+  test.each([",", ";", "/", "&", "?", "|"])("AC-3 breaks after %s and keeps it on its row", (breakGlyph) => {
+    const lines = wrap([{ text: `aaa${breakGlyph}bbb` }], 5);
+    expect(lines.map(textOf)).toEqual([`aaa${breakGlyph}`, "bbb"]);
+  });
+
+  test("AC-4 does not break after a colon", () => {
+    const lines = wrap([{ text: "aaa:bbb" }], 5);
+    expect(lines.map(textOf)).toEqual(["aaa:b", "bb"]);
+  });
+
+  test("AC-5 never splits a word that fits at a break character", () => {
+    const lines = wrap([{ text: "ab,cd ef" }], 5);
+    expect(lines.map(textOf)).toEqual(["ab,cd", "ef"]);
+  });
+
+  test("AC-6 cuts a break piece wider than the row at the row width", () => {
+    const lines = wrap([{ text: "aaaaaaaaaa,b" }], 4);
+    expect(lines.map(textOf)).toEqual(["aaaa", "aaaa", "aa,b"]);
+  });
+
+  test("AC-18 still cuts an over-wide word with no break character at the row width", () => {
+    const lines = wrap([{ text: "aaaaaaaaaa" }], 4);
+    expect(lines.map(textOf)).toEqual(["aaaa", "aaaa", "aa"]);
+  });
+
+  test("AC-7 keeps the style of every piece of a broken word", () => {
+    const lines = wrap([{ text: "x,y", bold: true }], 2);
+    expect(lines.map(textOf)).toEqual(["x,", "y"]);
+    for (const line of lines) for (const span of line) expect(span.bold).toBe(true);
+  });
+
+  test("AC-8 reaches the rule through an expanded Bash card's long JSON preview", () => {
+    const rows = layoutTranscript([bashEntry()], { width: 40, theme: CARD_THEME, expanded: true }).map(textOf);
+    expect(rows).toContain(`${CARD_INDENT}{"conclusion":"SUCCESS",`);
+    expect(rows).toContain(`${CARD_INDENT}"name":"nax","url":"https://`);
+    for (const row of rows) expect(displayWidth(row)).toBeLessThanOrEqual(40);
   });
 });

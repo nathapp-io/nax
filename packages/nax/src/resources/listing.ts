@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import type { NaxPlugin } from "@/plugins";
+import { padToColumns, widestColumns } from "@/utils/text-columns";
 import type { ResourceCatalog, ResourceDiagnostic, ResourceOrigin, ResourcePackage } from "./types";
 
 /** Display label of an origin; exported for the built-in agent, which no listing prints. */
@@ -52,8 +53,13 @@ export function formatSkillsListing(catalog: ResourceCatalog): string {
   ].join("\n");
 }
 
-function packageLines(pkg: ResourcePackage): string[] {
-  return [`${pkg.id}  ${packageCounts(pkg)}`, ...pkg.diagnostics.map(diagnosticLine)];
+function packageLines(pkg: ResourcePackage, idColumns: number): string[] {
+  return [`${padToColumns(pkg.id, idColumns)}  ${packageCounts(pkg)}`, ...pkg.diagnostics.map(diagnosticLine)];
+}
+
+/** The widest id of `pkgs` in display columns: a package id is a plugin and marketplace name. */
+function widestId(pkgs: readonly ResourcePackage[]): number {
+  return widestColumns(pkgs.map((pkg) => pkg.id));
 }
 
 /**
@@ -70,14 +76,27 @@ const CLAUDE_HOOK_ORIGINS: ReadonlySet<ResourceOrigin["kind"]> = new Set([
   "claude-project",
 ]);
 
+/** What a package declaring nothing at all reads in place of its counts. */
+const NOTHING_DECLARED = "nothing declared";
+
 /**
- * A package's declared counts. A package that declares no hooks ends at its MCP count —
- * `hooks 0` says nothing a reader of `/plugins` needs — and one that declares any names the
- * count with what nax does not do with them.
+ * The counts a package declares, in the order a reader scans them: `skills`, `commands`,
+ * `agents`, `mcp`. A count of zero is left out — `commands 0` is noise in a listing whose
+ * job is to say what a plugin offers — and a package that declares nothing at all says so
+ * rather than printing an empty line. A package declaring hooks still ends at them: nax
+ * lists the hooks a Claude Code setting or plugin declares and runs none of them.
  */
 function packageCounts(pkg: ResourcePackage): string {
-  const counts = `skills ${pkg.skills.length}, commands ${pkg.commands.length}, agents ${pkg.agents.length}, mcp ${pkg.mcpServers.length}`;
-  return pkg.hooks.length === 0 ? counts : `${counts}, hooks ${pkg.hooks.length} (not run by nax)`;
+  const declaredCounts: readonly (readonly [string, number])[] = [
+    ["skills", pkg.skills.length],
+    ["commands", pkg.commands.length],
+    ["agents", pkg.agents.length],
+    ["mcp", pkg.mcpServers.length],
+  ];
+  const declared = declaredCounts.filter(([, count]) => count > 0).map(([label, count]) => `${label} ${count}`);
+  const hooks = pkg.hooks.length === 0 ? [] : [`hooks ${pkg.hooks.length} (not run by nax)`];
+  const counts = [...declared, ...hooks];
+  return counts.length === 0 ? NOTHING_DECLARED : counts.join(", ");
 }
 
 /** The one line explaining the hooks a Claude Code setting or plugin declares, or nothing at all. */
@@ -95,14 +114,17 @@ export function formatPluginsListing(
   catalog: ResourceCatalog,
   naxPlugins: readonly Pick<NaxPlugin, "name" | "provides">[],
 ): string {
-  const claude = catalog.packages.filter((pkg) => pkg.origin.kind === "claude-plugin").flatMap(packageLines);
+  const packages = catalog.packages.filter((pkg) => pkg.origin.kind === "claude-plugin");
+  const idColumns = widestId(packages);
+  const claude = packages.flatMap((pkg) => packageLines(pkg, idColumns));
   const printed = new Set(claude);
   claude.push(
     ...discoveryDiagnostics(catalog)
       .map(diagnosticLine)
       .filter((line) => !printed.has(line)),
   );
-  const nax = naxPlugins.map((plugin) => `${plugin.name}  ${plugin.provides.join(", ")}`);
+  const nameColumns = widestColumns(naxPlugins.map((plugin) => plugin.name));
+  const nax = naxPlugins.map((plugin) => `${padToColumns(plugin.name, nameColumns)}  ${plugin.provides.join(", ")}`);
   return [
     "Claude Code plugins",
     ...(claude.length ? claude : ["(none)"]),

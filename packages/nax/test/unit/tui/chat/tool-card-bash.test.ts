@@ -96,6 +96,12 @@ describe("Bash card argument", () => {
 });
 
 describe("Bash collapsed result", () => {
+  test("AC-5 drops trailing empty preview lines without counting them as hidden", () => {
+    const model = card({ preview: 'exit 0\n[{"n":11}]\n\n' });
+    expect(texts(model)).toEqual(["exit 0", '[{"n":11}]']);
+    expect(model.hiddenLines).toBe(0);
+  });
+
   test("AC-16 draws the first three result lines plain and clipped", () => {
     expect(card({ input: { command: "ls" }, preview: FIVE_LINES }).summary).toEqual([
       { text: "l1", tone: "plain", clip: true },
@@ -122,7 +128,32 @@ describe("Bash collapsed result", () => {
   });
 });
 
+test("AC-7 leaves exactly one separator row after a result with trailing blanks", () => {
+  const entries = [toolEntry({ preview: "exit 0\nok\n\n" }), { kind: "reply" as const, turnId: "t1", text: "next" }];
+  const rows = layoutTranscript(entries, { width: 80, theme, expanded: false }).map(plainText);
+  const okRow = rows.findIndex((row) => row.endsWith("ok"));
+  const between = rows.slice(okRow + 1, rows.indexOf("⏺ next"));
+  expect(between).toHaveLength(1);
+  expect(between[0]?.trim()).toBe("");
+});
+
 describe("Bash expanded result", () => {
+  test("AC-6 removes trailing blank rows after the command", () => {
+    expect(texts(card({ input: { command: "ls" }, preview: "a\n\n\n" }, true))).toEqual(["$ ls", "a"]);
+  });
+
+  test("AC-12 blank-only result adds no result rows", () => {
+    const model = card({ input: { command: "ls" }, preview: "\n  \n" }, true);
+    expect(texts(model)).toEqual(["$ ls"]);
+    expect(model.hiddenLines).toBe(0);
+  });
+
+  test("F1 preserves the truncation notice for a blank-only result", () => {
+    const model = card({ input: { command: "ls" }, preview: "  \n... [truncated: showing 10 of 20 bytes]" }, true);
+    expect(texts(model)).toEqual(["$ ls", "… truncated · showing 10 of 20 bytes"]);
+    expect(model.summary.at(-1)?.tone).toBe("muted");
+  });
+
   test("AC-19 lists the whole command above the result", () => {
     expect(card({ input: { command: "cd /r && ls" }, preview: "l1\nl2" }, true).summary).toEqual([
       { text: "$ cd /r && ls", tone: "muted" },

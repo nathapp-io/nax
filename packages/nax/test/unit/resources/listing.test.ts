@@ -8,6 +8,7 @@ import {
   type SkillResource,
 } from "@/resources";
 import { originLabel } from "@/resources/listing";
+import { displayWidth } from "@/tui/chat/styled-line";
 
 const origins: ResourceOrigin[] = [
   { kind: "claude-project" },
@@ -115,7 +116,7 @@ describe("formatPluginsListing", () => {
         { name: "kit", provides: ["resources", "loop-handlers"] },
       ]),
     ).toBe(
-      `Claude Code plugins\nsp@m  skills 1, commands 0, agents 2, mcp 1, hooks 1 (not run by nax)\nwarn  /sp/plugin.json  plugin warning\n${resources.CLAUDE_HOOKS_NOTE}\n\nnax plugins\nkit  resources, loop-handlers`,
+      `Claude Code plugins\nsp@m  skills 1, agents 2, mcp 1, hooks 1 (not run by nax)\nwarn  /sp/plugin.json  plugin warning\n${resources.CLAUDE_HOOKS_NOTE}\n\nnax plugins\nkit  resources, loop-handlers`,
     );
   });
   test("US-015 AC-6 non-Claude packages do not populate Claude section", () => {
@@ -140,13 +141,13 @@ describe("formatPluginsListing", () => {
   test("US-005 AC-1 a hook-declaring package ends its line with the hook count", () => {
     const declared = { ...pkg, hooks: [hookDeclaration("/sp/hooks.json"), hookDeclaration("/sp/more.json")] };
     expect(packageLineOf(resources.formatPluginsListing(buildResourceCatalog([declared]), []), "sp@m")).toBe(
-      "sp@m  skills 1, commands 0, agents 2, mcp 1, hooks 2 (not run by nax)",
+      "sp@m  skills 1, agents 2, mcp 1, hooks 2 (not run by nax)",
     );
   });
   test("US-005 AC-2 a package with no hooks ends its line at the mcp count", () => {
     const bare = { ...pkg, mcpServers: [], hooks: [], diagnostics: [] };
     const line = packageLineOf(resources.formatPluginsListing(buildResourceCatalog([bare]), []), "sp@m");
-    expect(line).toBe("sp@m  skills 1, commands 0, agents 2, mcp 0");
+    expect(line).toBe("sp@m  skills 1, agents 2");
   });
   test("US-005 AC-3 CLAUDE_HOOKS_NOTE names the files nax does run hooks from", () => {
     expect(resources.CLAUDE_HOOKS_NOTE).toBe(
@@ -166,9 +167,9 @@ describe("formatPluginsListing", () => {
     expect(resources.formatPluginsListing(buildResourceCatalog([pkg, other]), [])).toBe(
       [
         "Claude Code plugins",
-        "sp@m  skills 1, commands 0, agents 2, mcp 1, hooks 1 (not run by nax)",
+        "sp@m     skills 1, agents 2, mcp 1, hooks 1 (not run by nax)",
         "warn  /sp/plugin.json  plugin warning",
-        "other@m  skills 0, commands 0, agents 0, mcp 0, hooks 1 (not run by nax)",
+        "other@m  hooks 1 (not run by nax)",
         "error  /other/plugin.json  other warning",
         resources.CLAUDE_HOOKS_NOTE,
         "",
@@ -223,5 +224,81 @@ describe("formatPluginsListing", () => {
       .formatPluginsListing(buildResourceCatalog([{ ...pkg, hooks: [] }]), [{ name: "kit", provides: ["resources"] }])
       .split("\n");
     expect(lines).not.toContain(resources.CLAUDE_HOOKS_NOTE);
+  });
+  /** A Claude Code package line of a listing, by the id that opens it. */
+  function lineOf(listing: string, id: string): string {
+    return listing.split("\n").find((line) => line.startsWith(id)) ?? "";
+  }
+  /** The display column a package line's counts start at. */
+  function countsColumn(line: string, counts: string): number {
+    return displayWidth(line.slice(0, line.indexOf(counts)));
+  }
+  /** A package declaring nothing at all, under the id a case names. */
+  function emptyPackage(id: string): ResourcePackage {
+    return { ...pkg, id, skills: [], commands: [], agents: [], mcpServers: [], hooks: [], diagnostics: [] };
+  }
+  test("US-004 AC-11 a package's line lists only the counts it declares", () => {
+    const listing = resources.formatPluginsListing(buildResourceCatalog([{ ...pkg, hooks: [] }]), []);
+    expect(packageLineOf(listing, "sp@m")).toBe("sp@m  skills 1, agents 2, mcp 1");
+  });
+  test("US-004 AC-12 a package declaring nothing reads nothing declared", () => {
+    const listing = resources.formatPluginsListing(buildResourceCatalog([emptyPackage("z@m")]), []);
+    expect(packageLineOf(listing, "z@m")).toBe("z@m  nothing declared");
+  });
+  test("US-004 AC-13 a package declaring only hooks ends its line at the hook count", () => {
+    const hooked: ResourcePackage = {
+      ...emptyPackage("other@m"),
+      hooks: [hookDeclaration("/other/hooks.json")],
+    };
+    const listing = resources.formatPluginsListing(buildResourceCatalog([hooked]), []);
+    expect(packageLineOf(listing, "other@m")).toBe("other@m  hooks 1 (not run by nax)");
+  });
+  test("US-004 AC-14 ids are padded to the widest package id, so every count starts at column 9", () => {
+    const other: ResourcePackage = { ...emptyPackage("other@m"), hooks: [hookDeclaration("/other/hooks.json")] };
+    const listing = resources.formatPluginsListing(buildResourceCatalog([pkg, other]), []);
+    const declared = lineOf(listing, "sp@m");
+    const hooked = lineOf(listing, "other@m");
+    expect(declared).toBe("sp@m     skills 1, agents 2, mcp 1, hooks 1 (not run by nax)");
+    expect(hooked).toBe("other@m  hooks 1 (not run by nax)");
+    expect(countsColumn(declared, "skills")).toBe(9);
+    expect(countsColumn(hooked, "hooks")).toBe(9);
+  });
+  test("US-004 AC-15 nax plugin names are padded to the widest name", () => {
+    const lines = resources
+      .formatPluginsListing(buildResourceCatalog([]), [
+        { name: "kit", provides: ["resources"] },
+        { name: "longname", provides: ["loop-handlers"] },
+      ])
+      .split("\n");
+    expect(lines).toContain("kit       resources");
+    expect(lines).toContain("longname  loop-handlers");
+  });
+  /** The display column a line's `text` starts at, counting from 0. */
+  function textColumn(line: string, text: string): number {
+    return displayWidth(line.slice(0, line.indexOf(text)));
+  }
+  test("B2 nax plugin names are padded by display columns, so Unicode names align", () => {
+    const lines = resources
+      .formatPluginsListing(buildResourceCatalog([]), [
+        { name: "kit", provides: ["resources"] },
+        { name: "日本", provides: ["loop-handlers"] },
+      ])
+      .split("\n");
+    const kit = lines.find((line) => line.startsWith("kit ")) ?? "";
+    const wide = lines.find((line) => line.startsWith("日本")) ?? "";
+    expect(kit).toBe("kit   resources");
+    expect(wide).toBe("日本  loop-handlers");
+    expect(textColumn(kit, "resources")).toBe(6);
+    expect(textColumn(wide, "loop-handlers")).toBe(6);
+  });
+  test("B2 package ids are padded by display columns, so Unicode ids align", () => {
+    const wide: ResourcePackage = { ...emptyPackage("日本@m"), hooks: [hookDeclaration("/w/hooks.json")] };
+    const listing = resources.formatPluginsListing(buildResourceCatalog([{ ...pkg, hooks: [] }, wide]), []);
+    const declared = packageLineOf(listing, "sp@m") ?? "";
+    const hooked = packageLineOf(listing, "日本@m") ?? "";
+    expect(declared).toBe("sp@m    skills 1, agents 2, mcp 1");
+    expect(hooked).toBe("日本@m  hooks 1 (not run by nax)");
+    expect(countsColumn(declared, "skills")).toBe(8);
+    expect(countsColumn(hooked, "hooks")).toBe(8);
   });
 });

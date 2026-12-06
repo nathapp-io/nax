@@ -11,6 +11,7 @@
  */
 import { Text, type TextProps } from "ink";
 import type { ReactElement } from "react";
+import { columnWidth } from "@/utils/text-columns";
 import type { ChatColorToken, ChatTheme } from "./theme";
 
 /** One run of text with one style. Colour is a theme token, never a literal. */
@@ -42,9 +43,9 @@ export function plainText(line: StyledLine): string {
   return line.map((span) => span.text).join("");
 }
 
-/** Terminal display columns: a CJK character or an emoji counts two. */
+/** Terminal display columns: a CJK character or an emoji counts two (`columnWidth`'s measure). */
 export function displayWidth(text: string): number {
-  return Bun.stringWidth(text);
+  return columnWidth(text);
 }
 
 /**

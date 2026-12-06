@@ -1422,10 +1422,10 @@ export function ChatApp({
         active={targets.transcript}
         followToken={followToken}
       />
-      {todoPanel.map((text, index) => (
+      {todoPanel.map((row, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: panel rows are positional.
         <FixedRow key={index}>
-          <StyledLineView line={[{ text }]} theme={theme} />
+          <StyledLineView line={row} theme={theme} />
         </FixedRow>
       ))}
       <AllocatedLine region={regions.statusGapBefore} line={[{ text: " " }]} theme={theme} />

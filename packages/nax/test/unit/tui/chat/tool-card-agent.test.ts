@@ -192,6 +192,34 @@ describe("toolCardModel finished agent answer", () => {
     const model = agentCard(toolEntry({ preview, children: [], startedAt: AT, endedAt: AT }));
     expect(texts(model)).toEqual(["Done (0 tool uses · 0s)", "Found it.", "… truncated · showing 9 of 40 bytes"]);
   });
+
+  test("B1: an expanded answer drops its trailing blank lines", () => {
+    const model = agentCard(liveAgent({ preview: "report\n\n  \n" }), true);
+    expect(texts(model)).toEqual([TWO_CHILD_ROW, "Read(a.ts)", "Bash(ls)", "report"]);
+  });
+
+  test("B1: an expanded answer keeps its inner blank lines", () => {
+    const model = agentCard(liveAgent({ preview: "report\n\n- a\n\n" }), true);
+    expect(texts(model)).toEqual([TWO_CHILD_ROW, "Read(a.ts)", "Bash(ls)", "report", "", "- a"]);
+  });
+
+  test("B1: an expanded cut answer still ends with the truncation row after trailing blanks", () => {
+    const preview = ["report", "", "  ", "... [truncated: showing 5 of 40 bytes]"].join("\n");
+    const model = agentCard(toolEntry({ preview, children: [], startedAt: AT, endedAt: AT }), true);
+    expect(texts(model)).toEqual(["Done (0 tool uses · 0s)", "report", "… truncated · showing 5 of 40 bytes"]);
+  });
+});
+
+test("B1 leaves exactly one separator row after an expanded answer with trailing blanks", () => {
+  const entries: readonly TranscriptEntry[] = [
+    liveAgent({ preview: "report\n\n  \n" }),
+    { kind: "reply", turnId: "t1", text: "next" },
+  ];
+  const rows = layoutTranscript(entries, { width: 80, theme, expanded: true }).map(plainText);
+  const answerRow = rows.findIndex((row) => row.endsWith("report"));
+  const between = rows.slice(answerRow + 1, rows.indexOf("⏺ next"));
+  expect(between).toHaveLength(1);
+  expect(between[0]?.trim()).toBe("");
 });
 
 describe("layoutTranscript of a replayed agent card", () => {

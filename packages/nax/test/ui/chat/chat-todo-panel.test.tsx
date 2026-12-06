@@ -90,6 +90,23 @@ const list = (event: readonly TodoItem[]): SessionEvent => ({
 });
 
 describe("ChatApp todo panel", () => {
+  test("US-003 AC-9 a todo_list event draws a ruled header and rows behind two spaces", async () => {
+    const ui = mount({
+      sendEvents: [
+        list([
+          { text: "Read", status: "completed" },
+          { text: "Fix", status: "in_progress" },
+        ]),
+      ],
+    });
+    await ui.command("go");
+    const rows = ui.frame().split("\n");
+    const header = rows.findIndex((row) => row.startsWith("── Todo 1/2"));
+    expect(header).toBeGreaterThanOrEqual(0);
+    expect(rows[header + 1]?.startsWith("  ✓ Read")).toBe(true);
+    expect(rows[header + 2]?.startsWith("  ▸ Fix")).toBe(true);
+  });
+
   test("AC-7 a todo_list event from a send draws the header and rows above the status line", async () => {
     const ui = mount({
       sendEvents: [
@@ -103,8 +120,8 @@ describe("ChatApp todo panel", () => {
     const rows = ui.frame().split("\n");
     const header = rows.findIndex((row) => row.includes("Todo 1/2"));
     expect(header).toBeGreaterThanOrEqual(0);
-    expect(rows[header + 1]).toContain(" ✓ Read");
-    expect(rows[header + 2]).toContain(" ▸ Fix");
+    expect(rows[header + 1]).toContain("  ✓ Read");
+    expect(rows[header + 2]).toContain("  ▸ Fix");
   });
 
   test("AC-7 the panel rows sit above the status line", async () => {

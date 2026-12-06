@@ -10,7 +10,7 @@ import { GENERAL_AGENT_NAME } from "@/chat";
 import { describeImageParts } from "@/chat/images";
 import { SKILL_BASE_DIR_PREFIX } from "@/resources";
 import { bashCommandArg, bashCommandRows } from "./bash-command";
-import { firstNonEmptyLine, splitLines } from "./card-text";
+import { contentLines, firstNonEmptyLine, splitLines } from "./card-text";
 import { formatDuration } from "./duration";
 import {
   closeTruncatedJson,
@@ -296,7 +296,7 @@ function previewText(entry: ToolEntry): string {
 
 /** A text's lines; a blank one has none. */
 function textLines(text: string): readonly string[] {
-  return text.trim() === "" ? [] : splitLines(text);
+  return contentLines(text);
 }
 
 /** The preview's lines, marker and all — for the summaries that do not read the result body. */
@@ -481,17 +481,14 @@ function skillSummary(entry: ToolEntry): Capped<CardLine> {
   return { shown: [countedLines("Loaded", body, preview)], hidden: 0 };
 }
 
-/**
- * A Bash card's rows. Collapsed it shows the first `BASH_PREVIEW_LINES` result lines, each
- * clipped to one row; expanded it lists the whole command above every result line. A result
- * nax-agent cut short ends with the truncation row instead of the marker line, and a result
- * that held only the marker keeps `Done` before it. The command rows and the truncation row
- * are never counted by `hiddenLines`, which withholds result lines only.
- */
+/** Collapsed result rows, or the expanded command followed by all result rows. */
 function bashSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
   const commandRows = expanded ? bashCommandRowsFor(entry) : [];
   const result = resultOf(entry);
   const lines = textLines(result.body);
+  if (lines.length === 0 && result.body !== "" && result.body.trim() === "") {
+    return { shown: [...commandRows, ...truncationTail(result)], hidden: 0 };
+  }
   if (lines.length === 0) return withCommandRows(commandRows, emptyResult(result));
   return withCommandRows(commandRows, resultRows(result, lines, BASH_PREVIEW_LINES, expanded));
 }
@@ -538,13 +535,13 @@ function agentSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {
   return { shown: [done, ...children, ...answer.shown], hidden: 0 };
 }
 
-/** `Todo · done/total` from the call's recorded input; `cleared` for none, `updated` when unreadable. */
+/** `done/total done` from recorded input; `cleared` for none, `updated` when unreadable. */
 function todoSummary(entry: ToolEntry): Capped<CardLine> {
   const items = isPlainObject(entry.input) ? entry.input.items : undefined;
-  if (!Array.isArray(items)) return { shown: [muted("Todo · updated")], hidden: 0 };
-  if (items.length === 0) return { shown: [muted("Todo · cleared")], hidden: 0 };
+  if (!Array.isArray(items)) return { shown: [muted("updated")], hidden: 0 };
+  if (items.length === 0) return { shown: [muted("cleared")], hidden: 0 };
   const done = items.filter((item) => stringField(item, "status") === "completed").length;
-  return { shown: [muted(`Todo · ${done}/${items.length}`)], hidden: 0 };
+  return { shown: [muted(`${done}/${items.length} done`)], hidden: 0 };
 }
 
 function okSummary(entry: ToolEntry, expanded: boolean): Capped<CardLine> {

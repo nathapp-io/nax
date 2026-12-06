@@ -13,8 +13,10 @@
  * turns them into styled lines, windowed to `PICKER_MAX_ROWS` around the pointer and never
  * taller than the rows the screen can spare. The help overlay is the one kind not windowed to
  * that cap — it is a block of text rather than a list to choose from, so only the rows the
- * screen can spare bound it (`entryCap`). `pickerRows` is the same arithmetic without a
- * theme, because the screen measures the rows it reserves before it draws them — the entry
+ * screen can spare bound it (`entryCap`), and its closing rule is the one place that says so:
+ * `closingRuleRow` writes how many rows the window withholds above or below it, and every other
+ * kind draws a plain rule. `pickerRows` is the same arithmetic without a theme, because the
+ * screen measures the rows it reserves before it draws them — the entry
  * window is capped by that budget, so the footer stays on the screen's last row however many
  * models a catalogue holds. `measurePicker` reports that arithmetic as a measurement: the
  * rows the list draws whatever it holds, the fewest rows a list can be used in (its fixed
@@ -63,6 +65,9 @@ const LABEL_COLUMN_SHARE = 2;
 
 /** The marker a list puts on the value the session is already on. */
 const CURRENT_MARK = "(current)";
+
+/** The rule glyphs that open a withheld-rows cue, before the cue itself: two columns of rule. */
+const CUE_LEAD_GLYPHS = 2;
 
 export {
   _pickerDeps,
@@ -161,6 +166,49 @@ function ruleRow(theme: ChatTheme, columns: number): StyledLine {
   return [styled(theme.glyphs.rule.repeat(columns), { color: "border" })];
 }
 
+/**
+ * What a window withholds, as the closing rule says it: nothing when it withholds nothing,
+ * the rows below it, the rows above it, or both. `/help` is the only picker that says this —
+ * every other list pages with a cap the user can move the pointer through.
+ */
+function withheldCue(above: number, below: number): string | undefined {
+  if (above === 0 && below === 0) return undefined;
+  if (above === 0) return `${below} more below`;
+  if (below === 0) return `${above} more above`;
+  return `${above} above · ${below} below`;
+}
+
+/**
+ * The picker's closing rule. Every kind but `help` draws a plain rule; the help overlay draws
+ * the cue a window of a block of text needs, because nothing else on the overlay says that the
+ * rows below it are a window rather than the whole block — two rule glyphs, a space, the cue, a
+ * space and rule to the picker's columns, cut to them like every row.
+ */
+function closingRuleRow(
+  model: PickerModel,
+  theme: ChatTheme,
+  columns: number,
+  window: { readonly first: number; readonly rows: number },
+): StyledLine {
+  if (model.kind !== "help") return ruleRow(theme, columns);
+  const above = window.first;
+  const below = model.entries.length - window.first - window.rows;
+  const cue = withheldCue(above, below);
+  if (cue === undefined) return ruleRow(theme, columns);
+  // The cue is muted and the spaces on either side of it go with it, so the rule that fills
+  // the rest of the row is measured against the whole cue span.
+  const cueText = `${SPACE}${cue}${SPACE}`;
+  const filled = Math.max(0, columns - CUE_LEAD_GLYPHS - displayWidth(cueText));
+  return cutSpans(
+    [
+      styled(theme.glyphs.rule.repeat(CUE_LEAD_GLYPHS), { color: "border" }),
+      styled(cueText, { color: "muted" }),
+      styled(theme.glyphs.rule.repeat(filled), { color: "border" }),
+    ],
+    columns,
+  );
+}
+
 /** The pointer on the chosen row, and the blank that holds an unselected label in its column. */
 function pointerPrefix(theme: ChatTheme, chosen: boolean): Span {
   const pointer = theme.glyphs.pointer;
@@ -239,7 +287,7 @@ export function pickerLayout(model: PickerModel, options: PickerLayoutOptions): 
       .slice(first, first + rows)
       .map((entry, at) => entryRow(entry, first + at === selected, options.theme, columns, labelWidth)),
     ...(model.note === undefined ? [] : [noteRow(model.note, options.theme, columns)]),
-    ruleRow(options.theme, columns),
+    closingRuleRow(model, options.theme, columns, { first, rows }),
   ];
   return { selected, first, rows: lines.length, lines };
 }

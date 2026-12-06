@@ -9,7 +9,6 @@ import {
   formatMcpListing,
   isEffortLevel,
   parseChatAcpModel,
-  sessionTitleText,
   withEffort,
 } from "@/chat";
 import { featureDir } from "@/config";
@@ -17,6 +16,7 @@ import { NaxError } from "@/errors";
 import { formatMemoryStatus, formatMemorySyncResult } from "@/memory";
 import { buildChatFeatureMessage, buildSkillInvocationMessage } from "@/prompts";
 import { buildResourceCatalog, formatPluginsListing, formatSkillsListing } from "@/resources";
+import { formatSessionsListing } from "./session-listing";
 
 /** The no-argument commands whose argument is chosen in a picker rather than typed. */
 export type PickerKind = "model" | "resume" | "mode" | "effort" | "jobs" | "help";
@@ -406,11 +406,7 @@ export async function runSlashCommand(
     case "effort":
       return effortCommand(command, { host, show });
     case "sessions":
-      for (const row of await host.listSessions()) {
-        show(
-          `${row.sessionId} ${sessionTitleText(row.title, row.sessionId)}${row.heldByPid === undefined ? "" : ` in use by pid ${row.heldByPid}`}`,
-        );
-      }
+      show(formatSessionsListing(await host.listSessions(), Date.now()));
       break;
     case "resume":
       if (!arg) return { kind: "picker", picker: "resume" };

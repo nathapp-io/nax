@@ -15,10 +15,10 @@ import { describe, expect, test } from "bun:test";
 import { type ChatHost, type ChatHostState, createChatAskController } from "@/chat";
 import { buildResourceCatalog, type ResourcePackage } from "@/resources";
 import { helpPickerModel, helpSummary } from "@/tui/chat/help-picker";
-import { CHAT_KEYBOARD_HELP } from "@/tui/chat/help-text";
-import { pickerLayout, pickerRows } from "@/tui/chat/Picker";
+import { CHAT_KEYS } from "@/tui/chat/help-text";
+import { pickerLayout, pickerModel, pickerRows } from "@/tui/chat/Picker";
 import { COMMAND_DESCRIPTIONS, COMMANDS, runSlashCommand } from "@/tui/chat/slash-commands";
-import { plainText } from "@/tui/chat/styled-line";
+import { displayWidth, plainText } from "@/tui/chat/styled-line";
 import { resolveChatTheme } from "@/tui/chat/theme";
 
 const NATIVE_MODEL = "openai/gpt-6";
@@ -29,6 +29,18 @@ const LABEL_COLUMNS = 9;
 
 /** The columns a row's pointer prefix, its label and the column gap take before the detail. */
 const DETAIL_COLUMN = 13;
+
+/** The width every keyboard key is padded to: `shift+up/down`, the widest, is thirteen columns. */
+const KEY_COLUMNS = 13;
+
+/** The columns a keyboard row's pointer prefix, its padded key and the gap take before the action. */
+const KEY_ACTION_COLUMN = 17;
+
+/** The columns every picker is laid out into by the layout cases. */
+const WIDTH = 80;
+
+/** The rows a help picker's frame and title claim, before any entry is drawn. */
+const FRAME_ROWS = 3;
 
 /** The one summary line a catalog-producing host draws under its rows. */
 const TWO_AND_ONE = "2 commands · 1 skill — type / to search; /skills for details";
@@ -164,11 +176,23 @@ describe("helpPickerModel", () => {
     expect(model.entries[COMMANDS.length]).toEqual({ value: "", label: "Keyboard" });
   });
 
-  test("AC-9 the keyboard rows follow it, one per line of the block after its first", () => {
-    const lines = CHAT_KEYBOARD_HELP.split("\n").slice(1);
-    expect(model.entries.slice(COMMANDS.length + 1)).toEqual(lines.map((line) => ({ value: "", label: line })));
+  test("AC-3 the keyboard rows follow it, one per CHAT_KEYS entry", () => {
+    const labels = CHAT_KEYS.map((entry) => ({
+      value: "",
+      label: `${entry.key.padEnd(KEY_COLUMNS)}  ${entry.action}`,
+    }));
+    expect(model.entries.slice(COMMANDS.length + 1)).toEqual(labels);
+    // A keyboard row carries no detail, so `labelColumns` keeps measuring only the built-ins
+    // and the descriptions stay where they are today (AC-5).
+    expect(model.entries.slice(COMMANDS.length + 1).every((entry) => entry.detail === undefined)).toBe(true);
     // The block's own heading is the entry above these, never the first of them.
     expect(model.entries[COMMANDS.length + 1]?.label).not.toBe("Keyboard");
+  });
+
+  test("AC-3 pads each key to thirteen columns, two spaces and the action", () => {
+    expect(model.entries[COMMANDS.length + 1]?.label).toBe("enter          send");
+    // The widest key is what the column is measured from, so no label overruns it.
+    expect(KEY_COLUMNS).toBe("shift+up/down".length);
   });
 
   test("AC-10 a summary is the model's muted note", () => {
@@ -180,9 +204,9 @@ describe("helpPickerModel", () => {
     expect(model.note).toBeUndefined();
   });
 
-  test("the entries are the built-ins, the heading and the nine keyboard rows", () => {
-    expect(model.entries).toHaveLength(COMMANDS.length + 1 + CHAT_KEYBOARD_HELP.split("\n").slice(1).length);
-    expect(model.entries).toHaveLength(28);
+  test("the entries are the built-ins, the heading and the fifteen keyboard rows", () => {
+    expect(model.entries).toHaveLength(COMMANDS.length + 1 + CHAT_KEYS.length);
+    expect(model.entries).toHaveLength(34);
   });
 });
 
@@ -219,9 +243,9 @@ describe("helpSummary", () => {
 describe("the help overlay's rows in the picker", () => {
   const model = helpPickerModel({});
 
-  test("AC-15 a budget of forty rows draws all twenty-eight entries under the three frame rows", () => {
-    expect(helpPickerModel({}).entries).toHaveLength(28);
-    expect(pickerRows(helpPickerModel({}), 40)).toBe(3 + 28);
+  test("AC-15 a budget of forty rows draws all thirty-four entries under the three frame rows", () => {
+    expect(helpPickerModel({}).entries).toHaveLength(34);
+    expect(pickerRows(helpPickerModel({}), 40)).toBe(FRAME_ROWS + 34);
   });
 
   test("AC-16 at width eighty every built-in row starts its description at the same column", () => {
@@ -240,5 +264,109 @@ describe("the help overlay's rows in the picker", () => {
     expect(rows[0]?.startsWith(`${THEME.glyphs.pointer} `)).toBe(true);
     expect(rows.slice(1).every((row) => row.startsWith("  "))).toBe(true);
     expect(layout.rows).toBe(pickerRows(model, 40));
+  });
+
+  test("AC-4 every key's action starts at display column seventeen", () => {
+    const layout = pickerLayout(model, { width: WIDTH, budget: 40, theme: THEME });
+    // The frame's two rules and its title, then the built-ins, the heading and the keys.
+    const first = 2 + COMMANDS.length + 1;
+    const rows = layout.lines.slice(first, first + CHAT_KEYS.length).map((line) => plainText(line));
+    expect(rows).toHaveLength(CHAT_KEYS.length);
+    for (const [at, entry] of CHAT_KEYS.entries()) {
+      const row = rows[at] ?? "";
+      // The first seventeen code units are the pointer's two columns, the padded key and the
+      // two-column gap: they measure seventeen display columns, so the action starts there.
+      expect(displayWidth(row.slice(0, KEY_ACTION_COLUMN))).toBe(KEY_ACTION_COLUMN);
+      expect(row.slice(KEY_ACTION_COLUMN)).toBe(entry.action);
+    }
+  });
+
+  test("AC-5 the keyboard rows leave every built-in description at display column thirteen", () => {
+    const layout = pickerLayout(model, { width: WIDTH, budget: 40, theme: THEME });
+    const rows = layout.lines.slice(2, 2 + COMMANDS.length).map((line) => plainText(line));
+    for (const [at, name] of COMMANDS.entries()) {
+      const row = rows[at] ?? "";
+      // A keyboard entry carries no detail, so it never widens `labelColumns`: the built-ins'
+      // descriptions sit at the column they sat at before the keys were padded.
+      expect(displayWidth(row.slice(0, DETAIL_COLUMN))).toBe(DETAIL_COLUMN);
+      expect(row.slice(DETAIL_COLUMN)).toBe(COMMAND_DESCRIPTIONS[name]);
+    }
+  });
+
+  test("AC-6 the longest key row is drawn whole and no row is wider than eighty columns", () => {
+    const layout = pickerLayout(model, { width: WIDTH, budget: 40, theme: THEME });
+    const rows = layout.lines.map((line) => plainText(line));
+    const longest = 2 + COMMANDS.length + 1 + CHAT_KEYS.findIndex((entry) => entry.key === "ctrl+b");
+    // `ctrl+b`'s row is the widest of the block: two pointer columns, thirteen, two and
+    // fifty-eight make seventy-five, so it fits an eighty-column picker without being cut.
+    expect(rows[longest]?.endsWith("(twice in tmux)")).toBe(true);
+    expect(displayWidth(rows[longest] ?? "")).toBe(75);
+    for (const row of rows) expect(displayWidth(row)).toBeLessThanOrEqual(WIDTH);
+  });
+});
+
+/**
+ * The help overlay's closing rule, which is the one row that says the window is a window: the
+ * overlay is a block of text with no paging affordance of its own, so a rule that withheld
+ * nothing draws plain and a rule that did says how many rows are above or below the window.
+ */
+describe("the help picker's closing rule", () => {
+  const model = helpPickerModel({});
+
+  /** The closing rule row, as a case reads it back: the last row the picker draws. */
+  const closing = (selected: number, budget = 20): string => {
+    const layout = pickerLayout(helpPickerModel({}), { width: WIDTH, budget, theme: THEME, selected });
+    return plainText(layout.lines.at(-1) ?? []);
+  };
+
+  /** `rule` `lead` glyphs, a space, the cue, a space, then `rule` filling the rest of the width. */
+  const cueRow = (cue: string): string =>
+    `${THEME.glyphs.rule.repeat(2)} ${cue} ${THEME.glyphs.rule.repeat(WIDTH - cue.length - 4)}`;
+
+  test("AC-7 a window on the first entry says how many rows are below it", () => {
+    // Three frame rows leave seventeen of the thirty-four entries, so seventeen are withheld.
+    expect(pickerLayout(model, { width: WIDTH, budget: 20, theme: THEME, selected: 0 }).lines).toHaveLength(20);
+    expect(closing(0)).toBe(cueRow("17 more below"));
+    expect(displayWidth(closing(0))).toBe(WIDTH);
+  });
+
+  test("AC-8 a window on the last entry says how many rows are above it", () => {
+    expect(closing(33)).toBe(cueRow("17 more above"));
+    expect(displayWidth(closing(33))).toBe(WIDTH);
+  });
+
+  test("AC-9 a window between the two ends counts the rows on both sides", () => {
+    expect(closing(20)).toBe(cueRow("4 above · 13 below"));
+    expect(displayWidth(closing(20))).toBe(WIDTH);
+  });
+
+  test("AC-10 the cue is muted and the rule around it keeps the border tone", () => {
+    const layout = pickerLayout(model, { width: WIDTH, budget: 20, theme: THEME, selected: 0 });
+    const rule = layout.lines.at(-1) ?? [];
+    expect(rule.map((span) => span.text)).toEqual([
+      THEME.glyphs.rule.repeat(2),
+      " 17 more below ",
+      THEME.glyphs.rule.repeat(WIDTH - 17),
+    ]);
+    expect(rule.map((span) => span.color)).toEqual(["border", "muted", "border"]);
+  });
+
+  test("AC-11 a window that withholds nothing draws a plain rule", () => {
+    expect(closing(0, 40)).toBe(THEME.glyphs.rule.repeat(WIDTH));
+  });
+
+  test("AC-12 only the help picker carries the cue", () => {
+    const modelPicker = pickerModel({
+      kind: "model",
+      models: Array.from({ length: 20 }, (_unused, index) => `p/model-${index + 1}`),
+      currentModel: "p/model-1",
+      currentMode: "guarded",
+    });
+    expect(modelPicker.entries).toHaveLength(20);
+    const layout = pickerLayout(modelPicker, { width: WIDTH, budget: 12, theme: THEME, selected: 0 });
+    // Eight of the twenty rows are drawn, so eleven are withheld — and the rule says nothing
+    // about them: the model list pages with a cap, the help overlay does not.
+    expect(layout.lines.at(-1)?.map((span) => span.text)).toEqual([THEME.glyphs.rule.repeat(WIDTH)]);
+    expect(plainText(layout.lines.at(-1) ?? [])).toBe(THEME.glyphs.rule.repeat(WIDTH));
   });
 });

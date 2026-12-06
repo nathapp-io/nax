@@ -32,8 +32,8 @@ const ACP_MODEL = "acp:codex";
 const REPO_ROOT = "/repo";
 /** The notice a line carrying a picture gets instead of being steered or queued. */
 const IMAGES_NOT_QUEUED = "images cannot be queued; send it after the turn ends";
-/** What `/help` names after the built-in commands. */
-const STEER_HINT = "ctrl+s  steer the running turn (or interrupt and send)";
+/** What `/help` names after the built-in commands: `ctrl+s` padded to the key column, then the action. */
+const STEER_HINT = `ctrl+s${" ".repeat(9)}steer the running turn (or interrupt and send)`;
 /** The marker the screen draws in front of a steer the turn has not taken yet. */
 const STEERING = "steering · ";
 
@@ -649,8 +649,9 @@ describe("/help names ctrl+s", () => {
     ["AC-21", ACP_MODEL],
   ])("%s ends with the ctrl+s line, after the built-in commands", async (_ac, model) => {
     const ui = mountScreen({ model });
-    // Tall enough for the whole overlay: the keyboard block is its last rows.
-    await ui.resize(80, 40);
+    // Tall enough for the whole overlay: the keyboard block is its last rows, and the list is
+    // now thirty-four entries under three frame rows.
+    await ui.resize(80, 50);
     await ui.submit("/help");
     const rows = overlayRows(ui.rows());
     const hint = rows.findIndex((row) => row === STEER_HINT);

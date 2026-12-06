@@ -1,24 +1,29 @@
 /**
  * The todo panel's state: the latest checklist the session reported. Presentation only —
  * nothing here goes back to the model or changes the session's own `todos()`.
+ *
+ * The panel is drawn as a panel, not as transcript text: its header is muted and every
+ * row is a styled line, so the screen shows a framed header over indented items.
  */
 import type { SessionEvent, TodoItem } from "@nathapp/nax-agent";
 import { todoPanelLines } from "./layout-todo";
+import type { StyledLine } from "./styled-line";
 import type { ChatTheme } from "./theme";
 
-/** The panel's rows for `maxRows`, drawn with the theme's glyphs. */
+/** The panel's rows for `maxRows`, drawn with the theme's glyphs and a muted header. */
 export function todoPanelRows(
   list: readonly TodoItem[] | undefined,
   maxRows: number,
   width: number,
   theme: ChatTheme,
-): readonly string[] {
-  const { check, ellipsis, todoActive, todoPending } = theme.glyphs;
-  return todoPanelLines(list, {
+): readonly StyledLine[] {
+  const { check, ellipsis, todoActive, todoPending, rule } = theme.glyphs;
+  const rows = todoPanelLines(list, {
     maxRows,
     width,
-    glyphs: { done: check, more: ellipsis, active: todoActive, pending: todoPending },
+    glyphs: { done: check, more: ellipsis, active: todoActive, pending: todoPending, rule },
   });
+  return rows.map((text, index) => (index === 0 ? [{ text, color: "muted" }] : [{ text }]));
 }
 
 /**
