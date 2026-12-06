@@ -5,7 +5,9 @@
  * (`github__create_issue`). Its card titles it `<provider> · <tool>` with the separators read
  * as spaces, except for a `nax-jobs` launch, which keeps the words the approval card already
  * uses (`nax bot fix`). The card's argument is the input's first field that reads as one: a
- * non-blank string or a finite number.
+ * non-blank string or a finite number, passing over an absolute path while a field that names
+ * something more specific follows (chat-transcript-honesty US-003 — see `provider-arg.test.ts`
+ * for that rule's own contract).
  *
  * The three seams a title reaches are exercised here too — the card header, an agent card's
  * child row, and the working line's `Running <title>…` — because each reaches `toolTitle`
@@ -171,6 +173,41 @@ describe("toolCardModel provider argument", () => {
     const value = "x".repeat(80);
     expect(TOOL_ARG_LIMIT).toBe(60);
     expect(okCard("acme__get", { query: value }).arg).toBe(`${value.slice(0, TOOL_ARG_LIMIT)}…`);
+  });
+});
+
+describe("toolCardModel provider argument skips an absolute path (US-003)", () => {
+  test("AC-8 prefers a field that is not an absolute path", () => {
+    expect(okCard("codebase-memory__search_graph", { project: "/Users/u/repo", name_pattern: "Foo" }).arg).toBe("Foo");
+  });
+
+  test("AC-9 treats a home-relative path as absolute", () => {
+    expect(okCard("acme__get", { root: "~/work/repo", query: "status" }).arg).toBe("status");
+  });
+
+  test("AC-10 treats a drive-letter path as absolute", () => {
+    expect(okCard("acme__get", { root: "C:\\work\\repo", id: 7 }).arg).toBe("7");
+  });
+
+  test("AC-11 falls back to the absolute path when it is the only argument", () => {
+    expect(okCard("acme__get", { project: "/Users/u/repo", limit: true }).arg).toBe("/Users/u/repo");
+  });
+
+  test("AC-12 keeps a relative field that comes first", () => {
+    expect(okCard("nax-workflow__state", { feature: "my-feature" }).arg).toBe("my-feature");
+  });
+
+  test("takes the first absolute path when every argument is one", () => {
+    expect(okCard("acme__get", { root: "~/a", cwd: "/b", id: "c" }).arg).toBe("c");
+    expect(okCard("acme__get", { root: "~/a", cwd: "/b" }).arg).toBe("~/a");
+  });
+
+  test.each(["~/w", "C:/w/x", "d:\\w"])("treats %s as an absolute path", (root) => {
+    expect(okCard("acme__get", { root, name: "b" }).arg).toBe("b");
+  });
+
+  test.each(["~", "rel/dir", "src/~/a", "1:/x", "C:dir"])("leaves %s reading as an argument", (root) => {
+    expect(okCard("acme__get", { root }).arg).toBe(root);
   });
 });
 

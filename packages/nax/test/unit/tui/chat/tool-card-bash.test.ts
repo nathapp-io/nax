@@ -95,6 +95,55 @@ describe("Bash card argument", () => {
   });
 });
 
+describe("Bash card argument with leading environment segments (US-003)", () => {
+  /** The card's argument for one Bash command. */
+  function commandArg(command: string): string | undefined {
+    return card({ input: { command } }).arg;
+  }
+
+  test("AC-1 strips a leading export assignment ended by a semicolon", () => {
+    expect(commandArg('export PATH="$HOME/bin:$PATH"; npm test')).toBe("npm test");
+  });
+
+  test("AC-2 strips several export assignments and both separator kinds", () => {
+    expect(commandArg("export A=1 B='two words' && export C=3; bun run lint")).toBe("bun run lint");
+  });
+
+  test("AC-3 strips a cd segment and a bare assignment after it", () => {
+    expect(commandArg("cd /repo && NODE_ENV=test; bun test")).toBe("bun test");
+  });
+
+  test("AC-4 strips a leading export and a later cd segment", () => {
+    expect(commandArg("export NODE_OPTIONS=--experimental-vm-modules; cd /repo && npm exec turbo build")).toBe(
+      "npm exec turbo build",
+    );
+  });
+
+  test("AC-5 keeps an assignment that no separator ends", () => {
+    expect(commandArg("FOO=1 bun test")).toBe("FOO=1 bun test");
+  });
+
+  test("AC-6 keeps a command that is nothing but an assignment segment", () => {
+    expect(commandArg("export A=1;")).toBe("export A=1;");
+  });
+
+  test("AC-7 leaves an assignment segment that is not at the start alone", () => {
+    expect(commandArg("ls && export A=1; pwd")).toBe("ls && export A=1; pwd");
+  });
+
+  test("keeps a bare segment that holds more than one assignment", () => {
+    expect(commandArg("A=1 B=2; bun test")).toBe("A=1 B=2; bun test");
+  });
+
+  test("keeps an export with no value", () => {
+    expect(commandArg("export PATH; bun test")).toBe("export PATH; bun test");
+  });
+
+  test("leaves another leading shell segment in place", () => {
+    expect(commandArg("set -e; bun test")).toBe("set -e; bun test");
+  });
+});
+
 describe("Bash collapsed result", () => {
   test("AC-5 drops trailing empty preview lines without counting them as hidden", () => {
     const model = card({ preview: 'exit 0\n[{"n":11}]\n\n' });
