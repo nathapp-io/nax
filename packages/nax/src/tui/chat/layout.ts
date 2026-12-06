@@ -110,6 +110,12 @@ const BULLET_COLORS = {
 const EXPAND_HINT = "lines (ctrl+o to expand)";
 /** Opens the count of the lines a collapsed card withholds. */
 const HIDDEN_LINE_MARK = "+";
+/**
+ * The ellipsis the model's truncation row opens with (`truncationRow`'s own text, U+2026 then a
+ * space). The row reaches the layout as data, so its lead is stripped by its own width and not
+ * the theme's — an ASCII theme still folds the same words.
+ */
+const TRUNCATION_ROW_LEAD = "… ";
 
 /** Muted italics: how the layout draws anything the model thought rather than said. */
 function thoughtLine(text: string): StyledLine {
@@ -239,7 +245,9 @@ function clippedRow(text: string, prefix: string, style: SpanStyle, context: Lay
 function toolSummaryLines(model: ToolCardModel, context: LayoutContext): readonly StyledLine[] {
   const head = resultPrefix(context.theme);
   const rest = cardIndent(context.theme);
-  return model.summary.flatMap((line, index) => {
+  const fold = foldedTruncationRow(model);
+  const drawn = fold === undefined ? model.summary : model.summary.slice(0, -1);
+  return drawn.flatMap((line, index) => {
     const prefix = index === 0 ? head : rest;
     const style = { color: summaryColor(line.tone) };
     if (line.clip === true) return clippedRow(line.text, prefix, style, context);
@@ -247,12 +255,27 @@ function toolSummaryLines(model: ToolCardModel, context: LayoutContext): readonl
   });
 }
 
-/** The last row of a collapsed card: how many lines ctrl+o would reveal. */
+/**
+ * The truncation row the card folds into its hidden-lines row, in the words that row goes on
+ * with: the summary's last row without the ellipsis it opens with. Undefined whenever the card
+ * draws both rows as they are — a card with nothing withheld keeps its truncation row, and a
+ * card without the flag keeps its hidden row unchanged.
+ */
+function foldedTruncationRow(model: ToolCardModel): string | undefined {
+  if (model.hiddenLines === 0 || model.endsInTruncationRow !== true) return undefined;
+  const last = model.summary.at(-1);
+  if (last === undefined) return undefined;
+  return last.text.startsWith(TRUNCATION_ROW_LEAD) ? last.text.slice(TRUNCATION_ROW_LEAD.length) : last.text;
+}
+
+/** The last row of a collapsed card: how many lines ctrl+o would reveal, and what was cut. */
 function toolHiddenLine(model: ToolCardModel, context: LayoutContext): readonly StyledLine[] {
   if (model.hiddenLines === 0) return [];
+  const folded = foldedTruncationRow(model);
   const label = `${context.theme.glyphs.ellipsis} ${HIDDEN_LINE_MARK}${model.hiddenLines} ${EXPAND_HINT}`;
+  const fully = folded === undefined ? label : `${label} · ${folded}`;
   const indent = cardIndent(context.theme);
-  return cardRows(label, { head: indent, rest: indent }, { color: "muted" }, context);
+  return cardRows(fully, { head: indent, rest: indent }, { color: "muted" }, context);
 }
 
 /**

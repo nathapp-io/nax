@@ -53,6 +53,11 @@ export interface ToolCardModel {
   readonly diff: readonly DiffLine[];
   /** Lines withheld while collapsed; 0 when expanded or nothing is withheld. */
   readonly hiddenLines: number;
+  /**
+   * The last summary line is the truncation row itself, which the layout folds into its
+   * hidden-lines row. Set by `toolCardModel`; absent for every card that draws no such row.
+   */
+  readonly endsInTruncationRow?: true;
 }
 
 /** Longest argument shown beside a tool's title; the rest is elided. */
@@ -573,6 +578,11 @@ export function toolCardModel(entry: ToolEntry, options: { expanded: boolean }):
     ? okSummary(entry, options.expanded)
     : (liveTailSummary(entry) ?? nonResultSummary(entry, tone, options.expanded));
   const diff = succeeded ? okDiff(entry, options.expanded) : NOTHING;
+  // The layout folds this row into the hidden-lines row, so a cut-short collapsed card ends
+  // with one more-row. Read off the summary the card built, so no summary has to report it.
+  const result = resultOf(entry);
+  const last = summary.shown.at(-1);
+  const foldsTruncation = result.truncated && last?.tone === "muted" && last.text === truncationRow(result.marker);
   return {
     title: toolTitle(entry.name),
     ...(arg === undefined ? {} : { arg }),
@@ -581,5 +591,6 @@ export function toolCardModel(entry: ToolEntry, options: { expanded: boolean }):
     summary: summary.shown,
     diff: diff.shown,
     hiddenLines: summary.hidden + diff.hidden,
+    ...(foldsTruncation ? { endsInTruncationRow: true } : {}),
   };
 }
