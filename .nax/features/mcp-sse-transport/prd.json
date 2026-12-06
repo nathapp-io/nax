@@ -3,7 +3,7 @@
   "feature": "mcp-sse-transport",
   "branchName": "feat/mcp-sse-transport",
   "createdAt": "2026-12-06T13:55:56.575Z",
-  "updatedAt": "2026-12-06T14:31:05.526Z",
+  "updatedAt": "2026-12-06T14:39:41.361Z",
   "userStories": [
     {
       "id": "US-001",
@@ -168,14 +168,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Small additive changes to existing merge, chat row and config-help paths reuse established seams and leave permission/lock decisions and credential handling untouched."
+        "reasoning": "Small additive changes to existing merge, chat row and config-help paths reuse established seams and leave permission/lock decisions and credential handling untouched.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/resources/mcp-merge.ts",
@@ -203,7 +206,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "6f30d503f7a9e6aa9b44818add41ce14ed7f246a"
     },
     {
       "id": "US-004",
