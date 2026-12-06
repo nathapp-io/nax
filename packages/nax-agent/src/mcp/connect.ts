@@ -4,9 +4,24 @@
  * caller's signal; a call honours its signal and timeout (reset on progress);
  * close is idempotent, bounded by closeGraceMs, and for stdio resolves only
  * once the process is gone. A failed connect is closed the same way.
+ *
+ * On SDK v2 the listed tool definitions are kept by name and passed back as the
+ * `toolDefinition` call option: `callTool` validates `structuredContent` against
+ * that tool's `outputSchema`, and compiles it lazily on the call, so an
+ * `outputSchema` the validator rejects costs that one tool its calls rather
+ * than the connection its listing. No private member of `Client` is read.
+ *
+ * Two v2 behaviours are restored in this wrapper rather than inherited: v2
+ * dropped v1's refusal of a `taskSupport: "required"` tool (`assertCallable`),
+ * and it skips `outputSchema` validation for an `isError` result, where v1
+ * validated a supplied `structuredContent` either way
+ * (`assertErrorStructuredContent`).
  */
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { ErrorCode, ListToolsResultSchema, McpError, ToolSchema } from "@modelcontextprotocol/sdk/types.js";
+
+import type { Tool } from "@modelcontextprotocol/client";
+import { Client, SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv";
+import { ListToolsResultSchema, ToolSchema } from "@modelcontextprotocol/core";
 import { z } from "zod";
 import { McpCallError, McpConnectError } from "#src/mcp/errors";
 import { resultText } from "#src/mcp/result-text";
@@ -86,33 +101,143 @@ const LenientListToolsSchema = ListToolsResultSchema.extend({
   tools: z.array(ToolSchema.extend({ annotations: z.record(z.string(), z.unknown()).optional() })),
 });
 
-async function listPage(client: Client, cursor: string | undefined, signal: AbortSignal, timeout: number) {
-  const page = await client.request(
+type ListedTool = z.infer<typeof LenientListToolsSchema>["tools"][number];
+
+/**
+ * The listed entry as the `Tool` a call is made with: every field the listing
+ * carried is kept, so the SDK sees the same definition the server advertised —
+ * `execution.taskSupport` included, which is what marks a tool as needing
+ * task-based execution. Annotations are the one exception: the listing accepts a
+ * malformed hint on purpose (see `LenientListToolsSchema`), and a call reads only
+ * `inputSchema` and `outputSchema` off the definition, so dropping them keeps the
+ * leniency without weakening anything a call uses.
+ */
+function toolDefinition(raw: ListedTool): Tool {
+  return {
+    name: raw.name,
+    inputSchema: raw.inputSchema,
+    ...(raw.title !== undefined ? { title: raw.title } : {}),
+    ...(raw.description !== undefined ? { description: raw.description } : {}),
+    ...(raw.outputSchema !== undefined ? { outputSchema: raw.outputSchema } : {}),
+    ...(raw.execution !== undefined ? { execution: raw.execution } : {}),
+    ...(raw.icons !== undefined ? { icons: raw.icons } : {}),
+    ...(raw._meta !== undefined ? { _meta: raw._meta } : {}),
+  };
+}
+
+/**
+ * A tool that marks task-based execution as `required` cannot be served by a
+ * plain `tools/call`. SDK v1 refused it for us; v2 dropped that guard, so the
+ * refusal lives here — before any request, so the server never sees the call.
+ */
+function assertCallable(name: string, definition: Tool | undefined): void {
+  if (definition?.execution?.taskSupport !== "required") return;
+  throw new McpCallError(
+    `MCP call ${name} failed: the tool marks task-based execution as required, which this client does not support`,
+  );
+}
+
+type OutputSchema = NonNullable<Tool["outputSchema"]>;
+type OutputValidator = (input: unknown) => { readonly valid: boolean; readonly errorMessage: string | undefined };
+
+/**
+ * One connection's JSON-Schema validation: the engine its `Client` is built with and
+ * the wrapper's own check (below) compile through the same instance, so the two share
+ * a `$id` cache and a dialect dispatch.
+ *
+ * The engine is per connection, not module-global. `AjvJsonSchemaValidator` resolves a
+ * schema that carries an `$id` through `getSchema($id)` *before* compiling it, so a
+ * shared engine lets one server's schema answer another server's (or a reconnect's)
+ * `$id`: a numeric schema listed at some `$id` by one connection would validate a
+ * second connection's string `structuredContent`. It is the class the SDK's Node shim
+ * defaults to, and nax-agent's runtime is Node; constructing it is free, because the
+ * ajv engine and its formats are created on the first `getValidator` call.
+ */
+interface OutputValidation {
+  readonly engine: AjvJsonSchemaValidator;
+  validatorFor(schema: OutputSchema): OutputValidator | undefined;
+}
+
+function createOutputValidation(): OutputValidation {
+  const engine = new AjvJsonSchemaValidator();
+  /** Compiled validators by schema identity; `null` records a schema the engine rejected. */
+  const compiled = new WeakMap<OutputSchema, OutputValidator | null>();
+  return {
+    engine,
+    validatorFor(schema) {
+      const cached = compiled.get(schema);
+      if (cached !== undefined) return cached ?? undefined;
+      let validator: OutputValidator | undefined;
+      try {
+        validator = engine.getValidator(schema);
+      } catch {
+        // The SDK compiled this same schema once already, before sending the call, so
+        // reaching here means the engine failed twice: report no validation rather than
+        // turn a result the call itself produced into a failure.
+      }
+      compiled.set(schema, validator ?? null);
+      return validator;
+    },
+  };
+}
+
+/**
+ * v1 validated a supplied `structuredContent` against the tool's `outputSchema`
+ * whatever `isError` said; v2 returns an error result unvalidated, which would
+ * turn a mismatch v1 rejected into data. The error path is therefore validated
+ * here, with the same check the SDK applies to a successful result. An error
+ * result that carries no `structuredContent` stays allowed — v1 allowed that
+ * too, and so does the SDK's own rule.
+ */
+function assertErrorStructuredContent(
+  name: string,
+  raw: unknown,
+  definition: Tool | undefined,
+  validation: OutputValidation,
+): void {
+  if (definition?.outputSchema === undefined || !isRaw(raw) || raw.isError !== true) return;
+  const structured = raw.structuredContent;
+  if (structured === undefined) return;
+  const validate = validation.validatorFor(definition.outputSchema);
+  if (validate === undefined) return;
+  const outcome = validate(structured);
+  if (outcome.valid) return;
+  throw new McpCallError(
+    `MCP call ${name} failed: Structured content does not match the tool's output schema: ${outcome.errorMessage ?? "validation failed"}`,
+  );
+}
+
+function listPage(client: Client, cursor: string | undefined, signal: AbortSignal, timeout: number) {
+  return client.request(
     { method: "tools/list", ...(cursor !== undefined ? { params: { cursor } } : {}) },
     LenientListToolsSchema,
     { signal, timeout },
   );
-  // What Client.listTools does after its own request: the SDK reads these caches in callTool.
-  client["cacheToolMetadata"](page.tools);
-  return page;
 }
 
-async function listAll(client: Client, signal: AbortSignal, timeout: number): Promise<McpToolInfo[]> {
+async function listAll(
+  client: Client,
+  signal: AbortSignal,
+  timeout: number,
+): Promise<{ tools: McpToolInfo[]; definitions: Map<string, Tool> }> {
   const tools: McpToolInfo[] = [];
+  const definitions = new Map<string, Tool>();
   let cursor: string | undefined;
   do {
     const page = await listPage(client, cursor, signal, timeout);
     for (const raw of page.tools ?? []) {
       const info = toolInfo(raw);
-      if (info !== undefined) tools.push(info);
+      if (info === undefined) continue;
+      tools.push(info);
+      definitions.set(raw.name, toolDefinition(raw));
     }
     cursor = typeof page.nextCursor === "string" && page.nextCursor !== "" ? page.nextCursor : undefined;
   } while (cursor !== undefined);
-  return tools;
+  return { tools, definitions };
 }
 
 function connectFailure(error: unknown, deadline: AbortSignal, opts: ConnectMcpOptions, handle: TransportHandle) {
-  const timedOut = deadline.aborted || (error instanceof McpError && error.code === ErrorCode.RequestTimeout);
+  const timedOut = deadline.aborted || (error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout);
   const reason = timedOut ? `timed out after ${opts.timeoutMs} ms` : messageOf(error);
   const tail = handle.stderrTail().trim();
   return new McpConnectError(`MCP connect failed: ${reason}`, tail === "" ? undefined : tail);
@@ -138,7 +263,11 @@ function serverInstructions(client: Client): string | undefined {
 
 export async function connectMcp(config: McpTransportConfig, opts: ConnectMcpOptions): Promise<McpConnection> {
   const handle = createHandle(config);
-  const client = new Client({ name: opts.clientInfo.name, version: opts.clientInfo.version });
+  const validation = createOutputValidation();
+  const client = new Client(
+    { name: opts.clientInfo.name, version: opts.clientInfo.version },
+    { jsonSchemaValidator: validation.engine },
+  );
   const graceMs = opts.closeGraceMs ?? DEFAULT_CLOSE_GRACE_MS;
   const life = trackLife(client, config.kind);
   const deadline = AbortSignal.timeout(opts.timeoutMs);
@@ -158,10 +287,11 @@ export async function connectMcp(config: McpTransportConfig, opts: ConnectMcpOpt
       };
     }
     await client.connect(handle.transport, { signal, timeout: opts.timeoutMs });
-    const tools = await listAll(client, signal, opts.timeoutMs);
-    return liveConnection(config, client, handle, tools, {
+    const listed = await listAll(client, signal, opts.timeoutMs);
+    return liveConnection(config, client, handle, listed, {
       graceMs,
       life,
+      validation,
       instructions: serverInstructions(client),
     });
   } catch (error) {
@@ -170,19 +300,36 @@ export async function connectMcp(config: McpTransportConfig, opts: ConnectMcpOpt
   }
 }
 
-async function callTool(client: Client, name: string, input: unknown, opts: McpCallOptions) {
+async function callTool(
+  client: Client,
+  name: string,
+  input: unknown,
+  opts: McpCallOptions,
+  definition: Tool | undefined,
+  validation: OutputValidation,
+) {
+  assertCallable(name, definition);
   try {
-    const raw = await client.callTool({ name, arguments: isRaw(input) ? { ...input } : {} }, undefined, {
-      signal: opts.signal,
-      timeout: opts.timeoutMs,
-      resetTimeoutOnProgress: true,
-      // The SDK sends a progressToken (so servers can report progress and reset
-      // the timeout) only when onprogress is set (shared/protocol.js:643-650).
-      onprogress: () => undefined,
-    });
+    const raw = await client.callTool(
+      { name, arguments: isRaw(input) ? { ...input } : {} },
+      {
+        signal: opts.signal,
+        timeout: opts.timeoutMs,
+        resetTimeoutOnProgress: true,
+        // The SDK sends a progressToken (so servers can report progress and reset
+        // the timeout) only when onprogress is set.
+        onprogress: () => undefined,
+        // The listed entry, so the SDK validates `structuredContent` against this
+        // tool's own `outputSchema` without a metadata cache.
+        ...(definition !== undefined ? { toolDefinition: definition } : {}),
+      },
+    );
+    // v2's own validation skipped this result: an `isError` result is returned
+    // unchecked, so the structured-content contract is enforced here.
+    assertErrorStructuredContent(name, raw, definition, validation);
     return resultText(raw, opts.maxBytes);
   } catch (error) {
-    throw new McpCallError(`MCP call ${name} failed: ${messageOf(error)}`);
+    throw error instanceof McpCallError ? error : new McpCallError(`MCP call ${name} failed: ${messageOf(error)}`);
   }
 }
 
@@ -190,8 +337,13 @@ function liveConnection(
   config: McpTransportConfig,
   client: Client,
   handle: TransportHandle,
-  tools: readonly McpToolInfo[],
-  state: { readonly graceMs: number; readonly life: Life; readonly instructions: string | undefined },
+  listed: { readonly tools: readonly McpToolInfo[]; readonly definitions: ReadonlyMap<string, Tool> },
+  state: {
+    readonly graceMs: number;
+    readonly life: Life;
+    readonly validation: OutputValidation;
+    readonly instructions: string | undefined;
+  },
 ): McpConnection {
   let closing: Promise<void> | undefined;
   const { life } = state;
@@ -200,12 +352,12 @@ function liveConnection(
     get pid() {
       return handle.pid();
     },
-    tools,
+    tools: listed.tools,
     ...(state.instructions !== undefined ? { instructions: state.instructions } : {}),
     call(name, input, opts) {
       if (closing !== undefined || life.exited)
         return Promise.reject(new McpCallError(`MCP call ${name} failed: the connection is closed`));
-      return callTool(client, name, input, opts);
+      return callTool(client, name, input, opts, listed.definitions.get(name), state.validation);
     },
     onClose(listener) {
       // An exit before anyone listened (spec §4.5, plan review I3) is still reported, once.

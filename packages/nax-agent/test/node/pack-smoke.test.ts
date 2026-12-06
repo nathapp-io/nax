@@ -47,6 +47,9 @@ beforeAll(() => {
       "--no-fund",
       join(packDir, tgz),
       join(aiPackDir, aiTgz),
+      // The copied packed-mcp-server fixture imports the v2 server; it is only a
+      // devDependency of nax-agent, so the clean consumer must install it itself.
+      "@modelcontextprotocol/server@^2.4.0",
       "typescript@7.0.2",
       "@types/node@25.2.3",
     ],

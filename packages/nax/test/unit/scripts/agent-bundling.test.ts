@@ -36,11 +36,15 @@ describe("checkAgentBundling", () => {
 
 describe("checkAcpBundling", () => {
   const ACP = {
-    dependencies: { "@agentclientprotocol/sdk": "~1.7.0", "@modelcontextprotocol/sdk": "^1.30.0", zod: "^4.3.6" },
+    dependencies: { "@agentclientprotocol/sdk": "~1.7.0", "@modelcontextprotocol/server": "^2.4.0", zod: "^4.3.6" },
   };
   const NAX_WITH_ACP = {
     ...NAX,
-    dependencies: { ...NAX.dependencies, "@agentclientprotocol/sdk": "~1.7.0", "@modelcontextprotocol/sdk": "^1.30.0" },
+    dependencies: {
+      ...NAX.dependencies,
+      "@agentclientprotocol/sdk": "~1.7.0",
+      "@modelcontextprotocol/server": "^2.4.0",
+    },
     devDependencies: { ...NAX.devDependencies, "@nathapp/nax-agent-acp": "workspace:*" },
   };
 
@@ -64,7 +68,17 @@ describe("checkAcpBundling", () => {
     const nax = { ...NAX_WITH_ACP, dependencies: NAX.dependencies };
     expect(checkAcpBundling(nax, ACP)).toEqual([
       "nax-agent-acp depends on @agentclientprotocol/sdk@~1.7.0; nax must declare the same in dependencies (found undefined)",
-      "nax-agent-acp depends on @modelcontextprotocol/sdk@^1.30.0; nax must declare the same in dependencies (found undefined)",
+      "nax-agent-acp depends on @modelcontextprotocol/server@^2.4.0; nax must declare the same in dependencies (found undefined)",
+    ]);
+  });
+
+  test("a nax manifest missing the v2 MCP server package names it in the failure", () => {
+    const nax = {
+      ...NAX_WITH_ACP,
+      dependencies: { ...NAX.dependencies, "@agentclientprotocol/sdk": "~1.7.0" },
+    };
+    expect(checkAcpBundling(nax, ACP)).toEqual([
+      "nax-agent-acp depends on @modelcontextprotocol/server@^2.4.0; nax must declare the same in dependencies (found undefined)",
     ]);
   });
 });

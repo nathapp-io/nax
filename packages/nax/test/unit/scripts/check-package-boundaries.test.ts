@@ -283,7 +283,7 @@ describe("nax-agent-acp", () => {
       "packages/nax-agent-acp/package.json",
       JSON.stringify({
         name: "@nathapp/nax-agent-acp",
-        dependencies: { "@agentclientprotocol/sdk": "~1.7.0", "@modelcontextprotocol/sdk": "^1.30.0", zod: "^4" },
+        dependencies: { "@agentclientprotocol/sdk": "~1.7.0", "@modelcontextprotocol/server": "^2.4.0", zod: "^4" },
         peerDependencies: { "@nathapp/nax-agent": "workspace:*" },
         devDependencies: { "@nathapp/nax-agent": "workspace:*", "@nathapp/nax-test-kit": "workspace:*", vitest: "4" },
       }),
@@ -294,7 +294,7 @@ describe("nax-agent-acp", () => {
         'import { AgentSessionError } from "@nathapp/nax-agent";',
         'import type { SessionBackend } from "@nathapp/nax-agent";',
         'import { ClientSideConnection } from "@agentclientprotocol/sdk";',
-        'import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";',
+        'import { Server } from "@modelcontextprotocol/server";',
         'import { z } from "zod";',
         'import { join } from "node:path";',
         'import { r } from "#src/client/registry";',
@@ -342,7 +342,20 @@ describe("nax-agent-acp", () => {
     expect(whys()).toEqual([]);
   });
 
-  test("acp src/ may import only the SDK root, the MCP SDK, zod and node builtins", () => {
+  test("acp src/ may import the v2 MCP server package", () => {
+    acp();
+    write(
+      "packages/nax-agent-acp/src/client/tool-host.ts",
+      [
+        'import { Server, WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/server";',
+        'import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";',
+        "",
+      ].join("\n"),
+    );
+    expect(whys()).toEqual([]);
+  });
+
+  test("acp src/ may import only the SDK root, the MCP server package, zod and node builtins", () => {
     acp();
     write(
       "packages/nax-agent-acp/package.json",
@@ -351,7 +364,7 @@ describe("nax-agent-acp", () => {
         // chalk is declared, so only the src/ allowlist can reject it; the rest matches acp() so ok.ts stays clean.
         dependencies: {
           "@agentclientprotocol/sdk": "~1.7.0",
-          "@modelcontextprotocol/sdk": "^1.30.0",
+          "@modelcontextprotocol/server": "^2.4.0",
           zod: "^4",
           chalk: "^5",
         },
@@ -372,13 +385,56 @@ describe("nax-agent-acp", () => {
       ].join("\n"),
     );
     expect(whys()).toEqual([
-      "packages/nax-agent-acp/src/bad.ts chalk nax-agent-acp src/ may import only @agentclientprotocol/sdk, @modelcontextprotocol/sdk, zod",
+      "packages/nax-agent-acp/src/bad.ts chalk nax-agent-acp src/ may import only @agentclientprotocol/sdk, @modelcontextprotocol/server, zod",
       "packages/nax-agent-acp/src/bad.ts @agentclientprotocol/sdk/experimental only the @agentclientprotocol/sdk root",
       "packages/nax-agent-acp/src/bad.ts vitest devDependency vitest imported outside test/",
       "packages/nax-agent-acp/src/bad.ts @nathapp/nax imports nax",
       "packages/nax-agent-acp/src/bad.ts @nathapp/nax-ai imports nax-ai (reach it through @nathapp/nax-agent)",
       "packages/nax-agent-acp/src/bad.ts bun Bun import outside test/",
       "packages/nax-agent-acp/src/bad.ts ../../nax-agent/src/index.ts relative import leaves the package",
+    ]);
+  });
+
+  test("acp src/ may not import v1 @modelcontextprotocol/sdk, even when the manifest declares it", () => {
+    acp();
+    // Declared, so the declaration status cannot be what rejects it: the src/ allowlist is.
+    write(
+      "packages/nax-agent-acp/package.json",
+      JSON.stringify({
+        name: "@nathapp/nax-agent-acp",
+        dependencies: {
+          "@agentclientprotocol/sdk": "~1.7.0",
+          "@modelcontextprotocol/server": "^2.4.0",
+          "@modelcontextprotocol/sdk": "^1.30.0",
+          zod: "^4",
+        },
+        devDependencies: { "@nathapp/nax-agent": "workspace:*", "@nathapp/nax-test-kit": "workspace:*", vitest: "4" },
+      }),
+    );
+    write("packages/nax-agent-acp/src/v1.ts", 'import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";\n');
+    expect(whys()).toEqual([
+      "packages/nax-agent-acp/src/v1.ts @modelcontextprotocol/sdk/server/mcp.js nax-agent-acp src/ may import only @agentclientprotocol/sdk, @modelcontextprotocol/server, zod",
+    ]);
+  });
+
+  test("acp src/ may not import @modelcontextprotocol/client, even when the manifest declares it", () => {
+    acp();
+    write(
+      "packages/nax-agent-acp/package.json",
+      JSON.stringify({
+        name: "@nathapp/nax-agent-acp",
+        dependencies: {
+          "@agentclientprotocol/sdk": "~1.7.0",
+          "@modelcontextprotocol/server": "^2.4.0",
+          "@modelcontextprotocol/client": "^2.4.0",
+          zod: "^4",
+        },
+        devDependencies: { "@nathapp/nax-agent": "workspace:*", "@nathapp/nax-test-kit": "workspace:*", vitest: "4" },
+      }),
+    );
+    write("packages/nax-agent-acp/src/client-tool.ts", 'import { Client } from "@modelcontextprotocol/client";\n');
+    expect(whys()).toEqual([
+      "packages/nax-agent-acp/src/client-tool.ts @modelcontextprotocol/client nax-agent-acp src/ may import only @agentclientprotocol/sdk, @modelcontextprotocol/server, zod",
     ]);
   });
 

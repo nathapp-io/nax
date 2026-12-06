@@ -4,7 +4,7 @@ import { McpCallError, McpConnectError } from "#src/mcp/errors";
 import { _mcpTransportDeps, type TransportHandle } from "#src/mcp/transport";
 import type { McpTransportConfig } from "#src/mcp/types";
 import { assertCaughtInstanceOf } from "#test/helpers/index";
-import { type FixtureCtx, type FixtureTool, inMemoryServer } from "#test/helpers/mcp-servers";
+import { type FixtureCtx, type FixtureListError, type FixtureTool, inMemoryServer } from "#test/helpers/mcp-servers";
 
 const CONFIG: McpTransportConfig = { kind: "http", url: "http://fixture.invalid/mcp", headers: {} };
 const OPTS = { signal: new AbortController().signal, timeoutMs: 2000, clientInfo: { name: "t", version: "0" } };
@@ -21,8 +21,13 @@ afterEach(async () => {
   }
 });
 
-async function connectTo(tools: readonly FixtureTool[], pageSize?: number, instructions?: string) {
-  const fixture = await inMemoryServer(tools, pageSize, instructions);
+async function connectTo(
+  tools: readonly FixtureTool[],
+  pageSize?: number,
+  instructions?: string,
+  listError?: FixtureListError,
+) {
+  const fixture = await inMemoryServer(tools, pageSize, instructions, listError);
   cleanups.push(() => fixture.server.close());
   _mcpTransportDeps.create = (): TransportHandle => ({
     transport: fixture.clientTransport,
@@ -87,6 +92,19 @@ describe("connectMcp", () => {
     await connection.close();
   });
 
+  test("a malformed readOnlyHint costs only that hint, not the rest of the page", async () => {
+    const { connection } = await connectTo([
+      { name: "put", annotations: { readOnlyHint: "yes" } },
+      { name: "get", annotations: { readOnlyHint: true } },
+      { name: "plain", description: "no annotations" },
+    ]);
+    expect(connection.tools.map((t) => t.name)).toEqual(["put", "get", "plain"]);
+    expect(connection.tools[0]).not.toHaveProperty("readOnly");
+    expect(connection.tools[1]?.readOnly).toBe(true);
+    expect(connection.tools[2]).not.toHaveProperty("readOnly");
+    await connection.close();
+  });
+
   test("AC-4: a tool with no annotations keeps the exact { name, description, inputSchema } shape", async () => {
     const { connection } = await connectTo([{ name: "plain", description: "d" }]);
     expect(connection.tools[0]).toStrictEqual({
@@ -133,6 +151,200 @@ describe("connectMcp", () => {
     await connection.close();
   });
 
+  test("a matching structuredContent satisfies the declared outputSchema", async () => {
+    const { connection } = await connectTo([
+      {
+        name: "count",
+        outputSchema: { type: "object", properties: { n: { type: "number" } }, required: ["n"] },
+        structuredContent: { n: 3 },
+      },
+    ]);
+    expect(await connection.call("count", {}, CALL)).toEqual({ text: "ran count", isError: false, bytesBeforeCap: 9 });
+    await connection.close();
+  });
+
+  test("an outputSchema with no structuredContent throws McpCallError", async () => {
+    const { connection, fixture } = await connectTo([
+      { name: "count", outputSchema: { type: "object", properties: { n: { type: "number" } }, required: ["n"] } },
+    ]);
+    const error = await connection.call("count", {}, CALL).catch((e: unknown) => e);
+    assertCaughtInstanceOf(error, McpCallError);
+    expect(error.message).toContain("did not return structured content");
+    // The server saw the call: this failure is about the result, not the request.
+    expect(fixture.calls.map((c) => c.name)).toEqual(["count"]);
+    await connection.close();
+  });
+
+  test("structuredContent that does not match the outputSchema throws McpCallError", async () => {
+    const { connection } = await connectTo([
+      {
+        name: "count",
+        outputSchema: { type: "object", properties: { n: { type: "number" } }, required: ["n"] },
+        structuredContent: { n: "not a number" },
+      },
+    ]);
+    const error = await connection.call("count", {}, CALL).catch((e: unknown) => e);
+    assertCaughtInstanceOf(error, McpCallError);
+    expect(error.message).toMatch(/does not match the tool's output schema/);
+    await connection.close();
+  });
+
+  test("two connections that share an outputSchema $id each validate against their own schema", async () => {
+    // The SDK's validator resolves a schema that carries an `$id` through its engine's
+    // `getSchema($id)` before compiling it, so one validator shared by every connection
+    // would let the first server's schema answer the second server's `$id`.
+    const numericSchema = {
+      $id: "https://fixture.invalid/shape.json",
+      type: "object",
+      properties: { n: { type: "number" } },
+      required: ["n"],
+    };
+    const stringSchema = {
+      $id: "https://fixture.invalid/shape.json",
+      type: "object",
+      properties: { n: { type: "string" } },
+      required: ["n"],
+    };
+    const numeric = await inMemoryServer([{ name: "shape", outputSchema: numericSchema, structuredContent: { n: 3 } }]);
+    const textual = await inMemoryServer([
+      { name: "label", outputSchema: stringSchema, structuredContent: { n: "ok" } },
+      {
+        name: "wrong",
+        outputSchema: stringSchema,
+        run: async () => ({
+          content: [{ type: "text", text: "label failed" }],
+          structuredContent: { n: 42 },
+          isError: true,
+        }),
+      },
+    ]);
+    cleanups.push(
+      () => numeric.server.close(),
+      () => textual.server.close(),
+    );
+    const transports = [numeric.clientTransport, textual.clientTransport];
+    _mcpTransportDeps.create = () => {
+      const transport = transports.shift();
+      if (transport === undefined) throw new Error("no fixture transport left");
+      return { transport, pid: () => null, stderrTail: () => "" };
+    };
+    const first = await connectMcp(CONFIG, OPTS);
+    cleanups.push(() => first.close());
+    // The first connection compiles `shape.json` as the numeric schema.
+    expect((await first.call("shape", {}, CALL)).isError).toBe(false);
+    const second = await connectMcp(CONFIG, OPTS);
+    cleanups.push(() => second.close());
+    // A string payload is valid for the second server's own schema…
+    expect(await second.call("label", {}, CALL)).toEqual({ text: "ran label", isError: false, bytesBeforeCap: 9 });
+    // …and a number is not, including in an isError result the wrapper validates itself.
+    const error = await second.call("wrong", {}, CALL).catch((e: unknown) => e);
+    assertCaughtInstanceOf(error, McpCallError);
+    expect(error.message).toMatch(/does not match the tool's output schema/);
+  });
+
+  test("an isError result whose structuredContent does not match the outputSchema throws McpCallError", async () => {
+    // SDK v2 skips outputSchema validation when isError is true; v1 validated a supplied
+    // structuredContent either way. The migration must not turn a mismatch into data.
+    const { connection, fixture } = await connectTo([
+      {
+        name: "count",
+        outputSchema: { type: "object", properties: { n: { type: "number" } }, required: ["n"] },
+        run: async () => ({
+          content: [{ type: "text", text: "count failed" }],
+          structuredContent: { n: "not a number" },
+          isError: true,
+        }),
+      },
+    ]);
+    const error = await connection.call("count", {}, CALL).catch((e: unknown) => e);
+    assertCaughtInstanceOf(error, McpCallError);
+    expect(error.message).toMatch(/does not match the tool's output schema/);
+    expect(fixture.calls.map((c) => c.name)).toEqual(["count"]);
+    await connection.close();
+  });
+
+  test("an isError result with no structuredContent is data, not a throw", async () => {
+    const { connection } = await connectTo([
+      {
+        name: "count",
+        outputSchema: { type: "object", properties: { n: { type: "number" } }, required: ["n"] },
+        run: async () => ({ content: [{ type: "text", text: "count failed" }], isError: true }),
+      },
+    ]);
+    expect(await connection.call("count", {}, CALL)).toEqual({
+      text: "count failed",
+      isError: true,
+      bytesBeforeCap: 12,
+    });
+    await connection.close();
+  });
+
+  test("an isError result whose structuredContent matches the outputSchema is data", async () => {
+    const { connection } = await connectTo([
+      {
+        name: "count",
+        outputSchema: { type: "object", properties: { n: { type: "number" } }, required: ["n"] },
+        run: async () => ({
+          content: [{ type: "text", text: "count failed" }],
+          structuredContent: { n: 1 },
+          isError: true,
+        }),
+      },
+    ]);
+    expect(await connection.call("count", {}, CALL)).toEqual({
+      text: "count failed",
+      isError: true,
+      bytesBeforeCap: 12,
+    });
+    await connection.close();
+  });
+
+  test("an outputSchema that cannot be compiled connects, then fails the call before the request", async () => {
+    const { connection, fixture } = await connectTo([
+      // `pattern: "["` is a valid JSON Schema shape and an invalid regular expression: the
+      // validator throws when it compiles it, which is not the listing's problem.
+      { name: "broken", outputSchema: { type: "object", properties: { n: { type: "number", pattern: "[" } } } },
+      { name: "ok", description: "listed after it" },
+    ]);
+    expect(connection.tools.map((t) => t.name)).toEqual(["broken", "ok"]);
+    const error = await connection.call("broken", {}, CALL).catch((e: unknown) => e);
+    assertCaughtInstanceOf(error, McpCallError);
+    expect(error.message).toContain("invalid outputSchema");
+    expect(fixture.calls).toEqual([]);
+    await connection.close();
+  });
+
+  test("a text-only tool with no outputSchema is callable", async () => {
+    const { connection, fixture } = await connectTo([
+      { name: "text", run: async () => ({ content: [{ type: "text", text: "just text" }] }) },
+    ]);
+    expect(await connection.call("text", {}, CALL)).toEqual({ text: "just text", isError: false, bytesBeforeCap: 9 });
+    expect(fixture.calls.map((c) => c.name)).toEqual(["text"]);
+    await connection.close();
+  });
+
+  test("a tool that marks task-based execution as required is never called", async () => {
+    const { connection, fixture } = await connectTo([
+      { name: "task", execution: { taskSupport: "required" } },
+      { name: "plain" },
+    ]);
+    // The listing keeps it — it is a listed tool — but a plain call cannot serve it.
+    expect(connection.tools.map((t) => t.name)).toEqual(["task", "plain"]);
+    const error = await connection.call("task", {}, CALL).catch((e: unknown) => e);
+    assertCaughtInstanceOf(error, McpCallError);
+    expect(error.message.startsWith("MCP call task failed: ")).toBe(true);
+    expect(error.message).toContain("task-based execution");
+    expect(fixture.calls).toEqual([]);
+    await connection.close();
+  });
+
+  test("a tool whose taskSupport is optional is called normally", async () => {
+    const { connection, fixture } = await connectTo([{ name: "maybe", execution: { taskSupport: "optional" } }]);
+    expect((await connection.call("maybe", {}, CALL)).text).toBe("ran maybe");
+    expect(fixture.calls.map((c) => c.name)).toEqual(["maybe"]);
+    await connection.close();
+  });
+
   test("an aborted call throws McpCallError", async () => {
     const { connection } = await connectTo([
       {
@@ -176,6 +388,7 @@ describe("connectMcp", () => {
     jest.advanceTimersByTime(1);
     const error = await pending;
     assertCaughtInstanceOf(error, McpCallError);
+    expect(error.message.startsWith("MCP call hang failed: ")).toBe(true);
     expect(error.message).toContain("Request timed out");
     await connection.close();
     expect(jest.getTimerCount()).toBe(0);
@@ -231,7 +444,7 @@ describe("connectMcp", () => {
   });
 
   test("a server that never answers initialize fails with McpConnectError within timeoutMs", async () => {
-    const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
+    const { InMemoryTransport } = await import("@modelcontextprotocol/client");
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     cleanups.push(
       () => clientTransport.close(),
@@ -257,8 +470,19 @@ describe("connectMcp", () => {
     jest.advanceTimersByTime(1);
     const error = await pending;
     assertCaughtInstanceOf(error, McpConnectError);
-    expect(error.message).toContain("timed out after 100 ms");
+    expect(error.message).toBe("MCP connect failed: timed out after 100 ms");
     expect(jest.getTimerCount()).toBe(0);
+  });
+
+  test("a tools/list JSON-RPC error fails connect with the server's message", async () => {
+    const error = await connectTo([{ name: "a" }], undefined, undefined, {
+      code: -32000,
+      message: "the tool catalog is unavailable",
+    }).catch((e: unknown) => e);
+    assertCaughtInstanceOf(error, McpConnectError);
+    // Exactly nax's wording plus the server's own message: the old SDK's
+    // `MCP error -32000: ` prefix is not re-created.
+    expect(error.message).toBe("MCP connect failed: the tool catalog is unavailable");
   });
 
   test("an already-aborted signal fails connect with McpConnectError", async () => {

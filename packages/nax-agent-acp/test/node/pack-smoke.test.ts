@@ -89,7 +89,19 @@ beforeAll(() => {
   );
   run(
     "npm",
-    ["install", "--no-audit", "--no-fund", agentTgz, aiTgz, acpTgz, "typescript@7.0.2", "@types/node@25.2.3"],
+    [
+      "install",
+      "--no-audit",
+      "--no-fund",
+      agentTgz,
+      aiTgz,
+      acpTgz,
+      "typescript@7.0.2",
+      "@types/node@25.2.3",
+      // The copied fake-agent fixture imports it, and it is only a devDependency of
+      // nax-agent-acp, so the tarball alone does not bring it into the consumer.
+      "@modelcontextprotocol/client@^2.4.0",
+    ],
     consumer,
     240_000,
   );

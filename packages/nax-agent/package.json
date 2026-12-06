@@ -42,12 +42,15 @@
   },
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "0.0.77",
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/core": "^2.4.0",
     "@modelcontextprotocol/sdk": "^1.32.1",
     "@nathapp/nax-ai": "0.96.1",
     "zod": "^4.6.6"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.10",
+    "@modelcontextprotocol/server": "^2.4.0",
     "@nathapp/nax-test-kit": "workspace:*",
     "@types/bun": "^1.3.8",
     "@types/node": "25.2.3",

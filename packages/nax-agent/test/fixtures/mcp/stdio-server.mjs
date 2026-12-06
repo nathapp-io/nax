@@ -7,13 +7,8 @@
  *   --hang-tools-list   answer initialize but never answer tools/list; prints `pid=<pid>` to stderr at start
  * Tools: env(name) -> value of process.env[name]; pid() -> process.pid; crash() -> exit(1).
  */
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import {
-  CallToolRequestSchema,
-  InitializeRequestSchema,
-  ListToolsRequestSchema,
-} from "@modelcontextprotocol/sdk/types.js";
+import { Server } from "@modelcontextprotocol/server";
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 
 const argv = process.argv.slice(2);
 const flag = (name) => argv.includes(name);
@@ -35,12 +30,11 @@ const hangToolsList = flag("--hang-tools-list");
 // Never finish initialize: spawn notification must not depend on a successful handshake.
 const hangInitialize = flag("--hang-initialize");
 if (hangToolsList || hangInitialize) process.stderr.write(`pid=${process.pid}`);
-if (hangInitialize) server.setRequestHandler(InitializeRequestSchema, () => new Promise(() => {}));
-server.setRequestHandler(
-  ListToolsRequestSchema,
+if (hangInitialize) server.setRequestHandler("initialize", () => new Promise(() => {}));
+server.setRequestHandler("tools/list", () =>
   hangToolsList
-    ? () => new Promise(() => {})
-    : async () => ({
+    ? new Promise(() => {})
+    : {
         tools: [
           {
             name: "env",
@@ -50,9 +44,9 @@ server.setRequestHandler(
           { name: "pid", description: "the process id", inputSchema: { type: "object", properties: {} } },
           { name: "crash", description: "exit(1)", inputSchema: { type: "object", properties: {} } },
         ],
-      }),
+      },
 );
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
+server.setRequestHandler("tools/call", (request) => {
   const { name, arguments: args = {} } = request.params;
   if (name === "crash") process.exit(1);
   if (name === "pid") return { content: [{ type: "text", text: String(process.pid) }] };

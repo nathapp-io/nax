@@ -1,9 +1,8 @@
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { Server } from "@modelcontextprotocol/server";
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 
 const server = new Server({ name: "echo", version: "1.0.0" }, { capabilities: { tools: {} } });
-server.setRequestHandler(ListToolsRequestSchema, async () => ({
+server.setRequestHandler("tools/list", async () => ({
   tools: [
     {
       name: "echo",
@@ -13,7 +12,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     { name: "secret", description: "print API_TOKEN", inputSchema: { type: "object", properties: {} } },
   ],
 }));
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
+server.setRequestHandler("tools/call", async (request) => {
   if (request.params.name === "secret") return { content: [{ type: "text", text: `token=${process.env.API_TOKEN}` }] };
   return { content: [{ type: "text", text: String(request.params.arguments?.text ?? "") }] };
 });
