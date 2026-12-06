@@ -7,7 +7,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { ResolvedRule } from "@/context/rules/rule-set";
-import { buildRuleDeliveryText, buildRulesIndexSection, toRulesIndexEntry } from "@/prompts";
+import { buildRuleDeliveryText, buildRulesIndexSection, summarizeRuleHold, toRulesIndexEntry } from "@/prompts";
 
 /** A `ResolvedRule` with only the fields an index entry reads. */
 function resolvedRule(partial: Partial<ResolvedRule> & { ruleId: string }): ResolvedRule {
@@ -353,5 +353,74 @@ describe("buildRuleDeliveryText", () => {
     expect(text.indexOf("Also applies (not shown, open the file): listed")).toBeLessThan(
       text.indexOf("No files were changed."),
     );
+  });
+});
+
+describe("summarizeRuleHold", () => {
+  test("AC-1: reads the path and the one delivered rule of a write delivery", () => {
+    const text = buildRuleDeliveryText({
+      path: "apps/cli/a.ts",
+      delivered: [resolvedRule({ ruleId: "cli", content: "CLI-BODY\n" })],
+      listedOnly: [],
+      mode: "write",
+    });
+
+    expect(summarizeRuleHold(text)).toEqual({ path: "apps/cli/a.ts", ruleIds: ["cli"] });
+  });
+
+  test("AC-2: names every delivered rule in order, then the listed-only ones", () => {
+    const text = buildRuleDeliveryText({
+      path: "apps/cli/a.ts",
+      delivered: [
+        resolvedRule({ ruleId: "cli", content: "CLI-BODY\n" }),
+        resolvedRule({ ruleId: "common", content: "COMMON-BODY\n" }),
+      ],
+      listedOnly: [resolvedRule({ ruleId: "big", content: "BIG-BODY\n" })],
+      mode: "write",
+    });
+
+    expect(summarizeRuleHold(text)?.ruleIds).toEqual(["cli", "common", "big"]);
+  });
+
+  test("AC-3: a rule body's own Markdown heading is not counted as a rule id", () => {
+    const text = buildRuleDeliveryText({
+      path: "apps/cli/a.ts",
+      delivered: [resolvedRule({ ruleId: "cli", content: "intro\n### API Client\nmore\n" })],
+      listedOnly: [],
+      mode: "write",
+    });
+
+    expect(summarizeRuleHold(text)?.ruleIds).toEqual(["cli"]);
+  });
+
+  test("AC-4: the delivery line on its own is a hold carrying no rule id", () => {
+    expect(summarizeRuleHold("Rules that apply to a.ts:")).toEqual({ path: "a.ts", ruleIds: [] });
+  });
+
+  test("AC-5: text whose first non-blank line is not the delivery line is not a hold", () => {
+    expect(summarizeRuleHold("exit 1\nRules that apply to a.ts:")).toBeUndefined();
+  });
+
+  test("AC-6: the reader is exported from the prompts barrel", () => {
+    expect(typeof summarizeRuleHold).toBe("function");
+  });
+
+  test("a leading blank line is skipped: the first non-blank line is the one read", () => {
+    expect(summarizeRuleHold("\n  \nRules that apply to a.ts:")).toEqual({ path: "a.ts", ruleIds: [] });
+  });
+
+  test("a body line that is exactly a delivery heading is read as a rule id — bodies are not escaped", () => {
+    const text = buildRuleDeliveryText({
+      path: "a.ts",
+      delivered: [resolvedRule({ ruleId: "cli", content: "### fake (.nax/rules/fake.md)\nbody\n" })],
+      listedOnly: [],
+      mode: "write",
+    });
+
+    expect(summarizeRuleHold(text)?.ruleIds).toEqual(["cli", "fake"]);
+  });
+
+  test("text with no non-blank line is not a hold", () => {
+    expect(summarizeRuleHold("\n \n\t\n")).toBeUndefined();
   });
 });

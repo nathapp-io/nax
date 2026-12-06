@@ -12,6 +12,8 @@
  */
 import { describe, expect, test } from "bun:test";
 import { toolResultPreview } from "@nathapp/nax-agent";
+import type { ResolvedRule } from "@/context/rules/rule-set";
+import { buildRuleDeliveryText } from "@/prompts";
 import { layoutTranscript } from "@/tui/chat/layout";
 import { plainText } from "@/tui/chat/styled-line";
 import { resolveChatTheme } from "@/tui/chat/theme";
@@ -74,6 +76,34 @@ function cappedPreview(lines: number): string {
 /** A transcript of one entry laid out at `width`, collapsed unless `expanded`. */
 function layoutOf(entry: ToolEntry, width: number, expanded = false): readonly string[] {
   return layoutTranscript([entry], { width, theme, expanded }).map(plainText);
+}
+
+/** A `ResolvedRule` with only the fields the delivery text reads. */
+function resolvedRule(ruleId: string, content: string): ResolvedRule {
+  return { fileName: `${ruleId}.md`, content, ruleId, source: "repo", displayPath: `.nax/rules/${ruleId}.md` };
+}
+
+/**
+ * The write-mode rule delivery text nax hands back when it holds a Write or Edit: the path,
+ * one `### <id> (<path>)` block per delivered rule, then the retry sentence (US-002).
+ */
+function holdText(path: string, delivered: readonly string[], listedOnly: readonly string[] = []): string {
+  return buildRuleDeliveryText({
+    path,
+    delivered: delivered.map((ruleId) => resolvedRule(ruleId, `${ruleId} body line\n`)),
+    listedOnly: listedOnly.map((ruleId) => resolvedRule(ruleId, `${ruleId} body\n`)),
+    mode: "write",
+  });
+}
+
+/** The non-blank lines of a text by the card's own rule: what a held card counts as withheld. */
+function nonBlankLines(text: string): number {
+  return text.split("\n").filter((line) => line.trim() !== "").length;
+}
+
+/** The card of a held Write: the failed result a Rule delivery leaves behind. */
+function writeCard(overrides: Partial<ToolEntry> = {}, expanded = false): ReturnType<typeof toolCardModel> {
+  return errorCard({ name: "Write", input: { path: "src/a.ts", content: "x\n" }, ...overrides }, expanded);
 }
 
 describe("error card output rows", () => {
@@ -170,5 +200,73 @@ describe("layoutTranscript error cards", () => {
     const lastShown = rows.findIndex((row) => row.endsWith("e3"));
     expect(lastShown).toBeGreaterThan(-1);
     expect(rows[lastShown + 1]?.endsWith("+2 lines (ctrl+o to expand)")).toBe(true);
+  });
+});
+
+describe("held rule-delivery cards (US-002)", () => {
+  const delivery = holdText("src/a.ts", ["cli", "common"]);
+  /** A rule body long enough that the delivery text alone fills nax-agent's preview byte cap. */
+  const longBody = Array.from({ length: 400 }, (_, index) => `body line ${index}`).join("\n");
+  const cutDelivery = buildRuleDeliveryText({
+    path: "src/a.ts",
+    delivered: [resolvedRule("cli", `${longBody}\n`), resolvedRule("common", "common body line\n")],
+    listedOnly: [],
+    mode: "write",
+  });
+  /** That delivery with the truncation marker nax-agent's cut leaves at the end. */
+  const cutPreview = `${cutDelivery}${COUNTED_MARKER}`;
+
+  test("AC-7 collapses a held Write to one danger row naming the rules", () => {
+    expect(writeCard({ preview: delivery }).summary).toEqual([
+      { text: "held for project rules: cli, common", tone: "danger" },
+    ]);
+  });
+
+  test("AC-8 withholds every non-blank delivery line, the row the collapse replaced included", () => {
+    expect(nonBlankLines(delivery)).toBe(6);
+    expect(writeCard({ preview: delivery }).hiddenLines).toBe(6);
+  });
+
+  test("AC-9 collapses a held Edit to the row naming its one rule", () => {
+    const model = errorCard({
+      name: "Edit",
+      input: { path: "src/a.ts", old_string: "a", new_string: "b" },
+      preview: holdText("src/a.ts", ["cli"]),
+    });
+    expect(model.summary).toEqual([{ text: "held for project rules: cli", tone: "danger" }]);
+  });
+
+  test("AC-10 expanded draws every delivery line, its first as the danger row", () => {
+    const model = writeCard({ preview: delivery }, true);
+    expect(texts(model)).toEqual(delivery.split("\n").slice(0, -1));
+    expect(model.summary[0]).toEqual({ text: "Rules that apply to src/a.ts:", tone: "danger" });
+    expect(model.hiddenLines).toBe(0);
+  });
+
+  test("AC-11 a hold whose rule headings are all gone says only that the write was held", () => {
+    expect(writeCard({ preview: "Rules that apply to a.ts:" }).summary).toEqual([
+      { text: "held for project rules", tone: "danger" },
+    ]);
+  });
+
+  test("AC-12 an error that is not a rule hold draws as it did before", () => {
+    const model = errorCard({ preview: previewOf("exit 1", "cat: x: No such file") });
+    expect(model.summary).toEqual([
+      { text: "exit 1", tone: "danger" },
+      { text: "cat: x: No such file", tone: "plain", clip: true },
+    ]);
+  });
+
+  test("AC-13 a cut held result names the rules it still carries, then the truncation row", () => {
+    expect(Buffer.byteLength(cutPreview, "utf8")).toBeGreaterThanOrEqual(PREVIEW_CAP_BYTES);
+    expect(writeCard({ preview: cutPreview }).summary).toEqual([
+      { text: "held for project rules: cli, common", tone: "danger" },
+      { text: COUNTED_ROW, tone: "muted" },
+    ]);
+  });
+
+  test("AC-14 a cut held result withholds the delivery lines before the marker, never the marker", () => {
+    expect(nonBlankLines(cutDelivery)).toBe(405);
+    expect(writeCard({ preview: cutPreview }).hiddenLines).toBe(405);
   });
 });
