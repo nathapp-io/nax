@@ -24,6 +24,13 @@ export type ParsedServer =
       readonly name: string;
       readonly url: string;
       readonly headers: Readonly<Record<string, string>>;
+    }
+  | {
+      /** The 2024-11-05 HTTP+SSE transport; validated exactly like `http`. */
+      readonly kind: "sse";
+      readonly name: string;
+      readonly url: string;
+      readonly headers: Readonly<Record<string, string>>;
     };
 
 export interface ParsedServers {
@@ -70,17 +77,22 @@ function structural<T>(schema: z.ZodType<T>, value: unknown, index: number): T {
   throw invalidParams(`${path}: ${issue?.message ?? "invalid"}`);
 }
 
-function httpEntry(name: string, value: unknown, index: number): Entry {
-  const http = structural(Http, value, index);
+function urlEntry(kind: "http" | "sse", name: string, value: unknown, index: number): Entry {
+  const raw = structural(Http, value, index);
   let url: URL;
   try {
-    url = new URL(http.url);
+    url = new URL(raw.url);
   } catch {
     return { kind: "skip", line: `\`${displayName(name)}\`: url is not valid` };
   }
   if (url.protocol !== "http:" && url.protocol !== "https:")
     return { kind: "skip", line: `\`${displayName(name)}\`: url must be http or https` };
-  return { kind: "server", server: { kind: "http", name, url: http.url, headers: record(http.headers) } };
+  const headers = record(raw.headers);
+  return {
+    kind: "server",
+    server:
+      kind === "sse" ? { kind: "sse", name, url: raw.url, headers } : { kind: "http", name, url: raw.url, headers },
+  };
 }
 
 function stdioEntry(name: string, value: unknown, index: number): Entry {
@@ -101,9 +113,9 @@ function entryOf(value: unknown, index: number): Entry {
     case "stdio":
       return stdioEntry(base.name, value, index);
     case "http":
-      return httpEntry(base.name, value, index);
+      return urlEntry("http", base.name, value, index);
     case "sse":
-      return { kind: "skip", line: `\`${name}\`: SSE transport is not supported` };
+      return urlEntry("sse", base.name, value, index);
     case "acp":
       return { kind: "skip", line: `\`${name}\`: ACP-tunnelled MCP is not supported` };
     default:

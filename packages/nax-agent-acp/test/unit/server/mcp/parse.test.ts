@@ -31,18 +31,37 @@ describe("parseMcpServers", () => {
     ]);
   });
 
-  test("sse, acp and unknown types are skipped with a line", () => {
+  test("acp and unknown types are skipped with a line", () => {
     const out = parseMcpServers([
       { type: "sse", name: "old", url: "https://h/sse", headers: [] },
       { type: "acp", name: "tunnel", serverId: "x" },
       { type: "carrier-pigeon", name: "p" },
     ]);
-    expect(out.servers).toEqual([]);
+    expect(out.servers).toEqual([{ kind: "sse", name: "old", url: "https://h/sse", headers: {} }]);
     expect(out.skipped).toEqual([
-      "`old`: SSE transport is not supported",
       "`tunnel`: ACP-tunnelled MCP is not supported",
       '`p`: unsupported transport type "carrier-pigeon"',
     ]);
+  });
+
+  test("an sse entry becomes an sse server with its headers as a record", () => {
+    const out = parseMcpServers([
+      { type: "sse", name: "old", url: "https://h.test/sse", headers: [{ name: "X-Key", value: "k1" }] },
+    ]);
+    expect(out.servers).toEqual([{ kind: "sse", name: "old", url: "https://h.test/sse", headers: { "X-Key": "k1" } }]);
+    expect(out.skipped).toEqual([]);
+  });
+
+  test("an sse server with an invalid url is skipped like an http one", () => {
+    const out = parseMcpServers([{ type: "sse", name: "old", url: "not a url", headers: [] }]);
+    expect(out.servers).toEqual([]);
+    expect(out.skipped).toEqual(["`old`: url is not valid"]);
+  });
+
+  test("an sse server with a non-http(s) url is skipped like an http one", () => {
+    const out = parseMcpServers([{ type: "sse", name: "old", url: "ftp://h.test/sse", headers: [] }]);
+    expect(out.servers).toEqual([]);
+    expect(out.skipped).toEqual(["`old`: url must be http or https"]);
   });
 
   test("semantic problems skip the server (I8)", () => {
@@ -91,6 +110,7 @@ describe("parseMcpServers", () => {
     ["env item not name/value", [{ name: "a", command: "c", env: [{ name: "K" }] }]],
     ["http url not a string", [{ type: "http", name: "a", url: 1, headers: [] }]],
     ["http headers not name/value", [{ type: "http", name: "a", url: "https://h", headers: ["x"] }]],
+    ["sse url not a string", [{ type: "sse", name: "a", url: 1, headers: [] }]],
     ["type not a string", [{ type: 3, name: "a" }]],
   ])("structural: %s -> invalid_params naming the index", (_label, raw) => {
     let error: unknown;

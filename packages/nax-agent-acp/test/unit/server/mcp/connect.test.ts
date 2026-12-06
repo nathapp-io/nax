@@ -117,17 +117,79 @@ describe("connectSessionMcp", () => {
           : connection([tool("late")]),
     });
     const out = await connector({
-      parsed: parseMcpServers([{ type: "sse", name: "old" }, stdio("a"), stdio("b")]),
+      parsed: parseMcpServers([{ type: "acp", name: "old", serverId: "x" }, stdio("a"), stdio("b")]),
       cwd: "/w",
       signal,
       onDisconnect: () => {},
     });
     expect(out.tools.embedderTools("full")).toHaveLength(MCP_MAX_TOOLS);
     expect(out.noticeLines).toEqual([
-      "`old`: SSE transport is not supported",
+      "`old`: ACP-tunnelled MCP is not supported",
       '`a`: tool `bad` dropped: input schema type must be "object"',
       `MCP tool limit (${MCP_MAX_TOOLS}) reached; dropped 2 tools: \`a\`: t200; \`b\`: late`,
     ]);
+  });
+
+  test("an sse server connects with the sse kind, url and headers", async () => {
+    const configs: McpTransportConfig[] = [];
+    const connector = createMcpConnector({
+      timeoutMs: 1000,
+      clientVersion: "1",
+      connect: async (config) => {
+        configs.push(config);
+        return connection([tool("t")]);
+      },
+    });
+    const out = await connector({
+      parsed: parseMcpServers([
+        {
+          type: "sse",
+          name: "old",
+          url: "https://h.test/sse",
+          headers: [{ name: "X-Key", value: "k1" }],
+        },
+      ]),
+      cwd: "/w",
+      signal,
+      onDisconnect: () => {},
+    });
+    expect(configs).toEqual([{ kind: "sse", url: "https://h.test/sse", headers: { "X-Key": "k1" } }]);
+    expect(out.tools.connectedCount).toBe(1);
+    expect(out.noticeLines).toEqual([]);
+  });
+
+  test("an sse connect failure scrubs the header secret from its notice line", async () => {
+    const configs: McpTransportConfig[] = [];
+    const connector = createMcpConnector({
+      timeoutMs: 1000,
+      clientVersion: "1",
+      connect: async (config) => {
+        configs.push(config);
+        throw new McpConnectError("MCP connect failed: 401 for Bearer sse-secret-9876 (sse-secret-9876)");
+      },
+    });
+    const out = await connector({
+      parsed: parseMcpServers([
+        {
+          type: "sse",
+          name: "old",
+          url: "https://h.test/sse",
+          headers: [{ name: "Authorization", value: "Bearer sse-secret-9876" }],
+        },
+      ]),
+      cwd: "/w",
+      signal,
+      onDisconnect: () => {},
+    });
+    expect(configs).toEqual([
+      { kind: "sse", url: "https://h.test/sse", headers: { Authorization: "Bearer sse-secret-9876" } },
+    ]);
+    const [line = ""] = out.noticeLines;
+    expect(out.noticeLines).toHaveLength(1);
+    expect(line.startsWith("`old`: ")).toBe(true);
+    expect(line).not.toContain("sse-secret-9876");
+    expect(line.match(/\[REDACTED\]/gu)).toHaveLength(2);
+    expect(out.tools.connectedCount).toBe(0);
   });
 
   test("two tools of the same name collide: one is kept and one is dropped with a line", async () => {

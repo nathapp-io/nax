@@ -123,7 +123,7 @@ export function createMcpConnector(deps: McpConnectorDeps): ConnectSessionMcp {
         deps.connect(
           server.kind === "stdio"
             ? { kind: "stdio", command: server.command, args: server.args, env: server.env, cwd: input.cwd }
-            : { kind: "http", url: server.url, headers: server.headers },
+            : { kind: server.kind, url: server.url, headers: server.headers },
           {
             signal: input.signal,
             timeoutMs: deps.timeoutMs,
