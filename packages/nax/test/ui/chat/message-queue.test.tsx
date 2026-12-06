@@ -537,7 +537,8 @@ describe("a queued line that carries a picture", () => {
     const ui = mountScreen();
     await ui.submit("hello");
     await ui.pressAndSettle(CTRL_V);
-    ui.type(" look");
+    // No leading space: the attach leaves one after the placeholder, so ` look` would double it.
+    ui.type("look");
     return ui;
   }
 

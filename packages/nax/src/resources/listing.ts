@@ -1,7 +1,35 @@
 import { basename } from "node:path";
 import type { NaxPlugin } from "@/plugins";
 import { padToColumns, widestColumns } from "@/utils/text-columns";
-import type { ResourceCatalog, ResourceDiagnostic, ResourceOrigin, ResourcePackage } from "./types";
+import type { ResourceCatalog, ResourceDiagnostic, ResourceOrigin, ResourcePackage, SkillResource } from "./types";
+
+/** The cap on a listing description, in code points; a longer one is cut and ends in `…`. */
+export const LISTING_DESCRIPTION_CHARS = 120;
+
+/** The mark a cut description ends with, so a listing says it was shortened. */
+const CUT_MARK = "…";
+
+/**
+ * One-line, display-bounded description for a resource listing: whitespace runs collapse to a
+ * single space, control characters go, and a description longer than `LISTING_DESCRIPTION_CHARS`
+ * code points is cut to `LISTING_DESCRIPTION_CHARS - 1` of them plus `…`. The model-facing index
+ * keeps `cleanIndexDescription`; only a listing reads this.
+ */
+export function listingDescription(text: string): string {
+  // Whitespace first, so a tab or newline leaves a separator before controls are removed.
+  const cleaned = text
+    .replace(/\s+/g, " ")
+    .replace(/\p{Cc}/gu, "")
+    .replace(/ +/g, " ")
+    .trim();
+  const points = [...cleaned];
+  if (points.length <= LISTING_DESCRIPTION_CHARS) return cleaned;
+  const cut = points
+    .slice(0, LISTING_DESCRIPTION_CHARS - 1)
+    .join("")
+    .replace(/ +$/, "");
+  return `${cut}${CUT_MARK}`;
+}
 
 /** Display label of an origin; exported for the built-in agent, which no listing prints. */
 export function originLabel(origin: ResourceOrigin): string {
@@ -42,11 +70,20 @@ function discoveryDiagnostics(catalog: ResourceCatalog): readonly ResourceDiagno
   );
 }
 
+/** One skill row: padded name and origin, then its one-line description; a blank one ends at the origin. */
+function skillLine(skill: SkillResource, nameColumns: number, originColumns: number): string {
+  const origin = padToColumns(originLabel(skill.origin), originColumns);
+  const description = listingDescription(skill.description);
+  return `${padToColumns(skill.qualifiedName, nameColumns)}  ${origin}  ${description}`.trimEnd();
+}
+
 /** Includes shadowed skills, malformed skills and discovery failures, in catalog order. */
 export function formatSkillsListing(catalog: ResourceCatalog): string {
   const discovery = new Set(discoveryDiagnostics(catalog));
+  const nameColumns = widestColumns(catalog.skills.map((skill) => skill.qualifiedName));
+  const originColumns = widestColumns(catalog.skills.map((skill) => originLabel(skill.origin)));
   return [
-    ...catalog.skills.map((skill) => `${skill.qualifiedName}  ${originLabel(skill.origin)}  ${skill.path}`),
+    ...catalog.skills.map((skill) => skillLine(skill, nameColumns, originColumns)),
     ...catalog.diagnostics
       .filter((entry) => basename(entry.path) === "SKILL.md" || discovery.has(entry))
       .map(diagnosticLine),

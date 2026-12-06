@@ -1,0 +1,367 @@
+{
+  "project": "nax-monorepo",
+  "feature": "chat-overlays",
+  "branchName": "feat/chat-overlays",
+  "createdAt": "2026-12-06T13:29:35.660Z",
+  "updatedAt": "2026-12-06T14:40:36.930Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "/agents folds dropped tools by reason and marks a cut description",
+      "description": "**Goal** — Add a bounded display-only description formatter and make /agents compact and explicit about truncation.\n\n**Motivation** — /agents draws one `  dropped: <tool> (<reason>)` row per dropped tool, about seven under every Claude Code agent that names tools nax has no equivalent for.\n\n**Approach** — `listingDescription(text: string): string` in `src/resources/listing.ts`, exported from the `@/resources` barrel, with `LISTING_DESCRIPTION_CHARS = 120`: whitespace characters become spaces, the remaining control characters (`\\p{Cc}`) are removed, then runs of spaces become one space and the result is trimmed; when it is longer than `LISTING_DESCRIPTION_CHARS` code points it is cut to the first `LISTING_DESCRIPTION_CHARS - 1` code points, trailing spaces removed, plus `…`.\n\n`formatAgentsListing` / `agentLines` in `src/chat/chat-agents-listing.ts`.\nBaseline: `<name>  <model> (<source>)  tools <tools>  <cleanIndexDescription(description)>`, then one `  dropped: <name> (<reason>)` row per dropped tool.\nTarget: the description through `listingDescription`, the agent line's trailing spaces removed (an empty description ends the line at its tools); then one row per distinct reason, in the order the reasons first appear: `  dropped (<reason>): <name>, <name>`, the names in their original order.\n\n`cleanIndexDescription(text)` in `src/prompts/builders/skills-builder/index.ts` - stays the model-facing cleaner; listings stop using it.\n\n**Scope** — In: resources/listing.ts, its @/resources export, /agents formatting, new listing-description unit tests, and /agents regression tests. Out: /skills and /mcp layout (US-002), picker times and disambiguation (US-003), feature picker (US-004), image spacing (US-005). The model-facing skill index and `cleanIndexDescription` are unchanged; only the /skills and /agents listings use the new `listingDescription`. `listingTone` is unchanged: a listing line whose description contains `failed` or `connected` is still coloured by that word.\n\n**Interface** — `listingDescription(text: string): string`; `LISTING_DESCRIPTION_CHARS = 120`. Retain the existing `formatAgentsListing(rows: readonly ChatAgentRow[]): string` interface.\n\nUpdate only the two existing dropped-row expectations in test/unit/chat/chat-agents-listing.test.ts to `  dropped (no nax equivalent): WebFetch` and `  dropped (r): X`; every other existing test keeps its expectation. Add cleaning, code-point-boundary, truncation, grouping-order and empty-description tests, including the regression that cleanIndexDescription still cuts 250 x to 200 x without ellipsis.",
+      "acceptanceCriteria": [
+        "[unit] `listingDescription` is importable from `@/resources` and `LISTING_DESCRIPTION_CHARS` from `src/resources/listing.ts`, equal to `120`.",
+        "[unit] `listingDescription(\"Reviews\\n  diffs\\tcarefully\")` returns `Reviews diffs carefully`.",
+        "[unit] `listingDescription(\"  a\\u0007b  \")` returns `ab`.",
+        "[unit] `listingDescription` of a 120-character string with no whitespace returns it unchanged.",
+        "[unit] `listingDescription` of a 130-character string of `x` returns 119 `x` followed by `…`.",
+        "[unit] `listingDescription` of `\"a\".repeat(118) + \" bcdefgh\"` (126 characters) returns `\"a\".repeat(118) + \"…\"`, the space before the cut removed.",
+        "[unit] `listingDescription(\"\")` returns the empty string.",
+        "[unit] `formatAgentsListing` for one row with description `Reviews diffs` and no dropped tools returns `reviewer  a/s (alias)  tools Read  Reviews diffs`.",
+        "[unit] `formatAgentsListing` for one row with dropped tools `WebFetch` and `WebSearch`, both reason `no nax equivalent`, returns the agent line followed by the single row `  dropped (no nax equivalent): WebFetch, WebSearch`.",
+        "[unit] `formatAgentsListing` for one row with dropped tools `Task` (reason `subagents cannot start subagents`), `WebFetch` (reason `no nax equivalent`) and `Agent` (reason `subagents cannot start subagents`) returns the agent line, then `  dropped (subagents cannot start subagents): Task, Agent`, then `  dropped (no nax equivalent): WebFetch`.",
+        "[unit] `formatAgentsListing` for one row whose description is 130 characters of `x` returns an agent line ending in 119 `x` followed by `…`.",
+        "[unit] `formatAgentsListing` for two rows keeps catalog order, each followed by its own dropped rows.",
+        "[unit] `cleanIndexDescription` of a 250-character string of `x` still returns 200 `x` with no `…`.",
+        "[unit] `formatAgentsListing` for one row with an empty description returns `reviewer  a/s (alias)  tools Read`, with no trailing spaces.",
+        "[unit] formatAgentsListing([]) returns \"(no agents)\", preserving the existing empty-catalog placeholder."
+      ],
+      "tags": [
+        "feature",
+        "chat",
+        "listings"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Three small source modules change through existing formatter and barrel patterns; pure Unicode cleaning and ordered grouping need focused failing tests, not a new architecture.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/chat/chat-agents-listing.ts",
+        "packages/nax/src/chat/subagent-tools.ts",
+        "packages/nax/src/resources/listing.ts",
+        "packages/nax/src/prompts/builders/skills-builder/index.ts",
+        "packages/nax/test/unit/chat/chat-agents-listing.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/resources/listing-description.test.ts"
+      ],
+      "suggestedCriteria": [
+        "listingDescription of 130 emoji returns 119 whole emoji followed by …, without splitting a surrogate pair."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/chat/chat-agents-listing.test.ts",
+          "reason": "the tests \"AC-5 prints an indented dropped line after the agent line\" and \"prints rows in order, each followed by its own dropped lines\" expect `  dropped: WebFetch (no nax equivalent)` and `  dropped: X (r)`. Dropped rows now read `  dropped (<reason>): <names>`; change those two expected rows to `  dropped (no nax equivalent): WebFetch` and `  dropped (r): X`. Every other test in the file keeps its expectation."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "db7dfbae70b6b7b511e436f7dbf589afd53ad09e"
+    },
+    {
+      "id": "US-002",
+      "title": "/skills and /mcp line up their columns, and /skills shows descriptions",
+      "description": "**Goal** — Align /skills and /mcp by terminal display columns and replace skill-row paths with readable descriptions.\n\n**Motivation** — Each /skills row ends with the skill's absolute `SKILL.md` path (`formatSkillsListing` in `src/resources/listing.ts`), so most rows wrap, and the name and origin columns are not aligned.\n\n**Approach** — `formatSkillsListing` in `src/resources/listing.ts`.\nBaseline: `<qualifiedName>  <origin>  <path>` per skill.\nTarget: `<qualifiedName padded>  <origin padded>  <listingDescription(description)>`, with trailing spaces removed (a skill with an empty description ends at its origin). Name and origin are padded with `padToColumns` to the widest of the listed skills (`widestColumns`). Diagnostic lines are unchanged and keep their paths.\n\n`formatMcpListing` in `src/chat/chat-mcp-listing.ts`.\nBaseline: `<id>  <source>  <transport>  <status>`.\nTarget: id, source label and transport each padded to the widest among the listed servers; status follows unpadded. Diagnostics and the `(no MCP servers)` placeholder are unchanged.\n\nSymbols read, unchanged: `padToColumns(text, columns)` and `widestColumns(texts)` in `src/utils/text-columns.ts`; `originLabel(origin)` in `src/resources/listing.ts`; `listingTone(text)` in `src/tui/chat/layout-listing.ts`. US-001 supplies listingDescription.\n\n**Scope** — In: /skills row formatting, /mcp row formatting, and their existing unit suites. Out: /agents grouping and creation of listingDescription (US-001), time/id picker changes (US-003), feature picker (US-004), and image spacing (US-005); diagnostic paths and MCP status semantics stay unchanged. The model-facing skill index and `cleanIndexDescription` are unchanged; only the /skills and /agents listings use the new `listingDescription`. `listingTone` is unchanged: a listing line whose description contains `failed` or `connected` is still coloured by that word. /plugins, /help and the model, mode and effort pickers are unchanged.\n\n**Interface** — Retain `formatSkillsListing(catalog: ResourceCatalog): string` and `formatMcpListing(state: ChatMcpState | undefined): string`; consume `listingDescription(text: string): string` from US-001 and existing display-column helpers.\n\nIn test/unit/resources/listing.test.ts rename \"US-015 AC-1/2 lists qualified names, all four origin labels and paths\" to say names and origin labels. Its empty-description fixtures now yield `qualified0  project`, `qualified1  user`, `qualified2  plugin superpowers`, `qualified3  nax-plugin kit`; the US-015 AC-3 skill row becomes `qualified0  project` while diagnostic paths remain. Add new exact-string alignment/description cases there and in test/unit/chat/chat-mcp-listing.test.ts, including non-ASCII display width. Preserve catalog order, empty results and all existing status-event behavior.",
+      "acceptanceCriteria": [
+        "[unit] `formatSkillsListing` for a project skill `a` with description `Does A` and a plugin skill `bb-long` from plugin `sp` with description `Does B` returns `a        project    Does A\\nbb-long  plugin sp  Does B`.",
+        "[unit] `formatSkillsListing` for the same two skills where `a` has an empty description returns `a        project\\nbb-long  plugin sp  Does B`, the first row without trailing spaces.",
+        "[unit] `formatSkillsListing` for a skill whose description is `Line one\\nline two` shows `Line one line two` as that row's description.",
+        "[unit] `formatSkillsListing` for a skill whose description is 130 characters of `x` ends that row with 119 `x` followed by `…`.",
+        "[unit] `formatSkillsListing` never contains a skill's `path` in a skill row.",
+        "[unit] `formatSkillsListing` for a catalog with a SKILL.md diagnostic `{ severity: \"error\", path: \"/bad/SKILL.md\", message: \"bad skill\" }` still ends with the line `error  /bad/SKILL.md  bad skill`.",
+        "[unit] `formatSkillsListing` for a catalog with no skills and no diagnostics returns the empty string, as today.",
+        "[unit] `formatMcpListing` for servers `a` (source `config`, transport `stdio`) and `long-id` (source `plugin` with plugin `p`, transport `http`), both locked with no events, returns `a        config    stdio  not connected\\nlong-id  plugin p  http   not connected`.",
+        "[unit] `formatMcpListing` for one server `docs` (source `user`, transport `stdio`) with a connected event of 3 tools returns `docs  user  stdio  connected, 3 tools`.",
+        "[unit] `formatMcpListing` for two servers followed by a diagnostic keeps the diagnostic line `error  /r/.mcp.json  bad` unpadded after the server rows.",
+        "[unit] `formatMcpListing(undefined)` returns `(no MCP servers)`.",
+        "[unit] `formatMcpListing` for servers whose ids are `docs` and `文档` pads by display columns, so both rows' source columns start at the same display column."
+      ],
+      "tags": [
+        "feature",
+        "chat",
+        "listings"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Two existing formatters reuse the shared description formatter and established terminal-column utilities; no status, catalog, or transport changes are required.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/resources/listing.ts",
+        "packages/nax/src/chat/chat-mcp-listing.ts",
+        "packages/nax/src/utils/text-columns.ts",
+        "packages/nax/test/unit/resources/listing.test.ts",
+        "packages/nax/test/unit/chat/chat-mcp-listing.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/resources/listing.test.ts",
+          "reason": "the tests \"US-015 AC-1/2 lists qualified names, all four origin labels and paths\" and \"US-015 AC-3 appends only SKILL.md diagnostics after skills\" expect each skill row to end with its SKILL.md path. Skill rows no longer carry the path; their fixtures have empty descriptions, so the rows become `qualified0  project`, `qualified1  user`, `qualified2  plugin superpowers`, `qualified3  nax-plugin kit` in the first test and `qualified0  project` in the second. Rename the first test to say it lists names and origin labels; the diagnostic lines in the second test keep their paths."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "5bf90556e1be06e192af8d96379d65ca3552af4f"
+    },
+    {
+      "id": "US-003",
+      "title": "/resume and jobs picker rows show a time of day and a short id on shared labels",
+      "description": "**Goal** — Add UTC time-of-day to calendar-date details in every drawn /resume and jobs row, and append id suffixes only to rows with shared labels.\n\n**Motivation** — Two saved sessions with the same title draw identical /resume rows, and a session last used two or more days ago shows only its date (`Dec 3`), so same-day sessions cannot be told apart.\n\n**Approach** — `pickerTime(updatedAt: string | null | undefined, nowMs: number): string` in `src/tui/chat/relative-time.ts`: `relativeTime`'s result, except that where `relativeTime` returns a calendar date it appends a space and the UTC `HH:MM` of the timestamp, both two digits (`Dec 3 14:05`). `relativeTime` itself is unchanged, so /sessions keeps its widths.\n\n`sessionEntry(row, nowMs)`, `jobEntry(job, nowMs)`, `taskEntry(task, nowMs)` and `ageSuffix` in `picker-model.ts`.\nBaseline: detail time from `relativeTime`.\nTarget: detail time from the new `pickerTime`; then, after the resume or jobs entries are built, every entry whose `label` equals another drawn entry's `label` gets a short id at the end of its detail: ` · <first 8 characters of the session id>` for a resume row, ` · <id>` (the full job or task id, such as `run-1a2b3c4d`) for a jobs row. A resume row with no detail gets the short id as its whole detail.\n\nSymbols read, unchanged: `relativeTime(updatedAt, nowMs)` in `src/tui/chat/relative-time.ts` - `just now`, `N min ago`, `N h ago`, `yesterday`, else the UTC `<Mon> <D>` of the timestamp, else `\"\"`; `sessionTitleText(title, sessionId)` in `src/chat/session-title.ts`; `displayText(text)`, `matchingEntries` in `src/tui/chat/picker-model.ts`; `PickerEntry { value, label, detail?, current?, heldPid?, ... }`, `PickerNote { text, tone }`.\n\nApply duplicate-label detection only to entries the model returns, after existing jobs/task sorting and caps. Retain existing values and metadata, state/time/progress/cost ordering, count notes, warnings and the taskEntry export consumed by the task-view opener.\n\n**Scope** — In: picker-only time formatter, resume/jobs/task presentation and new disambiguation tests. Out: feature discovery/picker lifecycle (US-004), listing descriptions/alignment (US-001/002), and image spacing (US-005). Saved-session/job records are unchanged. /sessions keeps `relativeTime` and its column widths; only the /resume and jobs pickers use `pickerTime` and the short-id suffix. The jobs picker's sorting, row caps, count note and stop key are unchanged. /plugins, /help and the model, mode and effort pickers are unchanged.\n\n**Interface** — `pickerTime(updatedAt: string | null | undefined, nowMs: number): string`. Preserve existing pickerModel, PickerEntry and exported taskEntry interfaces.\n\nCreate test/unit/tui/chat/picker-rows-disambiguate.test.ts using explicit nowMs and representative sessions, jobs and tasks. Every existing jobs-picker detail assertion builds one row, or rows with distinct labels, and every existing resume row is under two days old with a distinct label, so no expectation changes. Retain existing relative-time assertions unchanged; include a hidden-ended-row case to prove the suffix is based only on returned entries.",
+      "acceptanceCriteria": [
+        "[unit] `pickerTime` is importable from `src/tui/chat/relative-time.ts`.",
+        "[unit] `pickerTime(\"2026-12-03T14:05:00.000Z\", Date.parse(\"2026-12-06T12:00:00.000Z\"))` returns `Dec 3 14:05`.",
+        "[unit] `pickerTime(\"2026-12-03T04:07:00.000Z\", Date.parse(\"2026-12-06T12:00:00.000Z\"))` returns `Dec 3 04:07`.",
+        "[unit] `pickerTime` returns exactly what `relativeTime` returns for a timestamp 5 minutes, 3 hours and 30 hours before `nowMs` (`5 min ago`, `3 h ago`, `yesterday`).",
+        "[unit] `pickerTime(null, nowMs)` and `pickerTime(\"not a date\", nowMs)` return the empty string.",
+        "[unit] `pickerModel` with kind `resume` and two sessions `11111111-aaaa` and `22222222-bbbb`, both titled `fix the build` and updated `2026-12-03T14:05:00.000Z`, at `nowMs` `2026-12-06T12:00:00.000Z`, gives the details `Dec 3 14:05 · 11111111` and `Dec 3 14:05 · 22222222`.",
+        "[unit] `pickerModel` with kind `resume` and two sessions titled `alpha` and `beta` updated three days before `nowMs` gives details with a time of day and no ` · ` id suffix.",
+        "[unit] `pickerModel` with kind `resume` and two sessions both titled `same` with `updatedAt` `null` gives the details `11111111` and `22222222` (the first 8 characters of each id).",
+        "[unit] `pickerModel` with kind `resume` and two sessions with `title` `null` keeps their labels `untitled <first 8 of id>` and adds no id suffix, because the labels differ.",
+        "[unit] `pickerModel` with kind `jobs` and two ended `run` jobs `run-0000aaaa` and `run-0000bbbb`, both with target `f1`, gives each row's detail ending in ` · run-0000aaaa` and ` · run-0000bbbb` respectively.",
+        "[unit] `pickerModel` with kind `jobs` and a `run` job with target `f1`, progress `3/7` and cost `1.2`, sharing its label with another `run f1` job, gives a detail ending in ` · 3/7 · $1.20 · <its id>`.",
+        "[unit] `pickerModel` with kind `jobs` and one `run f1` job and one `run f2` job adds no id suffix to either detail.",
+        "[unit] `pickerModel` with kind `jobs` and two background tasks with the same command `bun dev` gives each row's detail ending in ` · <its task id>`.",
+        "[unit] `pickerModel` with kind `jobs` and a job started three days before `nowMs` gives a detail whose time part is `pickerTime(startedAt, nowMs)`, including the time of day.",
+        "[unit] `pickerModel` with kind `jobs` compares labels only among the entries it returns: a `run f1` job left out by `MAX_ENDED_JOB_PICKER_ROWS` does not add a suffix to the one drawn `run f1` row.",
+        "[unit] `relativeTime(\"2026-12-03T14:05:00.000Z\", Date.parse(\"2026-12-06T12:00:00.000Z\"))` still returns `Dec 3`."
+      ],
+      "tags": [
+        "feature",
+        "chat",
+        "pickers",
+        "sessions"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Two source modules change using pure formatting and existing row-selection patterns; strict isolation follows the session-related security override for resume-session rows and metadata preservation.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/picker-model.ts",
+        "packages/nax/src/tui/chat/relative-time.ts",
+        "packages/nax/src/chat/session-title.ts",
+        "packages/nax/test/unit/tui/chat/picker-model-jobs.test.ts",
+        "packages/nax/test/unit/tui/chat/relative-time.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/tui/chat/picker-rows-disambiguate.test.ts"
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "ae0d27a5839259ca6d890531657e1f3f4ca871d3"
+    },
+    {
+      "id": "US-004",
+      "title": "/feature with no name opens a feature picker",
+      "description": "**Goal** — Make /feature discoverable by listing repository features and submitting the selected name through the existing slash-command path.\n\n**Motivation** — `/feature` with no name prints `usage: /feature <name> [message]` (`featureMessage` in `src/tui/chat/slash-commands.ts`); the user has to know the feature's directory name.\n\n**Approach** — `PickerKind` in `src/tui/chat/slash-commands.ts`. Baseline: `\"model\" | \"resume\" | \"mode\" | \"effort\" | \"jobs\" | \"help\"`. Target: adds `\"feature\"`. Every `Record<PickerKind, string>` gains a `feature` entry: `TITLES` in `picker-model.ts` (`feature: \"Load a feature\"`) and `PICKER_HINTS` in `src/tui/chat/esc-layer.ts` (`feature: \"esc to close features\"`).\n\n`runSlashCommand`, `case \"feature\"`. Baseline: calls `featureMessage`, which shows `usage: /feature <name> [message]` when no name is given. Target: with no argument it returns `{ kind: \"picker\", picker: \"feature\" }`; with a name it runs `featureMessage` as today. The usage line is removed.\n\n`PickerModelInput` and `pickerModel` in `picker-model.ts`. Target: a new optional `features?: readonly FeatureRow[]` input (absent while loading) and a `feature` branch (below).\n\n`useChatPicker` in `src/tui/chat/useChatPicker.ts`. Target: `open(\"feature\")` loads `listFeatures(host.repoRoot)` the way `open(\"resume\")` loads `host.listSessions()` (a load that settles after the picker closed or reopened is dropped; a rejection closes the picker and calls `onError`). `choose` on a `feature` row closes the picker and calls `runCommand?.(\"feature \" + entry.value)`.\n\n`src/tui/chat/feature-list.ts`:\n- `interface FeatureRow { readonly name: string; readonly specModifiedAt: string; readonly hasPrd: boolean }` (`specModifiedAt` an ISO timestamp).\n- `listFeatures(repoRoot: string): Promise<readonly FeatureRow[]>`: one row per directory under `featuresDir(repoRoot)` holding a `spec.md`, newest `spec.md` first (ties by name ascending); a name `featureDir` rejects is skipped. When `specDirs` rejects with an error whose `code` is `ENOENT` (the default scan throws this for a missing features directory), `listFeatures` resolves `[]`; any other rejection propagates.\n- `_featureListDeps` with `specDirs(featuresRoot: string): Promise<readonly string[]>` (the directory names holding a `spec.md`; the default scans `*/spec.md` with `Bun.Glob` and an explicit `cwd`), `lastModified(path: string): Promise<number | undefined>` and `exists(path: string): Promise<boolean>`. The default `lastModified` resolves `undefined` and the default `exists` resolves `false` when the path cannot be read, rather than rejecting.\n- `MAX_FEATURE_PICKER_ROWS = 30`.\n\nThe `feature` branch of `pickerModel`: title `Load a feature`; one entry per feature row, `value` and `label` the feature name (label through `displayText`), detail `<pickerTime(specModifiedAt)> · prd` or `<pickerTime(specModifiedAt)> · spec only`; at most `MAX_FEATURE_PICKER_ROWS` entries. Note: `loading…` (muted) while `features` is absent; `no features with a spec.md` (muted) for an empty list; `<n> older not shown · type /feature <name>` (muted) when rows were left out.\n\nFailure Handling:\n- A feature listing that rejects (an unreadable features directory) closes the picker and the error reaches `onError`, as a failed session listing does today. A missing features directory is not an error: the picker shows `no features with a spec.md`.\n- A `spec.md` whose modification time cannot be read keeps its row; its time part is empty, so its detail is `prd` or `spec only` alone, and it sorts after every row with a time.\n- Choosing a feature row submits `/feature <name>`, so a spec deleted between listing and choosing gets today's `no feature <name> (looked in <dir>)` notice.\n\nSize limits (`bun run check:file-sizes`, part of `bun run lint`): `src/tui/chat/ChatApp.tsx` is over 600 lines and grandfathered, so it may not grow. No story adds a line to it: the feature picker's choice goes through the picker's existing `runCommand` option, which `ChatApp.tsx` already wires to submit a typed slash line. `src/tui/chat/picker-model.ts` is at 366 lines, `src/tui/chat/useChatPicker.ts` at 326 and `src/tui/chat/slash-commands.ts` at 431.\n\nSymbols read, unchanged: `featuresDir(root)` and `featureDir(root, featureId)` in `src/config/paths/index.ts`, exported from `@/config`; `featureDir` throws for an invalid feature id. `ChatPickerOptions.runCommand?(name: string): void` in `src/tui/chat/useChatPicker.ts` - `ChatApp.tsx` wires it to `submit(\"/\" + name, false)`, which runs the line as if typed. `displayText(text)`, `matchingEntries`, `PickerEntry { value, label, detail?, current?, heldPid?, ... }`, and `PickerNote { text, tone }` retain their existing behavior.\n\n**Scope** — In: new feature-list module/dependency seam, slash outcome, feature picker model/state/load/choice, Escape hint, discovery/model unit tests and real rendered-screen integration. Out: pickerTime implementation and resume/jobs disambiguation (US-003), listing changes (US-001/002), image spacing (US-005); ChatApp.tsx is read-only. The feature picker does not filter as you type, preview a spec, or offer to add a message; choosing a row sends `/feature <name>` with no message, and `/feature <name> <message>` still works when typed.\n\n**Interface** —\n```typescript\ninterface FeatureRow { readonly name: string; readonly specModifiedAt: string; readonly hasPrd: boolean }\nlistFeatures(repoRoot: string): Promise<readonly FeatureRow[]>\nspecDirs(featuresRoot: string): Promise<readonly string[]>\nlastModified(path: string): Promise<number | undefined>\nexists(path: string): Promise<boolean>\nfeatures?: readonly FeatureRow[]\nrunCommand?(name: string): void\n```\n`MAX_FEATURE_PICKER_ROWS = 30`. US-003 supplies `pickerTime(updatedAt: string | null | undefined, nowMs: number): string`.\n\nPropagate the optional features collection from hook PickerState through modelOf into pickerModel. Reuse the openings generation for success and rejection after close/reopen; choose must dispatch feature before the generic actionFor resume fallback. The seam ACs enter at runSlashCommand and at the rendered chat screen in test/ui/chat/feature-picker.test.tsx. Create feature-list.test.ts and picker-model-feature.test.ts in test/unit/tui/chat. In test/ui/chat/slash-menu.test.tsx, update only the F6 batch downArrow/return expectation from the usage line to `Load a feature`, retaining that host.resume was not called; the nonexistent repoRoot must produce the empty-list note rather than an error.",
+      "acceptanceCriteria": [
+        "[unit] `runSlashCommand` for `/feature` with no argument returns `{ kind: \"picker\", picker: \"feature\" }` and calls `show` with nothing.",
+        "[unit] `runSlashCommand` for `/feature demo` with a `spec.md` in place still returns a `send` outcome, as today.",
+        "[unit] `listFeatures` with `_featureListDeps.specDirs` returning `old`, `new` and `mid`, and `lastModified` giving `new` the newest and `old` the oldest `spec.md`, returns rows named `new`, `mid`, `old` in that order.",
+        "[unit] `listFeatures` sets `hasPrd` true for a feature whose `prd.json` `exists` and false for one whose does not.",
+        "[unit] `listFeatures` sets `specModifiedAt` to the ISO timestamp of the `spec.md` modification time.",
+        "[unit] `listFeatures` skips a directory name that `featureDir` rejects.",
+        "[unit] `listFeatures` returns `[]` when `specDirs` reports no directories, and returns `[]` when `specDirs` rejects with an error whose `code` is `ENOENT`.",
+        "[unit] `listFeatures` puts a feature whose `lastModified` is `undefined` after every feature with a time, and gives it `specModifiedAt` `\"\"`.",
+        "[unit] `listFeatures` orders two features with the same modification time by name ascending.",
+        "[unit] `listFeatures` rejects when `specDirs` rejects with an error whose `code` is `EACCES`.",
+        "[unit] `pickerModel` with kind `feature` and no `features` input returns title `Load a feature`, no entries and the muted note `loading…`.",
+        "[unit] `pickerModel` with kind `feature` and an empty `features` list returns the muted note `no features with a spec.md`.",
+        "[unit] `pickerModel` with kind `feature` and a feature `chat-overlays` with a prd, its spec modified 2 hours before `nowMs`, returns one entry with value and label `chat-overlays` and detail `2 h ago · prd`.",
+        "[unit] `pickerModel` with kind `feature` and a feature without a prd gives a detail ending in `· spec only`.",
+        "[unit] `pickerModel` with kind `feature` and a feature whose `specModifiedAt` is `\"\"` gives the detail `prd` or `spec only` alone, with no leading separator.",
+        "[unit] `pickerModel` with kind `feature` and 35 features returns 30 entries and the muted note `5 older not shown · type /feature <name>`.",
+        "[unit] `MAX_FEATURE_PICKER_ROWS` is importable from `src/tui/chat/feature-list.ts` and equals `30`.",
+        "[unit] The esc hint for an open feature picker is `esc to close features`.",
+        "[integration] In the rendered chat screen, typing `/feature` and Enter, with `_featureListDeps.specDirs` returning `alpha` and `beta`, draws a picker titled `Load a feature` with rows `alpha` and `beta`.",
+        "[integration] In that picker, moving to `beta` and pressing Enter closes the picker and submits the line `/feature beta`; with `_slashCommandDeps.readText` returning no `spec.md` for `beta`, the frame then shows the notice `no feature beta (looked in` followed by the feature's directory.",
+        "[integration] In that picker, Escape closes it with nothing submitted and the prompt left as it was.",
+        "[integration] When `_featureListDeps.specDirs` rejects with an `EACCES` error, the picker closes and the error is shown as an error entry.",
+        "[integration] When the picker is closed before `_featureListDeps.specDirs` settles, the late result opens nothing.",
+        "[integration] When the features directory is missing and the scan reports ENOENT, the open feature picker shows the muted note \"no features with a spec.md\" rather than an error."
+      ],
+      "tags": [
+        "feature",
+        "chat",
+        "pickers",
+        "filesystem"
+      ],
+      "dependencies": [
+        "US-003"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "A new injected filesystem discovery module crosses slash dispatch, picker state/model and rendered command/error seams with stale-load races; three-session-tdd-lite matches that integration risk without imposing security-critical isolation on unchanged session and path-validation behavior.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/slash-commands.ts",
+        "packages/nax/src/tui/chat/picker-model.ts",
+        "packages/nax/src/tui/chat/useChatPicker.ts",
+        "packages/nax/src/tui/chat/esc-layer.ts",
+        "packages/nax/src/config/paths/index.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/tui/chat/feature-list.ts",
+        "packages/nax/test/unit/tui/chat/feature-list.test.ts",
+        "packages/nax/test/unit/tui/chat/picker-model-feature.test.ts",
+        "packages/nax/test/ui/chat/feature-picker.test.tsx"
+      ],
+      "suggestedCriteria": [
+        "When a feature load settles after another picker has opened, the newer picker remains unchanged.",
+        "When a feature load rejects after its picker was cancelled, no error entry is appended and no picker opens."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/ui/chat/slash-menu.test.tsx",
+          "reason": "the test \"F6 downArrow then return in one batch run the row the pointer moved to\" runs the feature command with no name and expects the frame to contain the usage line for it. That command with no name now opens the feature picker; change that expectation to the frame containing `Load a feature`, keeping the assertion that `host.resume` was not called. The test's `repoRoot` does not exist, so the default feature scan meets ENOENT and the picker shows its empty-list note rather than an error."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "e75f8f2096430cc7e0f60f58b8469365c49de06d"
+    },
+    {
+      "id": "US-005",
+      "title": "An attached image's placeholder is spaced from the text around it",
+      "description": "**Goal** — Insert image placeholders with only the separating spaces needed at the current code-point cursor.\n\n**Motivation** — Attaching an image inserts `[Image #N]` at the cursor with no space on either side (`attachToDraft` in `src/tui/chat/image-draft.ts`, through `insertAt`), so the next typed word runs into it: `[Image #1]what is this`.\n\n**Approach** — `attachToDraft` in `src/tui/chat/image-draft.ts`. Baseline: inserts exactly `[Image #N]` at the cursor; the cursor ends right after `]`. Target: inserts one space before the placeholder when the character before the cursor exists and is not whitespace, and one space after it when the cursor is at the end of the text or the character at the cursor is not whitespace. The cursor ends after the inserted text (after the trailing space when one was added). Refusals are unchanged.\n\n`imagePlaceholder(number)` in `src/tui/chat/image-draft.ts` is unchanged. The image's file name is not shown in the prompt, by the image attachment design; that stays. All changes are in `packages/nax` and are display-only, except F17, which changes the prompt text an attach produces (and so the message text sent with the image).\n\nUse the same clamped code-point insertion boundary as insertAt, so emoji and newline neighbors are measured consistently with the editor. Preserve count/size limits and refusal ordering, image numbering, immutable values, imagesForSend renumbering, and splitLeadingPlaceholders/LEADING_PLACEHOLDERS command recognition. Clipboard, pasted-path and /image flows all attach through attachToDraft in use-image-attach.ts; no screen wiring changes are needed.\n\n**Scope** — In: attachToDraft spacing, new image-placeholder-spacing unit cases, updates to existing attach-derived unit/screen expectations and placeholder navigation/deletion helpers. Out: listing changes (US-001/002), picker time/id changes (US-003), feature picker (US-004), and any ChatApp.tsx changes. The prompt still does not show an attached image's file name; only the spacing around `[Image #N]` changes.\n\n**Interface** — Retain `attachToDraft(draft: ImageDraft, editor: EditorState, image: ImageAttachment): { readonly draft: ImageDraft; readonly editor: EditorState } | { readonly refusal: string }` and `imagePlaceholder(number: number): string`.\n\nCreate test/unit/tui/chat/image-placeholder-spacing.test.ts. In test/unit/tui/chat/image-draft.test.ts, expected editor text and cursor after attach gain separating spaces (empty text becomes `[Image #1] ` at cursor 11), including the endsWith check on `[Image #11]`, which now ends with a space; expectations on text the test typed itself are unchanged. In test/ui/chat/chat-app-image-attach.test.tsx, chat-app-image-send.test.tsx, chat-app-image-after-send.test.tsx, chat-app-image-command.test.tsx and chat-app-placeholder-commands.test.tsx update only prompt/sent text derived from attaching. Where a test helper assumes the placeholder is the last text in the prompt (a PLACEHOLDER_CHARS count of LEFT or BACKSPACE presses, a deletePlaceholder helper, an endsWith check), account for the trailing space while keeping what the test checks. In test/ui/chat/message-queue.test.tsx, the test \"AC-22 return keeps the draft, picture included\" types ` look` after an attach and expects `> [Image #1] look`; type `look` without the leading space and keep the expected row. Add rendered checks that immediate typing stays apart and `/model x` still executes while the image remains in the prompt.",
+      "acceptanceCriteria": [
+        "[unit] `attachToDraft` into empty text at cursor 0 gives text `[Image #1] ` and cursor 11.",
+        "[unit] `attachToDraft` into text `what is` at cursor 7 gives text `what is [Image #1] ` and cursor 19.",
+        "[unit] `attachToDraft` into text `what is ` at cursor 8 gives text `what is [Image #1] ` and cursor 19, adding no second space before the placeholder.",
+        "[unit] `attachToDraft` into text `ab` at cursor 1 gives text `a [Image #1] b` and cursor 13.",
+        "[unit] `attachToDraft` into text `a b` at cursor 1 gives text `a [Image #1] b` and cursor 12, adding no space after the placeholder because a space already follows.",
+        "[unit] `attachToDraft` into text `x\\ny` at cursor 2 (the start of the second line) gives text `x\\n[Image #1] y`, adding no space before the placeholder because a newline precedes it.",
+        "[unit] Two attaches in a row into empty text give text `[Image #1] [Image #2] ` with the cursor at its end.",
+        "[unit] `attachToDraft` into text `😀` at cursor 1 gives text `😀 [Image #1] ` with the cursor counted in code points (cursor 13).",
+        "[unit] `attachToDraft` still refuses with the count refusal when the text already holds the maximum number of draft images, and leaves the text unchanged.",
+        "[unit] `imagesForSend` for the text `[Image #1] what is this` and a draft holding image 1 returns the text `[Image #1] what is this` and one image.",
+        "[integration] In the rendered chat screen, attaching a clipboard image and then typing `what` leaves the prompt reading `[Image #1] what`.",
+        "[integration] In the rendered chat screen, attaching an image and then typing `/model x` still runs the `/model` command with the picture kept in the prompt."
+      ],
+      "tags": [
+        "feature",
+        "chat",
+        "images",
+        "prompt"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "A localized pure insertion change has a broad but mechanical test impact across image attach/send/command flows; code-point cursors and retained slash behavior need unit and screen regressions.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/image-draft.ts",
+        "packages/nax/src/tui/chat/use-image-attach.ts",
+        "packages/nax/test/unit/tui/chat/image-draft.test.ts",
+        "packages/nax/test/ui/chat/chat-app-image-send.test.tsx",
+        "packages/nax/test/ui/chat/chat-app-image-after-send.test.tsx"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/tui/chat/image-placeholder-spacing.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/tui/chat/image-draft.test.ts",
+          "reason": "expected editor text and cursor after `attachToDraft` gain the separating spaces (for example an attach into empty text now gives text `[Image #1] ` and cursor 11). Update only expectations that follow an attach, including an `endsWith` check on the last placeholder (such as `[Image #11]`), which now ends with the space; expectations on text the test typed itself are unchanged."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/chat-app-image-attach.test.tsx",
+          "reason": "prompt text and sent message text after an attach gain the separating spaces; update only those expectations. Where a test helper assumes the placeholder is the last text in the prompt (a `PLACEHOLDER_CHARS` count of LEFT or BACKSPACE presses, a `deletePlaceholder` helper, an `endsWith` check on the placeholder), update that helper or count to account for the trailing space, keeping what the test checks."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/chat-app-image-send.test.tsx",
+          "reason": "prompt text and sent message text after an attach gain the separating spaces; update only those expectations. Where a test helper assumes the placeholder is the last text in the prompt (a `PLACEHOLDER_CHARS` count of LEFT or BACKSPACE presses, a `deletePlaceholder` helper, an `endsWith` check on the placeholder), update that helper or count to account for the trailing space, keeping what the test checks."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/chat-app-image-after-send.test.tsx",
+          "reason": "prompt text and sent message text after an attach gain the separating spaces; update only those expectations. Where a test helper assumes the placeholder is the last text in the prompt (a `PLACEHOLDER_CHARS` count of LEFT or BACKSPACE presses, a `deletePlaceholder` helper, an `endsWith` check on the placeholder), update that helper or count to account for the trailing space, keeping what the test checks."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/chat-app-image-command.test.tsx",
+          "reason": "prompt text after an attach made by the image command gains the separating spaces; update only those expectations. Where a test helper assumes the placeholder is the last text in the prompt (a `PLACEHOLDER_CHARS` count of LEFT or BACKSPACE presses, a `deletePlaceholder` helper, an `endsWith` check on the placeholder), update that helper or count to account for the trailing space, keeping what the test checks."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/chat-app-placeholder-commands.test.tsx",
+          "reason": "prompt text after an attach followed by a slash line gains the separating spaces; update only those expectations. Where a test helper assumes the placeholder is the last text in the prompt (a `PLACEHOLDER_CHARS` count of LEFT or BACKSPACE presses, a `deletePlaceholder` helper, an `endsWith` check on the placeholder), update that helper or count to account for the trailing space, keeping what the test checks."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/message-queue.test.tsx",
+          "reason": "the test \"AC-22 return keeps the draft, picture included\" types ` look` (with a leading space) after an attach and expects `> [Image #1] look`; the attach now leaves a trailing space, so type `look` without the leading space and keep the expected row."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "98a245662affa01edd013c4bd75df99bb70295ff"
+    }
+  ],
+  "analysis": "Repository exploration used direct reads and text search because codebase-memory MCP tools are unavailable in this host. This is an enhancement to the existing Bun/TypeScript/React chat UI, entirely within packages/nax; no package dependencies, persisted-data migrations, configuration changes, or release bumps are needed. Read docs/architecture/ARCHITECTURE.md:17 before implementation for conventions, injected external effects, testing, and file-size limits. Keep the five binding stories and their dependencies: US-001 -> US-002, US-003 -> US-004, and independent US-005. All changes are display-only except the intentionally changed prompt/message text created by attaching an image.\n\nUS-001 findings and impact: packages/nax/src/chat/chat-agents-listing.ts:54 currently formats each agent description with cleanIndexDescription and emits one dropped-tool row per tool; :61 preserves catalog order through flatMap. Change only presentation, not listAgentRows model/tool resolution at :29. DroppedSubagentTool is an unrestricted name/reason pair at packages/nax/src/chat/subagent-tools.ts:10; mapSubagentTools preserves original dropped-tool order at :66, and the two current reasons are declared at :21. Group by reason in first-seen order independently for each agent, maintaining tool order within each group. packages/nax/src/resources/listing.ts:46 is the shared display module and packages/nax/src/resources/index.ts:7 is its existing barrel export site. Add listingDescription and the 120-code-point bound there, export the function through @/resources, and switch /agents to that function. Cleaning order matters: whitespace to spaces, remaining Unicode Cc controls removed, spaces collapsed, trim, then code-point truncation to 119 plus ellipsis with trailing cut-space removed. Do not change packages/nax/src/prompts/builders/skills-builder/index.ts:7: its current cleaner uses a 200-code-unit slice with no ellipsis and feeds buildSkillsInstructions at :17 and the agent index through packages/nax/src/prompts/builders/agents-builder.ts:52. Altering it would silently change model-facing prompts beyond this feature. Existing unit cases are packages/nax/test/unit/chat/chat-agents-listing.test.ts:16; only the dropped-row expectations at :39 and :57 change, and empty descriptions must not leave trailing spaces. Create test/unit/resources/listing-description.test.ts within the package for cleaning, boundary, and regression assertions.\n\nUS-002 findings and impact: packages/nax/src/resources/listing.ts:46 currently emits qualifiedName, originLabel, and absolute skill.path. originLabel at :7 already defines all origin strings; diagnosticLine at :27 and discoveryDiagnostics at :32 must remain unchanged. Replace only skill rows with padded qualified name and origin plus listingDescription; trim each row's trailing spaces, not diagnostic content. formatPluginsListing at :111 already demonstrates width-aware padding and must retain its current behavior. packages/nax/src/utils/text-columns.ts:16 uses Bun.stringWidth; padToColumns at :21 and widestColumns at :26 are the canonical way to align CJK and emoji by terminal cells rather than JS string length. packages/nax/src/chat/chat-mcp-listing.ts:37 currently concatenates id/source/transport/status with fixed separators. Its sourceLabel at :8 determines plugin labels, status at :26 preserves lock/withheld details, and lastOutcome at :13 preserves latest-event semantics. Pad the first three fields against listed server rows only, retaining unpadded status, diagnostics, and the no-server placeholder. Slash command consumers already call these formatters at packages/nax/src/tui/chat/slash-commands.ts:377 and :385, and @/chat exports the MCP formatter at packages/nax/src/chat/index.ts:76; no command or host changes are required for US-001/002. Existing tests are packages/nax/test/unit/resources/listing.test.ts:85 and packages/nax/test/unit/chat/chat-mcp-listing.test.ts:64. Rename the former's names/origins/paths case to names/origins and replace empty-description skill-row expectations with qualified0  project, qualified1  user, qualified2  plugin superpowers, qualified3  nax-plugin kit; retain diagnostic paths. Add alignment, descriptions, truncation, empty catalog, diagnostics, and CJK cases in these existing test files.\n\nUS-003 findings and impact: packages/nax/src/tui/chat/relative-time.ts:35 is a pure formatter with injectable caller time, future timestamps reading just now, invalid/null timestamps reading empty, and a UTC date after the 48-hour threshold. Add pickerTime without modifying relativeTime; /sessions imports the old function at packages/nax/src/tui/chat/session-listing.ts:23 and uses it at :55, so its widths and text must not change. packages/nax/src/tui/chat/picker-model.ts:198 builds resume rows with sanitized display labels, :221 supplies job/task age suffixes, :227 builds job state/progress/cost, and :242 exports taskEntry, also used outside the jobs picker at packages/nax/src/tui/chat/use-jobs-opener.ts:135. Preserve that exported seam. Duplicate detection belongs after the returned entries have been selected: jobRows at picker-model.ts:277 sorts running before ended, caps ended at five and total rows at twenty, and jobsCountNote at :313 retains existing counts; do not let hidden ended rows cause a visible row to gain an id. Compare final drawn labels, not raw titles, and suffix every member of a duplicate-label group. Resume ids use their first eight characters; jobs/tasks use their entire id appended after all existing detail parts. Preserve entries' values, heldPid and other metadata. Untitled labels already include the short id through packages/nax/src/chat/session-title.ts:4, so distinct untitled rows remain unsuffixed. New disambiguation tests go in test/unit/tui/chat/picker-rows-disambiguate.test.ts; existing tests in test/unit/tui/chat/picker-model-jobs.test.ts:65 and test/unit/tui/chat/relative-time.test.ts:14 should keep their expectations, as should existing resume cases in test/ui/chat/picker.test.tsx. Treat session-related changes conservatively with strict three-session TDD even though this story does not alter session storage or authorization.\n\nUS-004 findings and integration architecture: packages/nax/src/tui/chat/slash-commands.ts:22 owns PickerKind, :127 owns featureMessage (currently showing usage for no name at :134), and :421 dispatches feature. The no-argument branch must return a feature picker before featureMessage; preserve named feature expansion, optional message spacing, missing-spec notices, and ACP dispatch. Add feature to both exhaustive picker records: packages/nax/src/tui/chat/picker-model.ts:34 and packages/nax/src/tui/chat/esc-layer.ts:54. pickerModel currently falls through to resume at picker-model.ts:356, so the feature branch must be explicit before that fallback. Picker rendering/navigation are generic at packages/nax/src/tui/chat/Picker.tsx:301; only model kinds filter/cycle and only jobs own ctrl+x, so the new picker must not accidentally inherit either behavior. Add features to PickerModelInput at picker-model.ts:89, PickerState at packages/nax/src/tui/chat/useChatPicker.ts:28, and modelOf at :115. open at :160 already increments an openings generation for every opening/closing, discards stale results/rejections, and closes and reports current-load errors. Extend that same lifecycle for listFeatures(host.repoRoot). choose at :208 has a help branch that closes before invoking runCommand; add a corresponding feature branch before actionFor so a feature id never reaches the generic host.resume fallback at :82. The screen already supplies runCommand at packages/nax/src/tui/chat/ChatApp.tsx:416-428 as submit('/' + name, false), and opens picker outcomes at :693-695. ChatApp.tsx is grandfathered and must not gain any lines or edits; no new screen wiring is necessary. picker-model.ts, useChatPicker.ts and slash-commands.ts currently have 366, 326 and 431 lines, respectively; keep additions compact and within repository size rules.\n\nCreate src/tui/chat/feature-list.ts with the exact FeatureRow and injected filesystem dependency contract. packages/nax/src/config/paths/index.ts:157 and :171 provide featuresDir and validated featureDir; :33 rejects traversal/invalid ids. Reuse these helpers and do not duplicate feature-root spelling or relax id validation. Default specDirs scans only */spec.md with Bun.Glob and an explicit cwd. Missing-directory ENOENT yields an empty list; a different scan rejection (including EACCES) propagates to the hook's onError path. Default lastModified and exists swallow unreadable-path failures into undefined/false. Keep rows with an unreadable spec time, expose specModifiedAt as an empty string, sort them last, and render only prd/spec only without a leading separator. Sort valid timestamps descending, ties by name ascending; cap only the model's displayed list at 30. New tests are test/unit/tui/chat/feature-list.test.ts, test/unit/tui/chat/picker-model-feature.test.ts, and test/ui/chat/feature-picker.test.tsx. Screen tests must enter through real /feature submission and keyboard navigation, mock the injected filesystem seam, and verify chosen-line dispatch through the existing slash loader, including deletion between listing and choosing. Existing packages/nax/test/ui/chat/slash-menu.test.tsx:565-572 must expect Load a feature instead of usage while retaining the host.resume negative assertion; its /repo root is missing, so the default ENOENT scan must leave an empty picker, not an error. Existing named-feature regression tests live in test/ui/chat/slash-commands.test.tsx:609 and test/ui/chat/slash-resources.test.tsx:212 and :236. Reuse shared @test/helpers mountChatPicker/pickerFrameOf/pickerEntryRows/waitForCondition demonstrated at test/ui/chat/picker.test.tsx:16 rather than rebuilding generic helpers. Avoid introducing modifications to the existing path-security/session-control contracts; three-session-tdd-lite covers the new filesystem-to-picker-to-screen integration without treating unchanged security contracts as new security-critical behavior.\n\nUS-005 findings and impact: packages/nax/src/tui/chat/image-draft.ts:120 inserts at a clamped code-point cursor, :139 attaches after count/size refusals, and :163 sends only present images with renumbering. Compute whitespace neighbors at the same code-point insertion boundary; add a leading ASCII space only after an existing non-whitespace character, and a trailing ASCII space at end of text or before a non-whitespace character. The returned cursor follows all inserted text, not existing following whitespace. Preserve refusal precedence, immutable inputs, numbering, image matching, and send text other than the new attach-generated spaces. packages/nax/src/tui/chat/use-image-attach.ts:179 funnels clipboard, pasted-path and /image attachments through attachToDraft; its serialized queue/newest-editor semantics are already sufficient and need no behavior change. splitLeadingPlaceholders at image-draft.ts:85 already accepts whitespace before a slash command and returns the leading text exactly; preserve that seam so /model x still runs after an attach with the image retained. New tests go in test/unit/tui/chat/image-placeholder-spacing.test.ts. Update attach-produced text/cursor expectations in existing test/unit/tui/chat/image-draft.test.ts:62-80 and its endsWith assertion at :120; never rewrite manually typed fixtures merely to add spaces. Update affected screen expectations in test/ui/chat/chat-app-image-attach.test.tsx, chat-app-image-send.test.tsx, chat-app-image-after-send.test.tsx, chat-app-image-command.test.tsx, and chat-app-placeholder-commands.test.tsx. PLACEHOLDER_CHARS-based LEFT/BACKSPACE steps in chat-app-image-send.test.tsx:276-277 and deletePlaceholder in chat-app-image-after-send.test.tsx:262 must account for trailing spaces without changing which image is deleted or the test's purpose. In test/ui/chat/message-queue.test.tsx, change the image-prompt helper to type look rather than a leading-space look; preserve the AC-22 expectation at :559.\n\nValidation and migration: write failing behavioral tests first using bun:test, injected dependency members restored per test, and ink-testing-library/React act for rendered keyboard seams. Assert exact listing strings, terminal display-column positions, explicit UTC instants, returned code-point cursors, visible notices/errors, and non-submission after cancellation; do not rely on wall-clock delays or actual clipboard commands. Run targeted package-scoped tests with explicit paths/timeouts, never bare bun test. Normal lint/typecheck/test gates remain pipeline responsibilities, not user acceptance criteria. No changes are needed to nax-agent, nax-agent-acp or nax-ai; keep their public boundaries intact. This is a compatible rollout with no stored-session/job/schema migration: visible strings intentionally change only in the specified overlays/listings, plus new spaces in future image attachments. Existing typed /feature name [message], /sessions output, plugins/help/model/mode/effort behavior, model-facing skill/agent indexes, listingTone and image filenames remain as specified in outOfScope.\n\nRefine audit: enumerated all 77 numbered spec acceptance criteria and matched US-001 AC1-14, US-002 AC1-12, US-003 AC1-16, US-004 AC1-23, and US-005 AC1-12 to their original stories without deletion, reassignment, or loss of trailing regression qualifiers. US-001 additionally retains the existing empty-agent placeholder as an explicit negative-path criterion; US-002 has empty/undefined-catalog cases, US-003 has null/invalid timestamps, US-004 has invalid ids, ENOENT, EACCES, missing specs and stale loads, and US-005 has count refusal. The three Failure Handling paragraphs map respectively to US-004 AC22/24, AC8/15, and AC20. All eight feature-level exclusions remain verbatim in outOfScope, with adjacent boundaries echoed in story scopes. The five binding ids, package workdirs, dependencies and spec-created files are unchanged; contextFiles remain existing, spec-recommended sources/tests capped at five. Clarified US-003's goal so calendar-date time-of-day is not conditional on duplicate labels, and US-004's no-show criterion means zero show calls. US-004 uses the lighter complex-story three-session-tdd-lite strategy because the integration adds no session-security or access-control behavior; US-003 retains the initial prompt's explicit session-related test-isolation override. Re-read formatter, post-cap picker rows, hook generations, feature-message dispatch and image insertion code confirms the described seams and no need for new helpers beyond the specified feature-list module.",
+  "outOfScope": [
+    "The model-facing skill index and `cleanIndexDescription` are unchanged; only the /skills and /agents listings use the new `listingDescription`.",
+    "/sessions keeps `relativeTime` and its column widths; only the /resume and jobs pickers use `pickerTime` and the short-id suffix.",
+    "The feature picker does not filter as you type, preview a spec, or offer to add a message; choosing a row sends `/feature <name>` with no message, and `/feature <name> <message>` still works when typed.",
+    "The jobs picker's sorting, row caps, count note and stop key are unchanged.",
+    "`listingTone` is unchanged: a listing line whose description contains `failed` or `connected` is still coloured by that word.",
+    "/plugins, /help and the model, mode and effort pickers are unchanged.",
+    "The prompt still does not show an attached image's file name; only the spacing around `[Image #N]` changes.",
+    "`docs/guides/chat.md` wording is not changed."
+  ],
+  "routingProfile": "native-codex-ds"
+}

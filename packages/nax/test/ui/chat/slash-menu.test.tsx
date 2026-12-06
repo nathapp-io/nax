@@ -569,7 +569,9 @@ describe("SlashMenu keys delivered in one batch", () => {
     ui.pressAll(DOWN, RETURN);
     await ui.flush();
     expect(ui.host.resume).not.toHaveBeenCalled();
-    expect(ui.lastFrame()).toContain("usage: /feature <name> [message]");
+    // The feature command with no name opens the feature picker: this repo root has no
+    // features, so the picker draws its empty-list note rather than an error.
+    expect(ui.lastFrame()).toContain("Load a feature");
   });
 
   test("F7 tab and the next character in one batch keep the completion", async () => {

@@ -12,15 +12,17 @@ import {
 } from "@/chat";
 import type { BackgroundTask } from "@/chat/background/task-types";
 import type { ChatJob } from "@/chat/jobs/job-types";
+import { type FeatureRow, MAX_FEATURE_PICKER_ROWS } from "./feature-list";
 import { HELP_TITLE, helpPickerModel } from "./help-picker";
 import { oneLine } from "./layout-lines";
-import { relativeTime } from "./relative-time";
+import { pickerTime } from "./relative-time";
 import type { PickerKind } from "./slash-commands";
 import { sanitizeText } from "./styled-line";
 
 const LOADING = "loading…";
 const NO_SESSIONS = "no saved sessions";
 const NO_JOBS = "no jobs or tasks";
+const NO_FEATURES = "no features with a spec.md";
 /** The most jobs-picker rows built from the registries; the Picker's viewport cap is separate. */
 export const MAX_JOB_PICKER_ROWS = 20;
 /** Ended jobs and tasks the picker keeps after the running ones; older ended rows are counted, not drawn (#2817). */
@@ -38,6 +40,7 @@ const TITLES = {
   effort: "Reasoning effort",
   jobs: "Jobs and tasks · enter output · ctrl+x stop",
   help: HELP_TITLE,
+  feature: "Load a feature",
 } as const satisfies Record<PickerKind, string>;
 
 /** The permission modes in the order the picker offers them, with what each one means. */
@@ -108,6 +111,8 @@ export interface PickerModelInput {
   readonly jobs?: readonly ChatJob[];
   /** The host's background tasks — the jobs picker's rows alongside the jobs. */
   readonly tasks?: readonly BackgroundTask[];
+  /** The repository's features; absent while `listFeatures()` has not settled. */
+  readonly features?: readonly FeatureRow[];
   /** Why a model's row cannot be used right now (an ACP agent that is not installed), if it cannot. */
   readonly modelNote?: (model: string) => string | undefined;
   /** The catalog summary the help overlay draws under its rows; absent on an empty catalog or an ACP brain. */
@@ -197,7 +202,7 @@ function modeEntries(input: PickerModelInput): readonly PickerEntry[] {
 /** One saved session: its title (or the id that stands in for one), its age and its holder. */
 function sessionEntry(row: ChatSessionRow, nowMs: number): PickerEntry {
   const title = sessionTitleText(row.title, row.sessionId);
-  const updated = relativeTime(row.updatedAt, nowMs);
+  const updated = pickerTime(row.updatedAt, nowMs);
   return {
     value: row.sessionId,
     label: displayText(title),
@@ -219,7 +224,7 @@ function resumeNote(input: PickerModelInput): PickerNote | undefined {
 
 /** The time part of a jobs row's detail, with its separator, or nothing when there is no time. */
 function ageSuffix(startedAt: string, nowMs: number): string {
-  const age = relativeTime(startedAt, nowMs);
+  const age = pickerTime(startedAt, nowMs);
   return age === "" ? "" : ` · ${age}`;
 }
 
@@ -245,6 +250,34 @@ export function taskEntry(task: BackgroundTask, nowMs: number): PickerEntry {
     label: displayText(`${task.kind === "agent" ? "agent" : "bash"} ${task.command}`),
     detail: `${task.state}${ageSuffix(task.startedAt, nowMs)}`,
   };
+}
+
+/** How many leading id characters a resume row appends: the span `untitled <id>` already shows. */
+const SHORT_ID_CHARS = 8;
+
+/**
+ * The entries with a short id added to the detail of every row whose label another returned row
+ * shares, and only those: two sessions saved under one title, or two jobs running the same target,
+ * are otherwise drawn as identical rows. Labels are counted among the rows the model returns, so a
+ * row the jobs picker's caps left out cannot make a drawn row look duplicated. A row that has no
+ * detail gets the id as its whole detail.
+ */
+function withSharedLabelIds(entries: readonly PickerEntry[], idOf: (value: string) => string): readonly PickerEntry[] {
+  const labels = new Map<string, number>();
+  for (const entry of entries) labels.set(entry.label, (labels.get(entry.label) ?? 0) + 1);
+  return entries.map((entry) => {
+    if ((labels.get(entry.label) ?? 0) < 2) return entry;
+    const id = idOf(entry.value);
+    return { ...entry, detail: entry.detail === undefined || entry.detail === "" ? id : `${entry.detail} · ${id}` };
+  });
+}
+
+/** The resume picker's disambiguation: the id's first characters, which the untitled label already shows. */
+function resumeEntries(rows: readonly ChatSessionRow[], nowMs: number): readonly PickerEntry[] {
+  return withSharedLabelIds(
+    rows.map((row) => sessionEntry(row, nowMs)),
+    (value) => value.slice(0, SHORT_ID_CHARS),
+  );
 }
 
 interface JobRow {
@@ -321,7 +354,42 @@ function jobsPickerModel(input: PickerModelInput): PickerModel {
       : rows.entries.length === 0
         ? { text: NO_JOBS, tone: "muted" }
         : jobsCountNote(rows);
-  return { kind: "jobs", title: TITLES.jobs, entries: rows.entries, ...(note === undefined ? {} : { note }) };
+  // A job or task's own id is what distinguishes two rows drawn under one label.
+  const entries = withSharedLabelIds(rows.entries, (value) => value);
+  return { kind: "jobs", title: TITLES.jobs, entries, ...(note === undefined ? {} : { note }) };
+}
+
+/** One feature: its name, and when its spec last changed followed by whether it has a PRD. */
+function featureEntry(row: FeatureRow, nowMs: number): PickerEntry {
+  const when = pickerTime(row.specModifiedAt, nowMs);
+  const prd = row.hasPrd ? "prd" : "spec only";
+  return {
+    value: row.name,
+    label: displayText(row.name),
+    // A spec whose time could not be read has no time part, so nothing precedes the separator.
+    detail: when === "" ? prd : `${when} · ${prd}`,
+  };
+}
+
+/**
+ * The row a feature list draws under its entries: a list still loading says so, an empty one
+ * notes that no feature has a spec, and the rows the cap left out are counted — the count says
+ * how to reach them, since the picker does not filter and there is no second page.
+ */
+function featureNote(features: readonly FeatureRow[] | undefined, shown: number): PickerNote | undefined {
+  if (features === undefined) return { text: LOADING, tone: "muted" };
+  if (features.length === 0) return { text: NO_FEATURES, tone: "muted" };
+  const hidden = features.length - shown;
+  return hidden === 0 ? undefined : { text: `${hidden} older not shown · type /feature <name>`, tone: "muted" };
+}
+
+/** The feature picker: no filtering, no current row; newest spec first is the reader's order. */
+function featurePickerModel(input: PickerModelInput): PickerModel {
+  const nowMs = input.nowMs ?? _pickerDeps.now();
+  const features = input.features;
+  const entries = (features ?? []).slice(0, MAX_FEATURE_PICKER_ROWS).map((row) => featureEntry(row, nowMs));
+  const note = featureNote(features, entries.length);
+  return { kind: "feature", title: TITLES.feature, entries, ...(note === undefined ? {} : { note }) };
 }
 
 /** The rows one kind of picker offers. */
@@ -329,6 +397,7 @@ export function pickerModel(input: PickerModelInput): PickerModel {
   // The help overlay is its own list — built-ins, keys and a summary note (US-003).
   if (input.kind === "help") return helpPickerModel({ summary: input.helpSummary });
   if (input.kind === "jobs") return jobsPickerModel(input);
+  if (input.kind === "feature") return featurePickerModel(input);
   if (input.kind === "mode") return { kind: "mode", title: TITLES.mode, entries: modeEntries(input) };
   if (input.kind === "effort") {
     const current = modelEffort(input.currentModel);
@@ -360,7 +429,7 @@ export function pickerModel(input: PickerModelInput): PickerModel {
   return {
     kind: "resume",
     title: TITLES.resume,
-    entries: sessions.map((row) => sessionEntry(row, nowMs)),
+    entries: resumeEntries(sessions, nowMs),
     ...(note === undefined ? {} : { note }),
   };
 }

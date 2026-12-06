@@ -26,6 +26,13 @@ const NO_TIME = "";
 /** UTC month abbreviations, indexed by `Date#getUTCMonth`. */
 const MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
+/** The timestamp's instant, or null when it is missing or unreadable — the one parse both formatters read. */
+function parsedMs(updatedAt: string | null | undefined): number | null {
+  if (updatedAt === null || updatedAt === undefined) return null;
+  const ms = Date.parse(updatedAt);
+  return Number.isNaN(ms) ? null : ms;
+}
+
 /**
  * The coarse elapsed time between `updatedAt` and `nowMs`: `just now` under a minute, whole
  * minutes under an hour, whole hours under a day, `yesterday` under two days, and the UTC
@@ -33,9 +40,8 @@ const MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "S
  * `just now` rather than a negative count.
  */
 export function relativeTime(updatedAt: string | null | undefined, nowMs: number): string {
-  if (updatedAt === null || updatedAt === undefined) return NO_TIME;
-  const thenMs = Date.parse(updatedAt);
-  if (Number.isNaN(thenMs)) return NO_TIME;
+  const thenMs = parsedMs(updatedAt);
+  if (thenMs === null) return NO_TIME;
   const elapsedMs = nowMs - thenMs;
   if (elapsedMs < MINUTE_MS) return JUST_NOW;
   if (elapsedMs < HOUR_MS) return `${Math.floor(elapsedMs / MINUTE_MS)} min ago`;
@@ -45,4 +51,26 @@ export function relativeTime(updatedAt: string | null | undefined, nowMs: number
   // depending on where the terminal is running.
   const at = new Date(thenMs);
   return `${MONTH_LABELS[at.getUTCMonth()]} ${at.getUTCDate()}`;
+}
+
+/** The UTC wall clock of an instant, both digits padded: `04:07`. */
+function utcClock(at: Date): string {
+  return `${String(at.getUTCHours()).padStart(2, "0")}:${String(at.getUTCMinutes()).padStart(2, "0")}`;
+}
+
+/**
+ * The same age a picker row shows, but with the time of day on it: where `relativeTime` names a
+ * calendar date (an age of two days or more), that date is followed by the UTC `HH:MM` of the
+ * timestamp — `Dec 3 14:05` — so two sessions or jobs used on the same day can be told apart.
+ * Everything under two days old reads exactly as `relativeTime` reads it, since `5 min ago` is
+ * already finer than a clock time, and an unreadable timestamp still has no time at all.
+ *
+ * Only the /resume and jobs pickers read this; `/sessions` keeps `relativeTime` and its widths.
+ */
+export function pickerTime(updatedAt: string | null | undefined, nowMs: number): string {
+  const thenMs = parsedMs(updatedAt);
+  if (thenMs === null) return NO_TIME;
+  const age = relativeTime(updatedAt, nowMs);
+  if (nowMs - thenMs < TWO_DAYS_MS) return age;
+  return `${age} ${utcClock(new Date(thenMs))}`;
 }

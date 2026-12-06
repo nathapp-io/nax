@@ -19,15 +19,15 @@ import { buildResourceCatalog, formatPluginsListing, formatSkillsListing } from 
 import { formatSessionsListing } from "./session-listing";
 
 /** The no-argument commands whose argument is chosen in a picker rather than typed. */
-export type PickerKind = "model" | "resume" | "mode" | "effort" | "jobs" | "help";
+export type PickerKind = "model" | "resume" | "mode" | "effort" | "jobs" | "help" | "feature";
 
 export type SlashOutcome =
   | { kind: "send"; message: string }
   | { kind: "command"; name: string; template: string; rest: string }
   /**
-   * `/model`, `/resume`, `/mode`, `/effort`, `/jobs` and `/help` without arguments open the
-   * named picker. The help overlay's rows are the built-ins, the chat's keys and the catalog's
-   * summary (US-003).
+   * `/model`, `/resume`, `/mode`, `/effort`, `/jobs`, `/help` and `/feature` without arguments
+   * open the named picker. The help overlay's rows are the built-ins, the chat's keys and the
+   * catalog's summary (US-003); the feature picker's rows are the repository's features (US-004).
    */
   | { kind: "picker"; picker: PickerKind }
   /**
@@ -126,16 +126,16 @@ export function parseSlashCommand(text: string): SlashCommand | null {
   return { name, args: rest.trim() ? rest.trim().split(/\s+/) : [], rest };
 }
 
+/**
+ * The `/feature <name> [message]` turn: the spec, the PRD when there is one, and the personal
+ * message typed after the name. Only a named feature reaches here — an argument-less `/feature`
+ * opens the picker — so a name is always present.
+ */
 async function featureMessage(
+  feature: string,
   command: SlashCommand,
-  host: ChatHost,
-  show: (text: string) => void,
+  { host, show }: CommandContext,
 ): Promise<string | undefined> {
-  const feature = command.args[0];
-  if (!feature) {
-    show("usage: /feature <name> [message]");
-    return;
-  }
   const dir = featureDir(host.repoRoot, feature);
   const spec = await _slashCommandDeps.readText(join(dir, "spec.md"));
   if (spec === undefined) {
@@ -419,7 +419,10 @@ export async function runSlashCommand(
       show(`$${(host.current().meta.costUsd ?? 0).toFixed(2)}`);
       break;
     case "feature": {
-      const message = await featureMessage(command, host, show);
+      // No name: the feature picker offers the repository's features, so the user need not know
+      // a directory name to load one (US-004).
+      if (!arg) return { kind: "picker", picker: "feature" };
+      const message = await featureMessage(arg, command, { host, show });
       return message === undefined ? undefined : { kind: "send", message };
     }
     case "quit":

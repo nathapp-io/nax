@@ -204,8 +204,8 @@ describe("a slash line typed after the placeholders of attached images", () => {
 
     await ui.submit("/image green.png");
 
-    // The first picture never left the prompt, so the second lands beside it.
-    expect(ui.promptRow()).toBe("> [Image #1][Image #2]");
+    // The first picture never left the prompt, so the second lands beside it, spaced.
+    expect(ui.promptRow()).toBe("> [Image #1] [Image #2]");
     expect(ui.send).not.toHaveBeenCalled();
     expect(ui.readFile).toHaveBeenCalledTimes(2);
     expect(ui.readFile.mock.calls.map((call) => call[0])).toEqual([
@@ -217,7 +217,7 @@ describe("a slash line typed after the placeholders of attached images", () => {
   test("AC-8 /model switches the model, and the picture stays for the next message", async () => {
     const ui = mount();
     await ui.attach("red.png");
-    // The prompt holds `[Image #1]`; a space makes the line the one AC-8 submits.
+    // The attach left `[Image #1] ` in the prompt; one more space separates the slash line.
     ui.press(" ");
 
     await ui.submit("/model other-model");
@@ -231,8 +231,28 @@ describe("a slash line typed after the placeholders of attached images", () => {
     await ui.submit("describe");
 
     const [message, onEvent] = firstCall(ui.send, "host.send");
-    expect(message).toBe("[Image #1] describe");
+    // The whitespace the placeholders came back with is the whitespace they were typed after.
+    expect(message).toBe("[Image #1]  describe");
     expect(typeof onEvent).toBe("function");
+    expect(sentImages(ui.send)).toHaveLength(1);
+  });
+
+  test("AC-12 /model x typed straight after an attach runs the command and keeps the picture", async () => {
+    const ui = mount();
+    await ui.attach("red.png");
+    // No separating space typed: the space the attach left after the placeholder is the one
+    // that keeps the slash line off the prompt's text, so the command still runs.
+    await ui.submit("/model x");
+
+    expect(ui.switchTo).toHaveBeenCalledTimes(1);
+    expect(ui.switchTo).toHaveBeenCalledWith({ model: "x" });
+    expect(ui.send).not.toHaveBeenCalled();
+    // The picture stays in the prompt, for the message the user sends next — spaced from it.
+    expect(ui.promptRow()).toBe("> [Image #1]");
+
+    await ui.submit("describe");
+
+    expect(firstCall(ui.send, "host.send")[0]).toBe("[Image #1] describe");
     expect(sentImages(ui.send)).toHaveLength(1);
   });
 
@@ -247,7 +267,7 @@ describe("a slash line typed after the placeholders of attached images", () => {
     expect(ui.switchTo).not.toHaveBeenCalled();
     expect(ui.send).not.toHaveBeenCalled();
     // The line it was typed as, placeholders and all — not just the part before the command.
-    expect(ui.promptRow()).toBe("> [Image #1] /model x [Image #1]");
+    expect(ui.promptRow()).toBe("> [Image #1]  /model x [Image #1]");
   });
 
   test("AC-10 /quit after a placeholder closes the chat, and the picture is not sent", async () => {

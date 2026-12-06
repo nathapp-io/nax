@@ -246,7 +246,7 @@ describe("sending a message that carries an image", () => {
   test("AC-1 a clipboard image travels with the text and the event callback", async () => {
     const ui = mount({ accepts: async () => true });
     await ui.pasteImage(png(2, 3));
-    ui.type(" look");
+    ui.type("look");
     await ui.pressAndSettle(RETURN);
     expect(ui.send).toHaveBeenCalledTimes(1);
     const [message, onEvent] = firstCall(ui.send, "host.send");
@@ -272,13 +272,15 @@ describe("sending a message that carries an image", () => {
     const ui = mount({ accepts: async () => true });
     await ui.pasteImage(png(2, 3));
     await ui.pasteImage(png(2, 4));
-    expect(ui.promptRow()).toBe("> [Image #1][Image #2]");
-    for (let step = 0; step < PLACEHOLDER_CHARS; step++) ui.press(LEFT);
-    for (let step = 0; step < PLACEHOLDER_CHARS; step++) ui.press(BACKSPACE);
+    expect(ui.promptRow()).toBe("> [Image #1] [Image #2]");
+    // The first placeholder plus the separating space the attach left after it, so what
+    // remains is the second placeholder alone, followed by its own trailing space.
+    for (let step = 0; step < PLACEHOLDER_CHARS + 1; step++) ui.press(LEFT);
+    for (let step = 0; step < PLACEHOLDER_CHARS + 1; step++) ui.press(BACKSPACE);
     expect(ui.promptRow()).toBe("> [Image #2]");
     await ui.pressAndSettle(RETURN);
     const [message] = firstCall(ui.send, "host.send");
-    expect(message).toBe("[Image #1]");
+    expect(message).toBe("[Image #1] ");
     const images = sentImages(ui.send);
     expect(images).toHaveLength(1);
     // The second attachment, which the deleted placeholder was renumbered away from.
@@ -299,7 +301,7 @@ describe("a brain that cannot read images", () => {
   test("AC-5 says so, keeps the draft and sends nothing", async () => {
     const ui = mount({ accepts: async () => false });
     await ui.pasteImage(png(2, 3));
-    ui.type(" look");
+    ui.type("look");
     await ui.pressAndSettle(RETURN);
     expect(ui.frame()).toContain(CANNOT_READ);
     expect(ui.send).not.toHaveBeenCalled();
@@ -308,7 +310,7 @@ describe("a brain that cannot read images", () => {
   test("AC-7 a host with no capability accessor refuses with the same notice", async () => {
     const ui = mount();
     await ui.pasteImage(png(2, 3));
-    ui.type(" look");
+    ui.type("look");
     await ui.pressAndSettle(RETURN);
     expect(ui.frame()).toContain(CANNOT_READ);
     expect(ui.send).not.toHaveBeenCalled();
@@ -321,7 +323,7 @@ describe("a brain that cannot read images", () => {
       },
     });
     await ui.pasteImage(png(2, 3));
-    ui.type(" look");
+    ui.type("look");
     await ui.pressAndSettle(RETURN);
     expect(ui.frame()).toContain(CANNOT_READ);
     expect(ui.frame()).not.toContain(ERROR_GLYPH);
@@ -335,7 +337,7 @@ describe("a refused send puts the line back", () => {
     let accepts = false;
     const ui = mount({ accepts: async () => accepts });
     await ui.pasteImage(png(2, 3));
-    ui.type(" look");
+    ui.type("look");
     await ui.pressAndSettle(RETURN);
     expect(ui.frame()).toContain(CANNOT_READ);
     expect(ui.send).not.toHaveBeenCalled();
@@ -383,7 +385,7 @@ describe("a refused send puts the line back", () => {
     let accepts = capability.promise;
     const ui = mount({ accepts: () => accepts });
     await ui.pasteImage(png(2, 3));
-    ui.type(" look");
+    ui.type("look");
     await ui.pressAndSettle(RETURN);
     expect(ui.send).not.toHaveBeenCalled();
     // While the probe is out, the user starts the next message and attaches a picture to it.
@@ -402,7 +404,7 @@ describe("a refused send puts the line back", () => {
     accepts = Promise.resolve(true);
     await ui.pressAndSettle(RETURN);
     const [message] = firstCall(ui.send, "host.send");
-    expect(message).toBe("next [Image #1]");
+    expect(message).toBe("next [Image #1] ");
     const images = sentImages(ui.send);
     expect(images).toHaveLength(1);
     expect(images[0]?.height).toBe(4);
@@ -470,7 +472,7 @@ describe("the title a send carries", () => {
   test("US-003 AC-9 a send with an image titles the session without the placeholder", async () => {
     const ui = mount({ accepts: async () => true });
     await ui.pasteImage(png(2, 3));
-    ui.type(" what colour");
+    ui.type("what colour");
     expect(ui.promptRow()).toBe("> [Image #1] what colour");
     await ui.pressAndSettle(RETURN);
     expect(ui.send).toHaveBeenCalledTimes(1);

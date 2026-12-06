@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { type ChatMcpServerRow, type ChatMcpState, formatMcpListing } from "@/chat";
 import type { McpServerEvent, McpWithheldEntry } from "@/mcp";
 import type { ResourceDiagnostic } from "@/resources";
+import { columnWidth } from "@/utils/text-columns";
 
 function row(overrides: Partial<ChatMcpServerRow> = {}): ChatMcpServerRow {
   return { id: "docs", source: "user", transport: "stdio", locked: true, ...overrides };
@@ -60,6 +61,11 @@ function lineOf(text: string, id: string): string {
   const line = text.split("\n").find((entry) => entry.startsWith(`${id}  `));
   if (line === undefined) throw new Error(`no line for ${id} in:\n${text}`);
   return line;
+}
+
+/** The display column `text` starts at on `line`, counting from 0. */
+function columnOf(line: string, text: string): number {
+  return columnWidth(line.slice(0, line.indexOf(text)));
 }
 
 describe("formatMcpListing", () => {
@@ -150,5 +156,39 @@ describe("formatMcpListing", () => {
       state({ servers: [row({ id: "ctx", source: "project", locked: false })], events: [connected("ctx", 1)] }),
     );
     expect(lineOf(text, "ctx")).toBe("ctx  project  stdio  not locked (run nax mcp lock)");
+  });
+  test("US-002 AC-8 pads id, source label and transport to the widest listed server", () => {
+    const servers = [
+      row({ id: "a", source: "config", transport: "stdio" }),
+      row({ id: "long-id", source: "plugin", plugin: "p", transport: "http" }),
+    ];
+    expect(formatMcpListing(state({ servers }))).toBe(
+      "a        config    stdio  not connected\nlong-id  plugin p  http   not connected",
+    );
+  });
+  test("US-002 AC-9 one server's row is unchanged by the padding", () => {
+    expect(formatMcpListing(state({ events: [connected("docs", 3)] }))).toBe("docs  user  stdio  connected, 3 tools");
+  });
+  test("US-002 AC-10 a diagnostic keeps its own unpadded line after the server rows", () => {
+    const servers = [
+      row({ id: "a", source: "config", transport: "stdio" }),
+      row({ id: "long-id", source: "plugin", plugin: "p", transport: "http" }),
+    ];
+    const diagnostics: ResourceDiagnostic[] = [
+      { severity: "error", path: "/r/.mcp.json", message: "bad", origin: { kind: "claude-project" } },
+    ];
+    const lines = formatMcpListing(state({ servers, diagnostics })).split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines.at(-1)).toBe("error  /r/.mcp.json  bad");
+  });
+  test("US-002 AC-12 ids are padded by display columns, so the source columns align", () => {
+    const lines = formatMcpListing(
+      state({
+        servers: [row({ id: "docs", source: "user" }), row({ id: "文档", source: "project" })],
+      }),
+    ).split("\n");
+    expect(lines[0]).toBe("docs  user     stdio  not connected");
+    expect(lines[1]).toBe("文档  project  stdio  not connected");
+    expect(columnOf(lines[0] ?? "", "user")).toBe(columnOf(lines[1] ?? "", "project"));
   });
 });

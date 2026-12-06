@@ -59,25 +59,25 @@ describe("EMPTY_IMAGE_DRAFT", () => {
 });
 
 describe("attachToDraft", () => {
-  test("AC-2 appends the placeholder at the cursor and takes the next number", () => {
+  test("AC-2 appends the spaced placeholder at the cursor and takes the next number", () => {
     const image = imageOf();
 
     expect(attachToDraft(EMPTY_IMAGE_DRAFT, { text: "look ", cursor: 5 }, image)).toEqual({
       draft: { next: 2, images: [{ number: 1, image }] },
-      editor: { text: "look [Image #1]", cursor: 15 },
+      editor: { text: "look [Image #1] ", cursor: 16 },
     });
   });
 
-  test("AC-3 inserts in the middle of the text, leaving the cursor after the placeholder", () => {
+  test("AC-3 inserts in the middle of the text, spaces it from both sides, and leaves the cursor after it", () => {
     const result = attached(attachToDraft(EMPTY_IMAGE_DRAFT, { text: "ab", cursor: 1 }, imageOf()));
 
-    expect(result.editor).toEqual({ text: "a[Image #1]b", cursor: 11 });
+    expect(result.editor).toEqual({ text: "a [Image #1] b", cursor: 13 });
   });
 
   test("AC-4 treats the cursor as a code-point index, so it inserts after an emoji", () => {
     const result = attached(attachToDraft(EMPTY_IMAGE_DRAFT, { text: "😀", cursor: 1 }, imageOf()));
 
-    expect(result.editor).toEqual({ text: "😀[Image #1]", cursor: 11 });
+    expect(result.editor).toEqual({ text: "😀 [Image #1] ", cursor: 13 });
   });
 
   test("AC-5 leaves the draft and the editor it was given unchanged", () => {
@@ -118,7 +118,8 @@ describe("attachToDraft", () => {
 
     expect(result.draft.images.at(-1)).toEqual({ number: 11, image });
     expect(result.draft.next).toBe(12);
-    expect(result.editor.text.endsWith("[Image #11]")).toBe(true);
+    // The placeholder ends the prompt with the separating space the attach added.
+    expect(result.editor.text.endsWith("[Image #11] ")).toBe(true);
   });
 
   test("AC-8 refuses when the present images plus the new one exceed the request limit", () => {

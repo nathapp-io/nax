@@ -4,7 +4,7 @@ export { discoverClaudeCodePackages } from "./claude-sources";
 export { runCommandShellLines } from "./command-shell";
 export type { ResourceFrontmatterResult } from "./frontmatter";
 export { readResourceFrontmatter } from "./frontmatter";
-export { CLAUDE_HOOKS_NOTE, formatPluginsListing, formatSkillsListing } from "./listing";
+export { CLAUDE_HOOKS_NOTE, formatPluginsListing, formatSkillsListing, listingDescription } from "./listing";
 export { expandMcpValue, mcpServerId } from "./mcp-expand";
 export type { McpServerSource, MergedMcpServers } from "./mcp-merge";
 export { mergeCatalogMcpServers, resolveCatalogMcpConfig } from "./mcp-merge";
