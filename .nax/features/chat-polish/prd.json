@@ -3,7 +3,7 @@
   "feature": "chat-polish",
   "branchName": "feat/chat-polish",
   "createdAt": "2026-12-06T02:07:42.216Z",
-  "updatedAt": "2026-12-06T02:26:52.820Z",
+  "updatedAt": "2026-12-06T02:41:45.749Z",
   "userStories": [
     {
       "id": "US-001",
@@ -103,14 +103,17 @@
         "diff"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd-lite",
-        "reasoning": "The break-point rule has to be threaded through `fill`'s `Word`/`Glyph` internals (per-piece separators, `glyphPieces` fallback, style carried per fragment) and lands in the one wrap engine the whole chat shares, alongside a new module and a call-site migration — 19 exact column-width assertions make test-first isolation worth the extra session."
+        "reasoning": "The break-point rule has to be threaded through `fill`'s `Word`/`Glyph` internals (per-piece separators, `glyphPieces` fallback, style carried per fragment) and lands in the one wrap engine the whole chat shares, alongside a new module and a call-site migration — 19 exact column-width assertions make test-first isolation worth the extra session.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/wrap.ts",
@@ -132,6 +135,7 @@
       "priorErrors": [],
       "priorFailures": [],
       "storyPoints": 1,
+      "storyGitRef": "26bfe92d8556f3cfd99e1315a63026f768132967",
       "outOfScope": [
         "`layout-lines.ts` `wrapText` and `cutWord` keep their current hard cut of an over-wide word; break points apply only to `wrap.ts` `fill`."
       ]
