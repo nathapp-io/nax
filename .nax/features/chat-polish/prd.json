@@ -3,7 +3,7 @@
   "feature": "chat-polish",
   "branchName": "feat/chat-polish",
   "createdAt": "2026-12-06T02:07:42.216Z",
-  "updatedAt": "2026-12-06T02:41:45.749Z",
+  "updatedAt": "2026-12-06T02:51:33.193Z",
   "userStories": [
     {
       "id": "US-001",
@@ -162,14 +162,17 @@
         "todo-panel"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "A glyph set gains a field, one formatter changes its row shape and its callers switch to a styled return type — three existing modules and no new abstraction, but the mounted-chat test and the exact padded header widths make a test-first pass worth it."
+        "reasoning": "A glyph set gains a field, one formatter changes its row shape and its callers switch to a styled return type — three existing modules and no new abstraction, but the mounted-chat test and the exact padded header widths make a test-first pass worth it.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/layout-todo.ts",
@@ -193,6 +196,7 @@
       "priorErrors": [],
       "priorFailures": [],
       "storyPoints": 1,
+      "storyGitRef": "02a2d93302b14cdb7646a88cbe4b7e182d353ff1",
       "outOfScope": [
         "The todo card's own title and summary text (US-001) are untouched by this story."
       ]
