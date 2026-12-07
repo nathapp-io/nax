@@ -16,6 +16,7 @@ import {
   makeTestStory,
   withDepsRestore,
 } from "@test/helpers";
+import { resolveWorkflowConfig } from "@/config";
 import type { NaxRuntime } from "@/runtime";
 import { _featureRunDeps } from "@/workflow/feature";
 import type { FeatureEnv } from "@/workflow/feature-machine";
@@ -48,10 +49,13 @@ export function trackedTempDir(prefix: string): string {
   return dir;
 }
 
-export function setup(over: { dryRun?: boolean; runSignal?: AbortSignal } = {}) {
+export function setup(over: { dryRun?: boolean; runSignal?: AbortSignal; prBase?: string } = {}) {
   const out = makeTempDir("wf-feat-");
   dirs.push(out);
-  const config = makeNaxConfig({ outputDir: out });
+  const config = makeNaxConfig({
+    outputDir: out,
+    ...(over.prBase === undefined ? {} : { workflow: { prBase: over.prBase } }),
+  });
   const runtime = makeTestRuntime({ config, workdir: "/repo", ...(over.dryRun ? { dryRun: true } : {}) });
   runtimes.push(runtime);
   const prd = makeTestPRD([makeTestStory({ id: "US-001", status: "passed", passes: true })]);
@@ -63,6 +67,8 @@ export function setup(over: { dryRun?: boolean; runSignal?: AbortSignal } = {}) 
     runDir: join(featureDir, "r-now"),
     runId: "r-now",
     runSignal: over.runSignal,
+    // US-004: the feature context's workflow slice mirrors the run's config, so `prBase` reaches it.
+    workflow: resolveWorkflowConfig(config),
   });
   let disposed = 0;
   _featureRunDeps.buildFeatureContext = async () => ({
@@ -75,6 +81,10 @@ export function setup(over: { dryRun?: boolean; runSignal?: AbortSignal } = {}) 
     if (args[0] === "rev-parse") return { stdout: "headX\n", exitCode: 0 };
     // A publish-only run re-reads the checked-out branch under the handoff lock.
     if (args[0] === "branch") return { stdout: `${fc.branch}\n`, exitCode: 0 };
+    // US-004: the seed's merge-base against the configured PR base answers; every other ref does not.
+    if (over.prBase !== undefined && args[0] === "merge-base" && args[1] === `refs/remotes/origin/${over.prBase}`) {
+      return { stdout: "abc123\n", exitCode: 0 };
+    }
     return { stdout: "", exitCode: 1 };
   };
   const envs: FeatureEnv[] = [];

@@ -141,7 +141,9 @@ async function movedSinceRecord(
 async function freshRecord(fc: FeatureContext, head: string | undefined): Promise<WorkflowFeatureRecord> {
   return newFeatureRecord({
     now: new Date().toISOString(),
-    seed: await resolveSeed(fc.projectDir, fc.prd),
+    // US-004: the seed follows `workflow.prBase` when set, so the review and the advisor diff
+    // `origin/<prBase>..HEAD` rather than counting the integration branch's commits as this run's.
+    seed: await resolveSeed(fc.projectDir, fc.prd, fc.workflow.prBase),
     minors: minorsFrom((await collectLedgerItems(fc.featureDir)).deferredMinors),
     ...(head ? { head } : {}),
   });
