@@ -3,7 +3,7 @@
   "feature": "mcp-oauth",
   "branchName": "feat/mcp-oauth",
   "createdAt": "2026-12-07T11:10:49.056Z",
-  "updatedAt": "2026-12-07T12:59:12.766Z",
+  "updatedAt": "2026-12-07T13:23:59.491Z",
   "userStories": [
     {
       "id": "US-001",
@@ -423,14 +423,17 @@
       "dependencies": [
         "US-006"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd",
-        "reasoning": "New stateful OAuth provider must coordinate persistent credentials, issuer stamping, invalidation and login-only in-memory state."
+        "reasoning": "New stateful OAuth provider must coordinate persistent credentials, issuer stamping, invalidation and login-only in-memory state.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/mcp/oauth-store.ts",
@@ -451,7 +454,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "3cae185ddf82fc13a3172b7c0ee943b0ef929213"
     },
     {
       "id": "US-008",
