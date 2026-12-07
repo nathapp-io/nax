@@ -3,7 +3,7 @@
   "feature": "mcp-oauth",
   "branchName": "feat/mcp-oauth",
   "createdAt": "2026-12-07T11:10:49.056Z",
-  "updatedAt": "2026-12-07T12:25:34.627Z",
+  "updatedAt": "2026-12-07T12:49:36.914Z",
   "userStories": [
     {
       "id": "US-001",
@@ -292,14 +292,17 @@
       "dependencies": [
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Security invariant crosses root merges, raw package overrides and package profiles, with subtle whitelist/provenance interactions."
+        "reasoning": "Security invariant crosses root merges, raw package overrides and package profiles, with subtle whitelist/provenance interactions.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/config/loader.ts",
@@ -320,7 +323,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "b2b10319d2c375fe43e533318934e95105fa1e02"
     },
     {
       "id": "US-006",
