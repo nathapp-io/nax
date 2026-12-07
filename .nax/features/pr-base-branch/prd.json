@@ -3,7 +3,7 @@
   "feature": "pr-base-branch",
   "branchName": "feat/pr-base-branch",
   "createdAt": "2026-12-07T14:26:49.083Z",
-  "updatedAt": "2026-12-07T14:58:28.022Z",
+  "updatedAt": "2026-12-07T15:12:31.322Z",
   "userStories": [
     {
       "id": "US-001",
@@ -161,14 +161,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd-lite",
-        "reasoning": "Touches three modules (forge argv, finish PR creation, workflow finalize), forces a function extraction out of a file sitting exactly at the 600-line ceiling, and requires both an unset-base argv and an unset-base args object to stay byte-for-byte identical while a shared test harness (`test/helpers/finalize.ts`) must not be edited."
+        "reasoning": "Touches three modules (forge argv, finish PR creation, workflow finalize), forces a function extraction out of a file sitting exactly at the 600-line ceiling, and requires both an unset-base argv and an unset-base args object to stay byte-for-byte identical while a shared test harness (`test/helpers/finalize.ts`) must not be edited.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/workflow/finalize.ts",
@@ -191,7 +194,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "531d07577243a4c9c23bca7c3820c24185034f46"
     },
     {
       "id": "US-004",
