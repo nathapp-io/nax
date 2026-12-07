@@ -3,7 +3,7 @@
   "feature": "mcp-oauth",
   "branchName": "feat/mcp-oauth",
   "createdAt": "2026-12-07T11:10:49.056Z",
-  "updatedAt": "2026-12-07T12:11:03.327Z",
+  "updatedAt": "2026-12-07T12:25:34.627Z",
   "userStories": [
     {
       "id": "US-001",
@@ -233,14 +233,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Extends an established nested guard, but protects credential provenance across untrusted configuration layers."
+        "reasoning": "Extends an established nested guard, but protects credential provenance across untrusted configuration layers.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/config/global-only-keys.ts",
@@ -261,7 +264,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "ef53b20e23393a4e67f1a30b1107ccfc70a6e6a7"
     },
     {
       "id": "US-005",
