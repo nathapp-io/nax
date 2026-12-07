@@ -192,6 +192,7 @@ All keys live under the top-level `workflow` block unless noted.
 | `workflow.finalGateRepairRounds` | `1` | Minimum 0 |
 | `workflow.preflight` | `true` | Advisor pre-flight before the first story |
 | `workflow.publish` | `"pr"` | `"pr"`, `"push"` or `"none"` |
+| `workflow.prBase` | unset | PR/MR target branch instead of the forge default; requires a local `origin/<branch>` ref. See [Publishing](#publishing) for setup and seed behavior. |
 | `workflow.interruptRetry.maxAttempts` | `1` | Minimum 0. Continue turns after an implementer turn hits its step limit; `0` turns the continue off |
 | `workflow.interruptRetry.budgetMultiplier` | `0.5` | Greater than 0 and at most 1. Each continue turn's budget as a fraction of the limit that was hit. See [Step limits](#step-limits) |
 | `workflow.models.storyReview` | unset | Model for the story review |
