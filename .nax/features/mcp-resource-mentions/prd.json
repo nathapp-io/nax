@@ -1,0 +1,343 @@
+{
+  "project": "nax-monorepo",
+  "feature": "mcp-resource-mentions",
+  "branchName": "feat/mcp-resource-mentions",
+  "createdAt": "2026-12-07T02:14:08.645Z",
+  "updatedAt": "2026-12-07T02:14:08.645Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Expose structured MCP resource listings from the shared pool",
+      "description": "**Goal** \u2014 Add resourceEntries to createMcpPool so the picker can consume a structured resource listing through the existing connection pool.\n\n**Motivation** \u2014 Today a person who wants a resource's content in the conversation has to ask the agent to read it, spending a turn and a tool call, or copy it by hand.\n\n**Approach** \u2014 Target: also extends `Partial<McpResourceListing>`, a new interface in `pool-resources.ts`:\n`interface McpResourceListing { resourceEntries(serverId: string, workdir: string, opts: { readonly timeoutMs: number }): Promise<McpResourceList | undefined> }`.\n`createMcpPool` always implements it: `createResourceOperations` in `pool-resources.ts` gains the `resourceEntries` implementation and returns `McpResourceOperations & McpResourceListing`, which `pool.ts` already spreads into the pool. The `McpResourceOperations` interface and 2a's `resourcePoolOf` are unchanged.\n\n- `packages/nax-agent/src/mcp/pool-resources.ts` \u2014 adds the `McpResourceListing` interface and the `resourceEntries` implementation (single dispatch under its own deadline, `undefined` on any failure); `createResourceOperations` returns `McpResourceOperations & McpResourceListing`. The three 2a operations are unchanged.\n- `packages/nax-agent/src/mcp/pool.ts` \u2014 `McpPool` also extends `Partial<McpResourceListing>`; the existing spread of `createResourceOperations`'s result already carries `resourceEntries` into the pool.\n\nThe pool's `resourceEntries` deadline passes: answers `undefined`; the connection's `listResources` was called once and is not re-sent. Use `sendResource`'s existing cleaned-up deadline pattern without changing the text-returning operations.\n\n**Scope** \u2014 In: structured listing, optional pool capability, fake-connection unit behavior and real in-memory transport integration in the new pool-resource-entries.test.ts. Out: ChatMcpResources and provider authorization consumption (US-002), expander/picker/UI changes (US-003/004), documentation (US-005). A new export name from `@nathapp/nax-agent/mcp`: `McpResourceListing` stays internal to the package, reachable only as a member of the exported `McpPool` type. Any change to the MCP lock format, `nax mcp lock`, 2a's provider gating, or the `<nax-mentions>` envelope format.\n\n**Interface** \u2014\n```ts\ninterface McpResourceListing { resourceEntries(serverId: string, workdir: string, opts: { readonly timeoutMs: number }): Promise<McpResourceList | undefined> }\n```\n`McpPool` also extends `Partial<McpResourceListing>`; `createResourceOperations` returns `McpResourceOperations & McpResourceListing`.\n\nVerification setup: fake server connections advertise resources:true and implement listResources; reuse mcp-pool-fakes and the inMemoryServer fixture. The integration replaces _mcpTransportDeps.create with the in-memory fixture's client transport, as connect.test.ts does, using createMcpPool over one URL server. Demonstrate new regression tests fail against the baseline. Package-local validation includes typecheck, check:all and check:api; no new export name, so the api snapshot is unchanged.",
+      "acceptanceCriteria": [
+        "[unit] pool.resourceEntries(\"docs\", workdir, { timeoutMs: 500 }) from createMcpPool over a fake server connection with resources:true whose listResources returns one resource and one template returns that same list, including the resource's uri and name and the template's uriTemplate.",
+        "[unit] In the same setup, pool.resourceEntries calls the fake connection's listResources exactly once with { timeoutMs: 500 }.",
+        "[unit] pool.resourceEntries for a server id not in the pool's servers resolves undefined without making a connection.",
+        "[unit] pool.resourceEntries for a server whose connect fails resolves undefined and does not throw.",
+        "[unit] pool.resourceEntries for a server whose connection's resources is absent resolves undefined without calling that connection's listResources when present.",
+        "[unit] pool.resourceEntries whose connection's listResources rejects with McpCallError resolves undefined and does not throw.",
+        "[unit] pool.resourceEntries with timeoutMs:100 whose connection's listResources never settles resolves undefined after the deadline.",
+        "[unit] When pool.resourceEntries with timeoutMs:100 reaches its deadline, the connection's listResources was called exactly once and is not re-sent.",
+        "[unit] After resourceEntries was called on the same fake connection, pool.listResources returns a result deep-equal to its result before resourceEntries for the same server, workdir and budget, including content equal to formatResourceList of the fixture's resource/template list, exactly as before.",
+        "[unit] After resourceEntries was called on the same fake connection, pool.readResource returns a result deep-equal to its result before resourceEntries for the same server, workdir, URI and budget, returning isError:false with content equal to formatResourceContents of the fixture's contents, exactly as before.",
+        "[unit] After resourceEntries was called on the same fake connection advertising resources:true, pool.resources returns true exactly as before for the same server and workdir.",
+        "[integration] createMcpPool over one URL server, with _mcpTransportDeps.create replaced to return the in-memory fixture server's client transport as connect.test.ts does, whose fixture serves two resources answers resourceEntries with a list whose resources carry the fixture's two URIs in the fixture's order."
+      ],
+      "tags": [
+        "feature",
+        "mcp",
+        "pool",
+        "api"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "A separate optional listing capability in two existing modules reuses connection and deadline patterns; structured listing and failure regression tests accompany the implementation without changing authorization."
+      },
+      "contextFiles": [
+        "packages/nax-agent/src/mcp/pool-resources.ts",
+        "packages/nax-agent/src/mcp/pool.ts",
+        "packages/nax-agent/test/helpers/mcp-pool-fakes.ts",
+        "packages/nax-agent/test/unit/mcp/pool-resources.test.ts",
+        "packages/nax-agent/test/unit/mcp/connect.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax-agent/test/unit/mcp/pool-resource-entries.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/src/mcp/pool-resources.ts",
+          "reason": "adds the `McpResourceListing` interface and the `resourceEntries` implementation (single dispatch under its own deadline, `undefined` on any failure); `createResourceOperations` returns `McpResourceOperations & McpResourceListing`. The three 2a operations are unchanged."
+        },
+        {
+          "path": "packages/nax-agent/src/mcp/pool.ts",
+          "reason": "`McpPool` also extends `Partial<McpResourceListing>`; the existing spread of `createResourceOperations`'s result already carries `resourceEntries` into the pool."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-002",
+      "title": "Expose provider-gated ChatMcpResources on chat state",
+      "description": "**Goal** \u2014 Expose attached server ids, structured entries and bounded reads as ChatMcpState.resources using the chat's existing pool and providers.\n\n**Motivation** \u2014 Today a person who wants a resource's content in the conversation has to ask the agent to read it, spending a turn and a tool call, or copy it by hand.\n\n**Approach** \u2014 A server's resources can be mentioned exactly when the chat's MCP provider for that server offers its `read_resource` tool, and listed in the picker exactly when it offers `list_resources`. 2a's provider already applies every rule (server enabled and attached, `resources` capability advertised, the lock admits at least one of the server's own tools, `allowedTools`, name shadowing), so the chat asks the provider rather than re-deciding: it calls the provider's `tools(workdir)` (the provider whose `id` is the server id) and checks the returned local names. The provider is asked again on each read and each listing, so connection state is re-read each time; the lock is the one `createChatMcp` read at session start (a lock change made mid-session is not seen).\n\nTarget: adds `readonly resources?: ChatMcpResources`, present exactly when at least one server is attached (the pool exists). New interface in the same file:\n```ts\nexport interface ChatMcpResources {\n  /** The attached server ids, in row order. */\n  readonly ids: readonly string[];\n  /** The server's resources when its provider offers list_resources; undefined otherwise or on any failure. */\n  entries(serverId: string, workdir: string): Promise<McpResourceList[\"resources\"] | undefined>;\n  /** One resource as text when its provider offers read_resource; error as data otherwise. Should not throw (a caller still guards a rejection). */\n  read(serverId: string, workdir: string, uri: string, maxBytes: number): Promise<McpServerCallResult>;\n}\n```\n`chat-mcp.ts` imports the `McpServerCallResult` and `McpResourceList` types from `@nathapp/nax-agent/mcp` (`@/mcp` does not re-export them under these names).\n`read` passes the server's configured `timeoutMs` to `pool.readResource`; `entries` passes it to `pool.resourceEntries`. `entries` resolves `undefined` (never rejects) when no provider has the id, the provider does not offer `list_resources`, or its `tools` rejects. A refused `read` (no provider for the id, `read_resource` not offered, or the provider's `tools` rejects) answers `{ content: 'MCP server \"<id>\" offers no mentionable resources', isError: true, bytesPreTruncation: <its byte length> }` without calling the pool.\n\n`chat-mcp.ts` already holds the pool and the providers it builds; `ChatHost.mcp` already carries `ChatMcpState` to the screen, so no host wiring changes.\n\n`McpResourceList` \u2014 `packages/nax-agent/src/mcp/types.ts`, exported from `@nathapp/nax-agent/mcp`. `McpResourceInfo` is NOT exported from that entry, so nax code names a listed resource's type as `McpResourceList[\"resources\"][number]`, never by importing `McpResourceInfo`.\n\n**Scope** \u2014 In: ChatMcpResources and optional ChatMcpState.resources in packages/nax/src/chat/chat-mcp.ts; existing fields unchanged, live provider gating, configured timeout forwarding, attached-server order, fail-closed/error-as-data behavior and legacy optional resourceEntries support. Out: pool implementation (US-001), parsing/record resolution (US-003), picker and screen/barrel wiring (US-004), docs (US-005). Any change to the MCP lock format, `nax mcp lock`, 2a's provider gating, or the `<nax-mentions>` envelope format.\n\n**Interface** \u2014 The ChatMcpResources declaration above is the target contract; ChatMcpState adds `readonly resources?: ChatMcpResources`.\n\nVerification setup: The ACs stub `_chatMcpDeps.createMcpPool` with a stub pool and `_chatMcpDeps.readLock`, and stub `_chatMcpDeps.createMcpProviders` with providers whose `id` is the server id and whose `tools(workdir)` returns tools with the chosen local names, unless an AC says the real `createMcpProviders` is used. The config has one enabled configured server `docs` with `timeoutMs: 7000` unless an AC says otherwise. US-002 consumes US-001's resourceEntries: build createChatMcp with a stub pool whose resourceEntries is a spy and assert its arguments. For real-provider lock tests the pool must supply listTools returning search, resources returning true, and both listResources and readResource spies: all three resource operations, as 2a's resourcePoolOf requires. Add chat-mcp-resources.test.ts, restore seams, and use strict three-session TDD for the access-control path.",
+      "acceptanceCriteria": [
+        "[unit] createChatMcp with no enabled MCP server returns state.resources undefined.",
+        "[unit] createChatMcp with enabled configured servers docs and tickets returns state.resources.ids equal to [\"docs\", \"tickets\"].",
+        "[unit] createChatMcp with a catalog server the lock does not list returns state.resources.ids that do not contain that server's id.",
+        "[unit] state.resources.read(\"docs\", \"/w\", \"mem://a\", 1000), when the docs provider's tools(\"/w\") includes read_resource, calls the stub pool's readResource once with \"docs\", \"/w\", \"mem://a\" and { timeoutMs: 7000, maxBytes: 1000 }.",
+        "[unit] When the docs provider offers read_resource, state.resources.read(\"docs\", \"/w\", \"mem://a\", 1000) returns the pool's answer unchanged.",
+        "[unit] state.resources.read(\"docs\", \"/w\", \"mem://a\", 1000) calls the docs provider's tools with \"/w\".",
+        "[unit] state.resources.read when the docs provider's tools lists no read_resource returns isError:true with content 'MCP server \"docs\" offers no mentionable resources'.",
+        "[unit] When the docs provider's tools lists no read_resource, state.resources.read does not call the pool's readResource.",
+        "[unit] state.resources.read(\"ghost\", \"/w\", \"mem://a\", 1000) for an id no provider has returns isError:true with content 'MCP server \"ghost\" offers no mentionable resources'.",
+        "[unit] When no provider has id ghost, state.resources.read(\"ghost\", \"/w\", \"mem://a\", 1000) does not call the pool's readResource.",
+        "[unit] state.resources.read when the docs provider's tools rejects returns isError:true with content 'MCP server \"docs\" offers no mentionable resources' and does not throw.",
+        "[unit] state.resources.entries(\"docs\", \"/w\"), when the docs provider's tools(\"/w\") includes list_resources, calls the stub pool's resourceEntries once with \"docs\", \"/w\" and { timeoutMs: 7000 }.",
+        "[unit] When the docs provider offers list_resources, state.resources.entries(\"docs\", \"/w\") returns the resources array of the list the pool answered.",
+        "[unit] state.resources.entries when the docs provider's tools lists no list_resources resolves undefined.",
+        "[unit] When the docs provider's tools lists no list_resources, state.resources.entries does not call the pool's resourceEntries.",
+        "[unit] state.resources.entries when the pool's resourceEntries resolves undefined resolves undefined.",
+        "[unit] state.resources.entries over a stub pool with no resourceEntries method resolves undefined.",
+        "[unit] state.resources.entries when the docs provider's tools rejects resolves undefined and does not throw.",
+        "[unit] When the docs provider's tools rejects, state.resources.entries does not call the pool's resourceEntries.",
+        "[unit] With the real createMcpProviders over a stub pool whose listTools returns one tool named search, whose resources returns true, and whose listResources and readResource are spies (all three resource operations, as 2a's resourcePoolOf requires), when readLock lists docs with no admitted tool, state.resources.read(\"docs\", \"/w\", \"mem://a\", 1000) returns isError:true with content 'MCP server \"docs\" offers no mentionable resources'.",
+        "[unit] With the real createMcpProviders over that same fully resource-capable stub pool and a readLock listing docs with no admitted tool, state.resources.read(\"docs\", \"/w\", \"mem://a\", 1000) does not call the pool's readResource.",
+        "[unit] With the real createMcpProviders over the same stub pool (all three resource operations present) and a readLock whose lock admits search for docs, state.resources.read(\"docs\", \"/w\", \"mem://a\", 1000) calls the stub pool's readResource once.",
+        "[unit] When the docs provider offers list_resources and the stub pool's resourceEntries rejects with Error('listing failed') or resolves undefined after its deadline, state.resources.entries(\"docs\", \"/w\") resolves undefined rather than rejecting."
+      ],
+      "tags": [
+        "feature",
+        "mcp",
+        "chat",
+        "security",
+        "access-control"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "One existing chat module gains an optional facade and a focused test suite using the pool/providers it already owns; policy is delegated rather than reimplemented, but fail-closed access control requires strict isolated TDD."
+      },
+      "contextFiles": [
+        "packages/nax/src/chat/chat-mcp.ts",
+        "packages/nax/test/unit/chat/chat-mcp.test.ts",
+        "packages/nax-agent/src/mcp/provider.ts",
+        "packages/nax-agent/src/mcp/server-types.ts",
+        "packages/nax-agent/src/mcp/pool-resources.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/chat/chat-mcp-resources.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/src/chat/chat-mcp.ts",
+          "reason": "adds `ChatMcpResources` and `ChatMcpState.resources`; existing fields unchanged."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-003",
+      "title": "Resolve MCP resource mentions in the chat expander",
+      "description": "**Goal** \u2014 Resolve @server:uri tokens through MentionWhere.resources into existing mention records while preserving file resolution.\n\n**Motivation** \u2014 Today a person who wants a resource's content in the conversation has to ask the agent to read it, spending a turn and a tool call, or copy it by hand.\n\n**Approach** \u2014 Grammar:\nA mention token is found by the existing `findMentionTokens`; its `path` is split at the FIRST `:`. When the part before it equals the id of a server the chat attached (`ChatMcpResources.ids`) and the part after it is not empty, the token is a resource mention: server id = the part before, URI = the part after. Otherwise the token is a file mention, resolved exactly as today. An unquoted resource token has trailing sentence punctuation (`.`, `,`, `;`, `:`, `!`, `?`, `)`) stripped from its URI before the read; a quoted token's URI is used verbatim. A URI that is empty after stripping (`@docs:` or `@docs:.`) makes the token a file mention, resolved exactly as today. The record's `path` is `<server>:<uri>` (after stripping).\n\nResolution (one record per distinct `<server>:<uri>`, in typed order, mixed with file records):\n1. Dedup: a second token with the same `<server>:<uri>` adds no record and sends no read.\n2. Read: `ChatMcpResources.read(serverId, where.cwd, uri, MENTION_FILE_MAX_CHARS)` with the stripped URI. Only when stripping removed characters AND that answer is `isError: true`, a second read is sent with the verbatim (unstripped) URI, so a listed URI that really ends in `)` or `?` (inserted unquoted by the picker) still resolves. The record is built from the second answer when it is `isError: false` (its path is then `<server>:<verbatim uri>`); otherwise from the first answer. A rejection is never retried. The dedup key is the stripped `<server>:<uri>`.\n3. Answer `isError: false`: `status: \"attached\"`, `note: \"<n> lines\"` (the existing line count of the content), `body` = the content \u2014 unless `bytesPreTruncation` is greater than the content's UTF-8 byte length, which makes it `status: \"cut\"` with `note: \"first <content bytes> of <bytesPreTruncation> bytes\"`.\n4. Answer `isError: true`: `status: \"refused\"`, `note: \"not attached: \" + <the content's first line, cut to 200 characters>`, `body: \"\"`. Server text is untrusted and multi-line; only its first line reaches the transcript. When that first line is empty, the note is `not attached: no reason given`.\n5. A read that rejects becomes a `refused` record whose note is `not attached: <error message>` (the expander never rejects, as today); the remaining tokens are still processed.\n6. The existing message total cap (`MENTION_TOTAL_MAX_CHARS`) applies to resource bodies exactly as to file bodies: a body that would push the total over becomes `path-only` with note `path only: message too large`.\n\nA blob resource needs no new rule: the pool's formatter already renders it as `[binary content, <n> bytes, not shown]`, which is attached as text.\n\nModule layout (no import cycle):\n`mention-resources.ts` (new) imports only types; `mention-expand.ts` imports from it, never the reverse. It exports pure helpers: `resourceMentionOf(token, ids)` (the Grammar split and strip; `undefined` for a file mention), `resourceRecord(path, answer)` (the attached / cut / refused record of Resolution steps 3-4), `resourceRefusal(path, message)` (step 5), and `lineCount(text)`, which moves here from `mention-expand.ts` (the file branch imports it back, unchanged in behaviour). Dedup, the read call, the rejection guard and `applyTotalCap` stay in `mention-expand.ts`. Passing `MENTION_FILE_MAX_CHARS` as the read's `maxBytes` makes the per-mention cap a byte cap for resources; since a character is at least one byte, the body still fits the character cap.\n\n- `MentionWhere` \u2014 `packages/nax/src/chat/mentions/mention-expand.ts`. Target: adds `readonly resources?: ChatMcpResources`; absent means no token is a resource mention.\n- `packages/nax/src/chat/mentions/mention-expand.ts` \u2014 `MentionWhere` gains `resources`; `expandToken` tries the resource branch first; `lineCount` moves to the new mention-resources module this story creates and is imported back. File-mention behaviour is unchanged.\n\n**Scope** \u2014 In: resource recognition, pure record helpers, ordered expansion, dedup/fallback/rejection handling, shared total cap and unchanged file behavior, plus mention-expand-resources.test.ts. Out: provider/pool access decisions (US-001/002), index and ChatApp wiring (US-004), docs (US-005). A file whose name starts with an attached server id followed by `:`: the resource mention wins; quoting does not change this. Image content inside a resource: an image or other blob is attached as the pool's `[binary content, <n> bytes, not shown]` text, never as an image attachment. Any change to the MCP lock format, `nax mcp lock`, 2a's provider gating, or the `<nax-mentions>` envelope format. A new status value in `MentionStatus`: resource records reuse `attached`, `cut`, `refused` and `path-only`.\n\n**Interface** \u2014 `MentionWhere` adds `readonly resources?: ChatMcpResources`. Existing symbols stay as they are: `findMentionTokens(text): readonly MentionToken[]`, `formatMentionMessage(text, records)` / `parseMentionMessage(message)`, `MentionRecord`, `MENTION_FILE_MAX_CHARS`, `MENTION_TOTAL_MAX_CHARS`. New pure helpers are `resourceMentionOf(token, ids)`, `resourceRecord(path, answer)`, `resourceRefusal(path, message)`, and `lineCount(text)`.\n\nVerification setup: The ACs call `expandChatMentions(text, where)` with `where.cwd` and `where.repoRoot` a temporary repo, and `where.resources` a stub whose `ids` is `[\"docs\"]` and whose `read` is a spy answering `{ content: \"line one\\nline two\\n\", isError: false, bytesPreTruncation: 18 }`, unless an AC says otherwise. US-003 consumes US-002's ChatMcpResources.read through the same expandChatMentions entry point that the screen's send path calls. Assert the stub's calls, record fields, envelope round-trip, ordered mixed file/resource behavior and failure continuation; demonstrate regression tests fail before implementing. The 300000-character stub-body case tests applyTotalCap independently of the pool's real per-resource truncation, so do not add a conflicting expander-side per-resource cut.",
+      "acceptanceCriteria": [
+        "[unit] expandChatMentions(\"see @docs:mem://a now\", where) calls where.resources.read once with \"docs\", where.cwd, \"mem://a\" and MENTION_FILE_MAX_CHARS.",
+        "[unit] expandChatMentions(\"see @docs:mem://a now\", where) returns one record { path: \"docs:mem://a\", status: \"attached\", note: \"2 lines\", body: \"line one\\nline two\\n\" }.",
+        "[unit] The message returned for \"see @docs:mem://a now\" parses back with parseMentionMessage to text \"see @docs:mem://a now\" and the same one record.",
+        "[unit] When read answers { content: \"abc\", isError: false, bytesPreTruncation: 5000 }, expandChatMentions returns a cut record with note 'first 3 of 5000 bytes'.",
+        "[unit] When read answers isError:true with content 'MCP resource read mem://a failed: not found\\nsecond line', expandChatMentions returns a refused record with body:\"\" and note 'not attached: MCP resource read mem://a failed: not found'.",
+        "[unit] When read answers isError:true with a single-line content of 500 x characters, the record's note is 'not attached: ' followed by exactly 200 x characters.",
+        "[unit] When read rejects with an Error whose message is boom, expandChatMentions returns a refused record with note 'not attached: boom'.",
+        "[unit] When the first read rejects with Error('boom'), a following @docs:mem://b in the same text still yields its own attached record.",
+        "[unit] expandChatMentions(\"@other:mem://a\", where) calls no read when other is not in ids.",
+        "[unit] expandChatMentions(\"@other:mem://a\", where) returns no record when other is not in ids and no file of that name exists.",
+        "[unit] With where.resources absent, expandChatMentions(\"@docs:mem://a\", where) returns no record and the message equals the text.",
+        "[unit] expandChatMentions(\"@docs:mem://a and @docs:mem://a\", where) calls read once and returns one record.",
+        "[unit] expandChatMentions(\"read @docs:mem://a.\", where) calls read exactly once with URI \"mem://a\".",
+        "[unit] expandChatMentions(\"read @docs:mem://a.\", where) returns a record with path docs:mem://a.",
+        "[unit] For \"@docs:wiki://Foo_(bar)\", when read answers isError:true for \"wiki://Foo_(bar\" and { content: \"page\", isError: false, bytesPreTruncation: 4 } for \"wiki://Foo_(bar)\", expandChatMentions calls read twice with those URIs in that order.",
+        "[unit] For \"@docs:wiki://Foo_(bar)\" with that failed stripped read and successful verbatim read, expandChatMentions returns one attached record with path docs:wiki://Foo_(bar) and body page.",
+        "[unit] For \"@docs:mem://x)\", when read answers isError:true with content 'first failure' for \"mem://x\" and isError:true for \"mem://x)\", expandChatMentions returns one refused record with path docs:mem://x and note 'not attached: first failure'.",
+        "[unit] When read answers isError:true with content \"\", the record's note is 'not attached: no reason given'.",
+        "[unit] expandChatMentions('@\"docs:mem://a b.\"', where) calls read with URI \"mem://a b.\".",
+        "[unit] expandChatMentions(\"@docs:\", where) calls no read and returns no record.",
+        "[unit] expandChatMentions(\"@docs:.\", where) calls no read and, with a committed file named docs:. absent, returns no record because the token was resolved as a file mention.",
+        "[unit] With a committed file a.txt containing x\\ny\\n in the repo, expandChatMentions(\"@a.txt @docs:mem://a\", where) returns two records in that order: the file's attached record { path: \"a.txt\", status: \"attached\", note: \"2 lines\", body: \"x\\ny\\n\" }, then the resource's attached record, preserving existing file-mention line counting after lineCount moves.",
+        "[unit] When read answers a body of 300000 characters for every URI, expandChatMentions(\"@docs:mem://a @docs:mem://b\", where) returns the first record attached and the second path-only with note 'path only: message too large'."
+      ],
+      "tags": [
+        "feature",
+        "chat",
+        "mentions",
+        "mcp"
+      ],
+      "dependencies": [
+        "US-002"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Two implementation modules and one focused test file add a specified split/strip/record branch to an already sequential expander, reuse aggregate capping and extract lineCount; no new concurrency or authorization policy is introduced."
+      },
+      "contextFiles": [
+        "packages/nax/src/chat/mentions/mention-expand.ts",
+        "packages/nax/src/chat/mentions/types.ts",
+        "packages/nax/src/chat/chat-mcp.ts",
+        "packages/nax/test/unit/chat/mentions/mention-expand.test.ts",
+        "packages/nax/test/unit/chat/mentions/mention-expand-limits.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/chat/mentions/mention-resources.ts",
+        "packages/nax/test/unit/chat/mentions/mention-expand-resources.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/src/chat/mentions/mention-expand.ts",
+          "reason": "`MentionWhere` gains `resources`; `expandToken` tries the resource branch first; `lineCount` moves to the new mention-resources module this story creates and is imported back. File-mention behaviour is unchanged."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-004",
+      "title": "Prefetch MCP resource picker rows and wire chat sends",
+      "description": "**Goal** \u2014 Add a composite mention index and wire ChatApp to list and send MCP resource mentions using host.mcp.resources.\n\n**Motivation** \u2014 Today a person who wants a resource's content in the conversation has to ask the agent to read it, spending a turn and a tool call, or copy it by hand.\n\n**Approach** \u2014 Picker rows:\nThe `@` picker's index becomes a composite: `createMentionResourceIndex(files, resources, workdir)` returns a `MentionFileIndex` whose `get()` resolves the file list exactly as before and, when the file list has `git: true`, appends one row `{ path: \"<server>:<uri>\", folder: false }` per listed resource, servers in `ids` order and each server's resources in its own order (templates are not listed).\n\nWhen the listings are requested matters, because the picker (`use-mention-menu.ts`) calls `get()` only when it opens, not again while a query is typed. So `createMentionResourceIndex` starts the listings when it is CREATED (the screen creates it once per mount, at chat start, before anyone types `@`), and `get()` never waits for a listing: it appends the rows of the listings that have already settled. The listings run ONE AFTER ANOTHER in `ids` order (the next server's `entries` is called only after the previous one settled), like the session's own provider resolution, so mounting never connects every server at once. A listing that yields a list is kept for the composite index's lifetime (one screen mount, i.e. the chat session) and never requested again. One that yields `undefined` or rejects is requested again on the next `get()`, with at most one request in flight per server. Asking again helps only for a listing that timed out or failed on a live connection: the pool keeps a failed connect for the rest of the session, so such a server stays without rows. A listing that settles while the picker is open shows its rows the next time the picker opens; `use-mention-menu.ts` is not changed.\n\nRows are filtered and applied by the existing `filterMentionRows` / `applyMentionRow`, unchanged. Because a bare `@` (empty query) keeps only rows with no `/` after the folder prefix, a resource row whose URI contains `/` is shown once the person types at least one character of it (for example `@d`), not on the bare `@`.\n\nIntegration:\n- `ChatApp` \u2014 `packages/nax/src/tui/chat/ChatApp.tsx`: the send path's `where` gains the resources only when present, as a conditional spread (`...(host.mcp?.resources ? { resources: host.mcp.resources } : {})`), so a host without MCP passes the same `where` as today; and `useMentionMenu`'s `indexFor` becomes `(dir) => createMentionResourceIndex(_chatAppDeps.mentionFileIndex(dir), host.mcp?.resources, dir)`.\n- `prepareImageSend(input)` \u2014 `packages/nax/src/tui/chat/image-send.ts`; passes `input.where` on to the expander.\n\n`chat-mcp.ts` already holds the pool and the providers it builds; `ChatHost.mcp` already carries `ChatMcpState` to the screen, so no host wiring changes.\n\n- `packages/nax/src/tui/chat/ChatApp.tsx` \u2014 `imagePrepare`'s `where` gains `resources` by conditional spread, only when `host.mcp?.resources` is present; `useMentionMenu`'s `indexFor` wraps the file index in `createMentionResourceIndex`.\n- `packages/nax/src/chat/mentions/index.ts` \u2014 exports `createMentionResourceIndex`.\n- `packages/nax/src/chat/index.ts` \u2014 re-exports `createMentionResourceIndex` and the `ChatMcpResources` type.\n\n**Scope** \u2014 In: new mention-resource-index.ts, its unit tests, ChatApp's two integration seams, explicit barrel exports, and screen-level send/picker/no-MCP regression tests in chat-app-resource-mentions.test.tsx. Out: pool/facade implementation (US-001/002), resource parsing/record logic (US-003), docs (US-005), changes to use-mention-menu.ts, filterMentionRows, applyMentionRow or mentionQueryAt. Resource templates: the picker lists no template rows and nothing fills in a template; a typed URI is read as typed. Resource rows in the `@` picker when git produced no file list (`git: false`): the picker keeps today's `no file list from git` line. Resource subscriptions and `notifications/resources/list_changed`: a listed resource set is kept for the session.\n\n**Interface** \u2014 `createMentionResourceIndex(files, resources, workdir)` returns a `MentionFileIndex`; `MentionFileIndex.get(): Promise<MentionFileList>`. Resource rows have `{ path: \"<server>:<uri>\", folder: false }`. The index consumes ChatMcpResources.ids and entries(serverId, workdir); the send path passes that same surface to the expander through optional MentionWhere.resources.\n\nVerification setup: Index ACs build `createMentionResourceIndex(files, resources, \"/w\")` with `files` a stub `MentionFileIndex` whose `get` resolves `{ git: true, rows: [{ path: \"a.txt\", folder: false }] }` and `resources` a stub with `ids` `[\"docs\"]` and an `entries` spy, unless an AC says otherwise. Use controlled pending promises to prove constructor-time starts, serial server progression, nonblocking get, successful-list retention and at-most-one in-flight retry. US-004 consumes US-002's ChatMcpResources and US-003's expander: mount ChatApp with host.mcp.resources stubs, type and submit at the prompt, and assert read/entries calls and host.send's parsed message. For picker integration stub _chatAppDeps.mentionFileIndex as chat-mention-picker.test.tsx does, let prefetch settle before the first @do, then press tab and inspect the prompt. Preserve real expandChatMentions on the resource-send path; spy through it for the no-MCP where-key regression. The screen tests run under the package's test:ui. Demonstrate regressions fail against the baseline.",
+      "acceptanceCriteria": [
+        "[unit] Creating createMentionResourceIndex(files, resources, \"/w\") calls entries(\"docs\", \"/w\") once before any get() call.",
+        "[unit] With ids [\"docs\", \"tickets\"], creating the index calls entries for docs only before the docs listing settles.",
+        "[unit] With ids [\"docs\", \"tickets\"], entries for tickets is called once after the docs listing settles.",
+        "[unit] While entries has not settled, get() resolves { git: true, rows: [{ path: \"a.txt\", folder: false }] }.",
+        "[unit] After entries(\"docs\", \"/w\") resolves [{ uri: \"mem://a\", name: \"a\" }], the next get() resolves rows a.txt then { path: \"docs:mem://a\", folder: false }.",
+        "[unit] Once entries resolves a list, three further get() calls make no further entries call.",
+        "[unit] When entries resolves undefined, the next get() adds no resource row.",
+        "[unit] When entries resolves undefined, the next get() calls entries a second time.",
+        "[unit] When entries rejects, get() still resolves the file rows.",
+        "[unit] When entries rejects, the next get() calls entries again.",
+        "[unit] After a first entries resolves undefined, two get() calls made before the second entries request settles make exactly one more entries call between them.",
+        "[unit] With ids [\"docs\", \"tickets\"] and both listings resolved, resource rows list every docs: row before every tickets: row, each server's rows in the order its entries returned them.",
+        "[unit] With resources undefined, get() resolves exactly the file index's list.",
+        "[unit] When the file index resolves { git: false, rows: [] }, get() resolves { git: false, rows: [] } even after entries resolves a list.",
+        "[unit] When the file index's get rejects, the composite get() rejects with the same error.",
+        "[integration] With ChatApp mounted and host.mcp.resources.ids equal to [\"docs\"] and a read spy answering { content: \"hello\", isError: false, bytesPreTruncation: 5 }, typing @docs:mem://a hi and pressing return makes host.send receive a message whose parseMentionMessage records are exactly one record { path: \"docs:mem://a\", status: \"attached\", body: \"hello\" }.",
+        "[integration] In that ChatApp resource-send setup, typing @docs:mem://a hi and pressing return calls read with the screen's cwd as its workdir.",
+        "[integration] With ChatApp mounted, _chatAppDeps.mentionFileIndex stubbed as chat-mention-picker.test.tsx does to resolve { git: true, rows: [] }, and host.mcp.resources.ids equal to [\"docs\"] with entries answering [{ uri: \"mem://a\", name: \"a\" }], entries is called once at mount before anything is typed.",
+        "[integration] In that picker setup, after the entries promise resolves, typing @do to open the picker for the first time draws a picker row docs:mem://a.",
+        "[integration] In that picker setup, pressing tab on docs:mem://a leaves a prompt whose text starts with @docs:mem://a.",
+        "[integration] With ChatApp mounted and host.mcp undefined, typing @docs:mem://a hi and pressing return makes host.send receive exactly @docs:mem://a hi.",
+        "[integration] With ChatApp mounted and host.mcp undefined, typing @docs:mem://a hi and pressing return calls the screen's expander with a where that has no resources key."
+      ],
+      "tags": [
+        "feature",
+        "chat",
+        "tui",
+        "mcp",
+        "mentions"
+      ],
+      "dependencies": [
+        "US-002",
+        "US-003"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "Adds asynchronous constructor prefetch, ordered per-server caching/retries and nonblocking snapshots, integrated with React mount/send/completion behavior and exact no-MCP compatibility."
+      },
+      "contextFiles": [
+        "packages/nax/src/chat/mentions/mention-files.ts",
+        "packages/nax/src/tui/chat/use-mention-menu.ts",
+        "packages/nax/src/tui/chat/ChatApp.tsx",
+        "packages/nax/test/ui/chat/chat-app-mentions.test.tsx",
+        "packages/nax/test/ui/chat/chat-mention-picker.test.tsx"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/chat/mentions/mention-resource-index.ts",
+        "packages/nax/test/unit/chat/mentions/mention-resource-index.test.ts",
+        "packages/nax/test/ui/chat/chat-app-resource-mentions.test.tsx"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/src/tui/chat/ChatApp.tsx",
+          "reason": "`imagePrepare`'s `where` gains `resources` by conditional spread, only when `host.mcp?.resources` is present; `useMentionMenu`'s `indexFor` wraps the file index in `createMentionResourceIndex`."
+        },
+        {
+          "path": "packages/nax/src/chat/mentions/index.ts",
+          "reason": "exports `createMentionResourceIndex`."
+        },
+        {
+          "path": "packages/nax/src/chat/index.ts",
+          "reason": "re-exports `createMentionResourceIndex` and the `ChatMcpResources` type."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-005",
+      "title": "Document chat resource mentions and both package changes",
+      "description": "**Goal** \u2014 Document @server:uri in the chat guide and record the pool and chat additions in their existing unreleased changelogs.\n\n**Motivation** \u2014 Today a person who wants a resource's content in the conversation has to ask the agent to read it, spending a turn and a tool call, or copy it by hand.\n\n**Approach** \u2014\n- `docs/guides/chat.md` \u2014 the `## Writing messages` table gains a `@server:uri` row: attaches one MCP resource, which servers qualify (those whose resources the agent may read), and that the `@` menu lists them.\n- `packages/nax-agent/CHANGELOG.md` \u2014 under the existing `## [Unreleased]`, `### Added`: `McpPool.resourceEntries`, the structured resource listing.\n- `packages/nax/CHANGELOG.md` \u2014 under the existing `## Unreleased`, an `### Added` entry: `@server:uri` MCP resource mentions in nax chat and their picker rows.\n\n**Scope** \u2014 In: only the three specified Markdown files, reviewed against the implemented behavior. Out: runtime code and tests (US-001 through US-004), release/version changes, MCP prompt commands, and changes to unrelated guides. This binding story spans root docs and two packages and therefore omits workdir.\n\n**Interface** \u2014 Documentation only: `@server:uri` attaches one MCP resource; `McpPool.resourceEntries` supplies its structured listing. No runtime interface changes in this story.\n\n**No-test:** documentation only; no code loads these files.",
+      "acceptanceCriteria": [
+        "[review] docs/guides/chat.md, ## Writing messages table: a @server:uri row says it attaches one MCP resource and that the @ menu lists the resources of servers whose resources the agent may read.",
+        "[review] packages/nax-agent/CHANGELOG.md, ## [Unreleased], ### Added: an entry describes McpPool.resourceEntries.",
+        "[review] packages/nax/CHANGELOG.md, ## Unreleased, ### Added: an entry describes @server:uri MCP resource mentions in nax chat."
+      ],
+      "tags": [
+        "documentation",
+        "changelog",
+        "chat",
+        "mcp"
+      ],
+      "dependencies": [
+        "US-001",
+        "US-002",
+        "US-003",
+        "US-004"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "simple",
+        "testStrategy": "no-test",
+        "reasoning": "Three small Markdown edits describe behavior delivered by upstream stories and require review rather than executable tests.",
+        "noTestJustification": "Documentation-only edits to the chat guide and two changelogs; no code loads these files and no runtime behavior changes. The binding spec explicitly requires this story and review criteria."
+      },
+      "contextFiles": [
+        "docs/guides/chat.md",
+        "packages/nax-agent/CHANGELOG.md",
+        "packages/nax/CHANGELOG.md"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "docs/guides/chat.md",
+          "reason": "the `## Writing messages` table gains a `@server:uri` row: attaches one MCP resource, which servers qualify (those whose resources the agent may read), and that the `@` menu lists them."
+        },
+        {
+          "path": "packages/nax-agent/CHANGELOG.md",
+          "reason": "under the existing `## [Unreleased]`, `### Added`: `McpPool.resourceEntries`, the structured resource listing."
+        },
+        {
+          "path": "packages/nax/CHANGELOG.md",
+          "reason": "under the existing `## Unreleased`, an `### Added` entry: `@server:uri` MCP resource mentions in nax chat and their picker rows."
+        }
+      ],
+      "workdirSource": "defaulted"
+    }
+  ],
+  "analysis": "Goal and delivery: G18 step 2b-i adds @server:uri resource attachments to the nax chat TUI, using the chat agent's existing MCP pool and existing <nax-mentions> records. Completion means structured pool listing, provider-gated chat resource access, ordered resource/file expansion, nonblocking resource picker rows, screen-level send/completion integration, and the specified documentation. Exactly US-001 through US-005 are retained; US-005 is a binding documentation-only story despite the generic prohibition on documentation stories. US-005 spans root documentation and two packages, so it intentionally has no workdir. Navigation: codebase-memory MCP tools were unavailable in this environment; findings below came from direct reads and text searches, not an indexed graph. No application code was changed or tests executed while drafting this PRD.\n\nArchitecture and conventions: this is an existing Bun-workspace TypeScript ESM monorepo, not greenfield. The dependency direction remains nax-ai -> nax-agent -> nax; nax consumes the shared MCP implementation via @nathapp/nax-agent/mcp, never relative cross-package imports. packages/nax-agent/src/mcp/index.ts:1 documents that MCP is a separate entry and must not be loaded by the root entry; :21-52 exports McpPool, McpServerCallResult and McpResourceList, but not McpResourceInfo or the proposed McpResourceListing. Use McpResourceList[\"resources\"][number] in nax when naming a resource element. packages/nax-agent/src/mcp/types.ts:56-76 defines the resource URI/name vocabulary and ordered resources/templates arrays. packages/nax-agent/src/mcp/server-types.ts:22-35 defines content, isError, bytesPreTruncation and optional dispatch; :49-51 supplies the connection's optional structured listResources and readResource verbs. Preserve these types, the three existing resource operations and provider gating. Read docs/architecture/ARCHITECTURE.md before implementation; use exported _deps seams for external effects, existing errorMessage helpers, explicit named exports, strict types, #src imports and .ts extensions on relative shipped nax-agent imports. nax-agent shipped code must remain Node-compatible without Bun APIs; nax's file operations retain their existing implementation.\n\nUS-001 findings and impact: packages/nax-agent/src/mcp/pool-resources.ts:27 defines McpResourceOperations with resources/listResources/readResource; :105 implements sendResource's AbortController/cancellableDelay/Promise.race/finally deadline pattern, and :128 creates the resource operations. Add a separate internal McpResourceListing interface and return the intersection from createResourceOperations rather than widening the original three-operation capability. packages/nax-agent/src/mcp/pool.ts:58 currently extends only Partial<McpResourceOperations>; :425 memoizes connections by server and workdir; :447-450 already creates and spreads the operations, so the new resourceEntries member naturally reaches createMcpPool's result. The new structured listing returns the original resource/template list, not formatted text, with a single connection.listResources dispatch and its own cleaned-up deadline. Unknown server, failed connect, missing capability or verb, thrown/rejected listing, and deadline all yield undefined. Do not route through tool call replay machinery, retry a dispatched list, invalidate a successful connection merely for a listing failure, or alter existing formatted list/read answers. Pool entry caches failed opens for the session; connect retry configuration is separate from resource request dispatch. The default pool interface remains optional to support old custom pools. Regression coverage exists in packages/nax-agent/test/unit/mcp/pool-resources.test.ts:1-220, including call budgets, formatting, byte caps, failures and no re-dispatch; extend behavior in a new pool-resource-entries.test.ts instead of overloading that file. packages/nax-agent/test/helpers/mcp-pool-fakes.ts:8-62 supplies stdioServer, fakeConnection, close tracking and exit events; its baseline intentionally omits resource methods. packages/nax-agent/test/unit/mcp/connect.test.ts:1-39 demonstrates restoring _mcpTransportDeps.create and closing in-memory fixture transports. packages/nax-agent/test/helpers/mcp-servers.ts:66-173 already supports ordered resource lists, optional templates and reads through inMemoryServer's fifth argument; reuse that fixture for the required real-connector integration, configured as a URL server so no subprocess/network is needed.\n\nUS-002 findings and impact: packages/nax/src/chat/chat-mcp.ts:45 defines ChatMcpState; :90-151 merges enabled config/catalog servers, rejects reserved ids, preserves server row order, attaches only locked catalog entries, creates one shared pool and providers, and exposes live diagnostics/events/withheld state with idempotent close. The lock is read once near session construction and supplied to providers through a closure; do not reload it mid-session. Add ChatMcpResources and an optional resources field only when the attached set produced a pool. ids must describe attached servers rather than every diagnostics row: an unlocked catalog server can appear in servers but must not appear in resources.ids. Reuse the already-created pool/providers and configured per-server timeout. On every entries/read call find the provider by server id and await tools(workdir), checking returned localName values; never reconstruct approval logic from config/lock/capability flags. packages/nax-agent/src/mcp/provider.ts:104-149 performs live tool resolution and lock/allowedTools selection; :236 requires all three existing resource operations and binds them to their pool; :317 implements resource-tool gating by admitted own tools, allowedTools, shadowed names and live resources capability. This code is authoritative and unchanged; resourceEntries must not become a fourth requirement in resourcePoolOf. The chat refusal text is exactly MCP server \"<id>\" offers no mentionable resources, with isError true and an accurate UTF-8 bytesPreTruncation. Missing providers, unavailable local names or rejected tools() fail closed without pool dispatch. entries returns only the structured list's resources array and resolves undefined for any failure or legacy pools lacking resourceEntries. read forwards the pool result unchanged when admitted and should return error-as-data rather than reject; the expander still guards a broken/custom adapter. Import McpServerCallResult and McpResourceList directly from @nathapp/nax-agent/mcp because nax's compatibility barrel uses different names. Existing tests and seams in packages/nax/test/unit/chat/chat-mcp.test.ts:1-75 show _chatMcpDeps restoration, fake pool/config/catalog construction, while :114-191 pins server attachment, retries and lifetime. The new tests must include real-provider lock admission with all three original resource operations present, not a misleading half-implemented fake. This is access-control work and uses three-session-tdd.\n\nUS-003 findings and impact: packages/nax/src/chat/mentions/mention-expand.ts:27 defines MentionWhere; :141 processes findMentionTokens sequentially and builds one envelope; :159 currently locates files before deduping by canonical real path, then applies repository and git-ignore boundaries. Add the resource branch before locate without changing file ordering, canonical dedup, punctuation lookup priority, path safety or image behavior. Thread optional resources from MentionWhere into expansion context; only ids in that attached resource surface are recognized. Resource dedup uses the stripped server:uri key, distinct from canonical disk identity; do not let a resource key suppress an unrelated file. Files try verbatim names before stripping punctuation; resources deliberately do the opposite, with a single verbatim fallback only after stripping changed the URI and the first answer has isError true. Rejections never trigger this fallback. Quoting preserves URI punctuation but does not escape the attached-server namespace. Empty URI after stripping falls through to the exact old file path resolution. packages/nax/src/chat/mentions/types.ts:9-20 defines reusable record/status fields, :69-71 supplies 100000 characters per mention and 400000 total characters. Resources pass MENTION_FILE_MAX_CHARS to the pool as maxBytes (not a new character truncator); pool byte-length metadata decides cut versus attached, while the existing applyTotalCap at mention-expand.ts:339 is shared by file and resource bodies. The 300000-character stub-body acceptance test intentionally isolates aggregate capping from the real pool's per-resource cap: do not add a second expander truncation that changes this test's first attached record. Move lineCount unchanged from mention-expand.ts:348 into new mention-resources.ts, importing it back for files. The new helpers must be type-import-only leaves; mention-expand imports them, never the reverse. Server error text is untrusted: only the first line, at most 200 characters, belongs in the refused note, and an empty first line produces no reason given. Use the established errorMessage helper for rejected reads and continue with later tokens. The binary formatter already belongs to the pool; no resource is converted into an image. packages/nax/src/chat/mentions/mention-envelope.ts:40-53 already serializes escaped record attributes with length-delimited bodies and parses typed text plus records; no envelope or status changes are needed. Existing unit suites packages/nax/test/unit/chat/mentions/mention-expand.test.ts:1-180 and mention-expand-limits.test.ts:1-180 cover filesystem seams, exact file behavior, repo safety, folders, per-file and aggregate limits. New resource tests exercise expandChatMentions with stub ChatMcpResources rather than only isolated helpers, including envelope round-trip and mixed real-file records.\n\nUS-004 findings and impact: packages/nax/src/chat/mentions/mention-files.ts:96 builds the existing per-cwd file index with five-second caching and shared in-flight git lookup. Wrap, do not replace, this index in createMentionResourceIndex; continue to propagate file failures and retain git:false semantics even if resources have listed successfully. packages/nax/src/tui/chat/use-mention-menu.ts:141 constructs indexFor once using lazy useState at mount; :146-163 asks get only on a closed-to-open picker transition, not on each edit. This makes constructor-time resource prefetch essential: do not defer the first list to get(), await listing in get(), or change the hook to poll. Prefetch is one-at-a-time in ids order, advancing after failure as well as success; track per-server pending, successful-list (including an empty list), and retryable-undefined states. Never launch all initial servers with Promise.all. Retry unsuccessful listings on subsequent get calls with at most one request per server in flight, without re-fetching successful lists during the composite's lifetime. File rows precede resource rows, whose server and per-server ordering is retained regardless of settlement timing. get appends only currently settled successful rows; late results appear on the next picker opening rather than pushing live rows into an open menu. packages/nax/src/tui/chat/mention-menu.ts:103 and :163 already filter rows and apply completion using the file-row shape. Empty queries deliberately exclude paths with interior slashes, so mem:// resource rows appear after a nonempty query such as @do, not necessarily a bare @. Preserve filterMentionRows, applyMentionRow and mentionQueryAt exactly. packages/nax/src/tui/chat/ChatApp.tsx:130-138 exposes _chatAppDeps; :461 passes the file-index factory into useMentionMenu; :770 prepares the send's where. Change those two screen seams to the composite index factory and conditional resources spread. packages/nax/src/tui/chat/image-send.ts:91-98 already carries input.where through expansion, with images:true added only when supported, so it needs no edit. packages/nax/src/chat/resources.ts:15 and chat-host-types.ts:99 already carry ChatMcpState to ChatHost.mcp; no host or command wiring is necessary. The barrels at packages/nax/src/chat/mentions/index.ts:1-19 and packages/nax/src/chat/index.ts:68-75,125-150 need explicit exports for the factory and ChatMcpResources type. packages/nax/test/ui/chat/chat-app-mentions.test.tsx:154-184 pins expansion arguments and exact plain/no-MCP send behavior; packages/nax/test/ui/chat/chat-mention-picker.test.tsx:151-190 provides the factory spy and real keypress/render patterns. Reuse available shared helpers, restore spies and clean up mounts, and add the new screen test file without replacing the real expander with a fake in the resource-send integration. UI tests must run in the package's test:ui phase rather than being mistaken for unit tests. Constructor-time background scheduling plus screen wiring makes this a complex concurrency/integration story.\n\nUS-005 findings and impact: docs/guides/chat.md:77-88 contains the Writing messages table and existing @path row; add the resource row next to it. packages/nax-agent/CHANGELOG.md:7-23 already has [Unreleased]/Added with the 2a resource operations; add the structured resourceEntries change there. packages/nax/CHANGELOG.md:11 begins Unreleased; create/reuse its Added subsection inside that release rather than accidentally editing an older release. This story changes only the three specified Markdown files and is reviewed, with no runtime tests.\n\nCompatibility, risks and migration: delivery is additive and ordered US-001 -> US-002 -> US-003 -> US-004, then US-005 after all four. Custom McpPool fakes written before resourceEntries must still typecheck and return no picker entries; no new top-level export name or API-name snapshot entry is introduced. No config, lock, transcript, status, provider or host migration is required. The one intentional namespace compatibility change is that an attached id followed by colon and a nonempty URI wins over a disk filename, even when quoted; unattached ids and absent resources retain normal file resolution. Highest risks are bypassing provider approval with a raw pool call, confusing attached ids with display-only catalog rows, freezing live tools state, accidentally widening resourcePoolOf, duplicating dispatched list/read requests, URI punctuation/fallback/dedup ordering, using character length for byte notes, leaking multiline server errors into transcript notes, blocking the first picker opening on slow servers, or unhandled background rejections/timers. Successful listing cache is per screen mount, not global or invalidated by notifications; failed connect cache remains the pool's own policy. Preserve file/image/transcript and no-MCP behavior as explicit regressions.\n\nVerification plan (not acceptance gates): use the new expected test files and existing _deps/in-memory fixture seams, and demonstrate regression tests fail against old behavior before implementation. Run targeted Bun tests with explicit paths/timeouts, never bare bun test or bun run nax. US-001 also needs package-local typecheck, check:all and check:api; the exported-name snapshot must stay unchanged. US-002/003/004 need nax package-local typecheck and check:all, with screen coverage through test:ui. The binding acceptance criteria remain in their original stories; criteria derived from the failure table are assigned to the same owning layers. No extra hardening story is introduced, and no release/version bump belongs to this feature.\n\nRefine-pass audit: re-read the pool deadline/operation factory, provider resourcePoolOf/builtinResourceTools, createChatMcp, expander/token/file cap and lineCount paths, picker mount/get scheduling, ChatApp where construction, existing resource test fixtures and chat guide. All 61 explicit spec acceptance bullets remain in their original stories (US-001:9, US-002:15, US-003:19, US-004:15, US-005:3); compound bullets were split without removing any assertion or regression qualifier. All six failure-table rows are represented. The ten feature-level exclusions remain verbatim, all binding dependencies remain exact, every referenced dependency exists, all spec-recommended context files fit within five per story, and no created file appears as its own context. US-001 now spells out observable before/after equality for all three existing operations, retaining the same-connection/as-before anchors. US-002's listTools fixture explicitly returns one named tool rather than a scalar; its optional pool compatibility and fail-closed checks remain. US-003's mixed-file assertion now pins the existing two-line file record after extracting lineCount; its oversize-resource check uses a concrete pool-truncated answer at the specified facade seam, not a new real-pool integration requirement. US-004's screen assertion explicitly matches a record subset so the required existing note field is not accidentally forbidden. US-005 now reviews the negative eligibility case in documentation as well as the three original review assertions. US-001 through US-004 already have negative runtime paths; US-005 remains documentation-only/no-test. US-002 is medium because one existing implementation module delegates established provider policy, with mandatory strict three-session security isolation retained; US-003 is medium/tdd-simple because it extends the existing sequential loop and extracts pure helpers without introducing concurrency. US-004 remains complex/lite because constructor-time sequential prefetch, overlapping retry state and React send/completion integration warrant it. No description overrides an AC: resource total capping still deliberately accepts the 300000-character stub body unchanged before aggregate capping, old files retain existing resolution semantics, and the picker never waits for resource listing or changes its hook.",
+  "outOfScope": [
+    "MCP prompts as `/server:prompt` commands (G18 step 2b-ii, a separate later feature).",
+    "Resource templates: the picker lists no template rows and nothing fills in a template; a typed URI is read as typed.",
+    "Resource rows in the `@` picker when git produced no file list (`git: false`): the picker keeps today's `no file list from git` line.",
+    "Image content inside a resource: an image or other blob is attached as the pool's `[binary content, <n> bytes, not shown]` text, never as an image attachment.",
+    "Resource subscriptions and `notifications/resources/list_changed`: a listed resource set is kept for the session.",
+    "A file whose name starts with an attached server id followed by `:`: the resource mention wins; quoting does not change this.",
+    "Resource mentions in `nax agents run`, the ACP agent, koda, or any surface other than the nax chat TUI.",
+    "Any change to the MCP lock format, `nax mcp lock`, 2a's provider gating, or the `<nax-mentions>` envelope format.",
+    "A new status value in `MentionStatus`: resource records reuse `attached`, `cut`, `refused` and `path-only`.",
+    "A new export name from `@nathapp/nax-agent/mcp`: `McpResourceListing` stays internal to the package, reachable only as a member of the exported `McpPool` type."
+  ],
+  "routingProfile": "native-codex-ds"
+}
