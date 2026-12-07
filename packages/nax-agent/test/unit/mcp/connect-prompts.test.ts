@@ -22,12 +22,7 @@ import type {
   McpTransportConfig,
 } from "#src/mcp/types";
 import { assertCaughtInstanceOf } from "#test/helpers/index";
-import {
-  type FixturePrompts,
-  type FixtureResources,
-  type InMemoryFixture,
-  inMemoryServer,
-} from "#test/helpers/mcp-servers";
+import { type FixturePrompts, type FixtureResources, inMemoryServer } from "#test/helpers/mcp-servers";
 
 const CONFIG: McpTransportConfig = { kind: "http", url: "http://fixture.invalid/mcp", headers: {} };
 const SIGNAL = new AbortController().signal;
@@ -334,10 +329,7 @@ describe("connectMcpServer prompts", () => {
 });
 
 /** The prompts fixture reached through the real `connectMcpServer`, so its forwarding is what runs. */
-async function connectViaServerLayer(prompts: FixturePrompts): Promise<{
-  fixture: InMemoryFixture;
-  connection: Awaited<ReturnType<typeof connectMcpServer>>;
-}> {
+async function connectViaServerLayer(prompts: FixturePrompts) {
   const fixture = await inMemoryServer([], 1000, undefined, undefined, undefined, prompts);
   serve(fixture);
   const connection = await connectMcpServer({
@@ -350,24 +342,24 @@ async function connectViaServerLayer(prompts: FixturePrompts): Promise<{
     clientName: "t",
   });
   cleanups.push(() => connection.close());
-  return { fixture, connection };
+  return connection;
 }
 
 describe("connectMcpServer over the fixture server", () => {
   test("AC-17: the fixture's prompts capability reaches the server layer as true", async () => {
-    const { connection } = await connectViaServerLayer(REVIEW);
+    const connection = await connectViaServerLayer(REVIEW);
     expect(connection.prompts).toBe(true);
   });
 
   test("AC-18: getPrompt resolves the fixture's own messages", async () => {
-    const { connection } = await connectViaServerLayer(REVIEW);
+    const connection = await connectViaServerLayer(REVIEW);
     expect(await connection.getPrompt?.("review", { file: "a.ts" }, { timeoutMs: 1000 })).toStrictEqual({
       messages: [{ role: "user", content: { type: "text", text: "Review a.ts" } }],
     });
   });
 
   test("listPrompts through the server layer resolves the fixture's listing", async () => {
-    const { connection } = await connectViaServerLayer(REVIEW);
+    const connection = await connectViaServerLayer(REVIEW);
     const list = await connection.listPrompts?.({ timeoutMs: 1000 });
     expect(list?.map((entry) => entry.name)).toEqual(["review", "hello"]);
   });
