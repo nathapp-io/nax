@@ -32,7 +32,7 @@ import {
 import { _mcpLoginDeps, runMcpLoginCommand } from "@/cli/mcp-login";
 import type { McpServerConfig } from "@/config";
 import type { McpOAuthEntry } from "@/mcp";
-import { mcpCredentialsPath, readMcpOAuthEntry, writeMcpOAuthEntry } from "@/mcp/oauth-store";
+import { _oauthStoreDeps, mcpCredentialsPath, readMcpOAuthEntry, writeMcpOAuthEntry } from "@/mcp/oauth-store";
 
 const SERVER_ID = "s";
 /** A trusted, existing directory: `test/preload.ts` trusts the filesystem root, which covers it. */
@@ -208,6 +208,54 @@ function foreignRedirectEntry(): McpOAuthEntry {
   };
 }
 
+/** A store write held open, so a test can cancel the sign-in in the middle of it. */
+interface HeldStoreWrite {
+  /** Resolves once the login has reached the write. */
+  readonly reached: Promise<void>;
+  /** Let the write continue, with whatever cancellation arrived while it was held. */
+  release(): void;
+  /** Whether the writer was reached after the release, within the window a write would land in. */
+  landed(): Promise<boolean>;
+}
+
+/**
+ * Hold the store write's own wait — the directory it creates before it can replace the file — and
+ * record whether the replacement is ever attempted.
+ *
+ * The write continues on its own after `release()`: the login has already ended by then, which is
+ * exactly the ordering under test. `landed()` waits a bounded window, far longer than a released
+ * write needs, because a write that must not happen has no positive event to await.
+ */
+function holdStoreWrite(windowMs = 250): HeldStoreWrite {
+  const reached = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  const wrote = Promise.withResolvers<void>();
+  const mkdir = _oauthStoreDeps.mkdir;
+  const writeFileAtomic = _oauthStoreDeps.writeFileAtomic;
+  _oauthStoreDeps.mkdir = async (dir) => {
+    reached.resolve();
+    await released.promise;
+    await mkdir(dir);
+  };
+  _oauthStoreDeps.writeFileAtomic = async (path, text, opts) => {
+    wrote.resolve();
+    return await writeFileAtomic(path, text, opts);
+  };
+  return {
+    reached: reached.promise,
+    release: () => released.resolve(),
+    landed: async () => {
+      const expired = Promise.withResolvers<false>();
+      const timer = setTimeout(() => expired.resolve(false), windowMs);
+      try {
+        return await Promise.race([wrote.promise.then(() => true), expired.promise]);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  };
+}
+
 describe("nax mcp login failures (US-011)", () => {
   withDepsRestore(_mcpLoginDeps);
 
@@ -320,6 +368,8 @@ describe("nax mcp login failures (US-011)", () => {
   });
 
   describe("a cancelled sign-in", () => {
+    withDepsRestore(_oauthStoreDeps);
+
     /** Start a login that waits for a browser that never comes, and abort it while it waits. */
     async function abortWhileWaiting(): Promise<string> {
       const controller = new AbortController();
@@ -385,6 +435,32 @@ describe("nax mcp login failures (US-011)", () => {
         failed: true,
         stored: seeded,
       });
+    });
+
+    test("a cancellation while the store writes leaves the previous session in place", async () => {
+      const seeded = origin.seedEntry();
+      await writeMcpOAuthEntry(SERVER_ID, seeded);
+      // Hold the store's own wait — the directory it creates before it can replace the file — so the
+      // cancellation lands in the window between the sign-in's last check and the replacement.
+      const write = holdStoreWrite();
+      _mcpLoginDeps.openUrl = testBrowser().open;
+      stubConfig();
+      const controller = new AbortController();
+      const running = runMcpLoginCommand(WORKDIR, SERVER_ID, { signal: controller.signal });
+      // The callback came back and the tokens were obtained: this is the commit, and its first await.
+      await write.reached;
+      controller.abort();
+      // The command has already reported the cancellation when the held write is released: the very
+      // ordering that used to let a session land after the person was told it did not.
+      await running;
+      const reported = failed();
+      write.release();
+
+      expect({
+        reported,
+        landed: await write.landed(),
+        stored: await readMcpOAuthEntry(SERVER_ID, origin.mcpUrl),
+      }).toEqual({ reported: true, landed: false, stored: seeded });
     });
   });
 
@@ -468,6 +544,28 @@ describe("nax mcp login failures (US-011)", () => {
       // a person reading this command, so it is held to the same rule as the lines nax writes.
       const printed = [...stdout, ...stderr, ...warnings];
       expect(printed.filter((line) => secrets.some((secret) => line.includes(secret)))).toEqual([]);
+    });
+
+    test("a refused code exchange that answers HTTP 200 still echoes nothing", async () => {
+      // The same quoting server, refusing through a *successful* answer: the SDK reads an OAuth error
+      // document out of an HTTP 200 token response (it tries the body as tokens, sees `error` and
+      // throws the description), so the boundary has to reduce the answer on its body's shape rather
+      // than on its status (branch fix B1).
+      origin = await startOrigin({ rejectCodeExchange: true, tokenErrorStatus: 200 });
+      const browser = await login();
+      const callback = new URL(browser.callbacks[0] ?? "");
+      const code = callback.searchParams.get("code") ?? "";
+      const secrets = [code, presentedVerifier()];
+      const printed = [...stdout, ...stderr, ...warnings];
+
+      expect({
+        // Non-vacuous: the refusal really arrived as a 200, and it really quoted a value this case
+        // checks for.
+        status: origin.tokenRefusalStatuses.at(-1),
+        echoed: origin.tokenErrors.some((text) => secrets.some((secret) => secret.length > 0 && text.includes(secret))),
+        failed: failed(),
+        leaks: printed.filter((line) => secrets.some((secret) => secret.length > 0 && line.includes(secret))),
+      }).toEqual({ status: 200, echoed: true, failed: true, leaks: [] });
     });
 
     test("a callback's error parameter cannot carry terminal control characters", async () => {

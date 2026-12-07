@@ -285,9 +285,10 @@ async function runSignIn(
   }
   await redeemCode(provider, serverId, url, callback, fetchFn);
   // Nothing is committed once this sign-in has been ended: a deadline that fired while the exchange
-  // was in flight must not leave a session behind.
+  // was in flight must not leave a session behind. The store write checks the same thing again at the
+  // last moment before it replaces the file, because its own read and directory creation wait too.
   signIn.scope.throwIfSettled();
-  await commitSignIn(provider, serverId, url, signIn.listener.redirectUri);
+  await commitSignIn(signIn, provider, { serverId, url });
 }
 
 /**
@@ -357,13 +358,17 @@ async function openInBrowser(serverId: string, authorizationUrl: URL): Promise<v
  * Write what this sign-in obtained to the store — the tokens, the client the authorization server
  * registered, the issuer and the redirect URI — in ONE write, and only once the exchange succeeded.
  * A sign-in that fails before this point leaves the previous session exactly as it was.
+ *
+ * The write is the sign-in's last step and stays part of it: {@link writeMcpOAuthEntry} carries
+ * `signIn.scope.signal`, so a cancellation that arrives while this write waits on the filesystem
+ * refuses it instead of storing a session the person was already told was abandoned.
  */
 async function commitSignIn(
+  signIn: SignIn,
   provider: ReturnType<typeof createStoreOAuthProvider>,
-  serverId: string,
-  url: string,
-  redirectUri: string,
+  target: { readonly serverId: string; readonly url: string },
 ): Promise<void> {
+  const { serverId, url } = target;
   const tokens = await provider.tokens();
   if (tokens === undefined) {
     throw new NaxError(`mcp server ${serverId}: the authorization server issued no tokens`, "MCP_LOGIN_NO_TOKENS", {
@@ -375,13 +380,13 @@ async function commitSignIn(
   const issuer = await signInIssuer(provider);
   const entry: McpOAuthEntry = {
     url,
-    redirectUri,
+    redirectUri: signIn.listener.redirectUri,
     savedAt: new Date().toISOString(),
     tokens: { ...tokens },
     ...(clientInformation === undefined ? {} : { clientInformation: { ...clientInformation } }),
     ...(issuer === undefined ? {} : { issuer }),
   };
-  await writeMcpOAuthEntry(serverId, entry);
+  await writeMcpOAuthEntry(serverId, entry, { signal: signIn.scope.signal });
 }
 
 /** The authorization server this sign-in resolved, as the store records it. */

@@ -345,4 +345,33 @@ describe("an authorization server that quotes what it was sent (US-009 AC-7)", (
       leaks: spokenText.filter((text) => text.includes(SECRET)),
     }).toEqual({ echoed: true, failed: true, spoken: true, leaks: [] });
   });
+
+  test("a refusal answered HTTP 200 leaks the secret just as little", async () => {
+    setSecret(SECRET);
+    // The same quoting server, but its refusal arrives as a *successful* answer: the SDK reads an
+    // OAuth error document out of an HTTP 200 token response too (it tries the body as tokens,
+    // fails, sees `error` and throws the description), so the status cannot be what the boundary
+    // trusts. `safeOAuthFetch` reduces the answer on its body's shape instead.
+    const origin = await start({
+      preRegistered: { clientId: CLIENT_ID, clientSecret: "server-side-secret" },
+      echoTokenError: true,
+      tokenErrorStatus: 200,
+    });
+    const logger = makeLogger();
+    setAgentLogger(logger);
+    const pool = poolFor({ [SERVER_ID]: machineServer(origin) });
+
+    const captured = await withConsoleCapture(() => pool.listTools(SERVER_ID, WORKDIR));
+
+    const spokenText = [...spoken(pool, logger), ...captured.lines];
+    expect({
+      // Non-vacuous: the refusal really was a 200 carrying the quoted secret, the connect really
+      // failed, and the run really printed text this case checks.
+      status: origin.tokenRefusalStatuses.at(-1),
+      echoed: origin.tokenErrors.some((text) => text.includes(SECRET)),
+      failed: failedEvent(pool).reason.length > 0,
+      spoken: spokenText.length > 0,
+      leaks: spokenText.filter((text) => text.includes(SECRET)),
+    }).toEqual({ status: 200, echoed: true, failed: true, spoken: true, leaks: [] });
+  });
 });

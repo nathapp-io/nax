@@ -16,7 +16,16 @@
  * So every OAuth request nax makes goes through {@link safeOAuthFetch}, which reduces a failed
  * answer to its protocol code and drops the rest: the SDK still learns *what* was refused
  * (`invalid_grant`, `invalid_client`, …), because that is what drives its recovery, and never
- * carries the server's prose onward. Success and discovery documents are untouched.
+ * carries the server's prose onward.
+ *
+ * The status is not what makes an answer a refusal. RFC 6749 puts the error document on a 400, but
+ * the SDK reads one out of a *successful* answer too: a token response it cannot parse as tokens
+ * whose body carries an `error` member is thrown as the same `OAuthError`, its `error_description`
+ * and all. A server that answers `200` with `{"error":…,"error_description":"… the secret …"}` would
+ * therefore put the description back into the SDK's `console.warn` and into the thrown error through
+ * a door this module left open. So the reduction follows the body's shape, not the status: an answer
+ * whose body is an OAuth error document is reduced whether it arrived as 400 or as 200, and every
+ * genuine success — a token set, a registration, a metadata or discovery document — is untouched.
  *
  * The same wrapper carries the sign-in's cancellation: a login hands it the signal its deadline
  * owns, so a request still in flight when a person's sign-in is abandoned stops by itself.
@@ -37,16 +46,23 @@ export interface SafeOAuthFetchOptions {
  * `base` with its OAuth error answers reduced to the protocol's error code, and every request bound
  * to `opts.signal`.
  *
- * A response that is not `ok` is replaced by `{"error":"<code>"}`: the code is kept when it is one
- * (`invalid_grant`, `invalid_client`, …) and becomes `server_error` otherwise, including when the
- * body is not JSON at all — the SDK otherwise echoes an unparseable body into the error it throws.
- * An ok response is handed back untouched, so tokens, metadata documents and registrations are
- * unaffected.
+ * A body that is an OAuth error document is replaced by `{"error":"<code>"}` whatever the status:
+ * the code is kept when it is one (`invalid_grant`, `invalid_client`, …) and becomes `server_error`
+ * otherwise, including when the body is not JSON at all — the SDK otherwise echoes an unparseable
+ * body into the error it throws. Any other answer is handed back untouched, so tokens, metadata
+ * documents and registrations are unaffected.
  */
 export function safeOAuthFetch(base: typeof fetch, opts: SafeOAuthFetchOptions = {}): typeof fetch {
   const guarded = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const response = await base(input, withSignal(init, opts.signal));
-    return response.ok ? response : await scrubbed(response);
+    // One read of the body decides this, whichever way it goes: an unreadable one leaves the caller
+    // the response it would have had.
+    const text = await readClone(response);
+    if (text === undefined) return response;
+    // A failed answer is always reduced. A successful one is reduced only when its body says it is
+    // really a refusal — the status is the server's word, and the SDK trusts the body's instead.
+    if (response.ok && !isOAuthErrorDocument(text)) return response;
+    return scrubbed(response, text);
   };
   // The global fetch type carries Bun's `preconnect`: keep the base's rather than faking one.
   return Object.assign(guarded, { preconnect: base.preconnect });
@@ -60,15 +76,25 @@ function withSignal(init: RequestInit | undefined, signal: AbortSignal | undefin
 }
 
 /** The same answer, with a body nax is willing to let the SDK see. */
-async function scrubbed(response: Response): Promise<Response> {
-  const text = await readClone(response);
-  if (text === undefined) return response;
+async function scrubbed(response: Response, text: string): Promise<Response> {
   const headers = new Headers(response.headers);
   headers.set("content-type", "application/json");
   // The replacement body has its own length and is not encoded like the original.
   headers.delete("content-length");
   headers.delete("content-encoding");
   return new Response(safeErrorBody(text), { status: response.status, statusText: response.statusText, headers });
+}
+
+/**
+ * Whether the body is an OAuth error document (RFC 6749 §5.2): a JSON object with an `error` member.
+ *
+ * The SDK asks the same question of a *successful* token answer — it tries the body as tokens, and
+ * when that fails and the body carries `error` it throws the body's `error_description` back — so
+ * this is the shape, not the status, that decides whether the answer may pass through.
+ */
+function isOAuthErrorDocument(text: string): boolean {
+  const parsed = parseJsonObject(text);
+  return parsed !== undefined && "error" in parsed;
 }
 
 /**

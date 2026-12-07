@@ -63,6 +63,12 @@ export interface FakeOAuthServerOptions {
    * the shape a careless authorization server has, and the text a secret-safe boundary must survive.
    */
   echoTokenError?: boolean;
+  /**
+   * The HTTP status every `/token` refusal is answered with, instead of 400. `200` is the server that
+   * puts an OAuth error document in a *successful* answer — which the SDK reads as a refusal all the
+   * same, so the description must not survive that road either.
+   */
+  tokenErrorStatus?: number;
   /** Every `/.well-known/` answer is withheld until the origin closes: a stalled discovery. */
   stallDiscovery?: boolean;
   /** `POST /token` is withheld until the origin closes: a stalled exchange. */
@@ -83,6 +89,11 @@ export interface FakeOAuthServer {
    * authorization server quotes back, kept so a test can prove its leak case is not vacuous.
    */
   readonly tokenErrors: readonly string[];
+  /**
+   * The HTTP status each of those refusals was answered with, in the same order — `200` proves a
+   * refusal really did arrive dressed as a successful answer.
+   */
+  readonly tokenRefusalStatuses: readonly number[];
   /**
    * A complete store entry for `mcpUrl`: a registered client whose `clientInformation` carries
    * `issuer`, the entry's `issuer`, and a valid token pair with `token_type` `"Bearer"`.
@@ -162,6 +173,8 @@ export async function fakeOAuthServer(opts: FakeOAuthServerOptions = {}): Promis
   const tokenRequests: FakeOAuthTokenRequest[] = [];
   /** Every free-form `error_description` a `/token` answer carried, in order. */
   const tokenErrors: string[] = [];
+  /** The status each of those refusals was answered with, in the same order. */
+  const tokenRefusalStatuses: number[] = [];
   /** Requests this origin withholds until `close()`: what a stalled authorization server looks like. */
   const stalled = new Set<(response: Response) => void>();
   const clients = new Map<string, RegisteredClient>();
@@ -195,13 +208,16 @@ export async function fakeOAuthServer(opts: FakeOAuthServerOptions = {}): Promis
   /**
    * An RFC 6749 §5.2 refusal. With `echoTokenError` it carries a free-form `error_description`
    * quoting the request — including whatever credential the request presented — and records it, so a
-   * test can prove both the echo happened and that nothing nax reports repeats it.
+   * test can prove both the echo happened and that nothing nax reports repeats it. `tokenErrorStatus`
+   * moves the answer onto another status: `200` is a server whose refusal looks like a success.
    */
   const refuseToken = (error: string, quoted?: string): Response => {
-    if (opts.echoTokenError !== true) return oauthError(error);
+    const status = opts.tokenErrorStatus ?? 400;
+    if (opts.echoTokenError !== true) return json({ error }, status);
     const description = quoted === undefined ? `the request's credentials are not valid` : `the ${quoted} is not valid`;
     tokenErrors.push(description);
-    return json({ error, error_description: description }, 400);
+    tokenRefusalStatuses.push(status);
+    return json({ error, error_description: description }, status);
   };
 
   const metadata = (origin: string): unknown => ({
@@ -274,7 +290,8 @@ export async function fakeOAuthServer(opts: FakeOAuthServerOptions = {}): Promis
     if (opts.rejectCodeExchange === true) {
       const description = `the authorization code ${form.get("code") ?? ""} is not valid`;
       tokenErrors.push(description);
-      return json({ error: "invalid_grant", error_description: description }, 400);
+      tokenRefusalStatuses.push(opts.tokenErrorStatus ?? 400);
+      return json({ error: "invalid_grant", error_description: description }, opts.tokenErrorStatus ?? 400);
     }
     const code = form.get("code") ?? "";
     const pending = codes.get(code);
@@ -406,6 +423,7 @@ export async function fakeOAuthServer(opts: FakeOAuthServerOptions = {}): Promis
     registrations,
     tokenRequests,
     tokenErrors,
+    tokenRefusalStatuses,
     seedEntry(): McpOAuthEntry {
       const clientId = opts.preRegistered?.clientId ?? `seeded-${randomUUID()}`;
       const redirectUri = `${issuer}/callback`;

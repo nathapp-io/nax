@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readdir, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
+import { errorMessage } from "@nathapp/nax-agent/internal";
 import { cleanupTempDir, makeTempDir } from "@test/helpers";
 import type { McpOAuthEntry } from "@/mcp";
 import { _oauthStoreDeps, deleteMcpOAuthEntry, mcpCredentialsPath, readMcpOAuthEntry, writeMcpOAuthEntry } from "@/mcp";
@@ -130,6 +131,75 @@ describe("writeMcpOAuthEntry / readMcpOAuthEntry", () => {
     await writeMcpOAuthEntry("s", entry());
 
     expect(await modeOf(missing)).toBe(0o700);
+  });
+});
+
+describe("a write its caller cancels", () => {
+  /**
+   * The window is real: the store reads the existing document and creates the global config directory
+   * before it can replace the file, and a login cancelled in either of those waits has already told
+   * the person it did not finish. The check therefore sits at the last moment before the replacement.
+   */
+  async function cancelledDuringDirectoryCreation(): Promise<{ readonly reason: string; readonly written: string[] }> {
+    const seeded = entry();
+    await writeMcpOAuthEntry("s", seeded);
+    const mkdir = _oauthStoreDeps.mkdir;
+    const writeFileAtomic = _oauthStoreDeps.writeFileAtomic;
+    const controller = new AbortController();
+    const reason = new Error("the sign-in was cancelled");
+    const written: string[] = [];
+    // Abort while the write waits for the directory, then let it continue: exactly what a person's
+    // cancellation arriving between the last check and the replacement does.
+    _oauthStoreDeps.mkdir = async (dir) => {
+      controller.abort(reason);
+      await mkdir(dir);
+    };
+    _oauthStoreDeps.writeFileAtomic = async (path, text, opts) => {
+      written.push(path);
+      return await writeFileAtomic(path, text, opts);
+    };
+    try {
+      const reason = await writeMcpOAuthEntry("s", entry({ tokens: { access_token: "at-new" } }), {
+        signal: controller.signal,
+      }).then(
+        () => "",
+        (error: unknown) => errorMessage(error),
+      );
+      return { reason, written };
+    } finally {
+      _oauthStoreDeps.mkdir = mkdir;
+      _oauthStoreDeps.writeFileAtomic = writeFileAtomic;
+    }
+  }
+
+  test("a cancellation during the directory creation rejects with the caller's reason", async () => {
+    const { reason } = await cancelledDuringDirectoryCreation();
+
+    expect(reason).toBe("the sign-in was cancelled");
+  });
+
+  test("that write never reaches the file replacement", async () => {
+    const { written } = await cancelledDuringDirectoryCreation();
+
+    expect(written).toEqual([]);
+  });
+
+  test("that write leaves the stored session exactly as it was", async () => {
+    await cancelledDuringDirectoryCreation();
+
+    expect((await readMcpOAuthEntry("s", MCP_URL))?.tokens).toEqual({
+      access_token: "at-1",
+      refresh_token: "rt-1",
+      token_type: "Bearer",
+    });
+  });
+
+  test("a write whose signal was never aborted still stores the entry", async () => {
+    const controller = new AbortController();
+
+    await writeMcpOAuthEntry("s", entry(), { signal: controller.signal });
+
+    expect((await readMcpOAuthEntry("s", MCP_URL))?.url).toBe(MCP_URL);
   });
 });
 
