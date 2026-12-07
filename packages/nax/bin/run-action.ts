@@ -34,8 +34,8 @@ import chalk from "chalk";
 import {
   planCommand,
   promptForConfirmation,
-  resolvePublishCliOverride,
   resolveRunProfileOverride,
+  resolveWorkflowCliOverrides,
   runReplanLoop,
 } from "../src/cli";
 import { CHAT_ASK_SECRET_READ_MS, parseChatAsksFlag, readChatAskSecret } from "../src/cli/run-chat-asks";
@@ -86,6 +86,8 @@ export interface RunActionOptions {
   publishOnly?: boolean;
   /** US-001: `--publish <mode>` overrides `workflow.publish` for this run (pr, push or none). */
   publish?: string;
+  /** US-002: `--pr-base <branch>` overrides `workflow.prBase` for this run (the branch the PR/MR targets). */
+  prBase?: string;
 }
 
 export type LoadedPrd = Awaited<ReturnType<typeof loadPRD>>;
@@ -171,13 +173,14 @@ export async function readRunChatAskSecret(chatAsksDir: string | undefined): Pro
 }
 
 /**
- * Refuse a `--publish` value that names no mode (US-001). It runs before
- * `resolveRunProjectContext`, so no config is loaded, no project is trusted and
- * no run starts — the refusal is the last thing printed. The mapping
- * itself lives in src/cli/run-publish-override.ts, where it has its own unit test.
+ * Refuse a `--publish` value that names no mode (US-001) or a `--pr-base` value
+ * that is not a branch name (US-002). It runs before `resolveRunProjectContext`,
+ * so no config is loaded, no project is trusted and no run starts — the refusal
+ * is the last thing printed. The mapping itself lives in
+ * src/cli/run-workflow-overrides.ts, where it has its own unit test.
  */
 export function refuseInvalidPublishOverride(options: RunActionOptions): void {
-  const override = resolvePublishCliOverride(options.publish);
+  const override = resolveWorkflowCliOverrides({ publish: options.publish, prBase: options.prBase });
   if (override === undefined || !("error" in override)) return;
   console.error(chalk.red(override.error));
   process.exit(1);
@@ -325,13 +328,13 @@ export async function resolveRunProjectContext(
   if (contextOverrides !== undefined) {
     cliOverrides.context = contextOverrides;
   }
-  // US-001: --publish becomes `workflow.publish` and nothing else. The CLI layer deep-merges
-  // last, so every other configured `workflow` key keeps its value for this run. An invalid
-  // value is the caller's to report (bin/nax.ts exits on it before this function runs); here
-  // it simply contributes no override.
-  const publishOverride = resolvePublishCliOverride(options.publish);
-  if (publishOverride !== undefined && !("error" in publishOverride)) {
-    cliOverrides.workflow = publishOverride.workflow;
+  // US-001/US-002: --publish becomes `workflow.publish` and --pr-base becomes `workflow.prBase`,
+  // and nothing else. The CLI layer deep-merges last, so every other configured `workflow` key
+  // keeps its value for this run. An invalid value is the caller's to report (bin/nax.ts exits on
+  // it before this function runs); here it simply contributes no override.
+  const workflowOverride = resolveWorkflowCliOverrides({ publish: options.publish, prBase: options.prBase });
+  if (workflowOverride !== undefined && !("error" in workflowOverride)) {
+    cliOverrides.workflow = workflowOverride.workflow;
   }
   return { naxDir, cliOverrides };
 }

@@ -264,6 +264,7 @@ program
     false,
   )
   .option("--publish <mode>", "Override workflow.publish for this run: pr, push or none")
+  .option("--pr-base <branch>", "Override workflow.prBase for this run: the branch the PR/MR targets")
   .option("--fresh", "Ignore any existing checkpoint.jsonl and re-run every incomplete story from scratch", false)
   // Sentinel default — when the user does NOT pass `--no-resume`, commander
   // leaves `options.resume` as the string `"__UNSET__"`. When the user DOES
