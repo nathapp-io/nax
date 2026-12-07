@@ -14,7 +14,13 @@ import type { CompactResult, ImageAttachment, SessionEvent, SteerResult, TurnEnd
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import { Box, useInput, useStdout } from "ink";
 import { type ReactElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type ChatHost, type ChatPendingAsk, createMentionFileIndex, expandChatMentions } from "@/chat";
+import {
+  type ChatHost,
+  type ChatPendingAsk,
+  createMentionFileIndex,
+  createMentionResourceIndex,
+  expandChatMentions,
+} from "@/chat";
 import { buildCommandMessage } from "@/prompts";
 import { runCommandShellLines } from "@/resources";
 import { NAX_VERSION } from "@/version";
@@ -458,7 +464,10 @@ export function ChatApp({
   }
   const mention = useMentionMenu({
     cwd,
-    indexFor: _chatAppDeps.mentionFileIndex,
+    // The picker's rows: the file list git gives, plus one row per resource the chat's attached
+    // MCP servers list. The composite is built once per mount, so its listings are started here
+    // — before anyone types `@` — and a host without MCP gets the file index alone.
+    indexFor: (dir) => createMentionResourceIndex(_chatAppDeps.mentionFileIndex(dir), host.mcp?.resources, dir),
     editor: draft.editor,
     blocked: bottomBlocked(ask, picker.model),
     suppressed: menu.open,
@@ -764,10 +773,13 @@ export function ChatApp({
   }): () => Promise<PreparedSend> {
     const { text, draft, revision, owns } = input;
     return async () => {
+      // The attached servers' resources, when the chat has any: absent — not empty — without
+      // MCP, so a host that attached none expands exactly the message it always did.
+      const resources = host.mcp?.resources;
       const result = await prepareImageSend({
         text,
         draft,
-        where: { cwd, repoRoot: host.repoRoot },
+        where: { cwd, repoRoot: host.repoRoot, ...(resources === undefined ? {} : { resources }) },
         expand: _chatAppDeps.expandMentions,
         // Optional so a hand-built host still typechecks: one without it cannot read images.
         acceptsImages: () => host.acceptsImages?.() ?? Promise.resolve(false),
