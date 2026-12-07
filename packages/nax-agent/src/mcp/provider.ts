@@ -17,10 +17,13 @@
  */
 
 import { getSafeLogger } from "#src/infra/agent-logger";
-import type { McpConfig } from "#src/mcp/config-types";
+import type { McpConfig, McpServerConfig } from "#src/mcp/config-types";
 import { applyLock, lockedReadOnlyTools, type McpLockFile } from "#src/mcp/lock";
 import type { McpPool } from "#src/mcp/pool";
+import type { McpServerCallResult, McpToolDescriptor } from "#src/mcp/server-types";
+import type { JSONSchema } from "#src/session/tool-descriptor";
 import { type ProviderTool, type ToolProvider, validateProviderId } from "#src/tools/provider-types";
+import type { ToolResult } from "#src/tools/registry";
 
 export interface McpWithheldEntry {
   readonly serverId: string;
@@ -86,6 +89,8 @@ export function createMcpProviders(args: {
 
   return servers.map(([serverId, server]): ToolProvider => {
     let checkedInstructions = false;
+    // Once per colliding name for this instance: two hops of one run list the same server twice.
+    const shadowWarned = new Set<ResourceToolName>();
     const instructions = async (workdir: string): Promise<string | undefined> => {
       const poolText = await args.pool.instructions?.(serverId, workdir);
       const configText = server.instructions?.replaceAll("{workdir}", () => workdir);
@@ -111,6 +116,9 @@ export function createMcpProviders(args: {
           });
         }
         if (discovered.length === 0) return [];
+        // A name collision is a fact about the server, not about what a person vouched for, so it is
+        // diagnosed here — before the lock, and for a pool that offers no resource operations at all.
+        const shadowed = shadowedResourceTools({ serverId, discovered, warned: shadowWarned, storyId: args.storyId });
 
         const resolved = await lock();
         const lockSource = lockSourceOf(resolved);
@@ -143,7 +151,7 @@ export function createMcpProviders(args: {
         // The hint is server-stated and untrusted: it counts only when the lock
         // also lists the tool as read-only for this server.
         const vouched = lockedReadOnlyTools(resolved, serverId);
-        return selected.map((tool) => {
+        const serverTools = selected.map((tool): ProviderTool => {
           // One answer decides two things: whether the tool is advertised read-only, and
           // whether the pool may re-dispatch it after an interruption. A tool the lock does
           // not vouch for is neither — an unknown tool is not assumed read-only, and a write
@@ -168,9 +176,166 @@ export function createMcpProviders(args: {
             },
           };
         });
+        // The server's resources follow its tools: appended after them, and only for a server a
+        // person has already vouched for.
+        const resourceTools = await builtinResourceTools({
+          serverId,
+          server,
+          workdir,
+          pool: args.pool,
+          admitted: admitted.length,
+          shadowed,
+        });
+        return [...serverTools, ...resourceTools];
       },
     };
   });
+}
+
+/** The two built-in resource tools, in the order they follow a server's own tools. */
+const RESOURCE_TOOL_NAMES = ["list_resources", "read_resource"] as const;
+
+type ResourceToolName = (typeof RESOURCE_TOOL_NAMES)[number];
+
+const LIST_RESOURCES_SCHEMA: JSONSchema = { type: "object", properties: {}, additionalProperties: false };
+
+const READ_RESOURCE_SCHEMA: JSONSchema = {
+  type: "object",
+  properties: {
+    uri: { type: "string", description: "The resource URI, from list_resources or a filled-in template" },
+  },
+  required: ["uri"],
+  additionalProperties: false,
+};
+
+const RESOURCE_TOOL_SCHEMAS: Readonly<Record<ResourceToolName, JSONSchema>> = {
+  list_resources: LIST_RESOURCES_SCHEMA,
+  read_resource: READ_RESOURCE_SCHEMA,
+};
+
+const RESOURCE_TOOL_DESCRIPTIONS: Readonly<Record<ResourceToolName, string>> = {
+  list_resources: "Lists this MCP server's resources and resource templates.",
+  read_resource: "Reads one of this MCP server's resources by URI.",
+};
+
+/** What a built-in answers for a call that names no resource; no request is sent. */
+const MISSING_URI = "read_resource needs a non-empty uri";
+
+/** A pool carrying all three resource operations — the only shape a built-in can dispatch through. */
+type ResourcePool = Required<Pick<McpPool, "resources" | "listResources" | "readResource">>;
+
+/**
+ * The three optional resource operations as a whole, or nothing. Checked together because they are
+ * one capability: a host's pool written before resources existed carries none of them, and a
+ * half-implemented one has nothing coherent to answer either name with.
+ *
+ * Each verb is BOUND to the pool it came from: a host may implement `McpPool` as a class whose methods
+ * read instance state, and an unbound copy would run with this three-method object as its receiver
+ * (wrong answers from `resources`, a throw from either dispatch) rather than with the pool.
+ */
+function resourcePoolOf(pool: McpPool): ResourcePool | undefined {
+  const { resources, listResources, readResource } = pool;
+  if (resources === undefined || listResources === undefined || readResource === undefined) return undefined;
+  return {
+    resources: resources.bind(pool),
+    listResources: listResources.bind(pool),
+    readResource: readResource.bind(pool),
+  };
+}
+
+/**
+ * The built-in names a server's own discovered tool takes over, warning once per name for this
+ * provider instance. The server's tool wins the name whether or not the lock admits it and whether
+ * or not the server advertises resources: a caller must never see two tools with one name.
+ */
+function shadowedResourceTools(args: {
+  serverId: string;
+  discovered: readonly McpToolDescriptor[];
+  warned: Set<ResourceToolName>;
+  storyId: string | undefined;
+}): ReadonlySet<ResourceToolName> {
+  const shadowed = new Set<ResourceToolName>();
+  for (const name of RESOURCE_TOOL_NAMES) {
+    if (!args.discovered.some((tool) => tool.name === name)) continue;
+    shadowed.add(name);
+    if (args.warned.has(name)) continue;
+    args.warned.add(name);
+    getSafeLogger()?.warn("mcp", `[provider] ${args.serverId} tool ${name} shadows the built-in resource tool`, {
+      storyId: args.storyId,
+      serverId: args.serverId,
+      tool: name,
+    });
+  }
+  return shadowed;
+}
+
+/** A pool answer as a tool result: text and error flag pass through, the size becomes the ledger's. */
+function resourceResult(answer: McpServerCallResult): ToolResult {
+  return {
+    content: answer.content,
+    ...(answer.isError ? { isError: true } : {}),
+    resultBytesPreTruncation: answer.bytesPreTruncation,
+  };
+}
+
+/** One built-in: read-only, and its `run` is a single pass-through of the pool's own answer. */
+function resourceTool(args: {
+  name: ResourceToolName;
+  serverId: string;
+  server: McpServerConfig;
+  workdir: string;
+  pool: ResourcePool;
+}): ProviderTool {
+  const budget = (maxBytes: number) => ({ timeoutMs: args.server.timeoutMs, maxBytes });
+  return {
+    localName: args.name,
+    description: RESOURCE_TOOL_DESCRIPTIONS[args.name],
+    inputSchema: RESOURCE_TOOL_SCHEMAS[args.name],
+    // Read-only by protocol definition, so the lock's read-only vouching does not apply: there is
+    // nothing a resource request could change, and the server had to be vouched for already.
+    readOnly: true,
+    run: async (input, ctx) => {
+      const opts = budget(ctx.maxBytes);
+      if (args.name === "list_resources") {
+        return resourceResult(await args.pool.listResources(args.serverId, args.workdir, opts));
+      }
+      const uri = input.uri;
+      // Asked before any request is sent: a read with no address is the caller's bug, not the server's.
+      if (typeof uri !== "string" || uri.length === 0) return { content: MISSING_URI, isError: true };
+      return resourceResult(await args.pool.readResource(args.serverId, args.workdir, uri, opts));
+    },
+  };
+}
+
+/**
+ * The resource tools this server is offered. A server's resources follow its tools, so all of these
+ * hold: the pool implements the resource operations, the lock admits at least one of the server's OWN
+ * tools (the lock is the approval surface and does not cover the built-ins), the server advertises the
+ * `resources` capability, `allowedTools` names the built-in when the server sets it, and the server's
+ * own tools leave the name free.
+ */
+async function builtinResourceTools(args: {
+  serverId: string;
+  server: McpServerConfig;
+  workdir: string;
+  pool: McpPool;
+  admitted: number;
+  shadowed: ReadonlySet<ResourceToolName>;
+}): Promise<readonly ProviderTool[]> {
+  // A server a person never vouched for gets no resource tools.
+  if (args.admitted === 0) return [];
+  const pool = resourcePoolOf(args.pool);
+  if (pool === undefined) return [];
+  const allowed = args.server.allowedTools;
+  const wanted = RESOURCE_TOOL_NAMES.filter(
+    (name) => !args.shadowed.has(name) && (allowed === undefined || allowed.includes(name)),
+  );
+  if (wanted.length === 0) return [];
+  // Asked last, so a server offered neither name costs no connection.
+  if (!(await pool.resources(args.serverId, args.workdir))) return [];
+  return wanted.map((name) =>
+    resourceTool({ name, serverId: args.serverId, server: args.server, workdir: args.workdir, pool }),
+  );
 }
 
 /** One diagnostic per server; do not confuse a substring with a named tool. */

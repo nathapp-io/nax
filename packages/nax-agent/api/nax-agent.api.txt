@@ -1255,6 +1255,8 @@ type McpLockFile
 type McpPool
 type McpPoolCallOptions
 type McpReplaySafety
+type McpResourceContents
+type McpResourceList
 type McpServerCallResult
 type McpServerConfig
 type McpServerConnectDeps

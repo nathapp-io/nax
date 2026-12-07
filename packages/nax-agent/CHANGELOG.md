@@ -18,6 +18,9 @@ release may change the public API.
   `"stdio" | "http" | "sse"`, `connectMcpServer` maps `transport: "sse"` to it, and the pool
   forwards the server's `transport` to it. The MCP lock is unchanged: it pins tool input schemas
   per server id, not the transport.
+- Read-only MCP resource tools `<server>__list_resources` and `<server>__read_resource` for
+  eligible resource-capable servers. `McpConnection` adds optional `resources`, `listResources`
+  and `readResource`; `McpPool` adds optional `resources`, `listResources` and `readResource`.
 
 ## [0.96.1] - 2026-12-06
 

@@ -54,6 +54,43 @@ export interface McpCallOptions {
   readonly maxBytes: number;
 }
 
+/** One entry of a server's `resources/list`, as the connection hands it on. */
+export interface McpResourceInfo {
+  readonly uri: string;
+  readonly name: string;
+  readonly mimeType?: string;
+  readonly description?: string;
+}
+
+/** One entry of a server's `resources/templates/list`. */
+export interface McpResourceTemplateInfo {
+  readonly uriTemplate: string;
+  readonly name: string;
+  readonly mimeType?: string;
+  readonly description?: string;
+}
+
+/** A server's resources and its resource templates, in the order the server listed them. */
+export interface McpResourceList {
+  readonly resources: readonly McpResourceInfo[];
+  readonly templates: readonly McpResourceTemplateInfo[];
+}
+
+/**
+ * A `resources/read` result in the server's order. A blob is described by its
+ * decoded byte count alone: the bytes never reach the model, so the payload
+ * itself is dropped here rather than carried up the layers.
+ */
+export type McpResourceContents = readonly (
+  | { readonly uri: string; readonly mimeType?: string; readonly text: string }
+  | { readonly uri: string; readonly mimeType?: string; readonly blobBytes: number }
+)[];
+
+export interface McpResourceCallOptions {
+  readonly signal: AbortSignal;
+  readonly timeoutMs: number;
+}
+
 export interface McpConnection {
   readonly kind: "stdio" | "http" | "sse";
   /** The stdio child process pid; null for a url transport (HTTP or SSE). Read before close() — the SDK may clear it after. */
@@ -65,6 +102,21 @@ export interface McpConnection {
    * says nothing must not produce an empty prompt section.
    */
   readonly instructions?: string;
+  /**
+   * Whether the server declared the `resources` capability. Optional so a fake
+   * connection written before resources existed still type-checks; `connectMcp`
+   * always sets it.
+   */
+  readonly resources?: boolean;
+  /**
+   * `resources/list` plus `resources/templates/list`. A server that answers the
+   * templates request with a JSON-RPC method-not-found error has no templates and
+   * still lists its resources; any other templates failure fails the list. Each of
+   * the two requests gets the whole `timeoutMs` budget.
+   */
+  listResources?(opts: McpResourceCallOptions): Promise<McpResourceList>;
+  /** `resources/read`: the contents in the server's order, a blob as its byte count. */
+  readResource?(uri: string, opts: McpResourceCallOptions): Promise<McpResourceContents>;
   /** Server-side tool errors are `isError` results; transport failures throw McpCallError. */
   call(name: string, input: unknown, opts: McpCallOptions): Promise<McpCallResult>;
   /** stdio only: called once when the process exits without close() having been called. */
