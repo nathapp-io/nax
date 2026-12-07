@@ -448,6 +448,8 @@ export async function setupRun(options: RunSetupOptions): Promise<RunSetupResult
     } else {
       logger?.warn("precheck", "Precheck validations skipped (--skip-precheck)");
     }
+    // US-005: refuse a missing workflow.prBase ref before the checkout lock is taken.
+    await (await import("./pr-base-guard")).runPrBaseGuard({ config, prd, workdir });
 
     // Phase 3 (#477): stale session sweep via sidecar removed.
     // Run-level SessionManager now owns orphan sweeps at startup.
