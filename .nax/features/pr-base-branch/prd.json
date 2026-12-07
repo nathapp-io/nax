@@ -3,7 +3,7 @@
   "feature": "pr-base-branch",
   "branchName": "feat/pr-base-branch",
   "createdAt": "2026-12-07T14:26:49.083Z",
-  "updatedAt": "2026-12-07T15:22:42.525Z",
+  "updatedAt": "2026-12-07T15:36:04.229Z",
   "userStories": [
     {
       "id": "US-001",
@@ -276,14 +276,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd-lite",
-        "reasoning": "A new module implementing a six-step ordered algorithm with two distinct failure modes (hard `PR_BASE_MISSING` refusal vs best-effort warning that must never throw), a new injectable git seam, and an unconditional call inserted into a 597-line file whose 600-line ceiling caps the addition at one line; the order of the steps and the \"rejecting git call means unknown\" rule are exactly what the tests pin."
+        "reasoning": "A new module implementing a six-step ordered algorithm with two distinct failure modes (hard `PR_BASE_MISSING` refusal vs best-effort warning that must never throw), a new injectable git seam, and an unconditional call inserted into a 597-line file whose 600-line ceiling caps the addition at one line; the order of the steps and the \"rejecting git call means unknown\" rule are exactly what the tests pin.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/execution/lifecycle/run-setup.ts",
@@ -306,7 +309,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "346d8dc1a0dabeab5cb70ffe0408bb97f5a619cd"
     },
     {
       "id": "US-006",
