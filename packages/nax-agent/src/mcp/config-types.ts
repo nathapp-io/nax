@@ -6,6 +6,27 @@
 
 export type McpStage = "plan" | "run" | "setup" | "verify" | "review" | "complete" | "*";
 
+/**
+ * A `url` server's OAuth settings. Configuration only: nothing in the agent opens a connection
+ * from this — the block reaches a transport through the host's auth hook.
+ *
+ * The schema fills `grant`, so a parsed block always carries it and the two grants are exhaustive.
+ */
+export interface McpOAuthConfig {
+  /** `"authorization_code"` signs a person in; `"client_credentials"` is machine sign-in. */
+  grant: "authorization_code" | "client_credentials";
+  /** A pre-registered client id; absent means dynamic registration at sign-in. */
+  clientId?: string;
+  /** `client_credentials` only: the NAME of an environment variable holding the client secret, never the secret. */
+  clientSecretEnv?: string;
+  /** `client_credentials` only: the authorization server's issuer URL; the secret is sent only to it. */
+  issuer?: string;
+  /** The scope requested at sign-in and for client credentials. */
+  scope?: string;
+  /** `authorization_code` only: a fixed loopback port (1-65535) for the sign-in redirect. */
+  callbackPort?: number;
+}
+
 export interface McpServerConfig {
   /** Executable spawned over stdio. Exactly one of `command` and `url` is set. */
   command?: string;
@@ -18,6 +39,8 @@ export interface McpServerConfig {
   transport?: "http" | "sse";
   /** Static headers for an HTTP server (the schema always fills it; optional here for typed literals). */
   headers?: Record<string, string>;
+  /** A `url` server's OAuth settings; never present on a stdio server, and never beside a static `Authorization` header. */
+  oauth?: McpOAuthConfig;
   /** Repository hint; every {workdir} is replaced with the hop root. */
   instructions?: string;
   args: string[];
