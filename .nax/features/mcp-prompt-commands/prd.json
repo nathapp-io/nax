@@ -3,7 +3,7 @@
   "feature": "mcp-prompt-commands",
   "branchName": "feat/mcp-prompt-commands",
   "createdAt": "2026-12-07T05:13:23.881Z",
-  "updatedAt": "2026-12-07T06:25:59.419Z",
+  "updatedAt": "2026-12-07T06:41:51.076Z",
   "userStories": [
     {
       "id": "US-001",
@@ -428,14 +428,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Pure tokenizer and usage formatter in one source module, with explicit but nontrivial quote/overflow semantics and no I/O or security decisions."
+        "reasoning": "Pure tokenizer and usage formatter in one source module, with explicit but nontrivial quote/overflow semantics and no I/O or security decisions.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax-agent/src/mcp/types.ts",
@@ -454,7 +457,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "254d51556118f1cd4a0803c50406627cac4b7dc6"
     },
     {
       "id": "US-007",
