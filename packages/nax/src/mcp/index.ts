@@ -1,6 +1,7 @@
 export * from "./adoption";
 export * from "./client";
 export * from "./lock";
+export * from "./oauth-hook";
 export * from "./oauth-provider";
 export * from "./oauth-store";
 export * from "./pool";

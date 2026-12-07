@@ -374,7 +374,10 @@ describe("createMcpPool — HTTP servers (US-002)", () => {
     const pool = createMcpPool({ servers: httpServer({ url: "https://h/mcp", headers: { k: "v" } }) });
     await pool.listTools("a", "/w");
     await pool.close();
-    expect(configs).toEqual([{ kind: "http", url: "https://h/mcp", headers: { k: "v" } }]);
+    // The three fields the connector decides on. The connect also carries the host credential
+    // (US-008's `auth` resolver), which is not what this case pins.
+    expect(configs).toHaveLength(1);
+    expect(configs[0]).toMatchObject({ kind: "http", url: "https://h/mcp", headers: { k: "v" } });
   });
 
   test("AC-17: a pid-less connection records a connected event with pid null", async () => {
