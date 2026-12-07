@@ -116,6 +116,15 @@ its recorded step.
 The feature ends with one outcome: `ready`, `draft`, `local-only` or `pushed`. A non-feature branch, a dry
 run, or no configured forge ends as `local-only`.
 
+Set `workflow.prBase` in config, or pass `nax run --pr-base <branch>`, to make the PR/MR target that branch
+instead of the forge default. The branch review compares against the merge-base with
+`origin/<branch>`. nax does not fetch: when `workflow.prBase` is set, setup refuses the run if the local
+`origin/<branch>` remote-tracking branch is missing, regardless of whether precheck is enabled.
+
+At setup, nax warns if the PR would include commits on the branch that predate the run. This warning applies
+whether or not `workflow.prBase` is set. A resumed feature keeps the seed recorded in its existing workflow
+record; changing `workflow.prBase` mid-feature changes the seed only when a fresh record is created.
+
 Readiness is decided by deterministic reasons first. These include failing final gates, failed or conflicting CI,
 no CI checks reported, stories that are `complete-gate-open` or not run, rulings flagged for a human, a branch
 review that did not run or left items unread, and a ledger that did not reach the branch. The advisor is
