@@ -3,7 +3,7 @@
   "feature": "mcp-prompt-commands",
   "branchName": "feat/mcp-prompt-commands",
   "createdAt": "2026-12-07T05:13:23.881Z",
-  "updatedAt": "2026-12-07T05:54:42.570Z",
+  "updatedAt": "2026-12-07T06:10:29.348Z",
   "userStories": [
     {
       "id": "US-001",
@@ -210,14 +210,17 @@
       "dependencies": [
         "US-002"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Small additive chat adapter but security-critical access control: server-written text may become a user message only under the live provider's lock/allowedTools decision."
+        "reasoning": "Small additive chat adapter but security-critical access control: server-written text may become a user message only under the live provider's lock/allowedTools decision.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/chat/chat-mcp.ts",
@@ -249,7 +252,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "138b9bb21e5ddf625b0d0c73246043ea514b8fde"
     },
     {
       "id": "US-004",
