@@ -3,7 +3,7 @@
   "feature": "mcp-oauth",
   "branchName": "feat/mcp-oauth",
   "createdAt": "2026-12-07T11:10:49.056Z",
-  "updatedAt": "2026-12-07T13:23:59.491Z",
+  "updatedAt": "2026-12-07T13:55:51.007Z",
   "userStories": [
     {
       "id": "US-001",
@@ -498,14 +498,17 @@
         "US-005",
         "US-007"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd",
-        "reasoning": "SDK auth handles exchanges, while new hook/fixture modules integrate discovery, disk credentials and single-flight refresh with the existing pool; token handling requires security-isolated TDD."
+        "reasoning": "SDK auth handles exchanges, while new hook/fixture modules integrate discovery, disk credentials and single-flight refresh with the existing pool; token handling requires security-isolated TDD.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/mcp/pool.ts",
@@ -533,7 +536,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "81da7516145d3ec87e5b30644e202d30f7b8783c"
     },
     {
       "id": "US-009",
