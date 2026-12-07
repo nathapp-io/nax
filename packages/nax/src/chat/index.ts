@@ -69,6 +69,7 @@ export {
   _chatMcpDeps,
   CHAT_MCP_RETRY,
   type ChatMcp,
+  type ChatMcpPrompts,
   type ChatMcpResources,
   type ChatMcpServerRow,
   type ChatMcpState,
@@ -111,6 +112,16 @@ export {
   type JobPanelView,
   readJobPanelView,
 } from "./jobs";
+export {
+  buildMcpPromptMessage,
+  hasPromptContent,
+  isPromptNameSafe,
+  type McpPromptEnvelope,
+  parseMcpPromptMessage,
+  type RenderedMcpPrompt,
+  type RenderMcpPromptOptions,
+  renderMcpPrompt,
+} from "./mcp-prompt-message";
 export {
   _chatMemorySamplerDeps,
   type ChatMemorySampler,

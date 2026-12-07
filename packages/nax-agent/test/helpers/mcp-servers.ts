@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { JSONRPCMessageSchema } from "@modelcontextprotocol/core";
 import {
   type CallToolResult,
+  type GetPromptResult,
   InMemoryTransport,
   type JSONRPCMessage,
   type ListToolsResult,
@@ -61,7 +62,16 @@ export interface InMemoryFixture {
   /** The client side, for _mcpTransportDeps.create. */
   readonly clientTransport: InMemoryTransport;
   readonly calls: { name: string; args: Record<string, unknown> }[];
+  /** One entry per prompt request the server received, in arrival order. */
+  readonly promptCalls: PromptCall[];
   readonly server: Server;
+}
+
+/** One prompt request the fixture server received. `name`/`args` are set for `prompts/get` only. */
+export interface PromptCall {
+  readonly method: "prompts/list" | "prompts/get";
+  readonly name?: string;
+  readonly args?: Record<string, string>;
 }
 
 export interface FixtureResource {
@@ -90,6 +100,27 @@ export interface FixtureResources {
   readonly read: (uri: string) => ReadResourceResult | Promise<ReadResourceResult>;
 }
 
+export interface FixturePrompt {
+  readonly name: string;
+  readonly description?: string;
+  readonly arguments?: readonly {
+    readonly name: string;
+    readonly description?: string;
+    readonly required?: boolean;
+  }[];
+}
+
+/** The fixture's prompt side: what `prompts/list` lists and what `prompts/get` answers. */
+export interface FixturePrompts {
+  readonly list: readonly FixturePrompt[];
+  /** Answers prompts/get; a throw becomes a JSON-RPC error answer. */
+  readonly get: (name: string, args: Record<string, string>) => GetPromptResult | Promise<GetPromptResult>;
+  /** When set, prompts/list answers this error instead of the list. */
+  readonly listError?: string;
+  /** When set, prompts/list answers carry this ttlMs. */
+  readonly listTtlMs?: number;
+}
+
 /** `pageSize` splits tools/list into pages to exercise nextCursor; `instructions` is the server's `initialize` hint (#2517). */
 export async function inMemoryServer(
   tools: readonly FixtureTool[],
@@ -97,16 +128,22 @@ export async function inMemoryServer(
   instructions?: string,
   listError?: FixtureListError,
   resources?: FixtureResources,
+  prompts?: FixturePrompts,
 ): Promise<InMemoryFixture> {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const server = new Server(
     { name: "fixture", version: "1.0.0" },
     {
-      capabilities: { tools: {}, ...(resources !== undefined ? { resources: {} } : {}) },
+      capabilities: {
+        tools: {},
+        ...(resources !== undefined ? { resources: {} } : {}),
+        ...(prompts !== undefined ? { prompts: {} } : {}),
+      },
       ...(instructions !== undefined ? { instructions } : {}),
     },
   );
   const calls: { name: string; args: Record<string, unknown> }[] = [];
+  const promptCalls: PromptCall[] = [];
   server.setRequestHandler("tools/list", async (request) => {
     if (listError !== undefined) throw new ProtocolError(listError.code, listError.message);
     const start = Number(request.params?.cursor ?? "0");
@@ -145,8 +182,34 @@ export async function inMemoryServer(
     return tool.run(args, fixture);
   });
   if (resources !== undefined) setResourceHandlers(server, resources);
+  if (prompts !== undefined) setPromptHandlers(server, prompts, promptCalls);
   await server.connect(serverTransport);
-  return { clientTransport, calls, server };
+  return { clientTransport, calls, promptCalls, server };
+}
+
+/**
+ * The prompt verbs a prompts-capable fixture answers. `prompts/get` records the name and the
+ * arguments the server received, which is how a test proves the request left the client at
+ * all; `prompts/list` records only the method, since it takes no parameters here.
+ */
+function setPromptHandlers(server: Server, prompts: FixturePrompts, calls: PromptCall[]): void {
+  server.setRequestHandler("prompts/list", async () => {
+    calls.push({ method: "prompts/list" });
+    if (prompts.listError !== undefined) throw new ProtocolError(-32000, prompts.listError);
+    return {
+      prompts: prompts.list.map((entry) => ({
+        name: entry.name,
+        ...(entry.description !== undefined ? { description: entry.description } : {}),
+        ...(entry.arguments !== undefined ? { arguments: [...entry.arguments] } : {}),
+      })),
+      ...(prompts.listTtlMs !== undefined ? { ttlMs: prompts.listTtlMs } : {}),
+    };
+  });
+  server.setRequestHandler("prompts/get", async (request) => {
+    const args = request.params.arguments ?? {};
+    calls.push({ method: "prompts/get", name: request.params.name, args });
+    return prompts.get(request.params.name, args);
+  });
 }
 
 /**

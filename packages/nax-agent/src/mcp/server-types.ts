@@ -5,7 +5,7 @@
  * the names `McpCallResult` and `McpConnection`, so these carry a `Server` prefix and nax re-exports them
  * under its old names.
  */
-import type { McpResourceContents, McpResourceList } from "#src/mcp/types";
+import type { McpPromptInfo, McpPromptResult, McpResourceContents, McpResourceList } from "#src/mcp/types";
 import type { JSONSchema } from "#src/session/tool-descriptor";
 
 export interface McpToolDescriptor {
@@ -50,6 +50,16 @@ export interface McpServerConnection {
   listResources?(opts: { timeoutMs: number }): Promise<McpResourceList>;
   /** The connection layer's `readResource`, forwarded under this layer's own timeout budget. */
   readResource?(uri: string, opts: { timeoutMs: number }): Promise<McpResourceContents>;
+  /** The connection layer's `prompts` capability flag, forwarded. Optional for the same reason. */
+  readonly prompts?: boolean;
+  /** The connection layer's `listPrompts`, forwarded under this layer's own timeout budget. */
+  listPrompts?(opts: { timeoutMs: number }): Promise<readonly McpPromptInfo[]>;
+  /** The connection layer's `getPrompt`, forwarded under this layer's own timeout budget. */
+  getPrompt?(
+    name: string,
+    args: Readonly<Record<string, string>>,
+    opts: { timeoutMs: number },
+  ): Promise<McpPromptResult>;
   callTool(
     name: string,
     input: Record<string, unknown>,

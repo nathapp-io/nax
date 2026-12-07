@@ -1254,6 +1254,12 @@ type McpConnection
 type McpLockFile
 type McpPool
 type McpPoolCallOptions
+type McpPromptAnswer
+type McpPromptArgument
+type McpPromptContent
+type McpPromptInfo
+type McpPromptMessage
+type McpPromptResult
 type McpReplaySafety
 type McpResourceContents
 type McpResourceList

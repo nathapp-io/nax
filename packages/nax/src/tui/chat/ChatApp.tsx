@@ -61,6 +61,8 @@ import { layoutTranscript } from "./layout";
 import { TODO_PANEL_MAX_ROWS } from "./layout-todo";
 import { type EditorState, EMPTY_EDITOR } from "./line-editor";
 import { MentionMenu } from "./MentionMenu";
+import { createMcpPromptIndex, type McpPromptIndex } from "./mcp-prompt-index";
+import { prepareMcpPromptSend } from "./mcp-prompt-send";
 import { needsMentionExpansion, sentEntries } from "./mention-send";
 import {
   type DiscardedSteers,
@@ -395,6 +397,30 @@ export function ChatApp({
   const interruptSend = useRef<string | undefined>(undefined);
   const [, refresh] = useState(0);
 
+  /**
+   * How many times the prompt index has answered a listing (US-009). The menu memo depends on it
+   * rather than on the rows: the rows are the index's own list, which the listing appends to, so a
+   * counter is what tells React there is something new to draw.
+   */
+  const [promptRowRevision, setPromptRowRevision] = useState(0);
+  /**
+   * The menu's prompt rows: the attached servers' prompt listings, asked once per mount — the menu
+   * must have rows before anyone types `/` — and disposed with the screen, so a listing that lands
+   * after unmount keeps no rows and asks no callback.
+   *
+   * Created in the effect rather than in a state initializer: an initializer runs during render, so
+   * React may run it twice or throw the render away, and only the index the effect itself started
+   * is the one its cleanup disposes. Building it here also means every re-run of the effect — a new
+   * host, a new cwd — replaces a disposed index with a live one instead of leaving the screen with
+   * the one it just put away.
+   */
+  const [promptIndex, setPromptIndex] = useState<McpPromptIndex | undefined>(undefined);
+  useEffect(() => {
+    const index = createMcpPromptIndex(host.mcp?.prompts, cwd, () => setPromptRowRevision((revision) => revision + 1));
+    setPromptIndex(index);
+    return () => index.dispose();
+  }, [host, cwd]);
+
   const update = useCallback(() => refresh((revision) => revision + 1), []);
   /** Replace the queue, for this batch and for the next render — as `editorRef` does the draft. */
   const replaceQueue = useCallback((next: MessageQueue) => {
@@ -435,11 +461,17 @@ export function ChatApp({
   const ask = host.asks.pending()[0];
   /** A turn is in flight from the send until its stream settles — the footer's busy rule. */
   const turnRunning = busy || status.running;
-  // The menu offers what the host's catalogue adds to the built-ins, except on an ACP brain, which
-  // has its own commands. The catalogue is fixed for a session's life, so the items follow the
-  // host and the current model rather than being rebuilt on every tick.
+  // The menu offers what the host's catalogue adds to the built-ins, plus one row per prompt the
+  // attached MCP servers listed at mount, except on an ACP brain, which has its own commands. The
+  // catalogue is fixed for a session's life, so the items follow the host and the current model
+  // rather than being rebuilt on every tick; the prompt rows are the index's own list, which is
+  // why the counter it bumps is a dependency rather than the rows themselves.
   const catalog = host.catalog;
-  const menuItems = useMemo(() => slashMenuItemsForModel(catalog, state.model), [catalog, state.model]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `promptRowRevision` is the signal that `promptIndex.rows()` answered something new; the rows are the index's own list.
+  const menuItems = useMemo(
+    () => slashMenuItemsForModel(catalog, state.model, promptIndex?.rows() ?? []),
+    [catalog, state.model, promptIndex, promptRowRevision],
+  );
   // Read menu ownership at key time: batched tab/argument/return can precede React's redraw.
   const slashKeys = useSlashMenuKeys({
     items: menuItems,
@@ -714,6 +746,12 @@ export function ChatApp({
       await sendTurn({ message: outcome.message }, undefined, `/${command.name}${command.rest}`);
       return;
     }
+    // `/server:prompt` is prepared before anything is sent — the prompt has to be asked for —
+    // and read before the catalog fall-through below, which destructures a command outcome.
+    if (outcome.kind === "mcp-prompt") {
+      await mcpPromptTurn(outcome);
+      return;
+    }
     const { name, template, rest } = outcome;
     await sendTurn({ message: `/${name}${rest}` }, async () => {
       const expandedLines = await runCommandShellLines(template, (cmd) =>
@@ -727,6 +765,40 @@ export function ChatApp({
       }
       noteUserTurn();
       return { message: buildCommandMessage(expandedLines.text, rest) };
+    });
+  }
+
+  /**
+   * `/server:prompt` (US-008): the typed line goes through the send's prepare step, which asks
+   * the server for a fresh listing, checks the prompt's own declaration against the typed
+   * arguments and makes the one request that costs the server work. Nothing is sent and no turn
+   * is noted unless a message came back from that preparation; every refusal — an argument line
+   * the prompt cannot take, a listing the gate withheld, a server that answered with an error —
+   * draws its notice in the transcript, exactly as a refused catalog command does.
+   *
+   * The line itself is the send's title, so the transcript names the command the person typed
+   * and the row it earns is the prompt's own (see `sentEntries`).
+   */
+  async function mcpPromptTurn(outcome: Extract<SlashOutcome, { kind: "mcp-prompt" }>): Promise<void> {
+    const { serverId, prompt, rest } = outcome;
+    const prompts = host.mcp?.prompts;
+    // `catalogCommand` answers this outcome only when a prompt index listed the server it names,
+    // so an absent one is a host that changed under the screen: there is nothing to ask.
+    if (prompts === undefined) return;
+    await sendTurn({ message: `/${serverId}:${prompt}${rest}` }, async () => {
+      const prepared = await prepareMcpPromptSend({
+        serverId,
+        prompt,
+        rest,
+        prompts,
+        cwd,
+        model: host.current().model,
+        // Optional so a hand-built host still typechecks: one without it cannot read images.
+        acceptsImages: () => host.acceptsImages?.() ?? Promise.resolve(false),
+      });
+      if ("notice" in prepared) return prepared;
+      noteUserTurn();
+      return { message: prepared.message, images: prepared.images };
     });
   }
 

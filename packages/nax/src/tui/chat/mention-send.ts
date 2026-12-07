@@ -17,8 +17,10 @@ import type { ImageAttachment } from "@nathapp/nax-agent";
 import {
   type ExpandedMentions,
   imageNoteLabel,
+  type McpPromptEnvelope,
   type MentionWhere,
   type ParsedMentionMessage,
+  parseMcpPromptMessage,
   parseMentionMessage,
   parseSkillInvocation,
 } from "@/chat";
@@ -153,8 +155,23 @@ export function sentEntries(
   }
   const skill = parseSkillInvocation(message);
   if (skill) return [{ kind: "skill", ...skill }, ...imageRows(images, 0, missing)];
+  // A prompt rides the skill card: the person typed a slash line, and the row names the
+  // prompt it ran. Its envelope is checked second, so a skill's own header wins.
+  const prompt = parseMcpPromptMessage(message);
+  if (prompt) return [mcpPromptEntry(prompt), ...imageRows(images, 0, missing)];
   const parsed = parseMentionMessage(message);
   return [...messageEntries(message, parsed), ...imageRows(images, mentionedImageCount(parsed), missing)];
+}
+
+/** An MCP prompt as the skill card draws it: the server qualifies the name, the row says `MCP prompt`. */
+function mcpPromptEntry(prompt: McpPromptEnvelope): TranscriptEntry {
+  return {
+    kind: "skill",
+    name: `${prompt.server}:${prompt.name}`,
+    args: prompt.args,
+    body: prompt.body,
+    origin: "mcp",
+  };
 }
 
 /** The user's own words, or the rows its envelope expanded into: nothing for empty text. */

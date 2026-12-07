@@ -13,10 +13,16 @@
  * shows around the pointer, and whether the menu is shown for the prompt at all — so the
  * screen measures the rows it reserves with the same rules the component draws with, and the
  * component carries no state the screen cannot see.
+ *
+ * An attached MCP server's prompts join the same list (US-009), after the catalog's, as
+ * `/<server>:<prompt>`. They are the rows `mcp-prompt-index` listed when the chat opened, and
+ * each is dropped when something else already answers its name or the envelope could not carry
+ * it — the menu never offers a line the run path would refuse.
  */
-import type { ChatHost } from "@/chat";
+import { type ChatHost, isPromptNameSafe } from "@/chat";
 import type { CommandResource, ResourceCatalog, SkillResource } from "@/resources";
 import { oneLine } from "./layout-lines";
+import type { McpPromptRow } from "./mcp-prompt-index";
 import { acpBrainOf, acpBrainOfModel, COMMAND_DESCRIPTIONS, COMMANDS } from "./slash-commands";
 import { sanitizeText } from "./styled-line";
 
@@ -100,14 +106,56 @@ export function slashMenuItems(host: SlashMenuHost): readonly SlashMenuItem[] {
   return acpBrainOf(host) ? builtinItems() : [...builtinItems(), ...catalogItems(host.catalog)];
 }
 
-/** The same items for a model string the caller already read, so a memo can depend on the model alone. */
-export function slashMenuItemsForModel(catalog: SlashMenuHost["catalog"], model: string): readonly SlashMenuItem[] {
-  return acpBrainOfModel(model) ? builtinItems() : [...builtinItems(), ...catalogItems(catalog)];
+/**
+ * The same items for a model string the caller already read, so a memo can depend on the model
+ * alone, plus the attached servers' prompt rows (US-009) after the catalog's. `promptRows` is
+ * optional so the two-argument call — every caller before prompts existed — offers exactly what it
+ * did: no rows, no lookups, the same items in the same order.
+ */
+export function slashMenuItemsForModel(
+  catalog: SlashMenuHost["catalog"],
+  model: string,
+  promptRows: readonly McpPromptRow[] = [],
+): readonly SlashMenuItem[] {
+  if (acpBrainOfModel(model)) return builtinItems();
+  return [...builtinItems(), ...catalogItems(catalog), ...promptItems(catalog, promptRows)];
 }
 
 function catalogItems(catalog: SlashMenuHost["catalog"]): readonly SlashMenuItem[] {
   const entries = catalogMenuEntries(catalog);
   return [...entries.commands.map(commandItem), ...entries.skills.map(skillItem)];
+}
+
+/** What a prompt row's description opens with, so a menu row says where the prompt came from. */
+const MCP_PROMPT_TAG = "(mcp prompt)";
+
+/**
+ * One prompt row's item, or `undefined` when the menu must not offer it at all.
+ *
+ * Two names are not a row. A name a built-in, a catalog command or a skill already answers is
+ * theirs: `/name` runs the winner, so a row here would offer something the menu cannot run
+ * (ruling 2 — `findCommand`/`findSkill` answer a qualified `<server>:<prompt>` name too). And a
+ * name holding whitespace, a `"` or a control character could not survive the envelope's header,
+ * so the run path refuses it and the menu must not pretend otherwise (`isPromptNameSafe`).
+ */
+function promptItem(catalog: SlashMenuHost["catalog"], row: McpPromptRow): SlashMenuItem | undefined {
+  const name = `${row.serverId}:${row.prompt.name}`;
+  const shadowed =
+    BUILTIN_NAMES.has(name) || catalog?.findCommand(name) !== undefined || catalog?.findSkill(name) !== undefined;
+  if (shadowed || !isPromptNameSafe(row.prompt.name)) return undefined;
+  const description = row.prompt.description ?? "";
+  const text = description.trim() === "" ? MCP_PROMPT_TAG : `${MCP_PROMPT_TAG} ${description}`;
+  return { name: displayText(name), description: displayText(text) };
+}
+
+/** The prompt rows the menu offers, in the order the index listed them. */
+function promptItems(catalog: SlashMenuHost["catalog"], rows: readonly McpPromptRow[]): readonly SlashMenuItem[] {
+  const items: SlashMenuItem[] = [];
+  for (const row of rows) {
+    const item = promptItem(catalog, row);
+    if (item !== undefined) items.push(item);
+  }
+  return items;
 }
 
 /**

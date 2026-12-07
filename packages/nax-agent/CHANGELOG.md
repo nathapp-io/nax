@@ -8,6 +8,9 @@ release may change the public API.
 
 ### Added
 
+- MCP prompts on the connection and pool: prompt capability discovery, prompt listing and `prompts/get`,
+  with exported `McpPromptArgument`, `McpPromptInfo`, `McpPromptContent`, `McpPromptMessage`,
+  `McpPromptResult` and `McpPromptAnswer` types.
 - `ProviderTool.builtin`, set on a tool the provider itself offers rather than one the server
   discovered — today `<server>__list_resources` and `<server>__read_resource`. A consumer asking
   whether one of those built-ins is offered reads this marker, not the local name: a server tool

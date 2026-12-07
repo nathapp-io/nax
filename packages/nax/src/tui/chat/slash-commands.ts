@@ -4,6 +4,7 @@ import {
   acpAgentLabel,
   type ChatAcpModel,
   type ChatHost,
+  type ChatMcpPrompts,
   EFFORT_LEVELS,
   formatAgentsListing,
   formatMcpListing,
@@ -41,7 +42,14 @@ export type SlashOutcome =
    * `path` names. The command reads nothing itself — the screen's attach hook owns the reads,
    * the placeholder and the notices.
    */
-  | { kind: "attach"; path?: string };
+  | { kind: "attach"; path?: string }
+  /**
+   * `/server:prompt` (US-008): a line naming one of an attached MCP server's prompts, cut into
+   * the server before the first `:` and the prompt after it, with the typed argument line
+   * untouched. The screen owns the send, because the prompt has to be asked for — freshly, and
+   * through the capability gate — before there is anything to send (see `mcp-prompt-send`).
+   */
+  | { kind: "mcp-prompt"; serverId: string; prompt: string; rest: string };
 
 export interface SlashCommand {
   name: string;
@@ -304,11 +312,35 @@ function imageCommand(command: SlashCommand): SlashOutcome {
   return path === "" ? { kind: "attach" } : { kind: "attach", path };
 }
 
+/**
+ * The `/server:prompt` line `command` names, or undefined when it names none. The server is
+ * everything before the FIRST `:` — so a prompt may itself hold one — and only a server the
+ * index lists answers at all. An empty prompt name (`/docs:`) is no prompt.
+ *
+ * This runs after the catalog command and skill lookups, so a built-in, a catalog command or a
+ * skill (a plugin-qualified `/<plugin>:<name>` included) that answers `server:prompt` keeps the
+ * name, and the prompt beside it is never reachable (ruling 2). On an ACP brain `acpDispatch`
+ * has already forwarded the line to the agent as typed.
+ */
+function mcpPromptCommand(command: SlashCommand, prompts: ChatMcpPrompts | undefined): SlashOutcome | undefined {
+  if (prompts === undefined) return undefined;
+  const colon = command.name.indexOf(":");
+  if (colon < 0) return undefined;
+  const serverId = command.name.slice(0, colon);
+  const prompt = command.name.slice(colon + 1);
+  if (prompt === "" || !prompts.ids.includes(serverId)) return undefined;
+  return { kind: "mcp-prompt", serverId, prompt, rest: command.rest };
+}
+
 function catalogCommand(command: SlashCommand, { host, show }: CommandContext): SlashOutcome | undefined {
   const resource = host.catalog?.findCommand(command.name);
   if (resource) return { kind: "command", name: command.name, template: resource.template, rest: command.rest };
   const skill = host.catalog?.findSkill(command.name);
   if (skill) return { kind: "send", message: buildSkillInvocationMessage({ skill, args: command.rest }) };
+  // Built-ins and catalog names have answered above, so anything left that names an attached
+  // server's prompt is the prompt's.
+  const prompt = mcpPromptCommand(command, host.mcp?.prompts);
+  if (prompt) return prompt;
   show(`unknown command /${command.name}`);
 }
 

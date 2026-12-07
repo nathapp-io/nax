@@ -91,6 +91,46 @@ export interface McpResourceCallOptions {
   readonly timeoutMs: number;
 }
 
+/** One argument of a server's prompt, as the server declared it. */
+export interface McpPromptArgument {
+  readonly name: string;
+  readonly description?: string;
+  /** The server's `required`; absent on the wire reads as false. */
+  readonly required: boolean;
+}
+
+/** One entry of a server's `prompts/list`, as the connection hands it on. */
+export interface McpPromptInfo {
+  readonly name: string;
+  readonly description?: string;
+  /** The server's declared arguments in its order; [] when it declared none. */
+  readonly arguments: readonly McpPromptArgument[];
+}
+
+/**
+ * One part of a prompt message, in nax's own vocabulary. An image keeps the base64 the
+ * server sent; audio and a blob resource keep only their decoded byte count, since neither
+ * can be handed to a model as anything but a note.
+ */
+export type McpPromptContent =
+  | { readonly type: "text"; readonly text: string }
+  | { readonly type: "image"; readonly mimeType: string; readonly data: string }
+  | { readonly type: "audio"; readonly mimeType: string; readonly bytes: number }
+  | { readonly type: "resource"; readonly uri: string; readonly text: string }
+  | { readonly type: "resource"; readonly uri: string; readonly blobBytes: number }
+  | { readonly type: "resource_link"; readonly uri: string; readonly name: string };
+
+export interface McpPromptMessage {
+  readonly role: "user" | "assistant";
+  readonly content: McpPromptContent;
+}
+
+/** A `prompts/get` answer: the server's messages in its order, with its own description if it sent one. */
+export interface McpPromptResult {
+  readonly description?: string;
+  readonly messages: readonly McpPromptMessage[];
+}
+
 export interface McpConnection {
   readonly kind: "stdio" | "http" | "sse";
   /** The stdio child process pid; null for a url transport (HTTP or SSE). Read before close() — the SDK may clear it after. */
@@ -117,6 +157,25 @@ export interface McpConnection {
   listResources?(opts: McpResourceCallOptions): Promise<McpResourceList>;
   /** `resources/read`: the contents in the server's order, a blob as its byte count. */
   readResource?(uri: string, opts: McpResourceCallOptions): Promise<McpResourceContents>;
+  /**
+   * Whether the server declared the `prompts` capability. Optional for the same reason
+   * `resources` is; `connectMcp` always sets it.
+   */
+  readonly prompts?: boolean;
+  /**
+   * `prompts/list`, every page the SDK aggregates. The listing bypasses the SDK's response
+   * cache, so a server's `ttlMs` never makes a second call answer from the cache.
+   */
+  listPrompts?(opts: McpResourceCallOptions): Promise<readonly McpPromptInfo[]>;
+  /**
+   * `prompts/get`: one prompt's messages with the arguments filled in. Not a cacheable SDK
+   * verb, so it spends the call's whole `timeoutMs` budget on one request.
+   */
+  getPrompt?(
+    name: string,
+    args: Readonly<Record<string, string>>,
+    opts: McpResourceCallOptions,
+  ): Promise<McpPromptResult>;
   /** Server-side tool errors are `isError` results; transport failures throw McpCallError. */
   call(name: string, input: unknown, opts: McpCallOptions): Promise<McpCallResult>;
   /** stdio only: called once when the process exits without close() having been called. */

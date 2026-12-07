@@ -36,6 +36,7 @@ export {
   type McpReplaySafety,
   type McpServerEvent,
 } from "#src/mcp/pool";
+export type { McpPromptAnswer } from "#src/mcp/pool-prompts";
 export { createMcpProviders, type McpWithheldEntry } from "#src/mcp/provider";
 export { redactMcpReason, redactMcpUrl } from "#src/mcp/redact";
 export { resultText } from "#src/mcp/result-text";
@@ -46,6 +47,11 @@ export type {
   McpCallOptions,
   McpCallResult,
   McpConnection,
+  McpPromptArgument,
+  McpPromptContent,
+  McpPromptInfo,
+  McpPromptMessage,
+  McpPromptResult,
   McpResourceContents,
   McpResourceList,
   McpToolInfo,
