@@ -27,6 +27,12 @@ import {
 } from "./config-guards";
 import { loadGlobalConfigRaw } from "./global-files";
 import { rejectGlobalOnlyKeys } from "./global-only-keys";
+import {
+  assertSecretServersPinned,
+  beginSecretServerPin,
+  rejectPackageSecretServerOverrides,
+  rejectSecretServerOverride,
+} from "./mcp-secret-servers";
 import { mergePackageConfig } from "./merge";
 import { deepMergeConfig } from "./merger";
 import { expandConfigModelAliases } from "./model-alias-expand";
@@ -49,6 +55,8 @@ export function globalConfigPath(): string {
 interface ConfigLoadCtx {
   logger: ReturnType<typeof getLogger> | null;
   warnDedupe: ReturnType<typeof createConfigWarnDedupe>;
+  /** Server ids whose effective global entry names a client secret (US-005); filled once, first thing. */
+  pinnedSecretServers: ReadonlySet<string>;
 }
 
 /**
@@ -112,6 +120,8 @@ async function applyProjectLayer(
   const projConf = await loadJsonFileStrict<Record<string, unknown>>(join(projDir, "config.json"), "config");
   if (!projConf) return rawConfig;
   const { profile: _pProfile, ...projConfStripped } = rejectGlobalOnlyKeys(projConf, "project");
+  // US-005 — the project may not redirect a server the global layer gives a client secret.
+  rejectSecretServerOverride(projConfStripped, ctx.pinnedSecretServers, "project");
   const envResolvedProjConf = resolveEnvVarsWarnOnFailure(projConfStripped, ctx.logger, "project config");
   const resolvedProjConf = applyConfigCompatShims(envResolvedProjConf, ctx.logger, ctx.warnDedupe);
   rejectPipelineModeKeys(resolvedProjConf, "project config");
@@ -148,6 +158,8 @@ async function applyProjectLocalLayer(
   );
   if (!localConf) return rawConfig;
   const { profile: _lProfile, ...localStripped } = rejectGlobalOnlyKeys(localConf, "project local config");
+  // US-005 — the per-machine project file is a non-global layer like its shared sibling.
+  rejectSecretServerOverride(localStripped, ctx.pinnedSecretServers, "project local config");
   const envResolved = resolveEnvVarsWarnOnFailure(localStripped, ctx.logger, "project local config");
   const shimmed = applyConfigCompatShims(envResolved, ctx.logger, ctx.warnDedupe);
   rejectPipelineModeKeys(shimmed, "project local config");
@@ -174,6 +186,8 @@ async function applyProfileChainLayer(
   let merged = rawConfig;
   for (const name of overlayChain) {
     const profileData = await loadProfile(name, projectRoot);
+    // US-005 — a profile is a non-global layer: the redirect half of the rule its loadProfile call guards.
+    rejectSecretServerOverride(profileData, ctx.pinnedSecretServers, `profile:${name}`);
     // Must resolve BEFORE merging, otherwise a "$MODEL_FAST"-style reference
     // lands in the run config as the literal unresolved string (BUG-17).
     const resolvedProfileData = await resolveProfileEnvVars(name, projectRoot, profileData, `Profile "${name}"`);
@@ -203,6 +217,8 @@ function applyCliOverridesLayer(
 ): Record<string, unknown> {
   if (!cliOverrides) return rawConfig;
   const globalOnly = rejectGlobalOnlyKeys(cliOverrides, "CLI");
+  // US-005 — CLI overrides are the highest-priority layer, and a non-global one like any other.
+  rejectSecretServerOverride(globalOnly, ctx.pinnedSecretServers, "CLI");
   const shimmedCliOverrides = applyConfigCompatShims(globalOnly, ctx.logger, ctx.warnDedupe);
   rejectPipelineModeKeys(shimmedCliOverrides, "CLI overrides");
   const merged = deepMergeConfig<Record<string, unknown>>(rawConfig, shimmedCliOverrides);
@@ -304,10 +320,13 @@ export async function loadConfig(startDir?: string, cliOverrides?: Record<string
   } catch {
     /* logger may not be init yet */
   }
-  const ctx: ConfigLoadCtx = { logger, warnDedupe };
+  const ctx: ConfigLoadCtx = { logger, warnDedupe, pinnedSecretServers: new Set() };
 
   const globalLayer = await applyGlobalLayer(rawConfig, ctx);
   rawConfig = globalLayer.rawConfig;
+  // US-005 — the servers the global layer gives a client secret, and the merge to pin them against.
+  const { pinned, globalMerged } = beginSecretServerPin(globalLayer.globalLayerConf, rawConfig);
+  ctx.pinnedSecretServers = pinned;
 
   rawConfig = await applyProjectLayer(rawConfig, projDir, globalLayer.globalLayerConf, ctx);
 
@@ -321,6 +340,9 @@ export async function loadConfig(startDir?: string, cliOverrides?: Record<string
   // `profile` is the composite display string ("a+b"); "default" when no overlay applied.
   rawConfig.profile = overlayChain.length > 0 ? overlayChain.join("+") : "default";
   rawConfig.profileChain = overlayChain;
+
+  // US-005 — the client secret's server still carries the global entry's url, transport, headers, oauth.
+  assertSecretServersPinned(globalMerged, rawConfig, ctx.pinnedSecretServers);
 
   // Track if any configs were merged (for optimization - skip safeParse when just using defaults)
   const hasMergedConfigs =
@@ -406,6 +428,8 @@ export async function loadPackageOverrideWithConfig(options: {
   const logger = getLogger();
   const data = await loadPackageOverrideData(repoRoot, packageDir, warnDedupe);
   if (!data) return null;
+  // US-005 — the package's raw layers may not redirect a global secret server.
+  rejectPackageSecretServerOverrides({ rootConfig, packageDir, raw: data });
   // The package's own fields go through the SAME per-layer preparation the
   // loader path runs (env resolution, compat shims, the legacy guards, the
   // removed-key strip) — otherwise a legacy value the root config migrates
@@ -539,6 +563,9 @@ export async function loadConfigForWorkdir(
     logger,
     warnDedupe,
   });
+  // US-005 — this path's raw layers: the package override and each raw package profile layer.
+  const rawLayers = { fields: packageFields, layers, chain: packageChain };
+  rejectPackageSecretServerOverrides({ rootConfig, packageDir, raw: rawLayers });
   let rawMerged = merged as unknown as Record<string, unknown>;
   if (packageChain.length > 0) {
     rawMerged = applyPackageProfileLayers(rawMerged, layers);
