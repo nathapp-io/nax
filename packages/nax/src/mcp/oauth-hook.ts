@@ -107,8 +107,13 @@ export function createNaxMcpAuth(serverId: string, server: McpServerConfig): Mcp
   );
 }
 
-/** Whether the configured headers already hold an `Authorization` value, in any capitalisation. */
-function carriesAuthorization(headers: Record<string, string> | undefined): boolean {
+/**
+ * Whether the configured headers already hold an `Authorization` value, in any capitalisation.
+ *
+ * Exported because `nax mcp login` refuses such a server for the same reason the hook declines to
+ * build one: the operator has said which credential this server wants, and OAuth would replace it.
+ */
+export function carriesAuthorization(headers: Record<string, string> | undefined): boolean {
   return Object.keys(headers ?? {}).some((name) => name.toLowerCase() === AUTHORIZATION);
 }
 

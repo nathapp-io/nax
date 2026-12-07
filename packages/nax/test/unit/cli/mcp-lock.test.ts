@@ -4,11 +4,13 @@ import { join } from "node:path";
 import { cleanupTempDir, makeNaxConfig, makeTempDir, withDepsRestore } from "@test/helpers";
 import { _mcpLockCommandDeps, runMcpLockCommand } from "@/cli/mcp";
 import type { McpServerConfig } from "@/config";
-import { type createMcpPool, type McpPool, type McpToolDescriptor, schemaHash } from "@/mcp";
+import { type createMcpPool, type McpPool, type McpServerEvent, type McpToolDescriptor, schemaHash } from "@/mcp";
 import { _claudePathsDeps, loadResourceCatalog } from "@/resources";
 
 const NO_RETRY = { maxAttempts: 1, baseDelayMs: 0 };
 const SCHEMA = { type: "object", properties: { q: { type: "string" } } };
+/** What a server that refused the connection for a sign-in records, as `nax mcp login` words it. */
+const NEEDS_SIGN_IN = "needs sign-in: run nax mcp login s";
 
 let projectDir: string;
 let claudeDir: string;
@@ -19,16 +21,22 @@ let previousGlobalDir: string | undefined;
 let requested: Record<string, McpServerConfig>[];
 let listed: string[];
 let toolsByServer: Record<string, McpToolDescriptor[]>;
+let eventsByServer: Record<string, McpServerEvent[]>;
+let recorded: McpServerEvent[];
 
 function fakePool(servers: Readonly<Record<string, McpServerConfig>>): McpPool {
   requested.push({ ...servers });
   return {
     listTools: async (id) => {
       listed.push(id);
-      return toolsByServer[id] ?? [];
+      // The real pool records a connect failure while `listTools` is running, so a listing reads
+      // the events it left behind — which is exactly the order the lock command depends on. Own
+      // property only: `constructor` is a legal server id and must not reach Object.prototype.
+      recorded.push(...(Object.hasOwn(eventsByServer, id) ? (eventsByServer[id] ?? []) : []));
+      return Object.hasOwn(toolsByServer, id) ? (toolsByServer[id] ?? []) : [];
     },
     call: async () => ({ content: "", isError: false, bytesPreTruncation: 0 }),
-    events: () => [],
+    events: () => recorded,
     close: async () => {},
   };
 }
@@ -54,6 +62,40 @@ function writeProjectMcpJson(): void {
   );
 }
 
+/** One project, one empty Claude config dir, one global dir, and a pool stub with nothing recorded. */
+function resetFixture(): void {
+  projectDir = realpathSync(makeTempDir("nax-mcp-lock-project-"));
+  claudeDir = realpathSync(makeTempDir("nax-mcp-lock-claude-"));
+  globalDir = realpathSync(makeTempDir("nax-mcp-lock-global-"));
+  // `loadResourceCatalog` reads `agentsSkillsDir()`, i.e. the real home directory: pin it.
+  homeDir = realpathSync(makeTempDir("nax-mcp-lock-home-"));
+  savedHomedir = _claudePathsDeps.homedir;
+  _claudePathsDeps.homedir = () => homeDir;
+  mkdirSync(join(projectDir, ".nax"), { recursive: true });
+  previousGlobalDir = process.env.NAX_GLOBAL_CONFIG_DIR;
+  process.env.NAX_GLOBAL_CONFIG_DIR = globalDir;
+  requested = [];
+  listed = [];
+  toolsByServer = {};
+  eventsByServer = {};
+  recorded = [];
+  writeConfig();
+  writeProjectMcpJson();
+  _mcpLockCommandDeps.env = { CLAUDE_CONFIG_DIR: claudeDir };
+  _mcpLockCommandDeps.createMcpPool = ((opts: { servers: Readonly<Record<string, McpServerConfig>> }) =>
+    fakePool(opts.servers)) as typeof createMcpPool;
+}
+
+function dropFixture(): void {
+  _claudePathsDeps.homedir = savedHomedir;
+  if (previousGlobalDir === undefined) delete process.env.NAX_GLOBAL_CONFIG_DIR;
+  else process.env.NAX_GLOBAL_CONFIG_DIR = previousGlobalDir;
+  cleanupTempDir(projectDir);
+  cleanupTempDir(claudeDir);
+  cleanupTempDir(globalDir);
+  cleanupTempDir(homeDir);
+}
+
 async function lock(opts?: { global?: boolean }): Promise<void> {
   const log = spyOn(console, "log").mockImplementation(() => {});
   try {
@@ -63,45 +105,59 @@ async function lock(opts?: { global?: boolean }): Promise<void> {
   }
 }
 
+/** The same run, keeping what it printed: the sign-in cases assert on the line, not just the file. */
+async function lockLines(): Promise<string[]> {
+  const lines: string[] = [];
+  const log = spyOn(console, "log").mockImplementation((line: unknown) => {
+    lines.push(String(line));
+  });
+  try {
+    await runMcpLockCommand(projectDir, { retry: NO_RETRY });
+  } finally {
+    log.mockRestore();
+  }
+  return lines;
+}
+
 const readLock = async (
   path: string,
 ): Promise<{ servers: Record<string, Record<string, string>>; readOnly?: unknown }> =>
   JSON.parse(await Bun.file(path).text());
 const projectLock = (): string => join(projectDir, ".nax", "mcp-lock.json");
 
+/** Pin an existing lock file: what a previous, signed-in `nax mcp lock` would have written. */
+function writeExistingLock(lock: {
+  servers?: Record<string, Record<string, string>>;
+  readOnly?: Record<string, string[]>;
+}): void {
+  writeFileSync(projectLock(), JSON.stringify({ version: 1, ...lock }));
+}
+
+/** Config for one server `s`, with the Claude Code catalog off so only `s` is listed. */
+function configOneServer(server: Record<string, unknown>): void {
+  writeConfig({ resources: { claudeCode: false }, mcp: { servers: { s: server } } });
+}
+
+/** The event the real pool records when a server refused the connect for a sign-in. */
+function signInFailure(serverId: string, authRequired: boolean): McpServerEvent[] {
+  return [
+    {
+      kind: "connect-failed",
+      serverId,
+      workdir: projectDir,
+      at: "2026-11-01T00:00:00.000Z",
+      reason: NEEDS_SIGN_IN,
+      attempt: 1,
+      ...(authRequired ? { authRequired: true as const } : {}),
+    },
+  ];
+}
+
 describe("runMcpLockCommand with catalog servers", () => {
   withDepsRestore(_mcpLockCommandDeps);
 
-  beforeEach(() => {
-    projectDir = realpathSync(makeTempDir("nax-mcp-lock-project-"));
-    claudeDir = realpathSync(makeTempDir("nax-mcp-lock-claude-"));
-    globalDir = realpathSync(makeTempDir("nax-mcp-lock-global-"));
-    // `loadResourceCatalog` reads `agentsSkillsDir()`, i.e. the real home directory: pin it.
-    homeDir = realpathSync(makeTempDir("nax-mcp-lock-home-"));
-    savedHomedir = _claudePathsDeps.homedir;
-    _claudePathsDeps.homedir = () => homeDir;
-    mkdirSync(join(projectDir, ".nax"), { recursive: true });
-    previousGlobalDir = process.env.NAX_GLOBAL_CONFIG_DIR;
-    process.env.NAX_GLOBAL_CONFIG_DIR = globalDir;
-    requested = [];
-    listed = [];
-    toolsByServer = {};
-    writeConfig();
-    writeProjectMcpJson();
-    _mcpLockCommandDeps.env = { CLAUDE_CONFIG_DIR: claudeDir };
-    _mcpLockCommandDeps.createMcpPool = ((opts: { servers: Readonly<Record<string, McpServerConfig>> }) =>
-      fakePool(opts.servers)) as typeof createMcpPool;
-  });
-
-  afterEach(() => {
-    _claudePathsDeps.homedir = savedHomedir;
-    if (previousGlobalDir === undefined) delete process.env.NAX_GLOBAL_CONFIG_DIR;
-    else process.env.NAX_GLOBAL_CONFIG_DIR = previousGlobalDir;
-    cleanupTempDir(projectDir);
-    cleanupTempDir(claudeDir);
-    cleanupTempDir(globalDir);
-    cleanupTempDir(homeDir);
-  });
+  beforeEach(resetFixture);
+  afterEach(dropFixture);
 
   test("AC-7 pins a .mcp.json server's tools by input-schema hash in the project lock", async () => {
     toolsByServer.ctx = [{ name: "t", description: "d", inputSchema: SCHEMA }];
@@ -196,5 +252,82 @@ describe("runMcpLockCommand with catalog servers", () => {
     expect(seen[0]?.naxPluginPackages).toEqual([]);
     expect(seen[0]?.env).toEqual({ CLAUDE_CONFIG_DIR: claudeDir });
     expect(seen[0]?.repoRoot).toBe(projectDir);
+  });
+});
+
+/**
+ * A server that refused the connect because a person has to sign in (US-012).
+ *
+ * The lock is a capability pin, and a signed-out server advertises no tools — which is not the same
+ * as a server that advertises nothing. Writing the empty entry would revoke every grant the operator
+ * approved at the last sign-in, so the refusal keeps the previous entry, prints why, and walks away.
+ */
+describe("runMcpLockCommand for a server that needs a sign-in", () => {
+  withDepsRestore(_mcpLockCommandDeps);
+
+  beforeEach(() => {
+    resetFixture();
+    configOneServer({ url: "https://mcp.example.test/mcp", stages: ["run"] });
+  });
+  afterEach(dropFixture);
+
+  describe("a connect-failed event carrying authRequired", () => {
+    beforeEach(() => {
+      eventsByServer.s = signInFailure("s", true);
+    });
+
+    test("AC-15: prints s: not locked: with the pool's reason", async () => {
+      const lines = await lockLines();
+
+      expect(lines).toContain(`s: not locked: ${NEEDS_SIGN_IN}`);
+    });
+
+    test("AC-16: keeps s's previous lock entry", async () => {
+      writeExistingLock({ servers: { s: { t: schemaHash(SCHEMA) } } });
+
+      await lock();
+
+      expect((await readLock(projectLock())).servers.s).toEqual({ t: schemaHash(SCHEMA) });
+    });
+
+    test("AC-17: writes no entry at all for s when the previous lock had none", async () => {
+      await lock();
+
+      expect(Object.hasOwn((await readLock(projectLock())).servers, "s")).toBe(false);
+    });
+
+    test("AC-22: keeps s's previous readOnly grants", async () => {
+      writeExistingLock({ servers: { s: { t: schemaHash(SCHEMA) } }, readOnly: { s: ["t"] } });
+
+      await lock();
+
+      expect((await readLock(projectLock())).readOnly).toEqual({ s: ["t"] });
+    });
+  });
+
+  describe("a connect-failed event without authRequired", () => {
+    beforeEach(() => {
+      eventsByServer.s = signInFailure("s", false);
+    });
+
+    test("AC-18: writes s as an empty entry", async () => {
+      await lock();
+
+      expect((await readLock(projectLock())).servers.s).toEqual({});
+    });
+
+    test("AC-19: prints s: 0 tool(s) locked", async () => {
+      const lines = await lockLines();
+
+      expect(lines).toContain("s: 0 tool(s) locked");
+    });
+
+    test("AC-24: prints the check-runs hint after locking the empty entry", async () => {
+      const lines = await lockLines();
+
+      const lockedAt = lines.indexOf("s: 0 tool(s) locked");
+      const hintAt = lines.indexOf("  (server advertised nothing - check `https://mcp.example.test/mcp` runs)");
+      expect({ lockedAt, hintAt }).toEqual({ lockedAt: 0, hintAt: 1 });
+    });
   });
 });
