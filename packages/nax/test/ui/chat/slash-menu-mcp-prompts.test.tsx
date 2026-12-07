@@ -175,6 +175,14 @@ async function settle(): Promise<void> {
   );
 }
 
+/** An answer the case decides the timing of, so a listing can be left pending across a re-setup. */
+function deferred(): {
+  readonly promise: Promise<readonly McpPromptInfo[] | undefined>;
+  resolve: (answer: readonly McpPromptInfo[] | undefined) => void;
+} {
+  return Promise.withResolvers<readonly McpPromptInfo[] | undefined>();
+}
+
 /** The mounted screen, its frame's rows, and the verbs a case types with. */
 function mount(mcp: ChatMcpState) {
   const ui = render(<ChatApp host={fakeHost(mcp)} />);
@@ -317,5 +325,41 @@ describe("ChatApp draws an attached server's prompt in the menu", () => {
     ui.type("/zzz");
 
     expect(ui.rows().some((row) => row.includes("/docs:review"))).toBe(false);
+  });
+
+  /**
+   * The index belongs to an effect, so its disposal is the effect's own: a re-setup must put the
+   * old index away and start a live replacement, not leave the screen holding one it just disposed.
+   * A listing still pending when the screen went away keeps nothing either.
+   */
+  test("AC-19 a new workdir replaces the listing, and the old index keeps nothing", async () => {
+    const listings = new Map<string, ReturnType<typeof deferred>>();
+    const entries = mock<Entries>((_serverId, workdir) => {
+      const listing = deferred();
+      listings.set(workdir, listing);
+      return listing.promise;
+    });
+    const prompts: ChatMcpPrompts = { ids: ["docs"], entries, get: async () => ({ ok: false, reason: "not asked" }) };
+    const host = fakeHost(mcpState(prompts));
+    const ui = mount(mcpState(prompts));
+    await settle();
+    expect(entries.mock.calls).toEqual([["docs", "/repo"]]);
+
+    ui.ui.rerender(<ChatApp host={host} cwd="/repo/pkg" />);
+    await settle();
+    expect(entries.mock.calls).toEqual([
+      ["docs", "/repo"],
+      ["docs", "/repo/pkg"],
+    ]);
+
+    listings.get("/repo")?.resolve(LISTED);
+    await settle();
+    listings.get("/repo/pkg")?.resolve([{ name: "summarise", arguments: [] }]);
+    await settle();
+
+    ui.type("/doc");
+    const drawn = ui.rows();
+    expect(drawn.some((row) => row.includes("/docs:summarise"))).toBe(true);
+    expect(drawn.some((row) => row.includes("/docs:review"))).toBe(false);
   });
 });

@@ -61,7 +61,7 @@ import { layoutTranscript } from "./layout";
 import { TODO_PANEL_MAX_ROWS } from "./layout-todo";
 import { type EditorState, EMPTY_EDITOR } from "./line-editor";
 import { MentionMenu } from "./MentionMenu";
-import { createMcpPromptIndex } from "./mcp-prompt-index";
+import { createMcpPromptIndex, type McpPromptIndex } from "./mcp-prompt-index";
 import { prepareMcpPromptSend } from "./mcp-prompt-send";
 import { needsMentionExpansion, sentEntries } from "./mention-send";
 import {
@@ -406,13 +406,20 @@ export function ChatApp({
   /**
    * The menu's prompt rows: the attached servers' prompt listings, asked once per mount — the menu
    * must have rows before anyone types `/` — and disposed with the screen, so a listing that lands
-   * after unmount keeps no rows and asks no callback. Built through `useState`'s initializer
-   * because it is per mount, not per render, and the initializer is the only thing React runs once.
+   * after unmount keeps no rows and asks no callback.
+   *
+   * Created in the effect rather than in a state initializer: an initializer runs during render, so
+   * React may run it twice or throw the render away, and only the index the effect itself started
+   * is the one its cleanup disposes. Building it here also means every re-run of the effect — a new
+   * host, a new cwd — replaces a disposed index with a live one instead of leaving the screen with
+   * the one it just put away.
    */
-  const [promptIndex] = useState(() =>
-    createMcpPromptIndex(host.mcp?.prompts, cwd, () => setPromptRowRevision((revision) => revision + 1)),
-  );
-  useEffect(() => () => promptIndex.dispose(), [promptIndex]);
+  const [promptIndex, setPromptIndex] = useState<McpPromptIndex | undefined>(undefined);
+  useEffect(() => {
+    const index = createMcpPromptIndex(host.mcp?.prompts, cwd, () => setPromptRowRevision((revision) => revision + 1));
+    setPromptIndex(index);
+    return () => index.dispose();
+  }, [host, cwd]);
 
   const update = useCallback(() => refresh((revision) => revision + 1), []);
   /** Replace the queue, for this batch and for the next render — as `editorRef` does the draft. */
@@ -462,7 +469,7 @@ export function ChatApp({
   const catalog = host.catalog;
   // biome-ignore lint/correctness/useExhaustiveDependencies: `promptRowRevision` is the signal that `promptIndex.rows()` answered something new; the rows are the index's own list.
   const menuItems = useMemo(
-    () => slashMenuItemsForModel(catalog, state.model, promptIndex.rows()),
+    () => slashMenuItemsForModel(catalog, state.model, promptIndex?.rows() ?? []),
     [catalog, state.model, promptIndex, promptRowRevision],
   );
   // Read menu ownership at key time: batched tab/argument/return can precede React's redraw.
