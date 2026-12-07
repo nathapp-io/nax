@@ -61,6 +61,7 @@ import { layoutTranscript } from "./layout";
 import { TODO_PANEL_MAX_ROWS } from "./layout-todo";
 import { type EditorState, EMPTY_EDITOR } from "./line-editor";
 import { MentionMenu } from "./MentionMenu";
+import { prepareMcpPromptSend } from "./mcp-prompt-send";
 import { needsMentionExpansion, sentEntries } from "./mention-send";
 import {
   type DiscardedSteers,
@@ -714,6 +715,12 @@ export function ChatApp({
       await sendTurn({ message: outcome.message }, undefined, `/${command.name}${command.rest}`);
       return;
     }
+    // `/server:prompt` is prepared before anything is sent — the prompt has to be asked for —
+    // and read before the catalog fall-through below, which destructures a command outcome.
+    if (outcome.kind === "mcp-prompt") {
+      await mcpPromptTurn(outcome);
+      return;
+    }
     const { name, template, rest } = outcome;
     await sendTurn({ message: `/${name}${rest}` }, async () => {
       const expandedLines = await runCommandShellLines(template, (cmd) =>
@@ -727,6 +734,40 @@ export function ChatApp({
       }
       noteUserTurn();
       return { message: buildCommandMessage(expandedLines.text, rest) };
+    });
+  }
+
+  /**
+   * `/server:prompt` (US-008): the typed line goes through the send's prepare step, which asks
+   * the server for a fresh listing, checks the prompt's own declaration against the typed
+   * arguments and makes the one request that costs the server work. Nothing is sent and no turn
+   * is noted unless a message came back from that preparation; every refusal — an argument line
+   * the prompt cannot take, a listing the gate withheld, a server that answered with an error —
+   * draws its notice in the transcript, exactly as a refused catalog command does.
+   *
+   * The line itself is the send's title, so the transcript names the command the person typed
+   * and the row it earns is the prompt's own (see `sentEntries`).
+   */
+  async function mcpPromptTurn(outcome: Extract<SlashOutcome, { kind: "mcp-prompt" }>): Promise<void> {
+    const { serverId, prompt, rest } = outcome;
+    const prompts = host.mcp?.prompts;
+    // `catalogCommand` answers this outcome only when a prompt index listed the server it names,
+    // so an absent one is a host that changed under the screen: there is nothing to ask.
+    if (prompts === undefined) return;
+    await sendTurn({ message: `/${serverId}:${prompt}${rest}` }, async () => {
+      const prepared = await prepareMcpPromptSend({
+        serverId,
+        prompt,
+        rest,
+        prompts,
+        cwd,
+        model: host.current().model,
+        // Optional so a hand-built host still typechecks: one without it cannot read images.
+        acceptsImages: () => host.acceptsImages?.() ?? Promise.resolve(false),
+      });
+      if ("notice" in prepared) return prepared;
+      noteUserTurn();
+      return { message: prepared.message, images: prepared.images };
     });
   }
 
