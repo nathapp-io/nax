@@ -19,6 +19,8 @@ export type McpTransportConfig =
        * may reach. Omitted: the global `fetch`.
        */
       readonly fetch?: typeof fetch;
+      /** The host's own credential, read before every request. Omitted: the connection sends none. */
+      readonly auth?: McpAuthHook;
     }
   | {
       /** The 2024-11-05 HTTP+SSE transport: one event stream in, one POST per outbound message. */
@@ -27,7 +29,37 @@ export type McpTransportConfig =
       readonly headers: Readonly<Record<string, string>>;
       /** The stream GET and every POST go through it, exactly as for `kind: "http"`. */
       readonly fetch?: typeof fetch;
+      /** The stream GET and every POST read the hook's token, exactly as for `kind: "http"`. */
+      readonly auth?: McpAuthHook;
     };
+
+/**
+ * What the connection hands an `McpAuthHook.onUnauthorized` on a 401. `fetch` is the connection's
+ * own injected fetch (else the global one) — never the SDK's, which would carry the server's static
+ * headers to wherever the hook sends its request.
+ */
+export interface McpUnauthorizedContext {
+  /** The 401 the server answered; read `WWW-Authenticate` for the challenge parameters. */
+  readonly response: Response;
+  /** The connection's configured url. */
+  readonly serverUrl: URL;
+  /** The connection's injected `fetch`, else the global `fetch`. */
+  readonly fetch: typeof fetch;
+}
+
+/**
+ * A host's per-request credential, kept free of the SDK and of OAuth: whichever way the host signs
+ * in, the connection only needs a current token. Read before every request and sent as
+ * `Authorization: Bearer <token>`; `undefined` sends no `Authorization` header at all.
+ */
+export interface McpAuthHook {
+  token(): Promise<string | undefined>;
+  /**
+   * Called on a 401, then the request is retried once. A rejection aborts the connect with that
+   * error, which is how a host says "this server needs a person to sign in".
+   */
+  onUnauthorized?(ctx: McpUnauthorizedContext): Promise<void>;
+}
 
 export interface McpToolInfo {
   readonly name: string;

@@ -248,13 +248,34 @@ export interface HttpFixture {
   close(): Promise<void>;
 }
 
-/** A stateful streamable-HTTP MCP server with one `echo` tool. */
-export async function httpServer(): Promise<HttpFixture> {
+/**
+ * The 401 a protected fixture answers when the request's `Authorization` is not the token it
+ * requires, in the shape the MCP authorization spec sends it: a bare `Bearer` challenge pointing at
+ * the protected-resource metadata document, whose path is fixed by RFC 9728 §3.1. A fixture with no
+ * `requireBearer` never produces one.
+ */
+function bearerRefusal(request: Request, requireBearer: string | undefined): Response | undefined {
+  if (requireBearer === undefined) return undefined;
+  if (request.headers.get("authorization") === `Bearer ${requireBearer}`) return undefined;
+  const origin = new URL(request.url).origin;
+  return new Response(null, {
+    status: 401,
+    headers: { "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"` },
+  });
+}
+
+/**
+ * A stateful streamable-HTTP MCP server with one `echo` tool. `requireBearer` makes it protected:
+ * every request must carry `Authorization: Bearer <value>` or it answers 401 with an OAuth challenge.
+ */
+export async function httpServer(opts: { requireBearer?: string } = {}): Promise<HttpFixture> {
   const headers: Record<string, string>[] = [];
   let deletes = 0;
   const transports = new Map<string, WebStandardStreamableHTTPServerTransport>();
   const serve = async (request: Request): Promise<Response> => {
     headers.push(Object.fromEntries(request.headers));
+    const refused = bearerRefusal(request, opts.requireBearer);
+    if (refused !== undefined) return refused;
     if (request.method === "DELETE") deletes += 1;
     const id = request.headers.get("mcp-session-id");
     let transport = id !== null ? transports.get(id) : undefined;
@@ -320,10 +341,11 @@ interface SseStream {
  * stream as `message` events.
  *
  * `endpoint` overrides the `endpoint` event data (a foreign origin, say), `streamStatus` answers the
- * GET with a bare status and no stream, and `redirectTo` answers it with a 302 to another origin.
+ * GET with a bare status and no stream, `redirectTo` answers it with a 302 to another origin, and
+ * `requireBearer` protects both the stream GET and every POST the way `httpServer()` does.
  */
 export async function sseServer(
-  opts: { endpoint?: string; streamStatus?: number; redirectTo?: string } = {},
+  opts: { endpoint?: string; streamStatus?: number; redirectTo?: string; requireBearer?: string } = {},
 ): Promise<SseFixture> {
   const requests: SseRequest[] = [];
   const streams = new Map<string, SseStream>();
@@ -391,6 +413,8 @@ export async function sseServer(
       path: url.pathname + url.search,
       headers: Object.fromEntries(request.headers),
     });
+    const refused = bearerRefusal(request, opts.requireBearer);
+    if (refused !== undefined) return refused;
     if (request.method === "GET" && url.pathname === "/sse") {
       if (opts.redirectTo !== undefined) {
         return new Response(null, { status: 302, headers: { location: opts.redirectTo } });

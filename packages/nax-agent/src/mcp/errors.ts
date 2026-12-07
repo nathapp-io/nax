@@ -18,3 +18,16 @@ export class McpCallError extends NaxError {
     this.name = "McpCallError";
   }
 }
+
+/**
+ * A server refused the connection because it needs a credential the host cannot supply on its own:
+ * a person has to sign in. Its own code, and never wrapped by the connect layers, so a host can tell
+ * "this server needs a sign-in" from "this server is down" — the two get different retry, cache and
+ * reporting behaviour.
+ */
+export class McpAuthRequiredError extends NaxError {
+  constructor(message: string, context: Record<string, unknown> = {}) {
+    super(message, "MCP_AUTH_REQUIRED", context);
+    this.name = "McpAuthRequiredError";
+  }
+}

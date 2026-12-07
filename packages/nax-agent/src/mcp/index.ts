@@ -14,7 +14,7 @@ export {
   parseMcpConfig,
 } from "#src/mcp/config-public";
 export { connectMcp, DEFAULT_CLOSE_GRACE_MS } from "#src/mcp/connect";
-export { McpCallError, McpConnectError } from "#src/mcp/errors";
+export { McpAuthRequiredError, McpCallError, McpConnectError } from "#src/mcp/errors";
 export {
   applyLock,
   lockedReadOnlyTools,
@@ -44,6 +44,7 @@ export { connectMcpServer, type McpServerConnectDeps } from "#src/mcp/server-con
 export type { McpServerCallResult, McpServerConnection, McpToolDescriptor } from "#src/mcp/server-types";
 export type {
   ConnectMcpOptions,
+  McpAuthHook,
   McpCallOptions,
   McpCallResult,
   McpConnection,
@@ -56,4 +57,5 @@ export type {
   McpResourceList,
   McpToolInfo,
   McpTransportConfig,
+  McpUnauthorizedContext,
 } from "#src/mcp/types";
