@@ -3,7 +3,7 @@
   "feature": "mcp-oauth",
   "branchName": "feat/mcp-oauth",
   "createdAt": "2026-12-07T11:10:49.056Z",
-  "updatedAt": "2026-12-07T15:41:07.762Z",
+  "updatedAt": "2026-12-07T16:03:27.375Z",
   "userStories": [
     {
       "id": "US-001",
@@ -756,14 +756,17 @@
       "dependencies": [
         "US-011"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Connects trust-gated CLI commands, credential deletion and auth-aware preservation of locked capabilities/readOnly grants."
+        "reasoning": "Connects trust-gated CLI commands, credential deletion and auth-aware preservation of locked capabilities/readOnly grants.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/bin/nax.ts",
@@ -793,7 +796,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "650c65e2b10e4cf705878a674f48ec244ed6052e"
     },
     {
       "id": "US-013",
