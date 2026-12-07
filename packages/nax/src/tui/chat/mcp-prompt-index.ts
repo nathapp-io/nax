@@ -89,7 +89,10 @@ export function createMcpPromptIndex(
     // The listing may have settled since the screen went away: its rows belong to no menu now,
     // and calling back would be a state update on an unmounted screen.
     if (disposed || rows === undefined) return;
-    kept.push(...rows);
+    // Appended one at a time: `push(...rows)` passes an argument per row, and a server is free to
+    // list enough prompts to exceed the engine's call-argument limit — the throw would reject the
+    // listing loop and cost every later server its rows.
+    for (const row of rows) kept.push(row);
     onChange();
   }
 

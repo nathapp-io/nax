@@ -158,6 +158,32 @@ describe("createMcpPromptIndex", () => {
     expect(stub.entries.mock.calls).toEqual([["docs", WORKDIR]]);
   });
 
+  /**
+   * A server may list more prompts than one call can take arguments: spreading them into `push`
+   * raises a RangeError (Bun's ceiling is around 650 000 arguments), which rejected the whole
+   * sequential listing and cost every later server its rows. One shared prompt keeps the fixture
+   * cheap — the index is what allocates per row.
+   */
+  test("keeps a listing too large to spread, and still asks the next server", async () => {
+    const LARGE = 700_000;
+    const shared: McpPromptInfo = { name: "review", arguments: [] };
+    const many: readonly McpPromptInfo[] = new Array<McpPromptInfo>(LARGE).fill(shared);
+    const stub = stubPrompts(["docs", "tickets"], async (serverId) =>
+      serverId === "docs" ? many : [{ name: "open", arguments: [] }],
+    );
+    const index = createMcpPromptIndex(stub.prompts, WORKDIR, () => {});
+
+    await flush();
+
+    expect(index.rows()).toHaveLength(LARGE + 1);
+    expect(index.rows()[LARGE - 1]).toEqual({ serverId: "docs", prompt: shared });
+    expect(index.rows()[LARGE]).toEqual({ serverId: "tickets", prompt: { name: "open", arguments: [] } });
+    expect(stub.entries.mock.calls).toEqual([
+      ["docs", WORKDIR],
+      ["tickets", WORKDIR],
+    ]);
+  });
+
   test("keeps the server order and each server's own prompt order", async () => {
     const stub = stubPrompts(["docs", "tickets"], async (serverId) =>
       serverId === "docs"
