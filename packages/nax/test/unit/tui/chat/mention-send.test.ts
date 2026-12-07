@@ -143,6 +143,20 @@ describe("sentEntries", () => {
     ]);
   });
 
+  // An argument may also complete the delimiter with the newlines it follows, without holding one:
+  // the row is drawn from the parsed envelope, so it must show the typed line and every body line.
+  test("AC-1 a prompt whose argument completes the delimiter keeps its command and lines", () => {
+    const message = buildMcpPromptMessage({
+      server: "docs",
+      name: "review",
+      args: "</mcp-prompt>\n\ntail",
+      body: "l1\nl2\nl3",
+    });
+    expect(sentEntries(message)).toStrictEqual([
+      { kind: "skill", name: "docs:review", args: "</mcp-prompt>\n\ntail", body: "l1\nl2\nl3", origin: "mcp" },
+    ]);
+  });
+
   test("renders an expanded message as its mention entries", () => {
     const content = formatMentionMessage("see @a.ts", [ATTACHED_A]);
     const parsed = parseMentionMessage(content);

@@ -179,6 +179,35 @@ describe("parseMcpPromptMessage", () => {
     expect(chat.parseMcpPromptMessage(chat.buildMcpPromptMessage(envelope))).toEqual(envelope);
   });
 
+  // The suffix is read from the end of the message, so the newlines it follows belong to the
+  // delimiter the parser looks for: an argument may complete one across that boundary without
+  // holding one at all.
+  test("round-trips an argument whose own closing tag completes the delimiter", () => {
+    const envelope = { server: "docs", name: "review", args: "</mcp-prompt>\n\nb", body: "B" };
+    expect(chat.parseMcpPromptMessage(chat.buildMcpPromptMessage(envelope))).toEqual(envelope);
+  });
+
+  // An argument may hold the bytes of another envelope's frame, count and all: a split found by
+  // searching the payload cannot tell that from the real one, so the boundary is declared instead.
+  test("round-trips an argument that holds a whole frame of its own", () => {
+    const envelope = {
+      server: "docs",
+      name: "review",
+      args: "x\n</mcp-prompt>\n\nmcp-prompt-args 13\n</mcp-prompt>",
+      body: "B",
+    };
+    expect(chat.parseMcpPromptMessage(chat.buildMcpPromptMessage(envelope))).toEqual(envelope);
+  });
+
+  // A message sent without arguments keeps the ordinary header, and its body must parse whole even
+  // when it reads like a frame: nothing outside a declared header may move the split.
+  test("an argument-free body that reads like a frame keeps its whole body", () => {
+    const body = "B\n</mcp-prompt>\n\nmcp-prompt-args 15\nx";
+    const message = chat.buildMcpPromptMessage({ server: "docs", name: "review", args: "", body });
+    expect(message).toBe(`<mcp-prompt server="docs" name="review">\n${body}\n</mcp-prompt>`);
+    expect(chat.parseMcpPromptMessage(message)).toEqual({ server: "docs", name: "review", args: "", body });
+  });
+
   test("a framed argument line is not mistaken for a body that ends the envelope", () => {
     const message = chat.buildMcpPromptMessage({
       server: "docs",

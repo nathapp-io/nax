@@ -43,22 +43,24 @@ const UNSAFE_PROMPT_NAME = /[\s"\p{Cc}]/u;
 
 const ASSISTANT_LABEL = "[assistant]";
 const MESSAGE_SEPARATOR = "\n\n";
-const HEADER = /^<mcp-prompt server="([^"]+)" name="([^"]+)">$/;
 const CLOSING_TAG = "</mcp-prompt>";
 const CLOSE = `\n${CLOSING_TAG}`;
 /** What the arguments follow the block by: the block already ends in the closing tag. */
 const ARGS_LEAD = "\n\n";
 const ARGS_DELIMITER = `${CLOSE}${ARGS_LEAD}`;
 /**
- * What a counted arguments frame writes after the delimiter, ahead of the character count. The
- * ordinary suffix — the typed line as it stands — reads back correctly unless it ends the envelope
- * itself or holds the whole delimiter; both are possible (an argument may be `</mcp-prompt>`, and a
- * multiline one may hold the delimiter), so those are framed with their length in front, which is
- * what tells the parser where the body really ends.
+ * The header, in its two forms. The ordinary one leaves the typed line as the block's suffix, which
+ * the parser splits on the LAST delimiter; the measured one states the body's length, so the split
+ * is one the parser knows rather than one it has to find.
+ *
+ * Only a measured header is read by length. Searching the payload cannot be made safe: an argument
+ * may hold any bytes, a delimiter among them, and may complete a delimiter across the newlines it
+ * follows — so the one shape that leaves nothing to guess is a boundary declared up front. Both
+ * attribute values are free of `"` (server ids match `MCP_SERVER_ID_RE`, prompt names are checked by
+ * `isPromptNameSafe`), and the length is bounded so a line that looks like one cannot index past the
+ * message.
  */
-const COUNTED_ARGS = "mcp-prompt-args ";
-/** A count, bounded so a line that looks like one cannot index past the message. */
-const COUNTED_ARGS_LENGTH = /^\d{1,16}$/;
+const HEADER = /^<mcp-prompt server="([^"]+)" name="([^"]+)"(?: body-length="(\d{1,16})")?>$/;
 
 /** Whether a prompt name may be offered and run at all: no whitespace, no `"`, no control character. */
 export function isPromptNameSafe(name: string): boolean {
@@ -140,96 +142,85 @@ export function hasPromptContent(result: McpPromptResult, opts: RenderMcpPromptO
   return result.messages.some((message) => renderPart(message.content, opts, state).trim() !== "");
 }
 
+/** The envelope's first line. `bodyLength` is stated only by the measured form. */
+function envelopeHeader(server: string, name: string, bodyLength?: number): string {
+  const measured = bodyLength === undefined ? "" : ` body-length="${bodyLength}"`;
+  return `<mcp-prompt server="${server}" name="${name}"${measured}>`;
+}
+
 /**
  * Frame a prompt's body and the typed arguments outside it. Server ids match
  * `MCP_SERVER_ID_RE` and a prompt name never holds whitespace, `"` or a control character,
- * so neither attribute needs escaping. The ordinary suffix is the typed line itself; one that
- * would be read back wrong takes the counted frame instead (see `COUNTED_ARGS`).
+ * so neither attribute needs escaping. The ordinary suffix is the typed line itself; one the
+ * parser would read back wrong takes the measured header instead (see `HEADER`).
  */
 export function buildMcpPromptMessage({ server, name, args, body }: McpPromptEnvelope): string {
-  const block = `<mcp-prompt server="${server}" name="${name}">\n${body}${CLOSE}`;
   const trimmed = args.trim();
-  return trimmed ? `${block}${ARGS_LEAD}${argsSuffix(trimmed)}` : block;
+  const measured = trimmed !== "" && plainSuffixMisread(trimmed);
+  const open = envelopeHeader(server, name, measured ? body.length : undefined);
+  const block = `${open}\n${body}${CLOSE}`;
+  return trimmed ? `${block}${ARGS_LEAD}${trimmed}` : block;
 }
 
 /**
- * Whether the typed line would be read back wrong as the plain suffix: one ending in the closing tag
- * makes the whole message look argument-less (the newline the delimiter ends with is the one right
- * before it), and one holding the whole delimiter moves the split the parser takes the LAST of.
+ * Whether the typed line would be read back wrong as the plain suffix. The parser takes the LAST
+ * delimiter, so a line ending in the closing tag makes the whole message look argument-less (the
+ * newline the delimiter ends with is the one right before it), and one holding the whole delimiter —
+ * as it stands, or completed by the newlines it follows — moves the split into the payload.
  */
-function argsMisreadAsTyped(args: string): boolean {
-  return args.endsWith(CLOSING_TAG) || args.includes(ARGS_DELIMITER);
+function plainSuffixMisread(args: string): boolean {
+  return args.endsWith(CLOSING_TAG) || `${ARGS_LEAD}${args}`.includes(ARGS_DELIMITER);
 }
 
-/** The arguments as the block's suffix: as typed, or counted when reading them back needs it. */
-function argsSuffix(args: string): string {
-  return argsMisreadAsTyped(args) ? `${COUNTED_ARGS}${args.length}\n${args}` : args;
-}
-
-/** The count and the index the arguments begin at, when a counted frame starts at `from`. */
-function countedFrameAt(
+/** The body and arguments an ordinary header leaves to the delimiter search. */
+function parsePlainEnvelope(
   message: string,
-  from: number,
-): { readonly count: number; readonly argsStart: number } | undefined {
-  if (!message.startsWith(COUNTED_ARGS, from)) return undefined;
-  const digitsStart = from + COUNTED_ARGS.length;
-  const digitsEnd = message.indexOf("\n", digitsStart);
-  if (digitsEnd < 0) return undefined;
-  const digits = message.slice(digitsStart, digitsEnd);
-  if (!COUNTED_ARGS_LENGTH.test(digits)) return undefined;
-  return { count: Number(digits), argsStart: digitsEnd + 1 };
+  headerEnd: number,
+): { readonly args: string; readonly body: string } | undefined {
+  const withoutArgs = message.endsWith(CLOSE);
+  const delimiter = withoutArgs ? CLOSE : ARGS_DELIMITER;
+  const close = message.lastIndexOf(delimiter);
+  if (close < headerEnd + 1) return undefined;
+  return {
+    args: withoutArgs ? "" : message.slice(close + delimiter.length).trim(),
+    body: message.slice(headerEnd + 1, close),
+  };
 }
 
 /**
- * The arguments a counted frame holds, and where the body ends, when the message ends with one.
- * Every occurrence of the delimiter is a candidate, last first: a typed line may itself hold the
- * whole delimiter, so the frame's own count is what says which one is the boundary.
+ * The body a measured header's length names, and the arguments the closing tag leaves after it.
+ * Nothing here is found by search: the declared length says where the body ends, and the block's own
+ * closing tag must sit exactly there.
  */
-function parseCountedArgs(message: string): { readonly args: string; readonly bodyEnd: number } | undefined {
-  let before = message.length;
-  while (before > 0) {
-    const close = message.lastIndexOf(ARGS_DELIMITER, before);
-    if (close < 0) return undefined;
-    before = close - 1;
-    const frame = countedFrameAt(message, close + ARGS_DELIMITER.length);
-    if (frame === undefined) continue;
-    const args = message.slice(frame.argsStart);
-    // The frame is only this builder's when the count vouches for the text and that text is one the
-    // plain suffix could not carry: anything else is the same bytes occurring inside the arguments.
-    if (args.length !== frame.count || !argsMisreadAsTyped(args)) continue;
-    return { args, bodyEnd: close };
-  }
-  return undefined;
+function parseMeasuredEnvelope(
+  message: string,
+  headerEnd: number,
+  bodyLength: number,
+): { readonly args: string; readonly body: string } | undefined {
+  const bodyStart = headerEnd + 1;
+  const bodyEnd = bodyStart + bodyLength;
+  if (!message.startsWith(CLOSE, bodyEnd)) return undefined;
+  const after = message.slice(bodyEnd + CLOSE.length);
+  if (after !== "" && !after.startsWith(ARGS_LEAD)) return undefined;
+  return { args: after.slice(ARGS_LEAD.length).trim(), body: message.slice(bodyStart, bodyEnd) };
 }
 
 /**
  * Inverse of buildMcpPromptMessage, with the delimiters parseSkillInvocation uses: the last
- * closing delimiter ends the body, so a body that itself contains one round-trips — and a typed
- * line that could be mistaken for one of those delimiters round-trips through its counted frame.
+ * closing delimiter ends the body, so a body that itself contains one round-trips. A typed line
+ * that could be mistaken for one of those delimiters round-trips through the measured header its
+ * builder wrote; an ordinary header is read exactly as it always was, so a transcript whose body
+ * merely reads like a frame keeps its whole body.
  */
 export function parseMcpPromptMessage(message: string): McpPromptEnvelope | undefined {
   const headerEnd = message.indexOf("\n");
   if (headerEnd < 0) return undefined;
   const header = HEADER.exec(message.slice(0, headerEnd));
   if (header === null) return undefined;
-  const counted = parseCountedArgs(message);
-  if (counted !== undefined) {
-    if (counted.bodyEnd < headerEnd + 1) return undefined;
-    return {
-      server: header[1],
-      name: header[2],
-      args: counted.args,
-      body: message.slice(headerEnd + 1, counted.bodyEnd),
-    };
-  }
-  const withoutArgs = message.endsWith(CLOSE);
-  const delimiter = withoutArgs ? CLOSE : ARGS_DELIMITER;
-  const close = message.lastIndexOf(delimiter);
-  if (close < headerEnd + 1) return undefined;
-  return {
-    server: header[1],
-    name: header[2],
-    args: withoutArgs ? "" : message.slice(close + delimiter.length).trim(),
-    body: message.slice(headerEnd + 1, close),
-  };
+  const envelope =
+    header[3] === undefined
+      ? parsePlainEnvelope(message, headerEnd)
+      : parseMeasuredEnvelope(message, headerEnd, Number(header[3]));
+  if (envelope === undefined) return undefined;
+  return { server: header[1], name: header[2], args: envelope.args, body: envelope.body };
 }
