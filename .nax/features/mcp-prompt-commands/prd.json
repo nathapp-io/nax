@@ -3,7 +3,7 @@
   "feature": "mcp-prompt-commands",
   "branchName": "feat/mcp-prompt-commands",
   "createdAt": "2026-12-07T05:13:23.881Z",
-  "updatedAt": "2026-12-07T06:19:37.936Z",
+  "updatedAt": "2026-12-07T06:25:59.419Z",
   "userStories": [
     {
       "id": "US-001",
@@ -352,14 +352,17 @@
       "dependencies": [
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Additive discriminant metadata and existing parser/layout integration across three modules, retaining the current replay and image-row machinery."
+        "reasoning": "Additive discriminant metadata and existing parser/layout integration across three modules, retaining the current replay and image-row machinery.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/mention-send.ts",
@@ -397,7 +400,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "f00bb0c702cee219f9b1cf2d5e8665092152bf97"
     },
     {
       "id": "US-006",
