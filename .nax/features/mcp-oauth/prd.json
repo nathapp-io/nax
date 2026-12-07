@@ -3,7 +3,7 @@
   "feature": "mcp-oauth",
   "branchName": "feat/mcp-oauth",
   "createdAt": "2026-12-07T11:10:49.056Z",
-  "updatedAt": "2026-12-07T15:03:21.414Z",
+  "updatedAt": "2026-12-07T15:41:07.762Z",
   "userStories": [
     {
       "id": "US-001",
@@ -689,14 +689,17 @@
       "dependencies": [
         "US-010"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Extends authentication code across abort/timeout races, callback single-use, failure-safe persistence and client redirect binding."
+        "reasoning": "Extends authentication code across abort/timeout races, callback single-use, failure-safe persistence and client redirect binding.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/cli/mcp-login.ts",
@@ -710,7 +713,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "b3781694fac9db3ecf6c65406256a525ba59cae0"
     },
     {
       "id": "US-012",
