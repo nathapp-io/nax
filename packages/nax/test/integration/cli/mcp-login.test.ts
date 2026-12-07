@@ -130,6 +130,9 @@ describe("nax mcp login (US-010)", () => {
     origins.push(origin);
     stdout = [];
     stderr = [];
+    // Five minutes is the command's own default; a case here finishes in milliseconds, and a login
+    // that hangs must not leave that timer armed in the worker process the other test files share.
+    _mcpLoginDeps.timeoutMs = 15_000;
     savedExitCode = process.exitCode;
     process.exitCode = undefined;
     logSpy = spyOn(console, "log").mockImplementation((line: unknown) => {
