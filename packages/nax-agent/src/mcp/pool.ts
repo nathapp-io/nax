@@ -25,6 +25,7 @@
 import { getSafeLogger } from "#src/infra/agent-logger";
 import type { McpServerConfig } from "#src/mcp/config-types";
 import { cancellableDelay } from "#src/mcp/delay";
+import { createPromptOperations, type McpPromptOperations } from "#src/mcp/pool-prompts";
 import { createResourceOperations, type McpResourceListing, type McpResourceOperations } from "#src/mcp/pool-resources";
 import { redactMcpReason } from "#src/mcp/redact";
 import { connectMcpServer } from "#src/mcp/server-connect";
@@ -55,7 +56,10 @@ export type McpServerEvent = { readonly serverId: string; readonly workdir: stri
   | { readonly kind: "closed" }
 );
 
-export interface McpPool extends Partial<McpResourceOperations>, Partial<McpResourceListing> {
+export interface McpPool
+  extends Partial<McpResourceOperations>,
+    Partial<McpResourceListing>,
+    Partial<McpPromptOperations> {
   instructions?(serverId: string, workdir: string): Promise<string | undefined>;
   listTools(serverId: string, workdir: string): Promise<readonly McpToolDescriptor[]>;
   call(
@@ -446,8 +450,16 @@ export function createMcpPool(opts: {
    */
   const resourceOperations = createResourceOperations({ entry, servers: opts.servers, unavailable: unavailableForHop });
 
+  /**
+   * The prompt operations, wired the same way: this pool's own `entry()`, and its configured servers so
+   * a rejection can be redacted with the secrets of the server it came from. Optional on `McpPool` so a
+   * host's own pool still type-checks; this factory always supplies them.
+   */
+  const promptOperations = createPromptOperations({ entry, servers: opts.servers });
+
   return {
     ...resourceOperations,
+    ...promptOperations,
     async instructions(serverId, workdir) {
       return (await entry(serverId, workdir))?.connection.instructions;
     },
