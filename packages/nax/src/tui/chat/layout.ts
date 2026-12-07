@@ -187,7 +187,10 @@ function thinkingLines(entry: ThinkingEntry, context: LayoutContext): readonly S
   return [...header, ...thought];
 }
 
-/** A skill's slash invocation, muted line count, and optional indented body. */
+/**
+ * A skill's slash invocation, muted line count, and optional indented body. An MCP prompt
+ * rides the same card: its name is `<server>:<prompt>`, and the header says what ran it.
+ */
 function skillLines(entry: Extract<TranscriptEntry, { kind: "skill" }>, context: LayoutContext): readonly StyledLine[] {
   const sources = entry.body === "" ? [] : entry.body.replace(/(?:\r\n|[\r\n])$/, "").split(SOURCE_LINE_BREAK);
   const invocation = `/${entry.name}${entry.args === "" ? "" : SPACE + entry.args}`;
@@ -195,7 +198,8 @@ function skillLines(entry: Extract<TranscriptEntry, { kind: "skill" }>, context:
   const indent = cardIndent(context.theme);
   const unit = sources.length === 1 ? "line" : "lines";
   const hint = context.expanded ? HIDE_HINT : SHOW_HINT;
-  const label = `skill ${entry.name} · ${sources.length} ${unit} ${hint}`;
+  const kind = entry.origin === "mcp" ? "MCP prompt" : "skill";
+  const label = `${kind} ${entry.name} · ${sources.length} ${unit} ${hint}`;
   const header = cardRows(label, { head: resultPrefix(context.theme), rest: indent }, { color: "muted" }, context);
   if (!context.expanded) return [...user, ...header];
   const body = sources.flatMap((source) =>

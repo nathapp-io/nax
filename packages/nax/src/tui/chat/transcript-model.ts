@@ -28,7 +28,11 @@ export type TranscriptEntry =
    * resumed session no longer has. The row already names its source, so it never expands.
    */
   | { kind: "image"; label: string }
-  | { kind: "skill"; name: string; args: string; body: string; open?: boolean }
+  /**
+   * A slash invocation the transcript knows how to draw: a skill's, or — when `origin` is
+   * `"mcp"` — an MCP prompt's, whose `name` is `<server>:<prompt>` and whose row says so.
+   */
+  | { kind: "skill"; name: string; args: string; body: string; origin?: "mcp"; open?: boolean }
   /**
    * A background notice — a task's, a job's, a run ask's — as one collapsed row: `summary`
    * is what the row says, `text` the whole notice the model received.

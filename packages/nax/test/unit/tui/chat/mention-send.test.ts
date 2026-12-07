@@ -6,6 +6,7 @@ import { describe, expect, mock, test } from "bun:test";
 import type { ImageAttachment } from "@nathapp/nax-agent";
 import { assertDefined } from "@test/helpers";
 import {
+  buildMcpPromptMessage,
   formatMentionMessage,
   imageNoteLabel,
   type MentionRecord,
@@ -40,6 +41,8 @@ const SKILL_CONTENT = buildSkillInvocationMessage({
 });
 /** A pasted 2×3 PNG, as the transcript labels it. */
 const IMAGE: ImageAttachment = { mimeType: "image/png", data: "AAAA", width: 2, height: 3, source: "clipboard" };
+/** Fixture M: a prompt's body, and the argument the person typed after it, as the envelope carries them. */
+const MCP_PROMPT = buildMcpPromptMessage({ server: "docs", name: "review", args: "a.ts", body: "l1\nl2\nl3" });
 /** A background command as the registry records it; a case overrides the id and the state. */
 const TASK: BackgroundTask = {
   id: "bash-00000000",
@@ -99,6 +102,30 @@ describe("sentEntries", () => {
       { kind: "image", label: imageNoteLabel(2, IMAGE) },
     ];
     expect(sentEntries(SKILL_CONTENT, [IMAGE], [1])).toEqual(expected);
+  });
+
+  test("AC-1 a prompt envelope becomes one mcp skill entry naming its server", () => {
+    expect(sentEntries(MCP_PROMPT)).toStrictEqual([
+      { kind: "skill", name: "docs:review", args: "a.ts", body: "l1\nl2\nl3", origin: "mcp" },
+    ]);
+  });
+
+  test("AC-2 a prompt envelope keeps its image row after the skill entry", () => {
+    expect(sentEntries(MCP_PROMPT, [IMAGE])).toStrictEqual([
+      { kind: "skill", name: "docs:review", args: "a.ts", body: "l1\nl2\nl3", origin: "mcp" },
+      { kind: "image", label: imageNoteLabel(1, IMAGE) },
+    ]);
+  });
+
+  test("AC-3 a skill invocation stays a skill entry with no origin key at all", () => {
+    const entries = sentEntries(SKILL_CONTENT);
+    expect(entries).toStrictEqual([{ kind: "skill", name: "superpowers:brainstorming", args: "", body: "body" }]);
+    expect(Object.hasOwn(entries[0], "origin")).toBe(false);
+  });
+
+  test("AC-6 a prompt envelope with no closing delimiter stays one user entry", () => {
+    const message = '<mcp-prompt server="docs" name="review">\nbody';
+    expect(sentEntries(message)).toStrictEqual([{ kind: "user", text: message }]);
   });
 
   test("renders an expanded message as its mention entries", () => {
