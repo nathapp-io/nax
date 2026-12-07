@@ -183,6 +183,16 @@ await pool.close();
   listing (nax uses it for its folder-trust check). stdio servers run as host processes.
 - `fetch` is used for every request of every HTTP server: how a host limits which addresses a
   server may reach. stdio servers ignore it.
+- For URL servers, `createMcpPool` accepts an `auth(serverId, server)` resolver that returns an
+  `McpAuthHook` or `undefined`. The SDK-independent hook supplies `token()` and optionally
+  `onUnauthorized(context)`; the latter receives `McpUnauthorizedContext` so the host can refresh
+  or replace credentials after an authorization failure. The pool emits `connect-failed` with
+  `authRequired: true` when the hook reports `McpAuthRequiredError`; this sign-in failure is not
+  retried or cached. Handle `McpAuthRequiredError` (code `MCP_AUTH_REQUIRED`) to distinguish a
+  required sign-in from an ordinary connection failure. Embedders own the hook's credential
+  storage and sign-in flow. This SDK-free hook contract is distinct from nax's store-backed SDK
+  OAuth provider; nax waits for that provider's `ready()` before passing it to SDK auth or reading
+  its synchronous getters.
 - `@nathapp/nax-agent/mcp-config` exports only the config schema, for a config loader that must not
   load the MCP SDK.
 

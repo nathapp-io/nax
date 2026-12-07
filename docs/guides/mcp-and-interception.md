@@ -84,7 +84,8 @@ belong to the form the server picked; the rest apply to both.
 |:---|:---|:---|
 | `command` | *(omitted)* | stdio server binary. A server sets **exactly one** of `command` and `url`; `args` and `env` belong to this form. nax is a **client only**, never a server. |
 | `url` | *(omitted)* | HTTP form: the server's MCP endpoint. A server sets **exactly one** of `command` and `url`; `args` and `env` are ignored for this form, `headers` is not. |
-| `headers` | `{}` | Static request headers for a `url` server, both `http` and `sse` — `{ "Authorization": "Bearer <token>" }` and the like. Carried literally: no `${VAR}` expansion, no OAuth. |
+| `headers` | `{}` | Static request headers for a `url` server, both `http` and `sse` — `{ "Authorization": "Bearer <token>" }` and the like. Carried literally: no `${VAR}` expansion. Static authorization headers are not OAuth and cannot be combined with an explicit `oauth` block. |
+| `oauth` | *(omitted)* | OAuth settings for a `url` server only: `grant`, `clientId`, `clientSecretEnv`, `issuer`, `scope` and `callbackPort`. |
 | `transport` | *(omitted)* | A `url` server's wire protocol: `"http"` (streamable HTTP, the default when omitted) or `"sse"` (the 2024-11-05 HTTP+SSE transport). Valid only with `url`. |
 | `args` | `[]` | Arguments passed to `command`. |
 | `env` | `{}` | Extra environment for the child process. |
@@ -95,7 +96,26 @@ belong to the form the server picked; the rest apply to both.
 | `instructions` | *(omitted)* | Optional server instructions text. `{workdir}` is replaced with the story's workdir. |
 
 The schema is `.strict()` — a typo'd key is a load error, not a silent drop. In particular
-`stage:` for `stages:` would otherwise leave a server attached to nothing.
+`stage:` for `stages:` would otherwise leave a server attached to nothing. `oauth` is accepted
+only on a server configured with `url`.
+
+### Signing in to an MCP server
+
+For an OAuth-protected `url` server, run `nax mcp login <id>` to sign in before connecting. This
+opens the browser during the explicit login command; connecting during a run does not launch a
+browser. When a server cannot be used until you sign in, nax reports
+`needs sign-in: run nax mcp login <id>`. To remove the saved session from this machine, run
+`nax mcp logout <id>`; logout deletes the local session only and does not revoke tokens at the
+authorization server.
+
+Run `nax mcp login <id>` before `nax mcp lock` for a server that requires sign-in. If a server
+is signed out, `nax mcp lock` preserves its previous lock entry (including its `readOnly` grants)
+rather than replacing it with an empty entry.
+
+Machine sign-in using `grant: "client_credentials"` and `clientSecretEnv` is honoured only from
+global configuration (`~/.nax/config.json` or `~/.nax/config.local.json`), never from a project
+config. OAuth sessions are stored in `~/.nax/credentials-mcp.json` in the global config directory,
+not in a project file.
 
 A server that only speaks HTTP+SSE says so; everything else about it is an ordinary `url`
 server:
