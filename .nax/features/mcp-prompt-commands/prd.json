@@ -3,7 +3,7 @@
   "feature": "mcp-prompt-commands",
   "branchName": "feat/mcp-prompt-commands",
   "createdAt": "2026-12-07T05:13:23.881Z",
-  "updatedAt": "2026-12-07T07:03:46.224Z",
+  "updatedAt": "2026-12-07T07:18:00.415Z",
   "userStories": [
     {
       "id": "US-001",
@@ -637,14 +637,17 @@
         "US-003",
         "US-008"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd-lite",
-        "reasoning": "A new sequential async index must coordinate settlement/disposal with React mount, memo invalidation and menu precedence across three modules; lite isolation is sufficient because it consumes US-003's authorization rather than implementing access control."
+        "reasoning": "A new sequential async index must coordinate settlement/disposal with React mount, memo invalidation and menu precedence across three modules; lite isolation is sufficient because it consumes US-003's authorization rather than implementing access control.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/slash-menu.ts",
@@ -680,7 +683,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "e69be2dc8d38ac0ad4a1f6d9d7a3cb8fff6f383f"
     },
     {
       "id": "US-010",
