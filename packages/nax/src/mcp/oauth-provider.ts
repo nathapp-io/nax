@@ -11,6 +11,11 @@
  * succeeds, so a failed sign-in never leaves a half-written entry behind and a login always
  * runs the browser flow.
  *
+ * `redirectUrl` and `clientMetadata` are synchronous getters, while the store is read
+ * asynchronously. A provider therefore starts one store read at construction and exposes
+ * {@link StoreOAuthProvider.ready}: **await it before handing the provider to the SDK**, or those
+ * two will report the placeholder redirect URI even when the store holds one.
+ *
  * The SDK types stay here: the agent's connection layer reaches this only through nax's own
  * auth hook, never through an SDK shape of its own.
  */
@@ -111,6 +116,8 @@ export class StoreOAuthProvider implements OAuthClientProvider {
   readonly #onRedirect: ((authorizationUrl: URL) => void | Promise<void>) | undefined;
   /** The entry the last store read returned: a connect-mode `redirectUrl` reads it synchronously. */
   #snapshot: McpOAuthEntry | undefined;
+  /** The store read the constructor starts: `ready()` awaits it. */
+  readonly #primed: Promise<void>;
   #tokensDropped = false;
   #clientDropped = false;
   /** A login's in-memory state: never the store's, so a login always runs the browser flow. */
@@ -138,9 +145,18 @@ export class StoreOAuthProvider implements OAuthClientProvider {
     this.#oauth = opts.server.oauth;
     this.#loginRedirectUri = opts.mode === "login" ? opts.redirectUri : undefined;
     this.#onRedirect = opts.mode === "login" ? opts.onRedirect : undefined;
-    // Read the store once, so `redirectUrl` — a synchronous getter — can report the redirect
-    // URI a `nax mcp login` registered. Every later read refreshes it.
-    if (opts.mode === "connect") void this.#entry();
+    // Start the store read now and keep the promise. `redirectUrl` and `clientMetadata` are
+    // synchronous getters the SDK inspects before any `await`, so a caller awaits `ready()` first.
+    this.#primed = this.#prime();
+  }
+
+  /**
+   * Resolves once this provider has read the store. Await it before handing the provider to the SDK:
+   * `redirectUrl` and `clientMetadata` are synchronous, so without it they report the placeholder
+   * even when the store holds a redirect URI. Idempotent, and never rejects.
+   */
+  async ready(): Promise<void> {
+    await this.#primed;
   }
 
   get redirectUrl(): string {
@@ -279,6 +295,15 @@ export class StoreOAuthProvider implements OAuthClientProvider {
     const entry = await readMcpOAuthEntry(this.#serverId, this.#url);
     this.#snapshot = entry;
     return entry;
+  }
+
+  /** The one store read the constructor starts, as a promise `ready()` can await and that cannot reject. */
+  #prime(): Promise<void> {
+    return this.#entry().then(
+      () => undefined,
+      // A store that cannot be read already reads as empty, so there is nothing to act on here.
+      () => undefined,
+    );
   }
 
   /** Replace `patch` on the stored entry, carrying everything else forward; a read never deletes. */

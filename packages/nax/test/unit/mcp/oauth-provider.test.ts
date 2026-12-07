@@ -294,6 +294,33 @@ describe("connect mode: what it advertises and what it saves", () => {
     expect(provider.redirectUrl).toBe(STORED_REDIRECT);
   });
 
+  test("F1: redirectUrl is the stored redirectUri as soon as the provider is ready", async () => {
+    await writeMcpOAuthEntry(SERVER_ID, storedEntry());
+    const provider = connect();
+
+    await provider.ready();
+
+    expect(provider.redirectUrl).toBe(STORED_REDIRECT);
+    expect(provider.clientMetadata.redirect_uris).toEqual([STORED_REDIRECT]);
+  });
+
+  test("F1: ready() resolves for a provider with no entry at all", async () => {
+    const provider = connect();
+
+    await provider.ready();
+
+    expect(provider.redirectUrl).toBe("http://127.0.0.1/callback");
+  });
+
+  test("F1: a login's ready() resolves without changing its redirect URI", async () => {
+    await writeMcpOAuthEntry(SERVER_ID, storedEntry());
+    const provider = login();
+
+    await provider.ready();
+
+    expect(provider.redirectUrl).toBe(LOGIN_REDIRECT);
+  });
+
   test("clientMetadata announces nax and no client secret", () => {
     const metadata = connect().clientMetadata;
 
