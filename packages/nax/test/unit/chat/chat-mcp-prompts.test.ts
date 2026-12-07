@@ -108,6 +108,22 @@ function legacyPool() {
   return { ...stub, pool };
 }
 
+/**
+ * A pool whose prompt member is an accessor that throws when READ. A host may implement `McpPool` with
+ * a getter, so the read itself is a failure mode the chat's contracts must survive — the method being
+ * absent and the method being unreadable are the same fact to a caller.
+ */
+function poolWithThrowingGetter(name: "promptEntries" | "getPrompt") {
+  const stub = stubPool();
+  Object.defineProperty(stub.pool, name, {
+    configurable: true,
+    get() {
+      throw new Error(`${name} exploded on read`);
+    },
+  });
+  return stub;
+}
+
 function install(args: { providers?: readonly ToolProvider[]; pool?: ReturnType<typeof stubPool> }) {
   const stub = args.pool ?? stubPool();
   _chatMcpDeps.createMcpPool = mock(() => stub.pool);
@@ -226,6 +242,15 @@ describe("createChatMcp state.prompts.entries", () => {
     expect(await prompts.entries("docs", "/w")).toBeUndefined();
     expect(stub.promptEntries).toHaveBeenCalledTimes(1);
   });
+
+  test("entries over a pool whose promptEntries read throws resolves undefined", async () => {
+    const stub = poolWithThrowingGetter("promptEntries");
+    // The precondition: reading the member really does throw, so the assertion below is about a
+    // failure the chat survived rather than about a member that was simply absent.
+    expect(() => stub.pool.promptEntries).toThrow("promptEntries exploded on read");
+    const { prompts } = await chatWith({ providers: [ownToolProvider("docs").provider], pool: stub });
+    expect(await prompts.entries("docs", "/w")).toBeUndefined();
+  });
 });
 
 describe("createChatMcp state.prompts.get", () => {
@@ -286,6 +311,15 @@ describe("createChatMcp state.prompts.get", () => {
     });
     const { prompts } = await chatWith({ providers: [ownToolProvider("docs").provider], pool: stub });
     expect(await prompts.get("docs", "/w", "review", {})).toEqual({ ok: false, reason: NO_PROMPTS });
+  });
+
+  test("get over a pool whose getPrompt read throws refuses the prompt", async () => {
+    const stub = poolWithThrowingGetter("getPrompt");
+    // The precondition: reading the member really does throw, so the refusal below is one the chat
+    // produced rather than the answer to a member that was simply absent.
+    expect(() => stub.pool.getPrompt).toThrow("getPrompt exploded on read");
+    const { prompts } = await chatWith({ providers: [ownToolProvider("docs").provider], pool: stub });
+    expect(await prompts.get("docs", "/w", "review", { file: "a.ts" })).toEqual({ ok: false, reason: NO_PROMPTS });
   });
 });
 

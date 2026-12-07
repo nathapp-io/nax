@@ -267,13 +267,16 @@ function createChatPrompts(args: {
 
     async entries(serverId, workdir) {
       const server = args.attached[serverId];
-      // A pool written before prompts carries no listing at all; kept bound to the pool, so a
-      // class-based one answers with its own receiver rather than this options object's.
-      const list = args.pool.promptEntries;
       // Asked for an attached server only, so an id nothing attached costs neither a call nor a listing.
-      if (server === undefined || list === undefined) return undefined;
+      if (server === undefined) return undefined;
       if (!(await offers(serverId, workdir))) return undefined;
       try {
+        // Read INSIDE the guard: a host may implement `McpPool` with an accessor, and a getter that
+        // throws on read is the same fact to this caller as a pool written before prompts — no
+        // listing. Kept bound to the pool, so a class-based one answers with its own receiver rather
+        // than this options object's.
+        const list = args.pool.promptEntries;
+        if (list === undefined) return undefined;
         return await list.call(args.pool, serverId, workdir, { timeoutMs: server.timeoutMs });
       } catch {
         // Absence is this operation's answer, exactly as in the pool: the menu shows no rows for the
@@ -284,16 +287,20 @@ function createChatPrompts(args: {
 
     async get(serverId, workdir, name, promptArgs) {
       const server = args.attached[serverId];
-      const get = args.pool.getPrompt;
-      // Fail closed, before any connection: a server this chat never attached, or a pool with no get,
-      // cannot produce a prompt, so the answer says so instead of asking the server.
-      if (server === undefined || get === undefined) return noPromptsToThisChat(serverId);
+      // Fail closed, before any connection: a server this chat never attached cannot produce a prompt,
+      // so the answer says so instead of asking the server.
+      if (server === undefined) return noPromptsToThisChat(serverId);
       if (!(await offers(serverId, workdir))) return noPromptsToThisChat(serverId);
       try {
+        // Read inside the guard for the reason `entries` is: a throwing accessor and a pool with no
+        // get are one answer, and this contract never rejects.
+        const get = args.pool.getPrompt;
+        if (get === undefined) return noPromptsToThisChat(serverId);
         return await get.call(args.pool, serverId, workdir, name, promptArgs, { timeoutMs: server.timeoutMs });
       } catch {
-        // The contract never rejects: a host whose implementation breaks its own promise answers the
-        // refusal a failed gate answers, since the prompt cannot be had either way.
+        // The contract never rejects: a host whose implementation breaks its own promise — or whose
+        // accessor throws — answers the refusal a failed gate answers, since the prompt cannot be had
+        // either way.
         return noPromptsToThisChat(serverId);
       }
     },
