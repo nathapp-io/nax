@@ -289,6 +289,9 @@ function resourceTool(args: {
   const budget = (maxBytes: number) => ({ timeoutMs: args.server.timeoutMs, maxBytes });
   return {
     localName: args.name,
+    // The provider's own tool, not one the server discovered: this marker is what says the built-in
+    // is offered, and no name is enough — a server tool may carry the same one.
+    builtin: true,
     description: RESOURCE_TOOL_DESCRIPTIONS[args.name],
     inputSchema: RESOURCE_TOOL_SCHEMAS[args.name],
     // Read-only by protocol definition, so the lock's read-only vouching does not apply: there is

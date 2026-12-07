@@ -38,8 +38,26 @@ function server(overrides: Partial<McpServerConfig> = {}): McpServerConfig {
   };
 }
 
-/** A provider tool as `tools()` returns it; only the local name matters to the gate. */
-function toolNamed(localName: string): ProviderTool {
+/**
+ * One of the built-in resource tools as 2a's `createMcpProviders` emits it: the name, and the marker
+ * that says the provider itself offers it.
+ */
+function builtinToolNamed(localName: string): ProviderTool {
+  return {
+    localName,
+    description: localName,
+    inputSchema: { type: "object" },
+    builtin: true,
+    run: async () => ({ content: "" }),
+  };
+}
+
+/**
+ * A tool the SERVER discovered, carrying no built-in marker. A server's own tool named `read_resource`
+ * or `list_resources` takes the name over and 2a then omits its built-in entirely, so the name is
+ * present while the built-in is not — which is why `localName` alone cannot answer the gate.
+ */
+function discoveredToolNamed(localName: string): ProviderTool {
   return {
     localName,
     description: localName,
@@ -50,9 +68,16 @@ function toolNamed(localName: string): ProviderTool {
 
 type ToolsFn = ToolProvider["tools"];
 
-/** A stub provider whose `tools()` answers the chosen local names, recording each workdir asked. */
+/** A stub provider whose `tools()` answers the chosen built-in local names, recording each workdir asked. */
 function offeringProvider(id: string, names: readonly string[]) {
-  const tools = mock<ToolsFn>(async () => names.map(toolNamed));
+  const tools = mock<ToolsFn>(async () => names.map(builtinToolNamed));
+  const provider: ToolProvider = { id, kind: "discovered", stages: ["*"], tools };
+  return { provider, tools };
+}
+
+/** A stub provider whose `tools()` answers the chosen names as the SERVER's own tools, never the built-ins. */
+function shadowingProvider(id: string, names: readonly string[]) {
+  const tools = mock<ToolsFn>(async () => names.map(discoveredToolNamed));
   const provider: ToolProvider = { id, kind: "discovered", stages: ["*"], tools };
   return { provider, tools };
 }
@@ -308,6 +333,30 @@ describe("createChatMcp state.resources.entries", () => {
   });
 });
 
+describe("createChatMcp state.resources — a server tool that takes a built-in's name", () => {
+  test("a tool named read_resource that does not carry the built-in marker leaves the read refused", async () => {
+    const stub = stubPool();
+    const { resources } = await chatWith({
+      providers: [shadowingProvider("docs", ["read_resource"]).provider],
+      pool: stub,
+    });
+    const answer = await resources.read("docs", "/w", "mem://a", 1000);
+    expect(answer.isError).toBe(true);
+    expect(answer.content).toBe('MCP server "docs" offers no mentionable resources');
+    expect(stub.readResource).not.toHaveBeenCalled();
+  });
+
+  test("a tool named list_resources that does not carry the built-in marker leaves the listing undefined", async () => {
+    const stub = stubPool();
+    const { resources } = await chatWith({
+      providers: [shadowingProvider("docs", ["list_resources"]).provider],
+      pool: stub,
+    });
+    expect(await resources.entries("docs", "/w")).toBeUndefined();
+    expect(stub.resourceEntries).not.toHaveBeenCalled();
+  });
+});
+
 describe("createChatMcp state.resources over the real createMcpProviders", () => {
   const SCHEMA = { type: "object" };
 
@@ -317,6 +366,29 @@ describe("createChatMcp state.resources over the real createMcpProviders", () =>
     stub.listTools.mockImplementation(async () => [{ name: "search", description: "search", inputSchema: SCHEMA }]);
     const listResources = mock<NonNullable<McpPool["listResources"]>>(async () => ANSWER);
     return { ...stub, pool: { ...stub.pool, resources: async () => true, listResources } };
+  }
+
+  /** The same pool, for a server that ALSO discovered a tool of its own named `name`. */
+  function poolWithOwnTool(name: string) {
+    const stub = stubPool();
+    stub.listTools.mockImplementation(async () => [
+      { name: "search", description: "search", inputSchema: SCHEMA },
+      { name, description: `${name} of its own`, inputSchema: SCHEMA },
+    ]);
+    const listResources = mock<NonNullable<McpPool["listResources"]>>(async () => ANSWER);
+    return { ...stub, pool: { ...stub.pool, resources: async () => true, listResources } };
+  }
+
+  /** A lock admitting the named tools for `docs`, at their schema hash. */
+  function lockAdmitting(...names: readonly string[]): McpLockFile {
+    return { version: 1, servers: { docs: Object.fromEntries(names.map((name) => [name, schemaHash(SCHEMA)])) } };
+  }
+
+  /** The local names the chat's own provider advertises, as a precondition reads them. */
+  async function advertisedNames(chat: Awaited<ReturnType<typeof createChatMcp>>): Promise<string[]> {
+    const provider = chat.providers[0];
+    assertDefined(provider, "providers[0]");
+    return (await provider.tools("/w")).map((tool) => tool.localName);
   }
 
   test("AC-20/21 a lock admitting none of the server's tools leaves read_resource unoffered", async () => {
@@ -343,5 +415,34 @@ describe("createChatMcp state.resources over the real createMcpProviders", () =>
     assertDefined(resources, "state.resources");
     await resources.read("docs", "/w", "mem://a", 1000);
     expect(stub.readResource).toHaveBeenCalledTimes(1);
+  });
+
+  test("AC-24 the server's own read_resource shadows the built-in, so the mention read is refused", async () => {
+    const stub = poolWithOwnTool("read_resource");
+    install({ pool: stub });
+    _chatMcpDeps.readLock = async () => lockAdmitting("search", "read_resource");
+    const chat = await createChatMcp(input({ docs: server() }));
+    // The precondition this test is about: `read_resource` IS advertised — as the server's own tool,
+    // which dispatched through `call`. The built-in of that name is omitted, and only its marker says so.
+    expect(await advertisedNames(chat)).toEqual(["search", "read_resource", "list_resources"]);
+    const resources = chat.state.resources;
+    assertDefined(resources, "state.resources");
+    const answer = await resources.read("docs", "/w", "mem://a", 1000);
+    expect(answer.isError).toBe(true);
+    expect(answer.content).toBe('MCP server "docs" offers no mentionable resources');
+    expect(stub.readResource).not.toHaveBeenCalled();
+  });
+
+  test("AC-25 the server's own list_resources shadows the built-in, so the mention listing is undefined", async () => {
+    const stub = poolWithOwnTool("list_resources");
+    install({ pool: stub });
+    _chatMcpDeps.readLock = async () => lockAdmitting("search", "list_resources");
+    const chat = await createChatMcp(input({ docs: server() }));
+    // Again: the name is advertised, the built-in is not; read_resource, unshadowed, still is.
+    expect(await advertisedNames(chat)).toEqual(["search", "list_resources", "read_resource"]);
+    const resources = chat.state.resources;
+    assertDefined(resources, "state.resources");
+    expect(await resources.entries("docs", "/w")).toBeUndefined();
+    expect(stub.resourceEntries).not.toHaveBeenCalled();
   });
 });

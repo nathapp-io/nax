@@ -124,8 +124,15 @@ function noMentionableResources(serverId: string): McpServerCallResult {
  * Asked per read and per listing, not remembered: `tools()` is where 2a's gate is evaluated, so
  * asking again re-reads the connection state behind it. The lock, by contrast, is the one this chat
  * read at session start — a lock change made mid-session is not seen, as specified.
+ *
+ * The local name alone does not answer it. A server may have discovered its own tool named
+ * `read_resource` / `list_resources`; 2a then omits its built-in and advertises the server's tool
+ * under that name instead. Matching on the name would accept that replacement and dispatch
+ * `pool.readResource` / `pool.resourceEntries` for a server whose built-in never passed 2a's rules
+ * (an admitted tool, the `resources` capability, `allowedTools`), so the gate requires the marker
+ * 2a sets on its own tools as well.
  */
-async function offersTool(args: {
+async function offersBuiltinResource(args: {
   readonly providers: readonly ToolProvider[];
   readonly serverId: string;
   readonly workdir: string;
@@ -135,7 +142,7 @@ async function offersTool(args: {
   if (provider === undefined) return false;
   try {
     const tools = await provider.tools(args.workdir);
-    return tools.some((tool) => tool.localName === args.name);
+    return tools.some((tool) => tool.localName === args.name && tool.builtin === true);
   } catch {
     // A provider that cannot say what it offers offers nothing mentionable: the connection it would
     // have had to read the answer from is the one that failed.
@@ -151,7 +158,7 @@ function createChatResources(args: {
   readonly pool: McpPool;
 }): ChatMcpResources {
   const offers = (serverId: string, workdir: string, name: string): Promise<boolean> =>
-    offersTool({ providers: args.providers, serverId, workdir, name });
+    offersBuiltinResource({ providers: args.providers, serverId, workdir, name });
 
   return {
     ids: args.ids,
