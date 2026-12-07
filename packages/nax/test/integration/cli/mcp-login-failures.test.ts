@@ -242,7 +242,13 @@ describe("nax mcp login failures (US-011)", () => {
     logSpy = undefined;
     errorSpy = undefined;
     warnSpy = undefined;
-    process.exitCode = savedExitCode;
+    // Most cases here fail a login on purpose, and `runMcpLoginCommand` reports that through
+    // `process.exitCode = 1`. Bun keeps a non-zero code when it is assigned `undefined`, so restoring
+    // the captured value alone would leave the whole run — and the runner's own exit status — at 1
+    // with every test green. Restore a number, and check it took.
+    const restored = savedExitCode ?? 0;
+    process.exitCode = restored;
+    expect(process.exitCode).toBe(restored);
     await Promise.allSettled(held.splice(0).map((server) => server.stop(true)));
     await Promise.allSettled(origins.splice(0).map((server) => server.close()));
     await rm(mcpCredentialsPath(), { force: true });
