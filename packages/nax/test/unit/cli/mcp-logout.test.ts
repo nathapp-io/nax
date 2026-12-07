@@ -64,7 +64,9 @@ describe("nax mcp login refusals (US-012)", () => {
     stderr = [];
     openedUrls = [];
     savedExitCode = process.exitCode;
-    process.exitCode = undefined;
+    // A number, not `undefined`: Bun keeps whatever non-zero code is already set when the property
+    // is assigned `undefined`, so every case would start from the previous case's refusal.
+    process.exitCode = 0;
     _mcpLoginDeps.openUrl = (url: string) => {
       openedUrls.push(url);
     };
@@ -81,7 +83,12 @@ describe("nax mcp login refusals (US-012)", () => {
     errorSpy?.mockRestore();
     logSpy = undefined;
     errorSpy = undefined;
-    process.exitCode = savedExitCode;
+    // Several cases here set `process.exitCode = 1` on purpose, and Bun keeps a non-zero code when
+    // it is assigned `undefined`. Restoring the captured value alone would leave the whole run — and
+    // the runner's own exit status — at 1 with every test green, so restore a number and check it took.
+    const restored = savedExitCode ?? 0;
+    process.exitCode = restored;
+    expect(process.exitCode).toBe(restored);
     await rm(mcpCredentialsPath(), { force: true });
   });
 
@@ -175,7 +182,8 @@ describe("nax mcp logout (US-012)", () => {
     stdout = [];
     stderr = [];
     savedExitCode = process.exitCode;
-    process.exitCode = undefined;
+    // A number, not `undefined` — see the refusals block above: Bun keeps a non-zero code on `undefined`.
+    process.exitCode = 0;
     logSpy = spyOn(console, "log").mockImplementation((line: unknown) => {
       stdout.push(String(line));
     });
@@ -189,7 +197,9 @@ describe("nax mcp logout (US-012)", () => {
     errorSpy?.mockRestore();
     logSpy = undefined;
     errorSpy = undefined;
-    process.exitCode = savedExitCode;
+    const restored = savedExitCode ?? 0;
+    process.exitCode = restored;
+    expect(process.exitCode).toBe(restored);
     await rm(mcpCredentialsPath(), { force: true });
   });
 
