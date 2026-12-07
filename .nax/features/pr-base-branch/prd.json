@@ -3,7 +3,7 @@
   "feature": "pr-base-branch",
   "branchName": "feat/pr-base-branch",
   "createdAt": "2026-12-07T14:26:49.083Z",
-  "updatedAt": "2026-12-07T15:12:31.322Z",
+  "updatedAt": "2026-12-07T15:22:42.525Z",
   "userStories": [
     {
       "id": "US-001",
@@ -215,14 +215,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "An optional third parameter on one small function with an explicit alternative fallback order, plus a one-line call-site change and the two existing tests that already stub `_workflowDeps.git`; the risk is behavioural (the prBase branch must not consult `origin/HEAD` or `main`) rather than architectural."
+        "reasoning": "An optional third parameter on one small function with an explicit alternative fallback order, plus a one-line call-site change and the two existing tests that already stub `_workflowDeps.git`; the risk is behavioural (the prBase branch must not consult `origin/HEAD` or `main`) rather than architectural.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/workflow/seed.ts",
@@ -238,7 +241,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "9a014b12d45262a7467dd105f14090c33c7449cc"
     },
     {
       "id": "US-005",
