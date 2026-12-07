@@ -95,6 +95,7 @@ export {
   USAGE_EXIT,
 } from "./confined";
 export { answeringStdin } from "./confirm-stdin";
+export { withConsoleCapture } from "./console-capture";
 export { makeContextBundle, makeContextManifest } from "./context-bundle";
 export { type MockContextOrchestrator, makeContextOrchestrator } from "./context-orchestrator";
 export { withDepsRestore } from "./deps";

@@ -85,6 +85,35 @@ function improvingHook(good: string, bad: string, onUnauthorized: McpAuthHook["o
 }
 
 /**
+ * The same behaviour as a class: the token lives in `#token` and is replaced from `onUnauthorized`
+ * through `this`. A `McpAuthHook` is an interface, so a class is a legal implementation — and one
+ * whose 401 recovery is written in terms of its own fields is where a detached call shows up.
+ */
+class RotatingHook implements McpAuthHook {
+  #token: string;
+  readonly #renewed: string;
+  #renewals = 0;
+
+  constructor(initial: string, renewed: string) {
+    this.#token = initial;
+    this.#renewed = renewed;
+  }
+
+  renewals(): number {
+    return this.#renewals;
+  }
+
+  async token(): Promise<string | undefined> {
+    return this.#token;
+  }
+
+  async onUnauthorized(): Promise<void> {
+    this.#renewals += 1;
+    this.#token = this.#renewed;
+  }
+}
+
+/**
  * `connectMcpServer`'s transport config, read through a connect that records it and then fails: the
  * config is built before the connect, so recording it needs no full connection mock.
  */
@@ -252,6 +281,34 @@ describe("401 recovery through the hook", () => {
     expect("x-api-key" in endpoint.headers[0]).toBe(false);
     // The static header did ride the MCP connection itself: only the hook's own fetch is clean.
     expect(server.headers.some((seen) => seen["x-api-key"] === "k1")).toBe(true);
+  });
+});
+
+describe("a hook implemented as a class answers its own 401", () => {
+  test("an http 401 reaches the class hook's own onUnauthorized, so the renewed token connects", async () => {
+    const server = await http({ requireBearer: "good" });
+    const hook = new RotatingHook("bad", "good");
+
+    const connection = await connectMcp({ kind: "http", url: server.url, headers: {}, auth: hook }, OPTS);
+
+    expect({ tools: connection.tools.map((tool) => tool.name), renewals: hook.renewals() }).toEqual({
+      tools: ["echo"],
+      renewals: 1,
+    });
+    await connection.close();
+  });
+
+  test("an sse 401 reaches it the same way", async () => {
+    const server = await sse({ requireBearer: "good" });
+    const hook = new RotatingHook("bad", "good");
+
+    const connection = await connectMcp({ kind: "sse", url: server.url, headers: {}, auth: hook }, OPTS);
+
+    expect({ tools: connection.tools.map((tool) => tool.name), renewals: hook.renewals() }).toEqual({
+      tools: ["echo"],
+      renewals: 1,
+    });
+    await connection.close();
   });
 });
 

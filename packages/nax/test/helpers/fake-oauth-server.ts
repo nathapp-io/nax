@@ -58,6 +58,15 @@ export interface FakeOAuthServerOptions {
   rejectCodeExchange?: boolean;
   /** `/mcp` answers 403 `insufficient_scope` with this `scope` instead of serving. */
   insufficientScope?: string;
+  /**
+   * Every `/token` refusal quotes what the request presented in its free-form `error_description`:
+   * the shape a careless authorization server has, and the text a secret-safe boundary must survive.
+   */
+  echoTokenError?: boolean;
+  /** Every `/.well-known/` answer is withheld until the origin closes: a stalled discovery. */
+  stallDiscovery?: boolean;
+  /** `POST /token` is withheld until the origin closes: a stalled exchange. */
+  stallToken?: boolean;
 }
 
 export interface FakeOAuthServer {
@@ -69,6 +78,11 @@ export interface FakeOAuthServer {
   readonly requests: readonly FakeOAuthRequest[];
   readonly registrations: readonly FakeOAuthRegistration[];
   readonly tokenRequests: readonly FakeOAuthTokenRequest[];
+  /**
+   * Every `error_description` this origin sent a `/token` request, in order — what a careless
+   * authorization server quotes back, kept so a test can prove its leak case is not vacuous.
+   */
+  readonly tokenErrors: readonly string[];
   /**
    * A complete store entry for `mcpUrl`: a registered client whose `clientInformation` carries
    * `issuer`, the entry's `issuer`, and a valid token pair with `token_type` `"Bearer"`.
@@ -146,6 +160,10 @@ export async function fakeOAuthServer(opts: FakeOAuthServerOptions = {}): Promis
   const requests: FakeOAuthRequest[] = [];
   const registrations: FakeOAuthRegistration[] = [];
   const tokenRequests: FakeOAuthTokenRequest[] = [];
+  /** Every free-form `error_description` a `/token` answer carried, in order. */
+  const tokenErrors: string[] = [];
+  /** Requests this origin withholds until `close()`: what a stalled authorization server looks like. */
+  const stalled = new Set<(response: Response) => void>();
   const clients = new Map<string, RegisteredClient>();
   /** Every access token this origin issued, and the ones it no longer accepts. */
   const issued = new Set<string>();
@@ -172,6 +190,18 @@ export async function fakeOAuthServer(opts: FakeOAuthServerOptions = {}): Promis
     const refresh = `rt-${randomUUID()}`;
     refreshTokens.set(refresh, clientId);
     return { ...issuedTokens, refresh_token: refresh };
+  };
+
+  /**
+   * An RFC 6749 §5.2 refusal. With `echoTokenError` it carries a free-form `error_description`
+   * quoting the request — including whatever credential the request presented — and records it, so a
+   * test can prove both the echo happened and that nothing nax reports repeats it.
+   */
+  const refuseToken = (error: string, quoted?: string): Response => {
+    if (opts.echoTokenError !== true) return oauthError(error);
+    const description = quoted === undefined ? `the request's credentials are not valid` : `the ${quoted} is not valid`;
+    tokenErrors.push(description);
+    return json({ error, error_description: description }, 400);
   };
 
   const metadata = (origin: string): unknown => ({
@@ -216,10 +246,11 @@ export async function fakeOAuthServer(opts: FakeOAuthServerOptions = {}): Promis
 
   /** The `refresh_token` grant: the presented token is spent and a rotated pair issued. */
   const refreshGrant = (form: URLSearchParams): Response => {
-    if (opts.rejectRefresh === true) return oauthError("invalid_grant");
+    if (opts.rejectRefresh === true)
+      return refuseToken("invalid_grant", `refresh token ${form.get("refresh_token") ?? ""}`);
     const presented = form.get("refresh_token") ?? "";
     const owner = refreshTokens.get(presented);
-    if (owner === undefined) return oauthError("invalid_grant");
+    if (owner === undefined) return refuseToken("invalid_grant", `refresh token ${presented}`);
     refreshTokens.delete(presented);
     return json(issueTokens(owner, true));
   };
@@ -227,11 +258,11 @@ export async function fakeOAuthServer(opts: FakeOAuthServerOptions = {}): Promis
   /** The `client_credentials` grant: the configured client's secret must match when it has one. */
   const clientCredentialsGrant = (clientId: string | undefined, secret: string | undefined): Response => {
     const owner = clientId === undefined ? undefined : clients.get(clientId);
-    if (owner === undefined) return oauthError("invalid_client");
+    if (owner === undefined) return refuseToken("invalid_client", `client ${clientId ?? ""}`);
     // `secret` is what the request presented — from HTTP Basic (what the SDK's machine provider uses)
     // or the form body (`client_secret_post`), never only the body.
     if (owner.client_secret !== undefined && secret !== owner.client_secret) {
-      return oauthError("invalid_client");
+      return refuseToken("invalid_client", `client secret ${secret ?? ""} for client ${clientId ?? ""}`);
     }
     return json(issueTokens(owner.client_id, false));
   };
@@ -241,14 +272,13 @@ export async function fakeOAuthServer(opts: FakeOAuthServerOptions = {}): Promis
     // A server that refuses the code and quotes it back in its (free-form, RFC 6749 §5.2) error
     // description: the reason a login prints must never carry it on from here.
     if (opts.rejectCodeExchange === true) {
-      return json(
-        { error: "invalid_grant", error_description: `the authorization code ${form.get("code") ?? ""} is not valid` },
-        400,
-      );
+      const description = `the authorization code ${form.get("code") ?? ""} is not valid`;
+      tokenErrors.push(description);
+      return json({ error: "invalid_grant", error_description: description }, 400);
     }
     const code = form.get("code") ?? "";
     const pending = codes.get(code);
-    if (pending === undefined) return oauthError("invalid_grant");
+    if (pending === undefined) return refuseToken("invalid_grant", `authorization code ${code}`);
     codes.delete(code);
     const redirectUri = form.get("redirect_uri");
     if (redirectUri !== null && redirectUri !== pending.redirectUri) return oauthError("invalid_grant");
@@ -330,7 +360,15 @@ export async function fakeOAuthServer(opts: FakeOAuthServerOptions = {}): Promis
     return opts.advertiseOAuth === false ? notFound() : json(metadata(origin));
   };
 
+  /** A request this origin never answers until `close()` releases it: a stalled authorization server. */
+  const stall = (): Promise<Response> =>
+    new Promise<Response>((resolve) => {
+      stalled.add(resolve);
+    });
+
   const route = async (request: Request, url: URL, body: string | undefined): Promise<Response> => {
+    if (opts.stallDiscovery === true && url.pathname.startsWith("/.well-known/")) return await stall();
+    if (opts.stallToken === true && url.pathname === "/token") return await stall();
     if (url.pathname.startsWith("/.well-known/")) return wellKnown(url.pathname, url.origin);
     if (url.pathname === "/register" && request.method === "POST") return await register(body);
     if (url.pathname === "/authorize") return authorize(url);
@@ -367,6 +405,7 @@ export async function fakeOAuthServer(opts: FakeOAuthServerOptions = {}): Promis
     requests,
     registrations,
     tokenRequests,
+    tokenErrors,
     seedEntry(): McpOAuthEntry {
       const clientId = opts.preRegistered?.clientId ?? `seeded-${randomUUID()}`;
       const redirectUri = `${issuer}/callback`;
@@ -375,6 +414,9 @@ export async function fakeOAuthServer(opts: FakeOAuthServerOptions = {}): Promis
       return {
         url: mcpUrl,
         issuer,
+        // The URI this client was registered against: a `connect`-mode provider advertises it as its
+        // own, so the stored client is one the SDK will reuse rather than register again.
+        redirectUri,
         clientInformation: { client_id: clientId, redirect_uris: [redirectUri], issuer },
         tokens: { ...tokens, issuer },
         savedAt: new Date().toISOString(),
@@ -384,6 +426,9 @@ export async function fakeOAuthServer(opts: FakeOAuthServerOptions = {}): Promis
       for (const token of issued) rejected.add(token);
     },
     async close(): Promise<void> {
+      // A stalled request is answered as it closes, so nothing is left holding a connection open.
+      for (const release of stalled) release(notFound());
+      stalled.clear();
       for (const transport of transports.values()) await transport.close().catch(() => undefined);
       await http.stop(true);
     },

@@ -16,6 +16,7 @@ import {
   type FakeOAuthServer,
   type FakeOAuthServerOptions,
   fakeOAuthServer,
+  withConsoleCapture,
 } from "@test/helpers";
 import type { McpServerConfig } from "@/config";
 import { NaxError } from "@/errors";
@@ -292,6 +293,39 @@ describe("an expired stored session is refreshed once (US-008)", () => {
   });
 });
 
+describe("the stored redirect URI reaches the SDK before the SDK reads it (US-007 ruling, US-008)", () => {
+  test("the refresh path's provider reports the store's redirect URI, not the connect placeholder", async () => {
+    const origin = await start();
+    // An entry that kept its session and its redirect but lost its client: the SDK therefore has to
+    // register one, which a connect refuses — and the registration it submitted says which URI the
+    // provider reported when the SDK read `clientMetadata`. That getter is synchronous and reads the
+    // provider's store snapshot, which `provider.ready()` is what primes; without it the placeholder
+    // is what the SDK sees.
+    const seeded = origin.seedEntry();
+    const seededRedirectUri = seeded.redirectUri;
+    assertDefined(seededRedirectUri, "the seeded entry's redirectUri");
+    await writeMcpOAuthEntry(SERVER_ID, {
+      url: seeded.url,
+      issuer: seeded.issuer,
+      redirectUri: seededRedirectUri,
+      tokens: seeded.tokens,
+      savedAt: seeded.savedAt,
+    });
+    origin.expireAccessTokens();
+    const pool = poolFor(origin, { retry: { maxAttempts: 1, baseDelayMs: 0 } });
+
+    await pool.listTools(SERVER_ID, WORKDIR);
+
+    expect({
+      reason: failedEvent(pool).reason,
+      registeredRedirectUris: origin.registrations.map((entry) => entry.redirect_uris),
+    }).toEqual({
+      reason: "needs sign-in: run nax mcp login s",
+      registeredRedirectUris: [[seededRedirectUri]],
+    });
+  });
+});
+
 describe("what a connect sends (US-008)", () => {
   test("AC-15: a server's static header never reaches metadata or token requests", async () => {
     const origin = await start();
@@ -392,6 +426,26 @@ describe("a refresh that fails (US-008)", () => {
       second: [FAKE_OAUTH_TOOL],
       connected: 1,
     });
+  });
+
+  test("a refusal that quotes the refresh token puts it in no reason and no printed line", async () => {
+    const origin = await start({ rejectRefresh: true, echoTokenError: true });
+    const entry = origin.seedEntry();
+    await writeMcpOAuthEntry(SERVER_ID, entry);
+    origin.expireAccessTokens();
+    const pool = poolFor(origin);
+
+    const captured = await withConsoleCapture(() => pool.listTools(SERVER_ID, WORKDIR));
+
+    const refreshToken = String(entry.tokens?.refresh_token);
+    const spoken = [...pool.events().flatMap((event) => ("reason" in event ? [event.reason] : [])), ...captured.lines];
+    expect({
+      // Non-vacuous: the origin refused the rotation and quoted the token it was sent, which is the
+      // free-form text the SDK would otherwise repeat in its warnings and in the error nax reports.
+      echoed: origin.tokenErrors.some((text) => text.includes(refreshToken)),
+      reason: failedEvent(pool).reason,
+      leaks: spoken.filter((text) => text.includes(refreshToken)),
+    }).toEqual({ echoed: true, reason: "needs sign-in: run nax mcp login s", leaks: [] });
   });
 });
 

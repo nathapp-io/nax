@@ -1,0 +1,111 @@
+/**
+ * The boundary between an authorization server's free-form error text and everything nax lets it
+ * reach: the SDK's own diagnostics, the error it throws, the pool's `connect-failed` reason that is
+ * built from that error, the logger, and `nax mcp login`'s failure line.
+ *
+ * An OAuth error answer is `{ "error": "<code>", "error_description": "<free text>" }` (RFC 6749
+ * §5.2), and the SDK carries the description into both a thrown `OAuthError` message and its own
+ * `console.warn` diagnostics (a recoverable code such as `invalid_grant` is announced there before
+ * the flow retries). The description is whatever the server wrote. A server that quotes the request
+ * back — a token endpoint refusing a client with "the secret … is wrong", or a code with "the
+ * authorization code … is not valid" — therefore puts a client secret, an authorization code or a
+ * refresh token into an error nax propagates and into a console line nax never authored. That text
+ * cannot be allow-listed: it is free-form, and guessing which part of it is a credential is exactly
+ * the enumeration that misses one.
+ *
+ * So every OAuth request nax makes goes through {@link safeOAuthFetch}, which reduces a failed
+ * answer to its protocol code and drops the rest: the SDK still learns *what* was refused
+ * (`invalid_grant`, `invalid_client`, …), because that is what drives its recovery, and never
+ * carries the server's prose onward. Success and discovery documents are untouched.
+ *
+ * The same wrapper carries the sign-in's cancellation: a login hands it the signal its deadline
+ * owns, so a request still in flight when a person's sign-in is abandoned stops by itself.
+ */
+
+/** An OAuth error code, and nothing else: a short snake_case token from RFC 6749 §5.2. */
+const OAUTH_ERROR_CODE = /^[a-z][a-z0-9_]{0,63}$/;
+
+/** What a failed answer is reduced to when it carries no usable OAuth error code. */
+const SERVER_ERROR = "server_error";
+
+export interface SafeOAuthFetchOptions {
+  /** Aborts every request made through this fetch: the sign-in's own deadline and cancellation. */
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * `base` with its OAuth error answers reduced to the protocol's error code, and every request bound
+ * to `opts.signal`.
+ *
+ * A response that is not `ok` is replaced by `{"error":"<code>"}`: the code is kept when it is one
+ * (`invalid_grant`, `invalid_client`, …) and becomes `server_error` otherwise, including when the
+ * body is not JSON at all — the SDK otherwise echoes an unparseable body into the error it throws.
+ * An ok response is handed back untouched, so tokens, metadata documents and registrations are
+ * unaffected.
+ */
+export function safeOAuthFetch(base: typeof fetch, opts: SafeOAuthFetchOptions = {}): typeof fetch {
+  const guarded = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const response = await base(input, withSignal(init, opts.signal));
+    return response.ok ? response : await scrubbed(response);
+  };
+  // The global fetch type carries Bun's `preconnect`: keep the base's rather than faking one.
+  return Object.assign(guarded, { preconnect: base.preconnect });
+}
+
+/** The request's own init, with the sign-in's signal added (never replacing one the request set). */
+function withSignal(init: RequestInit | undefined, signal: AbortSignal | undefined): RequestInit | undefined {
+  if (signal === undefined) return init;
+  const given = init?.signal;
+  return { ...init, signal: given === undefined || given === null ? signal : AbortSignal.any([signal, given]) };
+}
+
+/** The same answer, with a body nax is willing to let the SDK see. */
+async function scrubbed(response: Response): Promise<Response> {
+  const text = await readClone(response);
+  if (text === undefined) return response;
+  const headers = new Headers(response.headers);
+  headers.set("content-type", "application/json");
+  // The replacement body has its own length and is not encoded like the original.
+  headers.delete("content-length");
+  headers.delete("content-encoding");
+  return new Response(safeErrorBody(text), { status: response.status, statusText: response.statusText, headers });
+}
+
+/**
+ * The response's body as text, read from a clone so the caller keeps its own; `undefined` when the
+ * body cannot be read at all — already consumed, or an opaque redirect — which leaves the caller the
+ * response it would have had anyway rather than turning this guard into a new failure.
+ */
+async function readClone(response: Response): Promise<string | undefined> {
+  try {
+    return await response.clone().text();
+  } catch {
+    // Deliberately swallowed: an unreadable body is one this module has no text to reduce.
+    return undefined;
+  }
+}
+
+/** `{"error":"<code>"}` for a failed answer: the protocol code alone, or `server_error`. */
+function safeErrorBody(text: string): string {
+  return JSON.stringify({ error: oauthErrorCode(text) });
+}
+
+/** The OAuth error code an answer carried, or `server_error` when it carried none nax will forward. */
+function oauthErrorCode(text: string): string {
+  const parsed = parseJsonObject(text);
+  const code = parsed === undefined ? undefined : parsed.error;
+  return typeof code === "string" && OAUTH_ERROR_CODE.test(code) ? code : SERVER_ERROR;
+}
+
+/** A JSON object body, or `undefined` for anything else (a non-JSON answer, an array, a scalar). */
+function parseJsonObject(text: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    // A body that is not JSON is exactly the case this module reduces: nothing to parse.
+    return undefined;
+  }
+}

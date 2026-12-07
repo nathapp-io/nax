@@ -21,6 +21,7 @@ import {
   fakeOAuthServer,
   type MockLogger,
   makeLogger,
+  withConsoleCapture,
 } from "@test/helpers";
 import type { McpServerConfig } from "@/config";
 import { globalConfigDir } from "@/config/paths";
@@ -315,5 +316,33 @@ describe("a client_credentials server signs itself in (US-009)", () => {
       reason: "needs more scope (admin): set mcp.servers.s.oauth.scope",
       authRequired: true,
     });
+  });
+});
+
+describe("an authorization server that quotes what it was sent (US-009 AC-7)", () => {
+  test("a refusal quoting the client secret puts it in no reason, no log line and no console line", async () => {
+    setSecret(SECRET);
+    // The origin knows a different secret, so it refuses the grant — and answers with a free-form
+    // `error_description` quoting the secret the request presented. That text reaches the SDK's own
+    // `console.warn` diagnostics and the error it throws before nax sees either.
+    const origin = await start({
+      preRegistered: { clientId: CLIENT_ID, clientSecret: "server-side-secret" },
+      echoTokenError: true,
+    });
+    const logger = makeLogger();
+    setAgentLogger(logger);
+    const pool = poolFor({ [SERVER_ID]: machineServer(origin) });
+
+    const captured = await withConsoleCapture(() => pool.listTools(SERVER_ID, WORKDIR));
+
+    const spokenText = [...spoken(pool, logger), ...captured.lines];
+    expect({
+      // Non-vacuous: the origin really quoted the secret, the connect really failed, and the run
+      // really printed text this case checks.
+      echoed: origin.tokenErrors.some((text) => text.includes(SECRET)),
+      failed: failedEvent(pool).reason.length > 0,
+      spoken: spokenText.length > 0,
+      leaks: spokenText.filter((text) => text.includes(SECRET)),
+    }).toEqual({ echoed: true, failed: true, spoken: true, leaks: [] });
   });
 });

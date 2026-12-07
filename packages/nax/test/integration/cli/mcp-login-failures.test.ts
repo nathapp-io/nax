@@ -227,9 +227,9 @@ describe("nax mcp login failures (US-011)", () => {
     errorSpy = spyOn(console, "error").mockImplementation((line: unknown) => {
       stderr.push(String(line));
     });
-    // The SDK writes its own `[mcp-sdk]` diagnostics through `console.warn`. They are not lines nax
-    // authors or redacts, so they are captured apart from `stderr`: every reason assertion in this
-    // file is about what nax itself printed.
+    // The SDK writes its own `[mcp-sdk]` diagnostics through `console.warn`: lines nax does not
+    // author, captured apart from `stderr` so a reason assertion stays about what nax printed — and
+    // checked on their own where the rule is that a secret reached no terminal at all.
     warnSpy = spyOn(console, "warn").mockImplementation((line: unknown) => {
       warnings.push(String(line));
     });
@@ -350,6 +350,72 @@ describe("nax mcp login failures (US-011)", () => {
 
       expect(await portAnswer(redirectUri)).toBe("refused");
     });
+
+    test("a cancellation reaches a sign-in stalled in discovery, not only the callback wait", async () => {
+      origin = await startOrigin({ stallDiscovery: true });
+      _mcpLoginDeps.openUrl = idleBrowser;
+      stubConfig();
+      const controller = new AbortController();
+      const running = runMcpLoginCommand(WORKDIR, SERVER_ID, { signal: controller.signal });
+      // The redirect URI is printed before the first OAuth request, so this point in the flow is
+      // discovery — the step that used to sit outside every bound.
+      await waitForCondition(() => stdout.some((line) => line.startsWith(REDIRECT_PREFIX)));
+      const redirectUri = printedRedirectUri();
+      controller.abort();
+      await running;
+
+      expect({ failed: failed(), port: await portAnswer(redirectUri) }).toEqual({ failed: true, port: "refused" });
+    });
+
+    test("a cancellation during the code exchange writes no session", async () => {
+      origin = await startOrigin({ stallToken: true });
+      const seeded = origin.seedEntry();
+      await writeMcpOAuthEntry(SERVER_ID, seeded);
+      _mcpLoginDeps.openUrl = testBrowser().open;
+      stubConfig();
+      const controller = new AbortController();
+      const running = runMcpLoginCommand(WORKDIR, SERVER_ID, { signal: controller.signal });
+      // The callback really came back and the exchange really started: this is the window where a
+      // sign-in can be cancelled after its tokens were asked for and before they were stored.
+      await waitForCondition(() => origin.requests.some((request) => request.path.startsWith("/token")));
+      controller.abort();
+      await running;
+
+      expect({ failed: failed(), stored: await readMcpOAuthEntry(SERVER_ID, origin.mcpUrl) }).toEqual({
+        failed: true,
+        stored: seeded,
+      });
+    });
+  });
+
+  describe("an authorization server that never answers", () => {
+    beforeEach(() => {
+      _mcpLoginDeps.timeoutMs = 200;
+    });
+
+    test("a stalled discovery is ended by the deadline, and the port is released", async () => {
+      origin = await startOrigin({ stallDiscovery: true });
+
+      await login({ openUrl: idleBrowser });
+
+      expect(failed()).toBe(true);
+      expect(failureReason()).toContain("timed out");
+      expect(await portAnswer(printedRedirectUri())).toBe("refused");
+    });
+
+    test("a stalled code exchange is ended by the deadline, and the port is released", async () => {
+      origin = await startOrigin({ stallToken: true });
+
+      // The browser really comes back — the callback is accepted — and the sign-in then hangs in the
+      // token request, which is the other step that used to sit outside every bound.
+      await login();
+
+      expect(failureReason()).toContain("timed out");
+      expect({ failed: failed(), port: await portAnswer(printedRedirectUri()) }).toEqual({
+        failed: true,
+        port: "refused",
+      });
+    });
   });
 
   describe("a code the server will not redeem", () => {
@@ -361,10 +427,12 @@ describe("nax mcp login failures (US-011)", () => {
       await login();
 
       expect(failed()).toBe(true);
-      // The reason says which server failed and carries the server's own refusal, so the person
-      // reading it is not left with a bare SDK error code or the exit status alone.
+      // The reason says which server failed and carries the server's refusal — the protocol's own
+      // error code — so the person reading it is not left with the exit status alone. It is the
+      // code, not the server's prose: `safeOAuthFetch` reduces a refused answer to `error` before
+      // the SDK sees it (branch fix B1).
       expect(failureReason()).toContain(`mcp server ${SERVER_ID}`);
-      expect(failureReason()).toContain("is not valid");
+      expect(failureReason()).toContain("invalid_grant");
     });
 
     test("AC-13: sets process.exitCode 1", async () => {
@@ -388,14 +456,17 @@ describe("nax mcp login failures (US-011)", () => {
       origin = await startOrigin({ rejectCodeExchange: true });
       const browser = await login();
       const callback = new URL(browser.callbacks[0] ?? "");
-      const secrets = [callback.searchParams.get("code") ?? "", presentedVerifier()];
-      // Non-vacuous: each value exists, and the server refused the code by quoting it back, so the
-      // SDK's own diagnostic repeats it — text nax does not write, which is exactly why a reason
-      // built from the same text would carry the code unless the login takes it out.
+      const code = callback.searchParams.get("code") ?? "";
+      const secrets = [code, presentedVerifier()];
+      // Non-vacuous: each value exists, and the server refused the code by quoting it back — the
+      // free-form description that the SDK would otherwise repeat in its own `[mcp-sdk]` diagnostic
+      // and carry into the error the failure line is built from.
       expect(secrets.map((secret) => secret.length > 0)).toEqual([true, true]);
-      expect(warnings.join("\n")).toContain(secrets[0] ?? "");
+      expect(origin.tokenErrors.filter((text) => text.includes(code))).not.toEqual([]);
 
-      const printed = [...stdout, ...stderr];
+      // Everything that reached a terminal, SDK warnings included: a warning is a line printed for
+      // a person reading this command, so it is held to the same rule as the lines nax writes.
+      const printed = [...stdout, ...stderr, ...warnings];
       expect(printed.filter((line) => secrets.some((secret) => line.includes(secret)))).toEqual([]);
     });
 

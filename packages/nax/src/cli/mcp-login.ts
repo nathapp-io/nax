@@ -18,11 +18,14 @@
  *    previous session untouched.
  *
  * The listener is closed and the timer cleared on every exit path: success, failure, timeout, abort.
- * Nothing this command prints carries a code, a PKCE verifier, a token or a client secret — the
- * point of the store is that they go there and nowhere else. A reason is built to be printed: an
+ * One deadline and the caller's signal bound the WHOLE sign-in, discovery and code exchange
+ * included, and every request carries that signal ({@link signInScope}); an abandoned sign-in writes
+ * nothing. Nothing this command prints carries a code, a PKCE verifier, a token or a client secret —
+ * the point of the store is that they go there and nowhere else. A reason is built to be printed: an
  * authorization server's own error text is free-form (RFC 6749 §5.2), so it can arrive echoing the
  * code back or carrying terminal control characters, and both are removed before it reaches the
- * screen ({@link printableReason}).
+ * screen ({@link printableReason}) — while the requests themselves go through `safeOAuthFetch`
+ * (`@/mcp`), which is what keeps that text out of the SDK's own diagnostics.
  *
  * A login registers a client only when it has to. The store's client is reused when it was
  * registered against this very redirect URI, and an explicitly configured public `clientId` wins
@@ -54,6 +57,7 @@ import {
   createStoreOAuthProvider,
   deleteMcpOAuthEntry,
   type McpOAuthEntry,
+  safeOAuthFetch,
   writeMcpOAuthEntry,
 } from "@/mcp";
 import { loadResourceCatalog, resolveCatalogMcpConfig } from "@/resources";
@@ -187,67 +191,121 @@ async function resolveLoginTarget(workdir: string, serverId: string): Promise<Lo
   return { kind: "sign-in", server, url: server.url };
 }
 
-/** Run the browser flow for an already-resolved url server, and write what it obtained. */
+/** Everything one sign-in owns: its loopback listener, its deadline, and the `state` its callback must carry. */
+interface SignIn {
+  readonly listener: LoopbackListener;
+  readonly scope: SignInScope;
+  /** The provider's `state`: written once the provider exists, read when the callback arrives. */
+  readonly expectedState: { current: string };
+}
+
+/**
+ * Run the browser flow for an already-resolved url server, and write what it obtained.
+ *
+ * The deadline and the caller's cancellation cover the WHOLE sign-in — discovery, registration, the
+ * browser wait, the code exchange and the store write — not only the callback wait. An
+ * authorization server that never answers its discovery, or never answers the token request, would
+ * otherwise hang a person's terminal exactly as a closed tab does. Both ends are one
+ * `AbortSignal` ({@link signInScope}): every OAuth request carries it, and it is checked again
+ * before anything is written.
+ */
 async function signInToServer(
   target: { readonly server: McpServerConfig; readonly url: string },
   serverId: string,
   signal: AbortSignal | undefined,
 ): Promise<void> {
-  const deps = _mcpLoginDeps;
-  const { server, url } = target;
-
-  // The listener binds first: the redirect URI a client is registered against exists only once the
-  // port is known. `state` arrives with the provider, which needs that URI — and nothing can reach
-  // the listener before the flow below is running, so the accessor is read at callback time.
-  let expectedState = "";
-  const listener = listenForCallback(serverId, server, () => expectedState);
+  const signIn = openSignIn(serverId, target, signal);
   try {
-    const provider = createStoreOAuthProvider({
-      mode: "login",
-      serverId,
-      server,
-      redirectUri: listener.redirectUri,
-      onRedirect: (authorizationUrl) => openInBrowser(serverId, authorizationUrl),
-    });
-    // `redirectUrl` and `clientMetadata` are synchronous getters the SDK reads before its first
-    // await: without this they would advertise the placeholder and not this login's redirect URI.
-    await provider.ready();
-    expectedState = provider.state();
-    console.log(`${REDIRECT_PREFIX}${listener.redirectUri}`);
-    const scope = server.oauth?.scope;
-    await auth(provider, { serverUrl: url, ...(scope === undefined ? {} : { scope }) });
-    const callback = await awaitCallback(listener.outcome, {
-      serverId,
-      timeoutMs: deps.timeoutMs,
-      ...(signal === undefined ? {} : { signal }),
-    });
-    if ("failed" in callback) {
-      throw new NaxError(`mcp server ${serverId}: ${callback.failed}`, "MCP_LOGIN_CALLBACK_FAILED", {
-        stage: "mcp",
-        serverId,
-      });
-    }
-    await redeemCode(provider, serverId, url, callback);
-    await commitSignIn(provider, serverId, url, listener.redirectUri);
+    await withinScope(signIn.scope, () => runSignIn(signIn, serverId, target));
   } finally {
-    listener.close();
+    // On every exit path — success, failure, timeout, cancellation, a bail-out of the race — the
+    // port stops listening and the deadline stops running.
+    signIn.scope.settle();
+    signIn.listener.close();
   }
 }
 
 /**
+ * The listener and the deadline, bound before anything is sent: the redirect URI a client is
+ * registered against exists only once the port is known. A port another process holds fails here,
+ * and the deadline is cleared rather than left armed behind that failure.
+ */
+function openSignIn(
+  serverId: string,
+  target: { readonly server: McpServerConfig },
+  signal: AbortSignal | undefined,
+): SignIn {
+  const scope = signInScope(serverId, {
+    timeoutMs: _mcpLoginDeps.timeoutMs,
+    ...(signal === undefined ? {} : { signal }),
+  });
+  // `state` arrives with the provider, which needs the redirect URI — and nothing can reach the
+  // listener before the flow below is running, so the accessor is read at callback time.
+  const expectedState = { current: "" };
+  try {
+    const listener = listenForCallback(serverId, target.server, () => expectedState.current);
+    return { listener, scope, expectedState };
+  } catch (error) {
+    scope.settle();
+    throw error;
+  }
+}
+
+/** The browser flow itself, run inside the sign-in's scope. */
+async function runSignIn(
+  signIn: SignIn,
+  serverId: string,
+  target: { readonly server: McpServerConfig; readonly url: string },
+): Promise<void> {
+  const { server, url } = target;
+  const provider = createStoreOAuthProvider({
+    mode: "login",
+    serverId,
+    server,
+    redirectUri: signIn.listener.redirectUri,
+    onRedirect: (authorizationUrl) => openInBrowser(serverId, authorizationUrl),
+  });
+  // `redirectUrl` and `clientMetadata` are synchronous getters the SDK reads before its first
+  // await: without this they would advertise the placeholder and not this login's redirect URI.
+  await provider.ready();
+  signIn.expectedState.current = provider.state();
+  console.log(`${REDIRECT_PREFIX}${signIn.listener.redirectUri}`);
+  // Every OAuth request of this sign-in: the sign-in's own signal, so an abandoned flow stops
+  // talking to the server, and the boundary that keeps an authorization server's free-form error
+  // text out of the SDK's diagnostics and out of the failure line below.
+  const fetchFn = safeOAuthFetch(globalThis.fetch, { signal: signIn.scope.signal });
+  const scope = server.oauth?.scope;
+  await auth(provider, { serverUrl: url, fetchFn, ...(scope === undefined ? {} : { scope }) });
+  const callback = await signIn.listener.outcome;
+  if ("failed" in callback) {
+    throw new NaxError(`mcp server ${serverId}: ${callback.failed}`, "MCP_LOGIN_CALLBACK_FAILED", {
+      stage: "mcp",
+      serverId,
+    });
+  }
+  await redeemCode(provider, serverId, url, callback, fetchFn);
+  // Nothing is committed once this sign-in has been ended: a deadline that fired while the exchange
+  // was in flight must not leave a session behind.
+  signIn.scope.throwIfSettled();
+  await commitSignIn(provider, serverId, url, signIn.listener.redirectUri);
+}
+
+/**
  * Redeem the code the callback carried. A refusal is this sign-in's failure, so the reason names
- * the server and the cause rather than surfacing the SDK's own error, and it is printed only once
- * the code and the PKCE verifier have been taken out of it: the server's `error_description` is
- * free-form and may quote the code straight back.
+ * the server and the cause rather than surfacing the SDK's own error. What is left of that cause is
+ * the protocol's code: the requests went through `safeOAuthFetch`, so the server's free-form
+ * description never arrives — and the code and PKCE verifier are taken out of the text anyway,
+ * because a reason is printed and those two are secrets by definition.
  */
 async function redeemCode(
   provider: ReturnType<typeof createStoreOAuthProvider>,
   serverId: string,
   url: string,
   callback: CallbackGrant,
+  fetchFn: typeof fetch,
 ): Promise<void> {
   try {
-    await auth(provider, { serverUrl: url, authorizationCode: callback.code, iss: callback.iss });
+    await auth(provider, { serverUrl: url, authorizationCode: callback.code, iss: callback.iss, fetchFn });
   } catch (error) {
     const reason = printableReason(`the authorization server would not exchange the code: ${errorMessage(error)}`, [
       callback.code,
@@ -424,50 +482,79 @@ function callbackPage(outcome: CallbackOutcome): Response {
   });
 }
 
-/** What bounds the wait for the browser: the command's timeout and, when given, the caller's signal. */
-interface CallbackLimits {
-  readonly serverId: string;
+/**
+ * What bounds a whole sign-in: one deadline and the caller's cancellation, from the first request to
+ * the last write.
+ */
+interface SignInScope {
+  /** Carried by every request the sign-in makes: an ended sign-in stops talking to the server. */
+  readonly signal: AbortSignal;
+  /** Throws the failure that ended this sign-in, if it ended: what a commit checks before writing. */
+  throwIfSettled(): void;
+  /** Clear the deadline and detach the caller's listener. Safe twice; called on every exit path. */
+  settle(): void;
+}
+
+/** What one sign-in is bounded by: the command's timeout, and the caller's signal when there is one. */
+interface SignInLimits {
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
 }
 
-/** Either the callback, or the failure that ended the wait. */
-type CallbackSettlement = { readonly value: CallbackOutcome } | { readonly error: unknown };
-
 /**
- * Wait for the browser to come back, giving up after `timeoutMs` or on an abort.
+ * The deadline and the caller's cancellation as one abortable scope, settled by whichever comes
+ * first. Both become an `AbortSignal` so a request already in flight stops, and the same reason is
+ * the failure the person reads.
  *
  * The timer is a `setTimeout` rather than `Bun.sleep` because it has to be cleared the moment the
- * wait settles — on every exit path, so a finished sign-in never leaves a handle behind — and the
- * abort listener is detached for the same reason. Each bound has its settlement ready before the
- * wait starts, so the timer's own callback is the same settle step as the callback's.
+ * sign-in settles — on every exit path, so a finished sign-in never leaves a handle behind — and the
+ * caller's listener is detached for the same reason.
  */
-async function awaitCallback(outcome: Promise<CallbackOutcome>, limits: CallbackLimits): Promise<CallbackOutcome> {
-  const timedOut: CallbackSettlement = {
-    error: signInFailure(limits.serverId, `sign-in timed out after ${limits.timeoutMs}ms`),
+function signInScope(serverId: string, limits: SignInLimits): SignInScope {
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(signInFailure(serverId, `sign-in timed out after ${limits.timeoutMs}ms`)),
+    limits.timeoutMs,
+  );
+  const cancel = (): void => controller.abort(signInFailure(serverId, "the sign-in was cancelled"));
+  if (limits.signal?.aborted === true) cancel();
+  else limits.signal?.addEventListener("abort", cancel, { once: true });
+  return {
+    signal: controller.signal,
+    throwIfSettled: () => controller.signal.throwIfAborted(),
+    settle: () => {
+      clearTimeout(timer);
+      limits.signal?.removeEventListener("abort", cancel);
+    },
   };
-  const cancelled: CallbackSettlement = {
-    error: signInFailure(limits.serverId, "the sign-in was cancelled"),
-  };
-  const settled = new Promise<CallbackSettlement>((resolve) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const finish = (settlement: CallbackSettlement): void => {
-      if (timer !== undefined) clearTimeout(timer);
-      limits.signal?.removeEventListener("abort", onAbort);
-      resolve(settlement);
-    };
-    const onAbort = (): void => finish(cancelled);
-    timer = setTimeout(finish, limits.timeoutMs, timedOut);
-    if (limits.signal?.aborted === true) onAbort();
-    else limits.signal?.addEventListener("abort", onAbort, { once: true });
-    void outcome.then(
-      (value) => finish({ value }),
-      (error: unknown) => finish({ error }),
-    );
+}
+
+/** One sign-in's outcome: what the work returned, the error it threw, or the scope ending it. */
+type Scoped<T> =
+  | { readonly kind: "value"; readonly value: T }
+  | { readonly kind: "error"; readonly error: unknown }
+  | { readonly kind: "ended" };
+
+/**
+ * Run `work` inside `scope`, and answer with whichever settles first: the work, or the scope's
+ * deadline or cancellation. The work's own failure is captured rather than left to surface on its
+ * own, because a step the deadline abandoned keeps running and its rejection belongs to nobody.
+ */
+async function withinScope<T>(scope: SignInScope, work: () => Promise<T>): Promise<T> {
+  const settled = work().then(
+    (value): Scoped<T> => ({ kind: "value", value }),
+    (error: unknown): Scoped<T> => ({ kind: "error", error }),
+  );
+  const ended = new Promise<Scoped<T>>((resolve) => {
+    const stop = (): void => resolve({ kind: "ended" });
+    if (scope.signal.aborted) stop();
+    else scope.signal.addEventListener("abort", stop, { once: true });
   });
-  const settlement = await settled;
-  if ("error" in settlement) throw settlement.error;
-  return settlement.value;
+  const outcome = await Promise.race([settled, ended]);
+  // An ended sign-in reports why it ended — the deadline's reason or the caller's cancellation.
+  if (outcome.kind === "ended") throw scope.signal.reason;
+  if (outcome.kind === "error") throw outcome.error;
+  return outcome.value;
 }
 
 /** A sign-in that cannot continue, worded so the CLI's failure line says which server and why. */

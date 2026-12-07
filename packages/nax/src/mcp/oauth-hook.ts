@@ -20,6 +20,11 @@
  * server's static headers and would hand an API key to whatever address a `resource_metadata` URL
  * named.
  *
+ * Both halves reach the authorization server through `safeOAuthFetch` (`./oauth-guard`): an OAuth
+ * error description is the server's free-form text, and a refusal that quotes what it was sent back
+ * would otherwise carry the client secret or the refresh token into the SDK's own diagnostics and
+ * into the error the pool reports.
+ *
  * Which grant a hook was built for is remembered here, beside the hook rather than on it: the
  * agent's `McpAuthHook` carries no nax vocabulary, and nax's connector needs that one fact to word a
  * scope refusal (`mcpScopeDemand`) — a person can sign in again with a wider scope, a machine cannot.
@@ -36,6 +41,7 @@ import {
 import { type McpAuthHook, McpAuthRequiredError, type McpUnauthorizedContext } from "@nathapp/nax-agent/mcp";
 import type { McpServerConfig } from "@/config";
 import { NaxError } from "@/errors";
+import { safeOAuthFetch } from "./oauth-guard";
 import { createStoreOAuthProvider } from "./oauth-provider";
 import { readMcpOAuthEntry } from "./oauth-store";
 
@@ -129,9 +135,10 @@ function machineAuth(serverId: string, server: McpServerConfig): McpAuthHook {
     // `Authorization` header at all — the request that earns the 401 the token comes from.
     token: async () => provider.tokens()?.access_token,
     // The SDK's orchestrator does the discovery and the grant against the connection's own `fetch`,
-    // so a `client_credentials` token request never carries the server's static headers either.
+    // so a `client_credentials` token request never carries the server's static headers either —
+    // and through `safeOAuthFetch`, so a refusal that quotes the client secret back stops here.
     onUnauthorized: async (ctx) => {
-      await auth(provider, { serverUrl: ctx.serverUrl, fetchFn: ctx.fetch });
+      await auth(provider, { serverUrl: ctx.serverUrl, fetchFn: safeOAuthFetch(ctx.fetch) });
     },
   };
 }
@@ -225,7 +232,10 @@ async function refreshStoredSession(state: InteractiveAuth, ctx: McpUnauthorized
   try {
     await auth(provider, {
       serverUrl: ctx.serverUrl,
-      fetchFn: ctx.fetch,
+      // The connection's own fetch, so a refresh carries none of the server's static headers, and
+      // `safeOAuthFetch` so a refusal's free-form description — which may quote the refresh token it
+      // was sent — never reaches the SDK's diagnostics or the error this rethrows.
+      fetchFn: safeOAuthFetch(ctx.fetch),
       ...challengeParameters(ctx.response),
     });
   } catch (error) {

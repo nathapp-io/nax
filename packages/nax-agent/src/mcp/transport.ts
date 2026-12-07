@@ -58,6 +58,11 @@ function stdioHandle(config: Extract<McpTransportConfig, { kind: "stdio" }>): Tr
  * The context it is given carries the connection's own injected `fetch` — not the SDK's
  * `ctx.fetchFn`, which wraps the transport's `requestInit` and would carry the server's static
  * headers to whatever address the hook contacts.
+ *
+ * Both members are called ON the hook (`hook.token()`, `onUnauthorized.call(hook, …)`), never
+ * detached. A hook is a plain object or a class instance, and a class that keeps its token on
+ * `this` and replaces it on a 401 — the natural `McpAuthHook` implementation — would otherwise
+ * read `undefined` for `this` and fail the very 401 it was asked to answer.
  */
 function authProvider(config: UrlConfig): AuthProvider | undefined {
   const hook = config.auth;
@@ -69,7 +74,7 @@ function authProvider(config: UrlConfig): AuthProvider | undefined {
       ? {}
       : {
           onUnauthorized: async (ctx: SdkUnauthorizedContext): Promise<void> =>
-            await onUnauthorized({
+            await onUnauthorized.call(hook, {
               response: ctx.response,
               serverUrl: ctx.serverUrl,
               fetch: config.fetch ?? globalThis.fetch,
