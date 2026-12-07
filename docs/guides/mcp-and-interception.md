@@ -223,6 +223,15 @@ matching built-in is omitted, even if the server tool is not admitted. Resource 
 built-ins rather than discovered server tools, so the MCP lock format and `nax mcp lock`
 are unchanged; they are not pinned or reported as withheld.
 
+### MCP prompts in chat
+
+Native chat also offers `/server:prompt [args]` for attached servers that advertise prompts and have
+at least one of their own tools available to the chat agent after lock and `allowedTools` filtering;
+resource built-ins alone do not qualify. The prompt's returned messages are sent together as one user
+turn, with assistant content labeled. Image parts are attached when the chat model can read images;
+otherwise they are included as explanatory text notes, and the prompt text is still sent. See [Chat —
+Skills, commands and subagents](chat.md#skills-commands-and-subagents) for invocation and argument details.
+
 ### Verifying it actually attached
 
 Three independent signals, in increasing strength:

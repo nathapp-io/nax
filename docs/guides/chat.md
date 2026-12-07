@@ -157,6 +157,16 @@ main conversation. `/agents` lists them; `/skills` and `/plugins` show what the 
 hooks, it adds a note: nax does not run those hooks, and runs agent hooks from `.nax/hooks.json`
 (project) and `~/.nax/hooks.json` (global).
 
+On native chat, `/server:prompt [args]` runs one MCP prompt and sends its response as a single user
+turn. Arguments are positional; double-quote a token to include spaces, and when needed the last
+declared argument consumes the rest of the line. A missing required argument shows the prompt's usage
+line and sends no turn. Prompts are offered only by attached servers whose
+prompts capability is enabled and whose own tools the chat agent may call (at least one non-built-in
+tool remains after lock and `allowedTools` filtering). The `/` menu lists eligible prompts when chat
+opens; invoking one looks up the prompt again rather than relying on that menu listing. Built-in
+commands win name clashes, followed by catalog commands and skills (including plugin-qualified
+names); MCP prompts are considered last.
+
 ---
 
 ## Background jobs

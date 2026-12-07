@@ -122,6 +122,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Chat MCP prompt commands.** Native nax chat supports `/server:prompt [args]` to run an MCP prompt as a user turn.
 - **Chat MCP resource mentions.** Type `@server:uri` in nax chat to attach one MCP resource to a message; the `@` picker lists resource rows for servers whose resources the agent may read.
 - **Workflow mode feature workflow (A5 PR4).** With `execution.mode: "workflow"`, the advisor pre-flight
   runs once before the first story, and after the last story one feature workflow runs: repo gates, one
