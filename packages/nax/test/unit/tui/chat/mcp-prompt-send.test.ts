@@ -146,6 +146,24 @@ describe("prepareMcpPromptSend", () => {
     expect(noticeOf(result)).toBe("prompt /docs:review not sent: the prompt returned no content");
   });
 
+  // The assistant label the render adds is not content: an answer whose only message is empty text
+  // still draws a line, and sending it would carry no words at all.
+  test("AC-9 an assistant message with empty text is refused as empty content", async () => {
+    const empty: McpPromptMessage = { role: "assistant", content: { type: "text", text: "" } };
+    const stub = promptsAnswering({ get: async () => ({ ok: true, result: { messages: [empty] } }) });
+    const result = await prepareMcpPromptSend(sendInput({ prompts: stub.prompts }));
+    expect(noticeOf(result)).toBe("prompt /docs:review not sent: the prompt returned no content");
+  });
+
+  test("AC-9 an empty first message does not hide the text that follows it", async () => {
+    const empty: McpPromptMessage = { role: "assistant", content: { type: "text", text: "" } };
+    const stub = promptsAnswering({
+      get: async () => ({ ok: true, result: { messages: [empty, part({ type: "text", text: "Review it" })] } }),
+    });
+    const result = await prepareMcpPromptSend(sendInput({ prompts: stub.prompts }));
+    expect(sendOf(result).message).toContain("Review it");
+  });
+
   test("AC-10 a body past the total mention cap is refused with the cap", async () => {
     const long = part({ type: "text", text: "x".repeat(MENTION_TOTAL_MAX_CHARS + 1) });
     const stub = promptsAnswering({ get: async () => ({ ok: true, result: { messages: [long] } }) });

@@ -17,6 +17,7 @@ import type { McpPromptResult } from "@nathapp/nax-agent/mcp";
 import {
   buildMcpPromptMessage,
   type ChatMcpPrompts,
+  hasPromptContent,
   isPromptNameSafe,
   MENTION_TOTAL_MAX_CHARS,
   renderMcpPrompt,
@@ -88,9 +89,12 @@ async function readsImages(acceptsImages: () => Promise<boolean>): Promise<boole
  */
 async function compose(input: McpPromptSendInput, result: McpPromptResult): Promise<McpPromptSendResult> {
   const reads = hasImagePart(result) ? await readsImages(input.acceptsImages) : false;
-  const rendered = renderMcpPrompt(result, { readsImages: reads, model: input.model });
-  // No messages, or nothing but empty text: the server produced nothing a person could send.
-  if (rendered.body.trim() === "") {
+  const options = { readsImages: reads, model: input.model };
+  const rendered = renderMcpPrompt(result, options);
+  // No messages, or nothing but empty text: the server produced nothing a person could send. Asked
+  // of the parts, not of the body — the body marks an assistant message with its own label line, so
+  // an answer whose every message is empty text would still render one.
+  if (!hasPromptContent(result, options)) {
     return refusal(input.serverId, input.prompt, "the prompt returned no content");
   }
   if (rendered.body.length > MENTION_TOTAL_MAX_CHARS) {

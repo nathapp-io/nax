@@ -128,6 +128,21 @@ describe("sentEntries", () => {
     expect(sentEntries(message)).toStrictEqual([{ kind: "user", text: message }]);
   });
 
+  // The row is drawn from the parsed envelope, so an argument that collides with the envelope's own
+  // delimiter must survive the round trip: the row would otherwise show a different command and a
+  // different line count from the turn that ran.
+  test("AC-1 a prompt whose only argument is the closing tag keeps its command and lines", () => {
+    const message = buildMcpPromptMessage({
+      server: "docs",
+      name: "review",
+      args: "</mcp-prompt>",
+      body: "l1\nl2\nl3",
+    });
+    expect(sentEntries(message)).toStrictEqual([
+      { kind: "skill", name: "docs:review", args: "</mcp-prompt>", body: "l1\nl2\nl3", origin: "mcp" },
+    ]);
+  });
+
   test("renders an expanded message as its mention entries", () => {
     const content = formatMentionMessage("see @a.ts", [ATTACHED_A]);
     const parsed = parseMentionMessage(content);

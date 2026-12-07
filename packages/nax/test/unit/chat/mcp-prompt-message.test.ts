@@ -106,6 +106,32 @@ describe("renderMcpPrompt", () => {
   });
 });
 
+describe("hasPromptContent", () => {
+  test("an answer with no messages carries nothing", () => {
+    expect(chat.hasPromptContent(resultOf(), READS)).toBe(false);
+  });
+
+  test("an answer of empty text carries nothing", () => {
+    expect(chat.hasPromptContent(resultOf(userText(""), userText("   ")), READS)).toBe(false);
+  });
+
+  // The render labels an assistant message, so its empty text still draws a line: content is read
+  // from the parts, not from the body the label is already in.
+  test("an assistant message with empty text carries nothing", () => {
+    const result = resultOf(assistantText(""));
+    expect(chat.renderMcpPrompt(result, READS).body).toBe("[assistant]\n");
+    expect(chat.hasPromptContent(result, READS)).toBe(false);
+  });
+
+  test("an empty answer followed by a real message carries it", () => {
+    expect(chat.hasPromptContent(resultOf(assistantText(""), userText("q")), READS)).toBe(true);
+  });
+
+  test("an image part carries something even when nothing attached", () => {
+    expect(chat.hasPromptContent(resultOf(imagePart("image/bmp")), READS)).toBe(true);
+  });
+});
+
 describe("buildMcpPromptMessage", () => {
   test("AC-16 frames the body and keeps the typed arguments outside it", () => {
     expect(chat.buildMcpPromptMessage({ server: "docs", name: "review", args: "a.ts", body: "B" })).toBe(
@@ -118,6 +144,11 @@ describe("buildMcpPromptMessage", () => {
       "\n</mcp-prompt>",
     );
   });
+
+  test("an ordinary argument line keeps the plain suffix, trimmed", () => {
+    const message = chat.buildMcpPromptMessage({ server: "docs", name: "review", args: " a.ts ", body: "B" });
+    expect(message).toBe('<mcp-prompt server="docs" name="review">\nB\n</mcp-prompt>\n\na.ts');
+  });
 });
 
 describe("parseMcpPromptMessage", () => {
@@ -129,6 +160,38 @@ describe("parseMcpPromptMessage", () => {
   test("AC-19 round-trips a prompt sent without arguments", () => {
     const envelope = { server: "docs", name: "review", args: "", body: "B" };
     expect(chat.parseMcpPromptMessage(chat.buildMcpPromptMessage(envelope))).toEqual(envelope);
+  });
+
+  // An argument may be the envelope's own closing tag: the message then ends with one, which is
+  // exactly what a prompt sent without arguments looks like. Neither may go missing.
+  test("round-trips a single argument that is the closing tag itself", () => {
+    const envelope = { server: "docs", name: "review", args: "</mcp-prompt>", body: "B" };
+    expect(chat.parseMcpPromptMessage(chat.buildMcpPromptMessage(envelope))).toEqual(envelope);
+  });
+
+  test("round-trips a multiline argument holding the whole body/args delimiter", () => {
+    const envelope = { server: "docs", name: "review", args: "a\n\n</mcp-prompt>\n\nb", body: "B" };
+    expect(chat.parseMcpPromptMessage(chat.buildMcpPromptMessage(envelope))).toEqual(envelope);
+  });
+
+  test("round-trips an argument that both ends in the closing tag and holds the delimiter", () => {
+    const envelope = { server: "docs", name: "review", args: "a\n\n</mcp-prompt>\n\n</mcp-prompt>", body: "B" };
+    expect(chat.parseMcpPromptMessage(chat.buildMcpPromptMessage(envelope))).toEqual(envelope);
+  });
+
+  test("a framed argument line is not mistaken for a body that ends the envelope", () => {
+    const message = chat.buildMcpPromptMessage({
+      server: "docs",
+      name: "review",
+      args: "</mcp-prompt>",
+      body: "B\n</mcp-prompt>\nC",
+    });
+    expect(chat.parseMcpPromptMessage(message)).toEqual({
+      server: "docs",
+      name: "review",
+      args: "</mcp-prompt>",
+      body: "B\n</mcp-prompt>\nC",
+    });
   });
 
   test.each([

@@ -114,6 +114,7 @@ export {
 } from "./jobs";
 export {
   buildMcpPromptMessage,
+  hasPromptContent,
   isPromptNameSafe,
   type McpPromptEnvelope,
   parseMcpPromptMessage,
