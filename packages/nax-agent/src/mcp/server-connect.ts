@@ -126,30 +126,35 @@ export async function connectMcpServer(
       return Promise.resolve(shared.tools);
     },
     resources: shared.resources === true,
-    // The two resource verbs are forwarded, never re-implemented: this layer has no
-    // SDK. The signal is this layer's own deadline, exactly as `callTool` above.
+    // The four verbs are forwarded, never re-implemented: this layer has no SDK. The signal is this
+    // layer's own deadline, exactly as `callTool` above. Each is called with `shared` as the
+    // receiver: a connection whose verbs read `this` (a class, not an object literal) must see its
+    // own state, which a detached method call would not give it.
     listResources(opts) {
       const forward = shared.listResources;
       if (forward === undefined) return Promise.reject(new McpCallError(`MCP resource list failed: ${NO_RESOURCES}`));
-      return forward({ signal: AbortSignal.timeout(opts.timeoutMs), timeoutMs: opts.timeoutMs });
+      return forward.call(shared, { signal: AbortSignal.timeout(opts.timeoutMs), timeoutMs: opts.timeoutMs });
     },
     readResource(uri, opts) {
       const forward = shared.readResource;
       if (forward === undefined)
         return Promise.reject(new McpCallError(`MCP resource read ${uri} failed: ${NO_RESOURCES}`));
-      return forward(uri, { signal: AbortSignal.timeout(opts.timeoutMs), timeoutMs: opts.timeoutMs });
+      return forward.call(shared, uri, { signal: AbortSignal.timeout(opts.timeoutMs), timeoutMs: opts.timeoutMs });
     },
     prompts: shared.prompts === true,
     listPrompts(opts) {
       const forward = shared.listPrompts;
       if (forward === undefined) return Promise.reject(new McpCallError(`MCP prompt list failed: ${NO_PROMPTS}`));
-      return forward({ signal: AbortSignal.timeout(opts.timeoutMs), timeoutMs: opts.timeoutMs });
+      return forward.call(shared, { signal: AbortSignal.timeout(opts.timeoutMs), timeoutMs: opts.timeoutMs });
     },
     getPrompt(name, args, opts) {
       const forward = shared.getPrompt;
       if (forward === undefined)
         return Promise.reject(new McpCallError(`MCP prompt get ${name} failed: ${NO_PROMPTS}`));
-      return forward(name, args, { signal: AbortSignal.timeout(opts.timeoutMs), timeoutMs: opts.timeoutMs });
+      return forward.call(shared, name, args, {
+        signal: AbortSignal.timeout(opts.timeoutMs),
+        timeoutMs: opts.timeoutMs,
+      });
     },
     // The pool's only way to learn that the stdio server exited; the reason is
     // the shared layer's own, passed through unredacted for the pool to redact.

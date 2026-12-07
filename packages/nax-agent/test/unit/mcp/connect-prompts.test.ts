@@ -334,6 +334,62 @@ describe("connectMcpServer prompts", () => {
   });
 });
 
+/**
+ * A shared connection whose verbs read their own state through `this`, the way a class-provided
+ * connection does. A detached call leaves `this` undefined, so every forwarded verb below fails
+ * unless the sender keeps the receiver — which object-literal stubs would never notice.
+ */
+function thisBoundShared(): McpConnection {
+  return {
+    ...stubShared(),
+    resources: true,
+    prompts: true,
+    listResources(this: McpConnection) {
+      return Promise.resolve(
+        this.resources === true
+          ? { resources: [{ uri: "mem://a", name: "a" }], templates: [] }
+          : { resources: [], templates: [] },
+      );
+    },
+    readResource(this: McpConnection, uri: string) {
+      return Promise.resolve(this.resources === true ? [{ uri, text: "t" }] : []);
+    },
+    listPrompts(this: McpConnection) {
+      return Promise.resolve(this.prompts === true ? [{ name: "review", arguments: [] }] : []);
+    },
+    getPrompt(this: McpConnection, name: string) {
+      const replies = this.prompts === true;
+      return Promise.resolve({
+        messages: [{ role: "user", content: { type: "text", text: `${name}:${String(replies)}` } }],
+      });
+    },
+  };
+}
+
+describe("connectMcpServer keeps the shared connection as the receiver", () => {
+  test("AC-18: getPrompt reaches a connection whose verb reads `this`", async () => {
+    const connection = await connectServer(thisBoundShared());
+    expect(await connection.getPrompt?.("review", { file: "a.ts" }, { timeoutMs: 1000 })).toEqual({
+      messages: [{ role: "user", content: { type: "text", text: "review:true" } }],
+    });
+  });
+
+  test("AC-18: listPrompts reaches a connection whose verb reads `this`", async () => {
+    const connection = await connectServer(thisBoundShared());
+    expect(await connection.listPrompts?.({ timeoutMs: 1000 })).toEqual([{ name: "review", arguments: [] }]);
+  });
+
+  // The resource verbs were forwarded the same way, so they are held to the same contract.
+  test("the resource verbs reach a connection whose verbs read `this`", async () => {
+    const connection = await connectServer(thisBoundShared());
+    expect(await connection.listResources?.({ timeoutMs: 1000 })).toEqual({
+      resources: [{ uri: "mem://a", name: "a" }],
+      templates: [],
+    });
+    expect(await connection.readResource?.("mem://b", { timeoutMs: 1000 })).toEqual([{ uri: "mem://b", text: "t" }]);
+  });
+});
+
 /** The prompts fixture reached through the real `connectMcpServer`, so its forwarding is what runs. */
 async function connectViaServerLayer(prompts: FixturePrompts) {
   const fixture = await inMemoryServer([], 1000, undefined, undefined, undefined, prompts);
