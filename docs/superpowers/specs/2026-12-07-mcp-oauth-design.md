@@ -142,6 +142,10 @@ Flows (asked 2026-12-07): interactive **and** machine sign-in (option B), not in
   runs on the raw layer before merge (the merged config no longer knows where a key came from).
   Interactive sign-in (`clientId`, `scope`, `callbackPort`) stays allowed from every layer: it sends
   nothing of the user's and the user approves it in the browser.
+- **Override guard (spec grounding 12-07, my call):** `mcp.servers` deep-merge across layers, so a
+  project could otherwise keep a global server's secret and change its `url`. A non-global layer may
+  not change `url`, `transport`, `headers` or `oauth` of a server whose global entry sets
+  `oauth.clientSecretEnv`; the load fails. `enabled`, `stages` and the other keys stay overridable.
 - A secret is never a config value; only an env var name. An unset or empty env var at connect time
   is a `connect-failed` reason naming the variable, never its value.
 - `oauth` together with an `Authorization` header (any case) in `headers` is refused at load: two
@@ -243,7 +247,7 @@ export interface McpAuthHook {
 
 ### 6.6 Token store
 
-- File `<global config dir>/mcp-auth.json` (`~/.nax/mcp-auth.json`), mode 0600, written atomically,
+- File `<global config dir>/credentials-mcp.json` (`~/.nax/credentials-mcp.json`), mode 0600, written atomically,
   directory created 0700 if missing.
 - Keyed by server id **and** the server URL (redacted form never used as a key; the exact URL). A
   changed URL finds no session: sign in again.
@@ -251,6 +255,10 @@ export interface McpAuthHook {
   tokens, the authorization-server issuer (the SDK passes `issuer` in context; one issuer per entry),
   and the time saved. The PKCE verifier and `state` live in memory for the login only.
 - `tokens()` re-reads the file each call, so a login or refresh by another nax process is picked up.
+- **File name (spec grounding 12-07, my call):** `credentials-mcp.json`. nax already sets the
+  protected `credentialDir` to `~/.nax`: the native read tools refuse everything under it and the native
+  shell sandbox denies `credentials*` files there, so the `credentials` prefix gives the floors below
+  with no sandbox code change.
 - Credential floors (my call on scope): the store gets **parity with the model credentials**
   (`~/.pi/agent/auth.json`), no more: it joins the native credential-read deny (file tools) and the
   ACP shell sandbox `withFloors` deny list, which applies where that sandbox applies today (the
