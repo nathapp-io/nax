@@ -155,6 +155,22 @@ describe("createMcpProviders resource tools", () => {
     expect(tools.filter((tool) => tool.localName !== "search").map((tool) => tool.readOnly)).toEqual([true, true]);
   });
 
+  test("AC-24: a built-in carries the provider's own marker, and a server tool of its name does not", async () => {
+    const own: McpToolDescriptor = { name: "read_resource", description: "own", inputSchema: { type: "object" } };
+    const { pool } = stubPool({ tools: [search, own] });
+    const tools = await providerOf({ pool, lock: lockOf(search, own) }).tools(WORKDIR);
+    const marked = tools.map((tool) => [tool.localName, tool.builtin] as const);
+    // The listing carries the name either way. `list_resources` is the built-in, so it says so;
+    // `read_resource` is the server's own tool that took the name, so the built-in is omitted and the
+    // marker is absent. That marker is the only thing a caller (nax chat's `@server:uri` gate) can
+    // read to tell "the built-in is offered" from "a server tool happens to carry its name".
+    expect(marked).toEqual([
+      ["search", undefined],
+      ["read_resource", undefined],
+      ["list_resources", true],
+    ]);
+  });
+
   test("AC-3: read_resource requires a string uri and admits no other property", async () => {
     const { pool } = stubPool();
     const tool = await toolNamed(providerOf({ pool, lock: lockOf(search) }), "read_resource");

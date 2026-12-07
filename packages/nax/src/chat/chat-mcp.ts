@@ -3,6 +3,7 @@
  * connected pool, attached as discovered tool providers. The chat owns the pool's lifetime.
  */
 import type { ToolProvider } from "@nathapp/nax-agent";
+import type { McpResourceList, McpServerCallResult } from "@nathapp/nax-agent/mcp";
 import type { McpServerConfig, NaxConfig } from "@/config";
 import {
   createMcpPool,
@@ -46,11 +47,35 @@ export interface ChatMcpServerRow {
 export interface ChatMcpState {
   readonly servers: readonly ChatMcpServerRow[];
   readonly diagnostics: readonly ResourceDiagnostic[];
+  /**
+   * The attached servers' resources, for `@server:uri` mentions and the picker. Present exactly when
+   * at least one server is attached (the pool exists); absent means no token is a resource mention.
+   */
+  readonly resources?: ChatMcpResources;
   /** Pool connection events, read live for /mcp. */
   events(): readonly McpServerEvent[];
   /** Tools the lock withheld so far, read live for /mcp. */
   withheld(): readonly McpWithheldEntry[];
 }
+
+/**
+ * A server's resources, for a person who wants one in the conversation instead of asking the agent
+ * to read it. Both operations ask the server's own provider first (spec: Gating), so every rule 2a
+ * applies to the built-in resource tools — the server is attached, it advertises `resources`, the
+ * lock admits one of its own tools, `allowedTools`, name shadowing — is decided in one place.
+ */
+export interface ChatMcpResources {
+  /** The attached server ids, in row order. */
+  readonly ids: readonly string[];
+  /** The server's resources when its provider offers list_resources; undefined otherwise or on any failure. */
+  entries(serverId: string, workdir: string): Promise<McpResourceList["resources"] | undefined>;
+  /** One resource as text when its provider offers read_resource; error as data otherwise. Should not throw (a caller still guards a rejection). */
+  read(serverId: string, workdir: string, uri: string, maxBytes: number): Promise<McpServerCallResult>;
+}
+
+/** The two built-in resource tools 2a's provider offers, named as the gate reads them. */
+const READ_RESOURCE = "read_resource";
+const LIST_RESOURCES = "list_resources";
 
 export interface ChatMcp {
   readonly state: ChatMcpState;
@@ -85,6 +110,87 @@ function isLocked(lock: McpLockFile | undefined, id: string, source: McpServerSo
 
 function noop(): Promise<void> {
   return Promise.resolve();
+}
+
+/** What a server that can offer nothing mentionable answers a read with; no request is sent. */
+function noMentionableResources(serverId: string): McpServerCallResult {
+  const content = `MCP server "${serverId}" offers no mentionable resources`;
+  return { content, isError: true, bytesPreTruncation: Buffer.byteLength(content, "utf8") };
+}
+
+/**
+ * Whether the server's provider offers one of the built-in resource tools RIGHT NOW.
+ *
+ * Asked per read and per listing, not remembered: `tools()` is where 2a's gate is evaluated, so
+ * asking again re-reads the connection state behind it. The lock, by contrast, is the one this chat
+ * read at session start — a lock change made mid-session is not seen, as specified.
+ *
+ * The local name alone does not answer it. A server may have discovered its own tool named
+ * `read_resource` / `list_resources`; 2a then omits its built-in and advertises the server's tool
+ * under that name instead. Matching on the name would accept that replacement and dispatch
+ * `pool.readResource` / `pool.resourceEntries` for a server whose built-in never passed 2a's rules
+ * (an admitted tool, the `resources` capability, `allowedTools`), so the gate requires the marker
+ * 2a sets on its own tools as well.
+ */
+async function offersBuiltinResource(args: {
+  readonly providers: readonly ToolProvider[];
+  readonly serverId: string;
+  readonly workdir: string;
+  readonly name: string;
+}): Promise<boolean> {
+  const provider = args.providers.find((candidate) => candidate.id === args.serverId);
+  if (provider === undefined) return false;
+  try {
+    const tools = await provider.tools(args.workdir);
+    return tools.some((tool) => tool.localName === args.name && tool.builtin === true);
+  } catch {
+    // A provider that cannot say what it offers offers nothing mentionable: the connection it would
+    // have had to read the answer from is the one that failed.
+    return false;
+  }
+}
+
+/** The attached servers' resources, wired to the providers and the pool this chat already holds. */
+function createChatResources(args: {
+  readonly ids: readonly string[];
+  readonly attached: Readonly<Record<string, McpServerConfig>>;
+  readonly providers: readonly ToolProvider[];
+  readonly pool: McpPool;
+}): ChatMcpResources {
+  const offers = (serverId: string, workdir: string, name: string): Promise<boolean> =>
+    offersBuiltinResource({ providers: args.providers, serverId, workdir, name });
+
+  return {
+    ids: args.ids,
+
+    async entries(serverId, workdir) {
+      const server = args.attached[serverId];
+      // A pool written before US-001 carries no listing at all; kept bound to the pool, so a
+      // class-based one answers with its own receiver rather than this options object's.
+      const list = args.pool.resourceEntries;
+      // Asked for an attached server only, so an id nothing attached costs neither a call nor a listing.
+      if (server === undefined || list === undefined) return undefined;
+      if (!(await offers(serverId, workdir, LIST_RESOURCES))) return undefined;
+      try {
+        const listing = await list.call(args.pool, serverId, workdir, { timeoutMs: server.timeoutMs });
+        return listing?.resources;
+      } catch {
+        // Absence is this operation's answer, exactly as in the pool: the picker shows no rows for the
+        // server and asks again later, and nothing here may reject the turn filling in a message.
+        return undefined;
+      }
+    },
+
+    async read(serverId, workdir, uri, maxBytes) {
+      const server = args.attached[serverId];
+      const read = args.pool.readResource;
+      // Fail closed, before any connection: a server this chat never attached, or a pool with no read,
+      // cannot produce a resource, so the answer says so instead of asking the server.
+      if (server === undefined || read === undefined) return noMentionableResources(serverId);
+      if (!(await offers(serverId, workdir, READ_RESOURCE))) return noMentionableResources(serverId);
+      return read.call(args.pool, serverId, workdir, uri, { timeoutMs: server.timeoutMs, maxBytes });
+    },
+  };
 }
 
 export async function createChatMcp(input: {
@@ -138,12 +244,16 @@ export async function createChatMcp(input: {
   }
 
   let closing: Promise<void> | undefined;
+  const resources =
+    pool === undefined ? undefined : createChatResources({ ids: Object.keys(attached), attached, providers, pool });
   return {
     state: {
       servers: rows,
       diagnostics,
       events: () => pool?.events() ?? [],
       withheld: () => [...withheld.values()],
+      // Absent, not empty, without an attached server: the screen and the expander both test for it.
+      ...(resources === undefined ? {} : { resources }),
     },
     providers,
     close: () => (closing ??= pool?.close() ?? noop()),

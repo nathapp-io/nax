@@ -25,7 +25,7 @@
 import { getSafeLogger } from "#src/infra/agent-logger";
 import type { McpServerConfig } from "#src/mcp/config-types";
 import { cancellableDelay } from "#src/mcp/delay";
-import { createResourceOperations, type McpResourceOperations } from "#src/mcp/pool-resources";
+import { createResourceOperations, type McpResourceListing, type McpResourceOperations } from "#src/mcp/pool-resources";
 import { redactMcpReason } from "#src/mcp/redact";
 import { connectMcpServer } from "#src/mcp/server-connect";
 import type {
@@ -55,7 +55,7 @@ export type McpServerEvent = { readonly serverId: string; readonly workdir: stri
   | { readonly kind: "closed" }
 );
 
-export interface McpPool extends Partial<McpResourceOperations> {
+export interface McpPool extends Partial<McpResourceOperations>, Partial<McpResourceListing> {
   instructions?(serverId: string, workdir: string): Promise<string | undefined>;
   listTools(serverId: string, workdir: string): Promise<readonly McpToolDescriptor[]>;
   call(

@@ -8,6 +8,11 @@ release may change the public API.
 
 ### Added
 
+- `ProviderTool.builtin`, set on a tool the provider itself offers rather than one the server
+  discovered — today `<server>__list_resources` and `<server>__read_resource`. A consumer asking
+  whether one of those built-ins is offered reads this marker, not the local name: a server tool
+  named `read_resource` shadows the built-in, which is then omitted while its name is still listed.
+- `McpPool.resourceEntries(serverId, workdir, opts)`, a structured listing of an MCP server's resources and resource templates for consumers such as the chat picker.
 - The `transport` field of an `mcp` server config: `"http"` or `"sse"`, optional, with no schema
   default. A `url` server without it stays streamable HTTP and carries no `transport` key;
   `transport` together with `command` is refused (`transport applies only to a url server`), and

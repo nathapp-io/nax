@@ -23,6 +23,15 @@ export interface ProviderTool {
   readonly description: string;
   readonly inputSchema: JSONSchema;
   /**
+   * Set on a tool the PROVIDER itself offers rather than one the server discovered — today the MCP
+   * resource tools (`list_resources` / `read_resource`). A caller asking "is the built-in offered?"
+   * must read this, never `localName` alone: a server's own tool may take over a built-in's name, and
+   * then the name is in the listing while the built-in is omitted (2a warns and drops it). nax chat's
+   * `@server:uri` gate is that caller — matching on the name there would dispatch the pool's resource
+   * methods for a server whose built-in never passed its own gate.
+   */
+  readonly builtin?: true;
+  /**
    * The provider's own claim that the tool does not modify anything. Only a
    * `discovered` provider sets it (an MCP server's `readOnlyHint`); it is
    * trusted as stated and decides whether an ask-profile session asks first.
