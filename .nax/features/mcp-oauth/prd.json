@@ -3,7 +3,7 @@
   "feature": "mcp-oauth",
   "branchName": "feat/mcp-oauth",
   "createdAt": "2026-12-07T11:10:49.056Z",
-  "updatedAt": "2026-12-07T11:33:41.550Z",
+  "updatedAt": "2026-12-07T11:52:15.408Z",
   "userStories": [
     {
       "id": "US-001",
@@ -97,14 +97,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Cross-layer HTTP/SSE token adaptation, header isolation and error identity form a security-sensitive public contract."
+        "reasoning": "Cross-layer HTTP/SSE token adaptation, header isolation and error identity form a security-sensitive public contract.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax-agent/src/mcp/transport.ts",
@@ -138,7 +141,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "7993b4c6bf053be49b74b00788634d09d99b5c39"
     },
     {
       "id": "US-003",
