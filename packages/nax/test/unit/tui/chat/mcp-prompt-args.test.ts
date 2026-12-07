@@ -72,6 +72,31 @@ describe("parsePromptArgs", () => {
     expect(parsePromptArgs("  \n\t ", [])).toEqual({ ok: true, args: {} });
   });
 
+  // `__proto__` is a settable accessor on Object.prototype: an argument the server declared with
+  // that name must still become an own key, or the required check reads it as missing. The
+  // expected record is built with Object.fromEntries, which defines an own property — an object
+  // literal spelling `"__proto__"` would set a prototype instead.
+  test("keeps an argument named __proto__ as an own key", () => {
+    const args = Object.fromEntries([["__proto__", "x"]]);
+    expect(parsePromptArgs("x", [{ name: "__proto__", required: true }])).toEqual({ ok: true, args });
+  });
+
+  test("keeps an argument named __proto__ when it is the optional one", () => {
+    const args = Object.fromEntries([
+      ["file", "a.ts"],
+      ["__proto__", "y"],
+    ]);
+    expect(
+      parsePromptArgs("a.ts y", [
+        { name: "file", required: true },
+        { name: "__proto__", required: false },
+      ]),
+    ).toEqual({
+      ok: true,
+      args,
+    });
+  });
+
   test("trims the overflow text it captures", () => {
     expect(parsePromptArgs("  a.ts   be  strict  ", DECLARED)).toEqual({
       ok: true,

@@ -63,20 +63,25 @@ function tokenize(rest: string): readonly Token[] {
  * the line from its token's start to the end, trimmed and as typed (quotes included), whenever
  * there are more tokens than arguments — "a.ts be very strict" gives focus "be very strict"
  * rather than "be". An argument with no token is left out entirely.
+ *
+ * The record is built with `Object.fromEntries`, which defines an own property per entry: a
+ * server may declare an argument named `__proto__`, and assigning that name on a plain object
+ * would run Object.prototype's setter instead of adding the key, leaving a supplied argument
+ * reading as missing.
  */
 function fillArgs(
   rest: string,
   tokens: readonly Token[],
   declared: readonly McpPromptArgument[],
 ): Record<string, string> {
-  const args: Record<string, string> = {};
+  const filled: [string, string][] = [];
   const last = declared.length - 1;
   for (let index = 0; index < declared.length && index < tokens.length; index += 1) {
     const token = tokens[index];
     const overflow = index === last && tokens.length > declared.length;
-    args[declared[index].name] = overflow ? rest.slice(token.start).trim() : token.value;
+    filled.push([declared[index].name, overflow ? rest.slice(token.start).trim() : token.value]);
   }
-  return args;
+  return Object.fromEntries(filled);
 }
 
 /**
