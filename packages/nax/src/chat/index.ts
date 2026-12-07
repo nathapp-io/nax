@@ -113,6 +113,14 @@ export {
   readJobPanelView,
 } from "./jobs";
 export {
+  buildMcpPromptMessage,
+  type McpPromptEnvelope,
+  parseMcpPromptMessage,
+  type RenderedMcpPrompt,
+  type RenderMcpPromptOptions,
+  renderMcpPrompt,
+} from "./mcp-prompt-message";
+export {
   _chatMemorySamplerDeps,
   type ChatMemorySampler,
   type ChatMemorySamplerOptions,
