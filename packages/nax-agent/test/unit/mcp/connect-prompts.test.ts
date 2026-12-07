@@ -128,10 +128,16 @@ describe("connectMcp prompts", () => {
   });
 
   test("AC-5: two listPrompts calls both reach a server that set a long ttlMs", async () => {
-    const { fixture, connection } = await connectTo({ ...REVIEW, listTtlMs: 60_000 });
-    await promptsOf(connection);
-    await promptsOf(connection);
+    const list = [...REVIEW.list];
+    const { fixture, connection } = await connectTo({ list, get: REVIEW.get, listTtlMs: 60_000 });
+    const first = await promptsOf(connection);
+    // A ttlMs the server set would let a cache answer the second call; adding a prompt proves
+    // the second answer came from the server, not from what the first one cached.
+    list.push({ name: "hello-again" });
+    const second = await promptsOf(connection);
     expect(fixture.promptCalls.filter((entry) => entry.method === "prompts/list")).toHaveLength(2);
+    expect(first.map((entry) => entry.name)).toEqual(["review", "hello"]);
+    expect(second.map((entry) => entry.name)).toEqual(["review", "hello", "hello-again"]);
   });
 
   test("AC-6: getPrompt sends the name and arguments the server received", async () => {
