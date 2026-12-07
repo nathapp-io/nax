@@ -1,6 +1,6 @@
 # MCP OAuth for HTTP servers (design)
 
-Date: 2026-12-07. Status: draft (builder-checked 12-07, flows B, approach 1, secret source A), awaiting approval.
+Date: 2026-12-07. Status: approved 2026-12-07 (builder-checked; flows B, approach 1, secret source A).
 
 ## 1. Intent
 
