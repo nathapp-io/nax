@@ -3,7 +3,7 @@
   "feature": "mcp-oauth",
   "branchName": "feat/mcp-oauth",
   "createdAt": "2026-12-07T11:10:49.056Z",
-  "updatedAt": "2026-12-07T11:10:49.056Z",
+  "updatedAt": "2026-12-07T11:33:41.550Z",
   "userStories": [
     {
       "id": "US-001",
@@ -30,14 +30,17 @@
         "security"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Additive schema/type changes with strict authentication-config validation require security-isolated TDD."
+        "reasoning": "Additive schema/type changes with strict authentication-config validation require security-isolated TDD.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax-agent/src/mcp/config-schema.ts",
@@ -51,7 +54,11 @@
         }
       ],
       "workdir": "packages/nax-agent",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "38cdaf1b821eedd74575cc9118d6c2007c764045"
     },
     {
       "id": "US-002",
@@ -128,7 +135,10 @@
         }
       ],
       "workdir": "packages/nax-agent",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1
     },
     {
       "id": "US-003",
@@ -184,7 +194,10 @@
         }
       ],
       "workdir": "packages/nax-agent",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1
     },
     {
       "id": "US-004",
@@ -237,7 +250,10 @@
         }
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1
     },
     {
       "id": "US-005",
@@ -289,7 +305,10 @@
         }
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1
     },
     {
       "id": "US-006",
@@ -345,7 +364,10 @@
         }
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1
     },
     {
       "id": "US-007",
@@ -406,7 +428,10 @@
         }
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1
     },
     {
       "id": "US-008",
@@ -481,7 +506,10 @@
         }
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1
     },
     {
       "id": "US-009",
@@ -529,7 +557,10 @@
         "packages/nax/test/integration/mcp/oauth-machine.test.ts"
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1
     },
     {
       "id": "US-010",
@@ -579,7 +610,10 @@
         "packages/nax/test/integration/cli/mcp-login.test.ts"
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1
     },
     {
       "id": "US-011",
@@ -637,7 +671,10 @@
         "packages/nax/test/integration/cli/mcp-login-failures.test.ts"
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1
     },
     {
       "id": "US-012",
@@ -713,7 +750,10 @@
         }
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1
     },
     {
       "id": "US-013",
@@ -781,7 +821,10 @@
           "reason": "under the existing `## Unreleased`, the first `### Added` subsection gains entries for `nax mcp login`/`logout`, OAuth sign-in for url MCP servers, machine sign-in from global config, and the credentials-mcp.json session store in the global config directory."
         }
       ],
-      "workdirSource": "defaulted"
+      "workdirSource": "defaulted",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1
     }
   ],
   "analysis": "This is an enhancement to existing MCP configuration, transport, pool, and CLI code, not a greenfield subsystem. Discovery used direct reads and literal/regex searches because codebase-memory MCP is unavailable in this session. All citations below describe the checked-out baseline, not interfaces to preserve in place of the spec's target.\n\nArchitecture and boundaries: packages/nax-agent/src/mcp/types.ts:1 explicitly keeps the connection vocabulary free of SDK types; HTTP and SSE currently carry url, headers and optional injected fetch at :12-29. packages/nax-agent/src/mcp/transport.ts:39-63 constructs SDK v2 StreamableHTTPClientTransport and SSEClientTransport with requestInit headers and injected fetch but no authProvider. Put only the SDK-free McpAuthHook/McpUnauthorizedContext and adapter here; store, SDK OAuth providers, discovery decisions, machine credentials and browser login belong in packages/nax. packages/nax-agent/package.json:45 already declares @modelcontextprotocol/client ^2.4.0; do not change manifests or bun.lock. packages/nax-agent/src/mcp/index.ts:1-5 makes ./mcp a separate entry that never loads from the root entry. Export the two new hook types and McpAuthRequiredError there, not through the root/light entries. packages/nax-agent/src/mcp/errors.ts:4-20 already defines McpConnectError(message, stderrTail?, context?) and McpCallError. packages/nax-agent/src/infra/nax-error.ts:6-15 confirms NaxError uses context rather than Error.cause. packages/nax-agent/src/mcp/connect.ts:270-280 currently discards original connect causes, and :331-334 closes before wrapping a failure; preserve cleanup and existing message/stderr behavior while retaining context.cause and finding auth errors through both context.cause and cause. packages/nax-agent/src/mcp/server-connect.ts:41-68 maps url transports and :108-115 wraps every failure with context.cause; add auth only for url transports and preserve the same auth error object. This cause preservation is necessary for nax's insufficient-scope mapping.\n\nConfiguration: packages/nax-agent/src/mcp/config-schema.ts:35-69 is the strict server object and command/url/transport refinements; headers at :47 still say no OAuth. Add a strict optional oauth block with default authorization_code and all spec refusals, leaving an absent oauth block absent. packages/nax-agent/src/mcp/config-types.ts:9-33 is the handwritten McpServerConfig surface; update it alongside the schema and leave existing defaults intact. nax consumes the shared schema/types, so no duplicate schema is needed. packages/nax/src/config/global-only-keys.ts:13-39 provides a nested own-property guard for koda that never includes credential values in errors; extend rejectGlobalOnlyKeys at :43-61 for MCP clientSecretEnv and client_credentials. packages/nax/src/config/profile.ts:112 already calls that guard. packages/nax/src/config/loader.ts:77-99 returns globalLayerConf after loading global config/local; :102-218 implements project, project-local, profile-chain and CLI merging, and :309-317 sequences those layers. Validate the global secret server invariant after EVERY merge, not just after final validation, so a later layer cannot hide an earlier malicious override. Compare url, transport, headers and oauth against the effective global layer; allow enabled/stages and unrelated settings. packages/nax/src/config/merge.ts:70-104 documents and implements a package whitelist with no mcp key; do not add mcp to that whitelist. Nonetheless packages/nax/src/config/loader.ts:350-369 and :396-438 expose a separate package-override path, while :455-546 implements loadConfigForWorkdir and deep-merges package profile layers. Both paths must inspect RAW package fields and EACH raw package profile layer against the root secret server, rejecting even fields a whitelist would later drop. Keep global-only guard labels project, project local config, profile:<name>, package:<pkg> and CLI. Config caches require isolated test resets. FIELD_DESCRIPTIONS has the existing MCP entries at packages/nax/src/cli/config-descriptions.ts:375-392; add oauth and six child entries without rewriting existing descriptions. Global config.local.json is allowed for machine auth even though the concise user-facing location is ~/.nax/config.json.\n\nPool and consumers: packages/nax-agent/src/mcp/pool.ts:52-57 defines server events; :196-215 defines host options; :323-350 records and redacts connect failures; :353-425 opens with retries/backoff and :433-447 memoizes in-flight promises. Auth-required failures must record one event, skip backoff, and evict only their own current pending entry; do not disturb single-flight concurrent opens, PID cleanup, trust refusal propagation, reconnect budgets, or cached ordinary failures. The auth resolver must execute per url-server open in the caught failure path, including synchronous missing-env failures. packages/nax/src/mcp/pool.ts:26-35 supplies trust, connector and clientName; add createNaxMcpAuth and omit auth from caller options. This is the common connection entry used at packages/nax/src/chat/chat-mcp.ts:348, packages/nax/src/runtime/index.ts:333, packages/nax/src/cli/mcp.ts:71, and packages/nax/src/memory/host.ts:292, so no independent OAuth wiring is required in those consumers. packages/nax/src/chat/chat-mcp-listing.ts:14-22 already renders the latest connect-failed reason; no /mcp login or listing change is needed. packages/nax/src/mcp/client.ts:7-18 retains the shared connector seam; map InsufficientScopeError from the repeated context.cause/cause chain here only for streamable-HTTP connects, not calls or SSE. packages/nax/src/mcp/index.ts:1-7 is the nax barrel; add exports for the three new OAuth modules to satisfy existing barrel-import conventions.\n\nStore and security: packages/nax/src/config/paths/index.ts:60-64 resolves globalConfigDir with NAX_GLOBAL_CONFIG_DIR support. packages/nax-agent/src/internal/atomic-write.ts:125-160 accepts { mode } and stages beside the destination before rename; use writeFileAtomic from the internal public subpath with mode 0600 in the REALPATH of the global directory, creating it at 0700. Read from disk for every operation, treat corrupt/unknown-version files as empty, match exact configured URL and maintain one entry per server id. Preserve other server entries on read-modify-write; no cross-process locking is promised. packages/nax/src/agents/nax-protected-paths.ts:27 already sets credentialDir to globalConfigDir; packages/nax-agent/src/sandbox/policy-inputs.ts:75-78 lists credentials-prefixed files, so credentials-mcp.json fits existing protection without sandbox edits. A store created after a native shell sandbox is built is covered from the next session; do not claim otherwise. Never leak tokens, refresh tokens, secret values, authorization codes or verifiers through error/context/log/output. The SDK's requestInit-wrapped ctx.fetchFn carries server headers, so the transport hook MUST supply config.fetch or global fetch instead; discovery and token requests must not inherit static MCP headers. Expected issuer pinning and global override guards are complementary protections against secret exfiltration.\n\nProvider/login design: reuse SDK auth(), discovery, DCR, PKCE, refresh and ClientCredentialsProvider; do not reimplement OAuth exchanges. Connect mode rereads disk, never registers a new client, never opens a browser/listener, permits issuer stamping of the same client and invalidates only provider-local state. Login mode starts token-empty, retains discovery/client/token/verifier/state in memory, and commits one complete store entry only after success. Refresh is rejection-driven, not timer-driven, and concurrent onUnauthorized on one hook shares an in-flight refresh. A rejected/transient refresh is auth-required and noncached; OAuth-unsupported metadata failures and a second 401 after successful auth retain ordinary retry/cache behavior. Machine tokens remain process-memory-only and are pinned to oauth.issuer. packages/nax-agent/src/terminal-auth/open-url.ts:35-48 is the reusable best-effort opener exported from internal. packages/nax/src/cli/mcp.ts:45-60 shows config plus resolveCatalogMcpConfig resolution; mirror it for login with the exact _mcpLoginDeps seam. Use Bun.serve on 127.0.0.1 for a single /callback, PKCE state from 32 random bytes, fixed or ephemeral port, a 300000ms default deadline, abort handling and cleanup on every exit. packages/nax/bin/nax.ts:1040-1054 registers lock and runs runTrustGate BEFORE importing the CLI implementation; register login the same way. Logout only deletes local state and must not require repository trust. packages/nax/src/cli/mcp.ts:73-92 currently locks an empty listing and reads the previous lock after listing. Move the previous-lock read before listings; consult the latest per-server event to preserve the old entry/readOnly grants only for authRequired. Preserve ordinary zero-tool locks and their check-runs hint.\n\nTests and compatibility: existing regression anchors include packages/nax-agent/test/unit/mcp/config-schema.test.ts, transport-fetch.test.ts, connect-sse.test.ts, server-connect.test.ts, public.test.ts, pool-retry.test.ts and pool-call.test.ts. packages/nax-agent/test/unit/mcp/pool-retry.test.ts:22-44 already proves ordinary failure caching and redaction. packages/nax-agent/test/helpers/mcp-servers.ts:120-186 provides low-level SDK fixture patterns; extend httpServer/sseServer with optional requireBearer without changing unprotected behavior. packages/nax/test/unit/config/global-only-keys.test.ts:20-31 isolates NAX_GLOBAL_CONFIG_DIR and restores it. packages/nax/test/helpers/mcp-pool-harness.ts:78-113 demonstrates the _mcpClientDeps seam and cleanup. packages/nax/test/unit/cli/mcp-lock.test.ts:26-36 stubs events/listTools and :71-103 isolates config/catalog paths. Extend existing assertions rather than weakening or replacing them; only the exact HTTP transport-config assertion in nax pool.test.ts AC-16 must ignore the new auth property. Update agent public.test.ts's runtime export list only for McpAuthRequiredError, and regenerate api/nax-agent.api.txt with only the three new mcp-subpath names. Unit tests must first demonstrate the old behavior fails. Security-critical stories US-001 through US-012 use three-session-tdd with no source edits in the test-writing session; US-013 is the binding documentation-only exception and uses review/no-test. New integration fixture fake-oauth-server.ts must implement every specified option, record query strings and lowercase headers, validate PKCE, rotate refresh tokens, accept Basic/body client credentials, and serve a real protected SDK MCP echo tool on 127.0.0.1 so the SDK accepts the token endpoint. Stub the browser by following the authorize redirect manually; never require a real browser or public service. Package-local typecheck/check:all and agent check:api remain validation gates, not acceptance criteria. Never run bare bun test, never change dependency versions, and do not run coverage inside a sandboxed nax session.\n\nDocs/migration: docs/guides/mcp-and-interception.md:84-87 currently documents literal headers with no OAuth; update this explanation and add sign-in guidance. packages/nax-agent/README.md:127 and :155 contain the embedder connection/pool examples. Use existing unreleased Added sections at packages/nax-agent/CHANGELOG.md:7-9 and packages/nax/CHANGELOG.md:11,123. No lock format or existing static-header configuration migration is needed; oauth absent and stdio remain backward compatible, and Authorization-bearing url servers bypass the hook. A URL change deliberately invalidates an existing stored entry; logout is local deletion only. Main risks are header/secret leakage to an authorization origin, missing global/package-layer checks, premature registration or partial persistence, refresh-token rotation races, stale cached auth failures, erasing lock grants, and leaked callback listeners/timers.\n\nBinding structure resolution: this PRD preserves exactly the final Binding Story Structure ids, workdirs and dependency arrays. That table conflicts with the earlier story narrative: US-008 does NOT list US-007 even though it consumes oauth-provider/store, and US-013 lists only US-001 through US-006 even though it documents later stories. The refine audit restores the spec-recommended provider/store context paths for US-008 and provider paths for US-010/011. These are outputs of earlier listed stories US-006/007, not files authored by their consumers. They are not on the declared upstream dependency graph because of the binding omission; a dependency-only scheduler/context checker may therefore warn until that earlier branch completes. Do not pre-create or duplicate those modules, silently add graph edges, or assume they already exist. Execution should retain the supplied story order or explicitly coordinate US-007 completion before US-008, and later implementation completion before final documentation review; do not silently edit the binding dependency graph or duplicate US-007's provider work. US-013 omits workdir because its guide and two package documentation sets genuinely span the root. The detailed design and explicit story ACs govern implementation; where provider prose seems to forbid all client saves, the issuer-stamping AC authorizes only the same returned client, never registration of a different one.\n\nRefine self-audit: all 153 explicitly listed spec acceptance criteria were enumerated in source order, compared with the draft, and retained in their original stories, including split assertions. In the following preservation ledger, left numbers are spec AC ordinals and right numbers are revised-story acceptanceCriteria ordinals; a slash means that one source AC was split across those assertions. US-001: 1->1, 2->2, 3->3, 4->4, 5->5, 6->6, 7->7, 8->8, 9->9, 10->10, 11->11. US-002: 1->1/2, 2->3/4, 3->5/6, 4->7/8, 5->9, 6->10, 7->11, 8->12, 9->13, 10->14, 11->15, 12->16, 13->17, 14->18, 15->19, 16->20. US-003: 1->1, 2->2, 3->3, 4->4, 5->5, 6->6, 7->7, 8->8, 9->9, 10->10, 11->11, 12->12, 13->13, 14->14. US-004: 1->1, 2->2, 3->3, 4->4, 5->5, 6->6, 7->7, 8->8, 9->9, 10->10. US-005: 1->1, 2->2, 3->3, 4->4, 5->5, 6->6, 7->7, 8->8, 9->9, 10->10. US-006: 1->1, 2->2, 3->3, 4->4, 5->5, 6->6, 7->7, 8->8/9/10, 9->11, 10->12, 11->13. US-007: 1->1, 2->2/3, 3->4, 4->5/6, 5->7, 6->8, 7->9, 8->10, 9->11, 10->12, 11->13, 12->14, 13->15, 14->16, 15->17/18, 16->19. US-008: 1->1, 2->2, 3->3, 4->4, 5->5/6, 6->7, 7->8, 8->9, 9->10/11, 10->12, 11->13, 12->14, 13->15, 14->16/17, 15->18. US-009: 1->1, 2->2, 3->3, 4->4, 5->5/6, 6->7, 7->8/9. US-010: 1->1/2, 2->3, 3->4/5, 4->6/7, 5->8, 6->9, 7->10/11, 8->12, 9->13. US-011: 1->1/2, 2->3, 3->4/5, 4->6/7, 5->8, 6->9/10/11, 7->12/13/14, 8->15/16, 9->17, 10->18, 11->19/20, 12->21/22, 13->23. US-012: 1->1/2, 2->3/4, 3->5/6, 4->7/8/9, 5->10/11, 6->12, 7->13/14, 8->15, 9->16, 10->17, 11->18/19, 12->20, 13->21, 14->22, 15->23. US-013: 1->1, 2->2, 3->3, 4->4, 5->5, 6->6. No quality-gate notes were promoted to ACs and no deprecated grep/file/verbatim tags occur. Qualifiers retained include the defaulted authorization_code grant; no transport; same error instance; ordinary caching after a second use; other server t surviving deletion; provider/store unchanged after invalidation or rejected saves; stored tokens already present at login; origin AS metadata still served; pre-registered client identity; fixed callbackPort; unchanged store on state/exchange failures; previous or absent lock entries/readOnly grants; trusted and untrusted directories; and the existing/first changelog subsections.\n\nFailure-table audit (all 11 rows): (1) no stored session plus OAuth metadata maps to US-008 AC5/6 and US-003 AC6/8/9; (2) rejected or transient refresh maps to US-008 AC13/19/24; (3) 401 without usable OAuth metadata maps to US-008 AC8/20/21; (4) streamable-HTTP insufficient_scope maps to US-009 AC1/11 and US-003's auth-required policy; (5) a second 401 after successful onUnauthorized maps to US-008 AC22; (6) unset/empty clientSecretEnv maps to US-009 AC5/6/10; (7) corrupt/unknown-version store maps to US-006 AC5/6/7 and US-008 AC23; (8) auth-required lock preservation maps to US-012 AC15/16/17/22; (9) callback/timeout/abort/exchange/port failures map to US-011 AC1-17; (10) non-global machine settings map to US-004 AC1-3/5-8; (11) global secret server overrides map to US-005 AC1-7. Extra draft criteria are direct expansions of these failure rows, not additional product scope. New backward-compatibility checks protect no-oauth parse defaults (US-001 AC12), no-hook static headers (US-002 AC21), the existing global-only auth guard (US-004 AC11), non-scope connect wrapping (US-009 AC12), and the existing empty-lock hint (US-012 AC24). US-013 AC7 supplies a review-observable negative/regression case against duplicate headings or deletion of existing changelog entries. Each story has a refusal, invalid/absent-state, exceptional-input, or documentation-negative criterion; no production failure path is invented for the documentation-only story.\n\nCodebase-fit corrections in this pass: pool listTools degrades to [] and reports sign-in through events, so US-008 no longer implies a thrown sign-in error. Metadata hook failures are Promise rejections; retry/cache assertions now observe exact attempt counts rather than saying behavior follows ordinary policy. FIELD_DESCRIPTIONS is a record, not a function. packages/nax/test/unit/mcp/client.test.ts:15-43 already supplies fakeShared({ rejectConnect }) through _mcpClientDeps.connect, so US-009's ordinary-error regression extends that existing file rather than inventing another test helper or output file. The nax wrapper has only shared connector args (packages/nax/src/mcp/client.ts:12-17), and pool forwarding does not carry oauth (packages/nax-agent/src/mcp/pool.ts:368-385); machine-versus-interactive scope wording therefore needs nax-local grant metadata associated with args.auth, not an invented args.oauth field, transport OAuth config, or configuration reload. This metadata can live in the two already-scoped OAuth hook/client modules without a new public API or file. US-008/009/010 are classified complex rather than expert because SDK auth already implements the protocol and the existing provider/store/pool supply the reusable primitives; all US-001 through US-012 remain three-session-tdd due to the mandatory security override. Dependencies, ids, workdirs and output ownership remain exactly binding. All context lists contain at most five paths; the previously omitted critical provider/store context paths are now restored with the binding-graph caveat above. Revised AC counts in story order are 12, 21, 14, 11, 10, 13, 19, 24, 12, 13, 23, 24, 7.\n\nOut-of-scope audit: all 17 feature exclusions remain verbatim in the top-level array: (1) chat sign-in command; (2) authorization-server revocation; (3) confidential authorization_code clients; (4) unnamed SDK OAuth options; (5) stdio OAuth; (6) cross-process locks; (7) separate sessions per id/url pair; (8) tool-call/SSE scope step-up; (9) catalog OAuth settings; (10) ACP-client-owned server OAuth; (11) sandbox/credential-deny changes and the next-session limitation; (12) login --global; (13) timer refresh; (14) browsers/listeners during connects; (15) lock format; (16) manifests/lockfile; (17) embedding-host sign-in/storage. Nearby story Scope-Out sections echo the relevant exclusions; none was converted into a new feature AC. Validation for this drafting pass is a file-level/manual fidelity audit: no command runner is available, so this analysis does not claim executed tests or a parser-based JSON validation.",
