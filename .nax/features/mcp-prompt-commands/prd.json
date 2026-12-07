@@ -3,7 +3,7 @@
   "feature": "mcp-prompt-commands",
   "branchName": "feat/mcp-prompt-commands",
   "createdAt": "2026-12-07T05:13:23.881Z",
-  "updatedAt": "2026-12-07T06:10:29.348Z",
+  "updatedAt": "2026-12-07T06:19:37.936Z",
   "userStories": [
     {
       "id": "US-001",
@@ -292,14 +292,17 @@
         "US-001",
         "US-002"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Pure deterministic renderer/envelope utilities and barrel exports with existing image-validation contracts; no I/O or new permission resolver."
+        "reasoning": "Pure deterministic renderer/envelope utilities and barrel exports with existing image-validation contracts; no I/O or new permission resolver.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/chat/skill-invocation.ts",
@@ -325,7 +328,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "ea75f4d96b4403b8f1d1d3d3bd731988e7aa9a34"
     },
     {
       "id": "US-005",
