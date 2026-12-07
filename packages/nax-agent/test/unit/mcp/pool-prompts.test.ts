@@ -315,6 +315,54 @@ describe("createMcpPool getPrompt answers why a prompt could not be had", () => 
     if (!answer.ok) expect(answer.reason).not.toContain("s3cret");
     await pool.close();
   });
+
+  /**
+   * The capability is read from the connection, and a connection is free to answer that read by
+   * throwing. This operation owes its caller a reason either way, redacted like any other rejection.
+   */
+  test("a capability accessor that throws answers a redacted reason instead of rejecting", async () => {
+    const secret: McpServerConfig = {
+      url: "https://mcp.example.test/mcp",
+      headers: { Authorization: "Bearer s3cret" },
+      args: [],
+      env: {},
+      stages: ["*"],
+      timeoutMs: 1000,
+      enabled: true,
+    };
+    const pool = poolOver(
+      (args) => {
+        const connection = promptConnection(args);
+        Object.defineProperty(connection, "prompts", {
+          get() {
+            throw new Error("the capability is s3cret");
+          },
+        });
+        return connection;
+      },
+      { [DOCS]: secret },
+    );
+    const answer = await pool.getPrompt(DOCS, WORKDIR, REVIEW, {}, budget);
+    expect(answer).toEqual({ ok: false, reason: "the capability is ***" });
+    await pool.close();
+  });
+
+  test("a verb accessor that throws answers a reason instead of rejecting", async () => {
+    const pool = poolOver((args) => {
+      const connection = promptConnection(args);
+      Object.defineProperty(connection, "getPrompt", {
+        get() {
+          throw new Error("no verb here");
+        },
+      });
+      return connection;
+    });
+    expect(await pool.getPrompt(DOCS, WORKDIR, REVIEW, {}, budget)).toEqual({
+      ok: false,
+      reason: "no verb here",
+    });
+    await pool.close();
+  });
 });
 
 describe("createMcpPool getPrompt deadline", () => {

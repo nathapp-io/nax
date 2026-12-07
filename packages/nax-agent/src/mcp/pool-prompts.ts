@@ -156,9 +156,11 @@ export function createPromptOperations(args: {
     async getPrompt(serverId, workdir, name, promptArgs, opts) {
       const connection = await reach(serverId, workdir);
       if (connection === undefined) return { ok: false, reason: `MCP server "${serverId}" is unavailable` };
-      const get = connection.prompts === true ? connection.getPrompt : undefined;
-      if (get === undefined) return { ok: false, reason: `MCP server "${serverId}" offers no prompts` };
       try {
+        // The capability and the verb are read inside the guard: a connection whose accessor throws
+        // is a failure like any other, and this operation owes its caller a reason, not a rejection.
+        const get = connection.prompts === true ? connection.getPrompt : undefined;
+        if (get === undefined) return { ok: false, reason: `MCP server "${serverId}" offers no prompts` };
         return await getPromptUnderDeadline({ connection, get, name, promptArgs, timeoutMs: opts.timeoutMs });
       } catch (error) {
         return { ok: false, reason: rejectionReason(error, args.servers[serverId]) };
