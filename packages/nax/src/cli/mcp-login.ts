@@ -1,0 +1,316 @@
+/**
+ * `nax mcp login <id>` — sign in to a url MCP server in the browser (US-010).
+ *
+ * The sign-in is the SDK's `authorization_code` flow with a loopback callback:
+ *
+ * 1. Listen on `127.0.0.1` at the server's `oauth.callbackPort`, else an ephemeral port. The
+ *    redirect URI is `http://127.0.0.1:<port>/callback`, so a port another process holds fails the
+ *    login before anything is registered.
+ * 2. Print that URI: it is what a pre-registered client must allow.
+ * 3. `auth(provider, { serverUrl, scope })` with a `login`-mode provider (`./oauth-provider`), which
+ *    registers the client if the store has none for this redirect URI and builds the PKCE
+ *    authorization URL. Its `onRedirect` prints the URL and hands it to the browser.
+ * 4. The listener accepts one request to `/callback`: a `state` this sign-in did not send, or an
+ *    `error` parameter, fails the login; otherwise it answers a short page and
+ *    `auth(provider, { serverUrl, authorizationCode, iss })` redeems the code.
+ * 5. Only then are the tokens, the client, the issuer and the redirect URI written to the
+ *    `credentials-mcp.json` store (`./oauth-store`) — in one write, so a failed sign-in leaves the
+ *    previous session untouched.
+ *
+ * The listener is closed and the timer cleared on every exit path: success, failure, timeout, abort.
+ * Nothing this command prints carries a code, a PKCE verifier, a token or a client secret — the
+ * point of the store is that they go there and nowhere else.
+ *
+ * nax never opens a browser or listens on a port from a connection (`./oauth-hook`), the pool, chat
+ * or `nax run`: signing in is this command's job, and a connection that needs a person says so.
+ *
+ * `nax mcp logout`, the refusal cases and the `bin/nax.ts` registration (behind the trust gate) are
+ * US-012's, and they extend this module.
+ */
+
+import { auth } from "@modelcontextprotocol/client";
+import { errorMessage, openUrl as openUrlInBrowser } from "@nathapp/nax-agent/internal";
+import { loadConfig, type McpServerConfig } from "@/config";
+import { NaxError } from "@/errors";
+import { createStoreOAuthProvider, type McpOAuthEntry, writeMcpOAuthEntry } from "@/mcp";
+import { loadResourceCatalog, resolveCatalogMcpConfig } from "@/resources";
+
+/** The loopback host the browser is sent back to. Never `0.0.0.0`: the callback is for this machine. */
+const LOOPBACK_HOST = "127.0.0.1";
+
+/** The one path the loopback listener serves. */
+const CALLBACK_PATH = "/callback";
+
+/** What a login prints before the browser is asked for anything. */
+const REDIRECT_PREFIX = "Redirect URI: ";
+
+/** How long a person has to finish signing in before the command gives up. */
+const DEFAULT_LOGIN_TIMEOUT_MS = 300_000;
+
+/**
+ * Injectable seams: tests stub the config and catalog, replace `openUrl` with a "browser" that
+ * follows the redirect, point `env` at an empty Claude config dir and shorten `timeoutMs`.
+ */
+export const _mcpLoginDeps: {
+  loadConfig: typeof loadConfig;
+  loadResourceCatalog: typeof loadResourceCatalog;
+  openUrl: (url: string) => void | Promise<void>;
+  timeoutMs: number;
+  env: Readonly<Record<string, string | undefined>>;
+} = {
+  loadConfig,
+  loadResourceCatalog,
+  openUrl: openUrlInBrowser,
+  timeoutMs: DEFAULT_LOGIN_TIMEOUT_MS,
+  env: process.env as Readonly<Record<string, string | undefined>>,
+};
+
+/**
+ * `nax mcp login <id>`: sign in to a url server in the browser and store the session.
+ *
+ * Reports through stdout/stderr and `process.exitCode`, because it is a CLI command: a sign-in a
+ * person has to see the reason for is not an exception the shell should print a stack for.
+ */
+export async function runMcpLoginCommand(
+  workdir: string,
+  serverId: string,
+  opts?: { signal?: AbortSignal },
+): Promise<void> {
+  try {
+    await signInToServer(workdir, serverId, opts?.signal);
+    process.exitCode = 0;
+    console.log(`Signed in to ${serverId}.`);
+  } catch (error) {
+    process.exitCode = 1;
+    console.error(`Sign-in to ${serverId} failed: ${errorMessage(error)}`);
+  }
+}
+
+/** Resolve the server, run the browser flow, and write what it obtained. */
+async function signInToServer(workdir: string, serverId: string, signal: AbortSignal | undefined): Promise<void> {
+  const deps = _mcpLoginDeps;
+  const config = await deps.loadConfig(workdir);
+  // Configured servers plus every catalog server, resolved exactly as `nax mcp lock` resolves them.
+  const mcp = await resolveCatalogMcpConfig({
+    config,
+    repoRoot: workdir,
+    env: deps.env,
+    load: deps.loadResourceCatalog,
+  });
+  const servers = mcp?.servers ?? {};
+  const server = Object.hasOwn(servers, serverId) ? servers[serverId] : undefined;
+  if (server === undefined) {
+    throw new NaxError(`no mcp server ${serverId} is configured`, "MCP_LOGIN_UNKNOWN_SERVER", {
+      stage: "mcp",
+      serverId,
+    });
+  }
+  const url = server.url;
+  if (url === undefined) {
+    throw new NaxError(`mcp server ${serverId} is a command server`, "MCP_LOGIN_NOT_URL", { stage: "mcp", serverId });
+  }
+
+  // The listener binds first: the redirect URI a client is registered against exists only once the
+  // port is known. `state` arrives with the provider, which needs that URI — and nothing can reach
+  // the listener before the flow below is running, so the accessor is read at callback time.
+  let expectedState = "";
+  const listener = listenForCallback(server, () => expectedState);
+  try {
+    const provider = createStoreOAuthProvider({
+      mode: "login",
+      serverId,
+      server,
+      redirectUri: listener.redirectUri,
+      onRedirect: (authorizationUrl) => openInBrowser(serverId, authorizationUrl),
+    });
+    // `redirectUrl` and `clientMetadata` are synchronous getters the SDK reads before its first
+    // await: without this they would advertise the placeholder and not this login's redirect URI.
+    await provider.ready();
+    expectedState = provider.state();
+    console.log(`${REDIRECT_PREFIX}${listener.redirectUri}`);
+    const scope = server.oauth?.scope;
+    await auth(provider, { serverUrl: url, ...(scope === undefined ? {} : { scope }) });
+    const callback = await awaitCallback(listener.outcome, {
+      serverId,
+      timeoutMs: deps.timeoutMs,
+      ...(signal === undefined ? {} : { signal }),
+    });
+    if ("failed" in callback) {
+      throw new NaxError(`mcp server ${serverId}: ${callback.failed}`, "MCP_LOGIN_CALLBACK_FAILED", {
+        stage: "mcp",
+        serverId,
+      });
+    }
+    await auth(provider, { serverUrl: url, authorizationCode: callback.code, iss: callback.iss });
+    await commitSignIn(provider, serverId, url, listener.redirectUri);
+  } finally {
+    listener.close();
+  }
+}
+
+/**
+ * Print the authorization URL and hand it to the browser. The URL goes on screen first, so a machine
+ * with no browser costs a copy-paste rather than the sign-in.
+ */
+async function openInBrowser(serverId: string, authorizationUrl: URL): Promise<void> {
+  console.log(`Open this URL to sign in to ${serverId}:`);
+  console.log(authorizationUrl.toString());
+  try {
+    await _mcpLoginDeps.openUrl(authorizationUrl.toString());
+  } catch {
+    // Deliberately ignored: a refusing opener is not a failed sign-in, the URL is already printed.
+  }
+}
+
+/**
+ * Write what this sign-in obtained to the store — the tokens, the client the authorization server
+ * registered, the issuer and the redirect URI — in ONE write, and only once the exchange succeeded.
+ * A sign-in that fails before this point leaves the previous session exactly as it was.
+ */
+async function commitSignIn(
+  provider: ReturnType<typeof createStoreOAuthProvider>,
+  serverId: string,
+  url: string,
+  redirectUri: string,
+): Promise<void> {
+  const tokens = await provider.tokens();
+  if (tokens === undefined) {
+    throw new NaxError(`mcp server ${serverId}: the authorization server issued no tokens`, "MCP_LOGIN_NO_TOKENS", {
+      stage: "mcp",
+      serverId,
+    });
+  }
+  const clientInformation = await provider.clientInformation();
+  const issuer = await signInIssuer(provider);
+  const entry: McpOAuthEntry = {
+    url,
+    redirectUri,
+    savedAt: new Date().toISOString(),
+    tokens: { ...tokens },
+    ...(clientInformation === undefined ? {} : { clientInformation: { ...clientInformation } }),
+    ...(issuer === undefined ? {} : { issuer }),
+  };
+  await writeMcpOAuthEntry(serverId, entry);
+}
+
+/** The authorization server this sign-in resolved, as the store records it. */
+async function signInIssuer(provider: ReturnType<typeof createStoreOAuthProvider>): Promise<string | undefined> {
+  const discovery = await provider.discoveryState();
+  return discovery?.authorizationServerMetadata?.issuer ?? discovery?.authorizationServerUrl;
+}
+
+/** What the one accepted callback said: the code to redeem, or why this sign-in cannot finish. */
+type CallbackOutcome = { readonly code: string; readonly iss: string | undefined } | { readonly failed: string };
+
+/** A loopback listener waiting for the browser to come back. */
+interface LoopbackListener {
+  /** `http://127.0.0.1:<port>/callback`. */
+  readonly redirectUri: string;
+  /** The one accepted callback, or the reason the sign-in cannot continue. */
+  readonly outcome: Promise<CallbackOutcome>;
+  /** Stop listening, letting the page already being answered finish. Safe to call twice. */
+  close(): void;
+}
+
+/**
+ * Listen on `127.0.0.1` for the browser's redirect: the configured `oauth.callbackPort`, else an
+ * ephemeral port. A port another process holds makes `Bun.serve` refuse the bind, which is what
+ * fails that login.
+ */
+function listenForCallback(server: McpServerConfig, expectedState: () => string): LoopbackListener {
+  const { promise: outcome, resolve: settle } = Promise.withResolvers<CallbackOutcome>();
+  let answered = false;
+  const listener = Bun.serve({
+    hostname: LOOPBACK_HOST,
+    port: server.oauth?.callbackPort ?? 0,
+    fetch(request) {
+      const url = new URL(request.url);
+      // One request is this sign-in's. Anything else — a second callback, another path — is refused.
+      if (url.pathname !== CALLBACK_PATH || answered) return new Response("not found", { status: 404 });
+      answered = true;
+      const result = readCallback(url.searchParams, expectedState());
+      settle(result);
+      return callbackPage(result);
+    },
+  });
+  return {
+    redirectUri: `http://${LOOPBACK_HOST}:${listener.port}${CALLBACK_PATH}`,
+    outcome,
+    close: () => {
+      void listener.stop(false);
+    },
+  };
+}
+
+/** Read one callback's query: the code to redeem, or the reason it cannot be used. */
+function readCallback(params: URLSearchParams, expectedState: string): CallbackOutcome {
+  // A callback this sign-in did not ask for cannot be trusted: another flow's redirect, or one an
+  // attacker composed.
+  if (params.get("state") !== expectedState) return { failed: "the callback's state does not match this sign-in" };
+  const error = params.get("error");
+  if (error !== null) return { failed: `the authorization server answered ${error}` };
+  const code = params.get("code");
+  if (code === null || code === "") return { failed: "the callback carried no authorization code" };
+  return { code, iss: params.get("iss") ?? undefined };
+}
+
+/** A short page for the tab the browser left open; nothing about the sign-in goes into it. */
+function callbackPage(outcome: CallbackOutcome): Response {
+  const signedIn = "code" in outcome;
+  const text = signedIn ? "Signed in. You can close this tab." : "The sign-in did not finish. You can close this tab.";
+  return new Response(`<!doctype html><html><body><p>${text}</p></body></html>`, {
+    status: signedIn ? 200 : 400,
+    headers: { "content-type": "text/html; charset=utf-8" },
+  });
+}
+
+/** What bounds the wait for the browser: the command's timeout and, when given, the caller's signal. */
+interface CallbackLimits {
+  readonly serverId: string;
+  readonly timeoutMs: number;
+  readonly signal?: AbortSignal;
+}
+
+/** Either the callback, or the failure that ended the wait. */
+type CallbackSettlement = { readonly value: CallbackOutcome } | { readonly error: unknown };
+
+/**
+ * Wait for the browser to come back, giving up after `timeoutMs` or on an abort.
+ *
+ * The timer is a `setTimeout` rather than `Bun.sleep` because it has to be cleared the moment the
+ * wait settles — on every exit path, so a finished sign-in never leaves a handle behind — and the
+ * abort listener is detached for the same reason. Each bound has its settlement ready before the
+ * wait starts, so the timer's own callback is the same settle step as the callback's.
+ */
+async function awaitCallback(outcome: Promise<CallbackOutcome>, limits: CallbackLimits): Promise<CallbackOutcome> {
+  const timedOut: CallbackSettlement = {
+    error: signInFailure(limits.serverId, `sign-in timed out after ${limits.timeoutMs}ms`),
+  };
+  const cancelled: CallbackSettlement = {
+    error: signInFailure(limits.serverId, "the sign-in was cancelled"),
+  };
+  const settled = new Promise<CallbackSettlement>((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (settlement: CallbackSettlement): void => {
+      if (timer !== undefined) clearTimeout(timer);
+      limits.signal?.removeEventListener("abort", onAbort);
+      resolve(settlement);
+    };
+    const onAbort = (): void => finish(cancelled);
+    timer = setTimeout(finish, limits.timeoutMs, timedOut);
+    if (limits.signal?.aborted === true) onAbort();
+    else limits.signal?.addEventListener("abort", onAbort, { once: true });
+    void outcome.then(
+      (value) => finish({ value }),
+      (error: unknown) => finish({ error }),
+    );
+  });
+  const settlement = await settled;
+  if ("error" in settlement) throw settlement.error;
+  return settlement.value;
+}
+
+/** A sign-in that cannot continue, worded so the CLI's failure line says which server and why. */
+function signInFailure(serverId: string, reason: string): NaxError {
+  return new NaxError(`mcp server ${serverId}: ${reason}`, "MCP_LOGIN_FAILED", { stage: "mcp", serverId });
+}
