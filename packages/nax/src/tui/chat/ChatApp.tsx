@@ -61,6 +61,7 @@ import { layoutTranscript } from "./layout";
 import { TODO_PANEL_MAX_ROWS } from "./layout-todo";
 import { type EditorState, EMPTY_EDITOR } from "./line-editor";
 import { MentionMenu } from "./MentionMenu";
+import { createMcpPromptIndex } from "./mcp-prompt-index";
 import { prepareMcpPromptSend } from "./mcp-prompt-send";
 import { needsMentionExpansion, sentEntries } from "./mention-send";
 import {
@@ -396,6 +397,23 @@ export function ChatApp({
   const interruptSend = useRef<string | undefined>(undefined);
   const [, refresh] = useState(0);
 
+  /**
+   * How many times the prompt index has answered a listing (US-009). The menu memo depends on it
+   * rather than on the rows: the rows are the index's own list, which the listing appends to, so a
+   * counter is what tells React there is something new to draw.
+   */
+  const [promptRowRevision, setPromptRowRevision] = useState(0);
+  /**
+   * The menu's prompt rows: the attached servers' prompt listings, asked once per mount — the menu
+   * must have rows before anyone types `/` — and disposed with the screen, so a listing that lands
+   * after unmount keeps no rows and asks no callback. Built through `useState`'s initializer
+   * because it is per mount, not per render, and the initializer is the only thing React runs once.
+   */
+  const [promptIndex] = useState(() =>
+    createMcpPromptIndex(host.mcp?.prompts, cwd, () => setPromptRowRevision((revision) => revision + 1)),
+  );
+  useEffect(() => () => promptIndex.dispose(), [promptIndex]);
+
   const update = useCallback(() => refresh((revision) => revision + 1), []);
   /** Replace the queue, for this batch and for the next render — as `editorRef` does the draft. */
   const replaceQueue = useCallback((next: MessageQueue) => {
@@ -436,11 +454,17 @@ export function ChatApp({
   const ask = host.asks.pending()[0];
   /** A turn is in flight from the send until its stream settles — the footer's busy rule. */
   const turnRunning = busy || status.running;
-  // The menu offers what the host's catalogue adds to the built-ins, except on an ACP brain, which
-  // has its own commands. The catalogue is fixed for a session's life, so the items follow the
-  // host and the current model rather than being rebuilt on every tick.
+  // The menu offers what the host's catalogue adds to the built-ins, plus one row per prompt the
+  // attached MCP servers listed at mount, except on an ACP brain, which has its own commands. The
+  // catalogue is fixed for a session's life, so the items follow the host and the current model
+  // rather than being rebuilt on every tick; the prompt rows are the index's own list, which is
+  // why the counter it bumps is a dependency rather than the rows themselves.
   const catalog = host.catalog;
-  const menuItems = useMemo(() => slashMenuItemsForModel(catalog, state.model), [catalog, state.model]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `promptRowRevision` is the signal that `promptIndex.rows()` answered something new; the rows are the index's own list.
+  const menuItems = useMemo(
+    () => slashMenuItemsForModel(catalog, state.model, promptIndex.rows()),
+    [catalog, state.model, promptIndex, promptRowRevision],
+  );
   // Read menu ownership at key time: batched tab/argument/return can precede React's redraw.
   const slashKeys = useSlashMenuKeys({
     items: menuItems,

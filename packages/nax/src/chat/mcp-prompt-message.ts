@@ -34,11 +34,23 @@ export interface McpPromptEnvelope {
   readonly body: string;
 }
 
+/**
+ * What a prompt name may not hold: the envelope writes the name into an attribute of its header,
+ * so whitespace, a `"` or a control character would break the header every reader parses. Such a
+ * name is neither offered by the menu (US-009) nor run (US-007), and this is the one rule both read.
+ */
+const UNSAFE_PROMPT_NAME = /[\s"\p{Cc}]/u;
+
 const ASSISTANT_LABEL = "[assistant]";
 const MESSAGE_SEPARATOR = "\n\n";
 const HEADER = /^<mcp-prompt server="([^"]+)" name="([^"]+)">$/;
 const CLOSE = "\n</mcp-prompt>";
 const ARGS_DELIMITER = `${CLOSE}\n\n`;
+
+/** Whether a prompt name may be offered and run at all: no whitespace, no `"`, no control character. */
+export function isPromptNameSafe(name: string): boolean {
+  return !UNSAFE_PROMPT_NAME.test(name);
+}
 
 /** Base64 characters already attached this render; the aggregate cap is theirs plus the candidate's. */
 interface AttachmentState {

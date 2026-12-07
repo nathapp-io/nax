@@ -14,7 +14,13 @@
 import type { ImageAttachment } from "@nathapp/nax-agent";
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import type { McpPromptResult } from "@nathapp/nax-agent/mcp";
-import { buildMcpPromptMessage, type ChatMcpPrompts, MENTION_TOTAL_MAX_CHARS, renderMcpPrompt } from "@/chat";
+import {
+  buildMcpPromptMessage,
+  type ChatMcpPrompts,
+  isPromptNameSafe,
+  MENTION_TOTAL_MAX_CHARS,
+  renderMcpPrompt,
+} from "@/chat";
 import { parsePromptArgs, promptUsage } from "./mcp-prompt-args";
 
 /** What the screen hands the prepare step: the command's parts, the servers and where the person is. */
@@ -44,12 +50,6 @@ export type McpPromptSendResult =
 const NOT_SENT = "not sent: ";
 /** How much of a server's reason a refusal keeps: one line of it, bounded. */
 const REASON_MAX_CHARS = 200;
-/**
- * A prompt name a person may run. The envelope writes the name into an attribute of its header, and
- * the menu only ever offers names without these, so a name holding one is never the server's offer:
- * whitespace, a `"`, or a control character refuses it.
- */
-const UNSAFE_NAME = /[\s"\p{Cc}]/u;
 
 /** The slash line a preparation is for, spelled as the notices name it. */
 function line(serverId: string, prompt: string): string {
@@ -117,7 +117,7 @@ async function attempt(input: McpPromptSendInput): Promise<McpPromptSendResult> 
   const entry = listed.find((candidate) => candidate.name === input.prompt);
   // An unsafe name is refused as though it were not listed at all: it is never offered, so no
   // answer for it is the server's, and it must never reach the envelope's attributes.
-  if (entry === undefined || UNSAFE_NAME.test(input.prompt)) {
+  if (entry === undefined || !isPromptNameSafe(input.prompt)) {
     return refusal(input.serverId, input.prompt, `no prompt "${input.prompt}" on MCP server "${input.serverId}"`);
   }
   const parsed = parsePromptArgs(input.rest, entry.arguments);
