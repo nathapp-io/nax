@@ -19,6 +19,12 @@ import type { ConnectMcpOptions, McpTransportConfig } from "#src/mcp/types";
  */
 const NO_RESOURCES = "the connection does not support resources";
 
+/**
+ * As `NO_RESOURCES`, for a stub written before prompts existed: production `connectMcp` always
+ * sets both prompt verbs, so this reason is reachable only through such a stub.
+ */
+const NO_PROMPTS = "the connection does not support prompts";
+
 function truncateToBytes(value: string, maxBytes: number): string {
   if (Buffer.byteLength(value, "utf8") <= maxBytes) return value;
   let out = "";
@@ -132,6 +138,18 @@ export async function connectMcpServer(
       if (forward === undefined)
         return Promise.reject(new McpCallError(`MCP resource read ${uri} failed: ${NO_RESOURCES}`));
       return forward(uri, { signal: AbortSignal.timeout(opts.timeoutMs), timeoutMs: opts.timeoutMs });
+    },
+    prompts: shared.prompts === true,
+    listPrompts(opts) {
+      const forward = shared.listPrompts;
+      if (forward === undefined) return Promise.reject(new McpCallError(`MCP prompt list failed: ${NO_PROMPTS}`));
+      return forward({ signal: AbortSignal.timeout(opts.timeoutMs), timeoutMs: opts.timeoutMs });
+    },
+    getPrompt(name, args, opts) {
+      const forward = shared.getPrompt;
+      if (forward === undefined)
+        return Promise.reject(new McpCallError(`MCP prompt get ${name} failed: ${NO_PROMPTS}`));
+      return forward(name, args, { signal: AbortSignal.timeout(opts.timeoutMs), timeoutMs: opts.timeoutMs });
     },
     // The pool's only way to learn that the stdio server exited; the reason is
     // the shared layer's own, passed through unredacted for the pool to redact.

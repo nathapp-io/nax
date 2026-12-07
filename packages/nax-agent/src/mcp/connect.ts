@@ -22,14 +22,20 @@
  * method-not-found, which means "no templates"), `readResource` reduces a blob to
  * its byte count, and both bypass the SDK's response cache so every call reaches
  * the server.
+ *
+ * Prompts ride it too: `listPrompts` lists `prompts/list` with the same cache
+ * bypass, and `getPrompt` sends one `prompts/get` for the arguments a person typed.
+ * Each part of the answer is mapped by `prompt-content.ts`; an audio part and a blob
+ * resource keep only their decoded byte count, the same way a read does.
  */
 
-import type { CacheableRequestOptions, Tool } from "@modelcontextprotocol/client";
+import type { CacheableRequestOptions, Prompt, Tool } from "@modelcontextprotocol/client";
 import { Client, ProtocolError, SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv";
 import { ListToolsResultSchema, ToolSchema } from "@modelcontextprotocol/core";
 import { z } from "zod";
 import { McpCallError, McpConnectError } from "#src/mcp/errors";
+import { toPromptContent } from "#src/mcp/prompt-content";
 import { resultText } from "#src/mcp/result-text";
 import { waitForStdioExit } from "#src/mcp/stdio-close";
 import { _mcpTransportDeps, type TransportHandle } from "#src/mcp/transport";
@@ -37,6 +43,8 @@ import type {
   ConnectMcpOptions,
   McpCallOptions,
   McpConnection,
+  McpPromptInfo,
+  McpPromptResult,
   McpResourceCallOptions,
   McpResourceContents,
   McpResourceList,
@@ -416,6 +424,48 @@ function callFailureReason(error: unknown, timeoutMs: number): string {
 }
 
 /**
+ * One `prompts/list` entry in nax's vocabulary. `required` is read strictly: the wire leaves
+ * it out for an optional argument, so an absent one is `false` rather than unknown.
+ */
+function promptInfo(entry: Prompt): McpPromptInfo {
+  return {
+    name: entry.name,
+    ...(entry.description !== undefined ? { description: entry.description } : {}),
+    arguments: (entry.arguments ?? []).map((argument) => ({
+      name: argument.name,
+      ...(argument.description !== undefined ? { description: argument.description } : {}),
+      required: argument.required === true,
+    })),
+  };
+}
+
+/** `prompts/list`, every page the SDK aggregates for a cursorless call. */
+async function listPromptsAll(client: Client, opts: McpResourceCallOptions): Promise<readonly McpPromptInfo[]> {
+  const listed = await client.listPrompts(undefined, resourceRequestOptions(opts));
+  return listed.prompts.map((entry) => promptInfo(entry));
+}
+
+/**
+ * `prompts/get`. `getPrompt` is not a cacheable SDK verb, so its options are plain request
+ * options — there is no `cacheMode` to set and no cached answer to bypass.
+ */
+async function promptResult(
+  client: Client,
+  name: string,
+  args: Readonly<Record<string, string>>,
+  opts: McpResourceCallOptions,
+): Promise<McpPromptResult> {
+  const result = await client.getPrompt(
+    { name, arguments: { ...args } },
+    { signal: opts.signal, timeout: opts.timeoutMs },
+  );
+  return {
+    ...(result.description !== undefined ? { description: result.description } : {}),
+    messages: result.messages.map((message) => ({ role: message.role, content: toPromptContent(message.content) })),
+  };
+}
+
+/**
  * Runs one resource request, turning any failure into the `McpCallError` its label prefixes. The
  * original request error is kept as the `cause` in the error's context — the same way
  * `connectMcpServer` chains its own — so a diagnostic can still reach the protocol error's code and
@@ -460,6 +510,17 @@ function liveConnection(
     readResource(uri, opts) {
       if (closed()) return Promise.reject(new McpCallError(`MCP resource read ${uri} failed: ${CLOSED_REASON}`));
       return resourceCall(`MCP resource read ${uri} failed`, opts.timeoutMs, () => readContents(client, uri, opts));
+    },
+    prompts: client.getServerCapabilities()?.prompts !== undefined,
+    listPrompts(opts) {
+      if (closed()) return Promise.reject(new McpCallError(`MCP prompt list failed: ${CLOSED_REASON}`));
+      return resourceCall("MCP prompt list failed", opts.timeoutMs, () => listPromptsAll(client, opts));
+    },
+    getPrompt(name, args, opts) {
+      if (closed()) return Promise.reject(new McpCallError(`MCP prompt get ${name} failed: ${CLOSED_REASON}`));
+      return resourceCall(`MCP prompt get ${name} failed`, opts.timeoutMs, () =>
+        promptResult(client, name, args, opts),
+      );
     },
     call(name, input, opts) {
       if (closed()) return Promise.reject(new McpCallError(`MCP call ${name} failed: ${CLOSED_REASON}`));
