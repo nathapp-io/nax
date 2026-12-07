@@ -69,6 +69,7 @@ export {
   _chatMcpDeps,
   CHAT_MCP_RETRY,
   type ChatMcp,
+  type ChatMcpPrompts,
   type ChatMcpResources,
   type ChatMcpServerRow,
   type ChatMcpState,

@@ -3,7 +3,7 @@
  * connected pool, attached as discovered tool providers. The chat owns the pool's lifetime.
  */
 import type { ToolProvider } from "@nathapp/nax-agent";
-import type { McpResourceList, McpServerCallResult } from "@nathapp/nax-agent/mcp";
+import type { McpPromptAnswer, McpPromptInfo, McpResourceList, McpServerCallResult } from "@nathapp/nax-agent/mcp";
 import type { McpServerConfig, NaxConfig } from "@/config";
 import {
   createMcpPool,
@@ -52,6 +52,11 @@ export interface ChatMcpState {
    * at least one server is attached (the pool exists); absent means no token is a resource mention.
    */
   readonly resources?: ChatMcpResources;
+  /**
+   * The attached servers' prompts, for `/server:prompt` and the menu rows offering it. Present exactly
+   * when `resources` is (at least one server attached); absent means no prompt is reachable.
+   */
+  readonly prompts?: ChatMcpPrompts;
   /** Pool connection events, read live for /mcp. */
   events(): readonly McpServerEvent[];
   /** Tools the lock withheld so far, read live for /mcp. */
@@ -76,6 +81,30 @@ export interface ChatMcpResources {
 /** The two built-in resource tools 2a's provider offers, named as the gate reads them. */
 const READ_RESOURCE = "read_resource";
 const LIST_RESOURCES = "list_resources";
+
+/**
+ * A server's prompts — named, parameterised messages a person picks ("review this file") — for the
+ * `/server:prompt` command and the menu rows that offer it. Both operations ask the server's own
+ * provider first (spec: Gate), so "may this server's prompts be offered HERE?" is one question with
+ * one answer: the server is attached, the lock admitted at least one of its OWN tools,
+ * `allowedTools` kept it, and the server advertises `prompts`.
+ */
+export interface ChatMcpPrompts {
+  /** The attached server ids, in row order (the same list as `resources.ids`). */
+  readonly ids: readonly string[];
+  /**
+   * The server's prompts when it passes the gate; undefined otherwise or on any failure.
+   * Never rejects.
+   */
+  entries(serverId: string, workdir: string): Promise<readonly McpPromptInfo[] | undefined>;
+  /** One prompt when the server passes the gate; `{ ok: false }` otherwise. Never rejects. */
+  get(
+    serverId: string,
+    workdir: string,
+    name: string,
+    args: Readonly<Record<string, string>>,
+  ): Promise<McpPromptAnswer>;
+}
 
 export interface ChatMcp {
   readonly state: ChatMcpState;
@@ -193,6 +222,84 @@ function createChatResources(args: {
   };
 }
 
+/**
+ * Whether the server's provider offers at least one of the server's OWN tools RIGHT NOW.
+ *
+ * Asked per operation rather than remembered, for the reason `offersBuiltinResource` is: `tools()` is
+ * where 2a's gate is evaluated (the lock admitted the tool, `allowedTools` kept it), so asking again
+ * re-reads the answer instead of pinning the first one this chat saw. The marker decides, never a
+ * name: 2a's built-in resource tools carry `builtin: true`, and those alone never authorize a prompt.
+ */
+async function offersOwnTool(args: {
+  readonly providers: readonly ToolProvider[];
+  readonly serverId: string;
+  readonly workdir: string;
+}): Promise<boolean> {
+  const provider = args.providers.find((candidate) => candidate.id === args.serverId);
+  if (provider === undefined) return false;
+  try {
+    const tools = await provider.tools(args.workdir);
+    return tools.some((tool) => tool.builtin !== true);
+  } catch {
+    // A provider that cannot say what it offers offers nothing: the connection it would have had to
+    // read the answer from is the one that failed.
+    return false;
+  }
+}
+
+/** What a server that can offer this chat no prompt answers one with; no request is sent. */
+function noPromptsToThisChat(serverId: string): McpPromptAnswer {
+  return { ok: false, reason: `MCP server "${serverId}" offers no prompts to this chat` };
+}
+
+/** The attached servers' prompts, wired to the providers and the pool this chat already holds. */
+function createChatPrompts(args: {
+  readonly ids: readonly string[];
+  readonly attached: Readonly<Record<string, McpServerConfig>>;
+  readonly providers: readonly ToolProvider[];
+  readonly pool: McpPool;
+}): ChatMcpPrompts {
+  const offers = (serverId: string, workdir: string): Promise<boolean> =>
+    offersOwnTool({ providers: args.providers, serverId, workdir });
+
+  return {
+    ids: args.ids,
+
+    async entries(serverId, workdir) {
+      const server = args.attached[serverId];
+      // A pool written before prompts carries no listing at all; kept bound to the pool, so a
+      // class-based one answers with its own receiver rather than this options object's.
+      const list = args.pool.promptEntries;
+      // Asked for an attached server only, so an id nothing attached costs neither a call nor a listing.
+      if (server === undefined || list === undefined) return undefined;
+      if (!(await offers(serverId, workdir))) return undefined;
+      try {
+        return await list.call(args.pool, serverId, workdir, { timeoutMs: server.timeoutMs });
+      } catch {
+        // Absence is this operation's answer, exactly as in the pool: the menu shows no rows for the
+        // server, and nothing here may reject the turn filling in a message.
+        return undefined;
+      }
+    },
+
+    async get(serverId, workdir, name, promptArgs) {
+      const server = args.attached[serverId];
+      const get = args.pool.getPrompt;
+      // Fail closed, before any connection: a server this chat never attached, or a pool with no get,
+      // cannot produce a prompt, so the answer says so instead of asking the server.
+      if (server === undefined || get === undefined) return noPromptsToThisChat(serverId);
+      if (!(await offers(serverId, workdir))) return noPromptsToThisChat(serverId);
+      try {
+        return await get.call(args.pool, serverId, workdir, name, promptArgs, { timeoutMs: server.timeoutMs });
+      } catch {
+        // The contract never rejects: a host whose implementation breaks its own promise answers the
+        // refusal a failed gate answers, since the prompt cannot be had either way.
+        return noPromptsToThisChat(serverId);
+      }
+    },
+  };
+}
+
 export async function createChatMcp(input: {
   readonly config: NaxConfig;
   readonly catalog: ResourceCatalog;
@@ -244,8 +351,11 @@ export async function createChatMcp(input: {
   }
 
   let closing: Promise<void> | undefined;
-  const resources =
-    pool === undefined ? undefined : createChatResources({ ids: Object.keys(attached), attached, providers, pool });
+  // Both handles exist exactly when a server is attached — the same condition, so `prompts` is absent
+  // precisely when `resources` is.
+  const ids = Object.keys(attached);
+  const resources = pool === undefined ? undefined : createChatResources({ ids, attached, providers, pool });
+  const prompts = pool === undefined ? undefined : createChatPrompts({ ids, attached, providers, pool });
   return {
     state: {
       servers: rows,
@@ -254,6 +364,7 @@ export async function createChatMcp(input: {
       withheld: () => [...withheld.values()],
       // Absent, not empty, without an attached server: the screen and the expander both test for it.
       ...(resources === undefined ? {} : { resources }),
+      ...(prompts === undefined ? {} : { prompts }),
     },
     providers,
     close: () => (closing ??= pool?.close() ?? noop()),
