@@ -225,10 +225,12 @@ export async function fakeOAuthServer(opts: FakeOAuthServerOptions = {}): Promis
   };
 
   /** The `client_credentials` grant: the configured client's secret must match when it has one. */
-  const clientCredentialsGrant = (form: URLSearchParams, clientId: string | undefined): Response => {
+  const clientCredentialsGrant = (clientId: string | undefined, secret: string | undefined): Response => {
     const owner = clientId === undefined ? undefined : clients.get(clientId);
     if (owner === undefined) return oauthError("invalid_client");
-    if (owner.client_secret !== undefined && form.get("client_secret") !== owner.client_secret) {
+    // `secret` is what the request presented — from HTTP Basic (what the SDK's machine provider uses)
+    // or the form body (`client_secret_post`), never only the body.
+    if (owner.client_secret !== undefined && secret !== owner.client_secret) {
       return oauthError("invalid_client");
     }
     return json(issueTokens(owner.client_id, false));
@@ -248,10 +250,14 @@ export async function fakeOAuthServer(opts: FakeOAuthServerOptions = {}): Promis
   };
 
   /** `/token`, by grant: redeeming a code, rotating a refresh token, or machine sign-in. */
-  const exchange = (form: URLSearchParams, clientId: string | undefined): Response => {
+  const exchange = (
+    form: URLSearchParams,
+    clientId: string | undefined,
+    clientSecret: string | undefined,
+  ): Response => {
     const grant = form.get("grant_type") ?? "";
     if (grant === "refresh_token") return refreshGrant(form);
-    if (grant === "client_credentials") return clientCredentialsGrant(form, clientId);
+    if (grant === "client_credentials") return clientCredentialsGrant(clientId, clientSecret);
     if (grant === "authorization_code") return codeGrant(form);
     return oauthError("unsupported_grant_type");
   };
@@ -266,7 +272,7 @@ export async function fakeOAuthServer(opts: FakeOAuthServerOptions = {}): Promis
       ...(clientId === undefined ? {} : { client_id: clientId }),
       ...(clientSecret === undefined ? {} : { client_secret: clientSecret }),
     });
-    return exchange(form, clientId);
+    return exchange(form, clientId, clientSecret);
   };
 
   /** The MCP endpoint's 401: an OAuth challenge when this origin advertises OAuth, else a bare one. */

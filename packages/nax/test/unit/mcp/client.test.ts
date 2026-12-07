@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import type { ConnectMcpOptions, McpConnection, McpTransportConfig } from "@nathapp/nax-agent/mcp";
+import {
+  type ConnectMcpOptions,
+  McpConnectError,
+  type McpConnection,
+  type McpTransportConfig,
+} from "@nathapp/nax-agent/mcp";
 import { _mcpClientDeps, connectMcpServer } from "@/mcp/client";
 
 const original = { ..._mcpClientDeps };
@@ -147,6 +152,23 @@ describe("connectMcpServer", () => {
     fakeShared({ rejectConnect: new Error("ENOENT") });
     expect(connect()).rejects.toThrow(/memory/);
     expect(connect()).rejects.toMatchObject({ code: "MCP_CONNECT_FAILED" });
+  });
+
+  test("AC-12: an ordinary connect failure stays wrapped, with the original error as its cause", async () => {
+    const refused = new Error("refused");
+    fakeShared({ rejectConnect: refused });
+    const thrown = await connect().then(
+      () => new Error("the connect resolved"),
+      (error: unknown) => error,
+    );
+    // Narrowed without a cast: the wrapper's own error, whose context carries what the shared layer
+    // refused with. Nothing here is a scope demand, so nothing replaces it.
+    const failure = thrown instanceof McpConnectError ? thrown : undefined;
+    expect({ isConnectError: failure !== undefined, code: failure?.code, cause: failure?.context?.cause }).toEqual({
+      isConnectError: true,
+      code: "MCP_CONNECT_FAILED",
+      cause: refused,
+    });
   });
 
   test("close() closes the shared connection", async () => {

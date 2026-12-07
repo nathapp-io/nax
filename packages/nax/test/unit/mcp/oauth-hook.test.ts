@@ -58,4 +58,15 @@ describe("createNaxMcpAuth", () => {
     const withHeader = server({ command: undefined, url: "https://h/mcp", headers: { AuThOrIzAtIoN: "Bearer t1" } });
     expect(createNaxMcpAuth("s", withHeader)).toBeUndefined();
   });
+
+  test("a client_credentials block the schema never saw is refused, not sent empty", () => {
+    // The schema refuses a machine block without clientId, clientSecretEnv and issuer; a config built
+    // outside it reaches here, and a provider with an empty credential would be worse than a refusal.
+    const incomplete = server({
+      command: undefined,
+      url: "https://h/mcp",
+      oauth: { grant: "client_credentials", clientSecretEnv: "FAKE_MCP_SECRET" },
+    });
+    expect(() => createNaxMcpAuth("s", incomplete)).toThrow(/needs clientId, clientSecretEnv and issuer/);
+  });
 });

@@ -1,23 +1,33 @@
 /**
- * nax's MCP auth hook (US-008): the credential nax supplies to a `url` server's connection.
+ * nax's MCP auth hook (US-008, US-009): the credential nax supplies to a `url` server's connection.
  *
  * nax's pool wrapper resolves one of these per (server, workdir) open and passes it as the shared
- * layer's `McpAuthHook`. It is the interactive half of the OAuth story: `token()` hands the
- * connection the access token a `nax mcp login` left in the `credentials-mcp.json` store
- * (`./oauth-store`), and `onUnauthorized` answers a 401 — by refreshing that stored session
- * through the SDK's `auth()` orchestrator with a `connect`-mode provider (`./oauth-provider`), or,
- * when nothing is stored, by deciding whether this server signs in with OAuth at all.
+ * layer's `McpAuthHook`. Which credential depends on the server's `oauth.grant`:
  *
- * Two rules shape the second half. nax never opens a browser or listens on a port during a
+ * - `client_credentials` is machine sign-in (US-009): the SDK's `ClientCredentialsProvider`, whose
+ *   secret comes from the environment variable the config names, pinned to the configured issuer and
+ *   kept in memory for this process. There is no session to store.
+ * - otherwise it is the interactive half: `token()` hands the connection the access token a
+ *   `nax mcp login` left in the `credentials-mcp.json` store (`./oauth-store`), and `onUnauthorized`
+ *   answers a 401 — by refreshing that stored session through the SDK's `auth()` orchestrator with a
+ *   `connect`-mode provider (`./oauth-provider`), or, when nothing is stored, by deciding whether
+ *   this server signs in with OAuth at all.
+ *
+ * Two rules shape the interactive half. nax never opens a browser or listens on a port during a
  * connect, so a session that cannot be refreshed without a person becomes an `McpAuthRequiredError`
  * naming `nax mcp login`, and nothing is registered, authorized or exchanged for a token. And every
  * discovery request goes through the connection's own `fetch` — never the SDK's, which carries the
  * server's static headers and would hand an API key to whatever address a `resource_metadata` URL
  * named.
+ *
+ * Which grant a hook was built for is remembered here, beside the hook rather than on it: the
+ * agent's `McpAuthHook` carries no nax vocabulary, and nax's connector needs that one fact to word a
+ * scope refusal (`mcpScopeDemand`) — a person can sign in again with a wider scope, a machine cannot.
  */
 
 import {
   auth,
+  ClientCredentialsProvider,
   discoverAuthorizationServerMetadata,
   discoverOAuthProtectedResourceMetadata,
   extractWWWAuthenticateParams,
@@ -37,6 +47,37 @@ function needsSignIn(serverId: string): string {
   return `needs sign-in: run nax mcp login ${serverId}`;
 }
 
+/** The two grants a parsed `oauth` block can carry. */
+type OAuthGrant = NonNullable<McpServerConfig["oauth"]>["grant"];
+
+/**
+ * The grant each hook nax built was built for, keyed by the hook object the pool holds. A `WeakMap`
+ * rather than a property: the hook is `@nathapp/nax-agent`'s shape, and nax adds nothing to it.
+ */
+const grants = new WeakMap<McpAuthHook, OAuthGrant>();
+
+/** The hook, with its grant remembered — what `mcpScopeDemand` reads back. */
+function remember(hook: McpAuthHook, grant: OAuthGrant): McpAuthHook {
+  grants.set(hook, grant);
+  return hook;
+}
+
+/**
+ * What a person can do about a connect a server refused for scope: set the wider scope, and — for a
+ * server someone signs in to — sign in again so the token carries it. A machine server has no sign-in,
+ * so its message stops at the setting.
+ */
+export function mcpScopeDemand(
+  serverId: string,
+  hook: McpAuthHook | undefined,
+  requiredScope: string | undefined,
+): string {
+  const needed = requiredScope === undefined || requiredScope === "" ? "" : ` (${requiredScope})`;
+  const setting = `set mcp.servers.${serverId}.oauth.scope`;
+  if (hook !== undefined && grants.get(hook) === "client_credentials") return `needs more scope${needed}: ${setting}`;
+  return `needs sign-in with more scope${needed}: ${setting} and run nax mcp login ${serverId}`;
+}
+
 /** One url server's hook state: an in-flight sign-in is shared by every 401 that meets it. */
 interface InteractiveAuth {
   readonly serverId: string;
@@ -54,16 +95,77 @@ interface InteractiveAuth {
 export function createNaxMcpAuth(serverId: string, server: McpServerConfig): McpAuthHook | undefined {
   const url = server.url;
   if (url === undefined || carriesAuthorization(server.headers)) return undefined;
+  const grant = server.oauth?.grant ?? "authorization_code";
+  if (grant === "client_credentials") return remember(machineAuth(serverId, server), grant);
   const state: InteractiveAuth = { serverId, server, url };
-  return {
-    token: () => storedAccessToken(serverId, url),
-    onUnauthorized: (ctx) => signIn(state, ctx),
-  };
+  return remember(
+    {
+      token: () => storedAccessToken(serverId, url),
+      onUnauthorized: (ctx) => signIn(state, ctx),
+    },
+    grant,
+  );
 }
 
 /** Whether the configured headers already hold an `Authorization` value, in any capitalisation. */
 function carriesAuthorization(headers: Record<string, string> | undefined): boolean {
   return Object.keys(headers ?? {}).some((name) => name.toLowerCase() === AUTHORIZATION);
+}
+
+/**
+ * Machine sign-in (US-009): the SDK's `ClientCredentialsProvider`, which fetches one access token and
+ * holds it in memory. Nothing is stored — this server has no session a person would return to — and
+ * the secret is read from the environment variable the config names, never from the config.
+ */
+function machineAuth(serverId: string, server: McpServerConfig): McpAuthHook {
+  const provider = machineProvider(serverId, server);
+  return {
+    // The provider's own in-memory token: `undefined` until the first 401, which reads as no
+    // `Authorization` header at all — the request that earns the 401 the token comes from.
+    token: async () => provider.tokens()?.access_token,
+    // The SDK's orchestrator does the discovery and the grant against the connection's own `fetch`,
+    // so a `client_credentials` token request never carries the server's static headers either.
+    onUnauthorized: async (ctx) => {
+      await auth(provider, { serverUrl: ctx.serverUrl, fetchFn: ctx.fetch });
+    },
+  };
+}
+
+/**
+ * The SDK provider for one machine server, or the failure that says why nax cannot build one.
+ *
+ * `expectedIssuer` is the pin that keeps the secret from being sent anywhere else: the SDK refuses a
+ * credential stamped with one authorization server at another, so a server that advertises a
+ * different one never sees this client's secret. An unset or empty variable is a sign-in demand
+ * naming the variable, never its value, so the pool spends one attempt and caches nothing.
+ */
+function machineProvider(serverId: string, server: McpServerConfig): ClientCredentialsProvider {
+  const oauth = server.oauth;
+  const clientId = oauth?.clientId;
+  const secretEnv = oauth?.clientSecretEnv;
+  const issuer = oauth?.issuer;
+  // The schema refuses a `client_credentials` block without these three, so reaching here means the
+  // config never went through it: refuse it rather than build a provider that sends nothing.
+  if (clientId === undefined || secretEnv === undefined || issuer === undefined) {
+    throw new NaxError(
+      `mcp server ${serverId}: oauth.client_credentials needs clientId, clientSecretEnv and issuer`,
+      "MCP_OAUTH_INCOMPLETE",
+      { stage: "mcp", serverId },
+    );
+  }
+  const secret = process.env[secretEnv] ?? "";
+  if (secret === "") {
+    throw new McpAuthRequiredError(`mcp server ${serverId}: oauth.clientSecretEnv ${secretEnv} is not set`, {
+      stage: "mcp",
+      serverId,
+    });
+  }
+  return new ClientCredentialsProvider({
+    clientId,
+    clientSecret: secret,
+    ...(oauth?.scope === undefined ? {} : { scope: oauth.scope }),
+    expectedIssuer: issuer,
+  });
 }
 
 /**
