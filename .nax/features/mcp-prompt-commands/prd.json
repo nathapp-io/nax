@@ -3,7 +3,7 @@
   "feature": "mcp-prompt-commands",
   "branchName": "feat/mcp-prompt-commands",
   "createdAt": "2026-12-07T05:13:23.881Z",
-  "updatedAt": "2026-12-07T06:41:51.076Z",
+  "updatedAt": "2026-12-07T06:50:26.689Z",
   "userStories": [
     {
       "id": "US-001",
@@ -493,14 +493,17 @@
         "US-004",
         "US-006"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "One bounded preparation module composes existing upstream helpers without new lifecycle state; strict TDD protects unsafe-name rejection before server-controlled names enter unescaped envelope attributes with user-message authority."
+        "reasoning": "One bounded preparation module composes existing upstream helpers without new lifecycle state; strict TDD protects unsafe-name rejection before server-controlled names enter unescaped envelope attributes with user-message authority.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/chat/chat-mcp.ts",
@@ -523,7 +526,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "8c21f750bcde506e9eb6f158cc7d86602228f21d"
     },
     {
       "id": "US-008",
