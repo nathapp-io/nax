@@ -131,6 +131,56 @@ describe("openPr", () => {
     ]);
   });
 
+  test("AC-1 passes --base to gh between the head pair and --draft", async () => {
+    const captured: string[][] = [];
+    const d = deps(() => ({ exitCode: 0, stdout: "https://github.com/o/r/pull/9\n", stderr: "" }), captured);
+    await openPr("github", { title: "T", body: "B", branch: "feat/x", draft: true, base: "dev" }, d, "/repo");
+    expect(captured[0]).toEqual([
+      "gh",
+      "pr",
+      "create",
+      "--title",
+      "T",
+      "--body",
+      "B",
+      "--head",
+      "feat/x",
+      "--base",
+      "dev",
+      "--draft",
+    ]);
+  });
+
+  test("AC-2 passes --target-branch to glab between the source pair and --draft", async () => {
+    const captured: string[][] = [];
+    const d = deps(
+      () => ({ exitCode: 0, stdout: "https://gitlab.com/t/r/-/merge_requests/4\n", stderr: "" }),
+      captured,
+    );
+    await openPr("gitlab", { title: "T", body: "B", branch: "feat/x", draft: true, base: "dev" }, d, "/repo");
+    expect(captured[0]).toEqual([
+      "glab",
+      "mr",
+      "create",
+      "--title",
+      "T",
+      "--description",
+      "B",
+      "--source-branch",
+      "feat/x",
+      "--target-branch",
+      "dev",
+      "--draft",
+    ]);
+  });
+
+  test("AC-3 no base leaves the argv byte-identical to today's", async () => {
+    const captured: string[][] = [];
+    const d = deps(() => ({ exitCode: 0, stdout: "https://github.com/o/r/pull/9\n", stderr: "" }), captured);
+    await openPr("github", { title: "T", body: "B", branch: "feat/x", draft: false }, d, "/repo");
+    expect(captured[0]).toEqual(["gh", "pr", "create", "--title", "T", "--body", "B", "--head", "feat/x"]);
+  });
+
   test("reports failure with the CLI's stderr", async () => {
     const d = deps(() => ({ exitCode: 1, stdout: "", stderr: "  a PR already exists  " }));
     const r = await openPr("github", { title: "T", body: "B", branch: "feat/x", draft: true }, d, "/repo");

@@ -21,12 +21,13 @@ import type { CiWaitResult } from "./ci-wait";
 import { parseClosingIssues } from "./closing-issues";
 import type { FeatureContext } from "./feature-context";
 import { _featureDeps } from "./feature-deps";
-import { changedFilesSince, listUncommitted, readDefaultBranch, readHead } from "./git";
+import { changedFilesSince, listUncommitted, readHead } from "./git";
 import { buildOpenItems } from "./open-items";
 import { workflowStoryDir } from "./paths";
 import { buildWorkflowPrBody, extractAssumptions, type WorkflowPrBodyFacts } from "./pr-body";
 import type { PreflightFile } from "./preflight";
 import { ledgerCommit, ledgerReasons } from "./publish-ledger";
+import { publishTarget } from "./publish-target";
 import { repairEvidence } from "./repair-evidence";
 import { _workflowDeps } from "./step-context";
 import type { ApprovalOutcome, FeatureCiState, FeatureOutcome, StorySummary, WorkflowFeatureRecord } from "./types";
@@ -95,15 +96,6 @@ export { isPublishableBranch };
 export function workflowPrTitle(fc: FeatureContext): string {
   const raw = `feat(${fc.feature}): ${fc.prd.userStories.length} stories (nax workflow)`;
   return sanitizeTitle(raw) ?? raw;
-}
-
-async function publishTarget(fc: FeatureContext): Promise<{ forge: ForgeKind } | { reason: string }> {
-  if (fc.dryRun) return { reason: "dry run" };
-  const defaultBranch = await readDefaultBranch(fc.projectDir);
-  if (!isPublishableBranch(fc.branch, defaultBranch))
-    return { reason: `branch "${fc.branch || "(empty)"}" is not a feature branch` };
-  const forge = await _featureDeps.detectForge(fc.projectDir);
-  return forge ? { forge } : { reason: "no forge detected (origin is not GitHub or GitLab)" };
 }
 
 async function pushBranch(fc: FeatureContext): Promise<string | null> {
@@ -319,7 +311,7 @@ function abortedError(): NaxError {
 }
 
 interface PrParts {
-  readonly pr: { workdir: string; branch: string; title: string; forge: ForgeKind };
+  readonly pr: { workdir: string; branch: string; title: string; forge: ForgeKind; base?: string };
   readonly body: WorkflowPrBodyFacts;
   readonly draftUrl?: string;
   /** US-002: the record and the stories `publish` holds, for the body's open items. */
@@ -519,7 +511,14 @@ async function prMode(plan: PublishPlan, input: PublishInput): Promise<PublishOu
   }
 
   const body = await bodyFacts(fc, input);
-  const pr = { workdir: fc.projectDir, branch: fc.branch, title: workflowPrTitle(fc), forge: plan.forge };
+  // US-003: absent (never `undefined`) when `workflow.prBase` is unset, so the argv is unchanged then.
+  const pr = {
+    workdir: fc.projectDir,
+    branch: fc.branch,
+    title: workflowPrTitle(fc),
+    forge: plan.forge,
+    ...(fc.workflow.prBase ? { base: fc.workflow.prBase } : {}),
+  };
   const draft = await _featureDeps.openDraftFinishPr(
     {
       ...pr,

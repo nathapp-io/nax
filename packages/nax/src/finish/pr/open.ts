@@ -12,7 +12,7 @@
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import { NaxError } from "@/errors";
 import type { ForgeDeps, ForgeKind } from "@/forge";
-import { extractUrl, hasOpenPr, openPr, viewArgv } from "@/forge";
+import { baseArgv, extractUrl, hasOpenPr, openPr, viewArgv } from "@/forge";
 import { getSafeLogger } from "@/logger";
 
 /** `ForgeDeps` carries no `warn` — this is `updatePrBody`'s own injectable seam, so its
@@ -57,6 +57,12 @@ export interface OpenOrPromoteArgs {
   committedThisRun: boolean;
   /** A4: leave (or create) the PR as a draft instead of promoting it. */
   keepDraft?: boolean;
+  /**
+   * US-003: the branch a created PR/MR targets (`workflow.prBase`). Absent leaves the forge's default
+   * branch, which is what every caller did before the key existed. An already-open PR keeps its own
+   * base: this only ever rides a create argv.
+   */
+  base?: string;
 }
 
 /**
@@ -69,7 +75,7 @@ export interface OpenOrPromoteArgs {
 async function createDraftPr(args: OpenOrPromoteArgs, deps: ForgeDeps): Promise<{ status: "draft"; url?: string }> {
   const created = await openPr(
     args.forge,
-    { title: args.title, body: args.body, branch: args.branch, draft: true },
+    { title: args.title, body: args.body, branch: args.branch, draft: true, ...(args.base ? { base: args.base } : {}) },
     deps,
     args.workdir,
   );
@@ -143,7 +149,7 @@ export async function openOrPromotePr(
       args.forge === "github"
         ? ["gh", "pr", "create", "--title", args.title, "--body", args.body, "--head", args.branch]
         : ["glab", "mr", "create", "--title", args.title, "--description", args.body, "--source-branch", args.branch];
-    const create = await deps.run(createCmd, { cwd: args.workdir });
+    const create = await deps.run([...createCmd, ...baseArgv(args.forge, args.base)], { cwd: args.workdir });
     if (create.exitCode !== 0) {
       throw new NaxError(
         `Failed to create PR/MR for "${args.branch}": ${create.stderr.trim() || `exit ${create.exitCode}`}`,
@@ -232,14 +238,20 @@ export async function updatePrBody(
  * PR that does not exist, and without the warning nothing in the run log says why.
  */
 export async function openDraftFinishPr(
-  args: { workdir: string; branch: string; title: string; body: string; forge: ForgeKind },
+  args: { workdir: string; branch: string; title: string; body: string; forge: ForgeKind; base?: string },
   deps: ForgeDeps,
 ): Promise<{ url: string } | null> {
   try {
     if (await hasOpenPr(args.forge, args.branch, deps, args.workdir)) return null;
     const result = await openPr(
       args.forge,
-      { title: args.title, body: args.body, branch: args.branch, draft: true },
+      {
+        title: args.title,
+        body: args.body,
+        branch: args.branch,
+        draft: true,
+        ...(args.base ? { base: args.base } : {}),
+      },
       deps,
       args.workdir,
     );
