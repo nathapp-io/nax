@@ -1,0 +1,706 @@
+{
+  "project": "nax-monorepo",
+  "feature": "mcp-prompt-commands",
+  "branchName": "feat/mcp-prompt-commands",
+  "createdAt": "2026-12-07T05:13:23.881Z",
+  "updatedAt": "2026-12-07T05:13:23.881Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Carry prompts through MCP connection and server layers",
+      "description": "**Goal** — Add SDK-independent prompt types, capability discovery and prompt verbs to the shared and server MCP connections, with an in-memory prompt fixture.\n\n**Motivation** — MCP servers also publish prompts: named, parameterised messages (\"review this file\", \"summarise this ticket\") meant to be picked by a person.\n\n**Approach** — Connection layer (US-001)\n\nNew types in `packages/nax-agent/src/mcp/types.ts`:\n\n```ts\nexport interface McpPromptArgument {\n  readonly name: string;\n  readonly description?: string;\n  /** The server's `required`; absent on the wire reads as false. */\n  readonly required: boolean;\n}\nexport interface McpPromptInfo {\n  readonly name: string;\n  readonly description?: string;\n  /** The server's declared arguments in its order; [] when it declared none. */\n  readonly arguments: readonly McpPromptArgument[];\n}\nexport type McpPromptContent =\n  | { readonly type: \"text\"; readonly text: string }\n  | { readonly type: \"image\"; readonly mimeType: string; readonly data: string } // base64 as the server sent it\n  | { readonly type: \"audio\"; readonly mimeType: string; readonly bytes: number } // decoded byte count only\n  | { readonly type: \"resource\"; readonly uri: string; readonly text: string }\n  | { readonly type: \"resource\"; readonly uri: string; readonly blobBytes: number }\n  | { readonly type: \"resource_link\"; readonly uri: string; readonly name: string };\nexport interface McpPromptMessage {\n  readonly role: \"user\" | \"assistant\";\n  readonly content: McpPromptContent;\n}\nexport interface McpPromptResult {\n  readonly description?: string;\n  readonly messages: readonly McpPromptMessage[];\n}\n```\n\n`McpConnection` (baseline: `{ kind; pid; tools; instructions?; resources?; listResources?; readResource?; call; onClose; close }`) gains, as optional members exactly like 2a's resource members:\n\n- `readonly prompts?: boolean` — whether the server declared the `prompts` capability; `connectMcp` always sets it.\n- `listPrompts?(opts: McpResourceCallOptions): Promise<readonly McpPromptInfo[]>` — `client.listPrompts(undefined, options)` with `options` from the existing `resourceRequestOptions` (so `cacheMode: \"bypass\"`: a server's `ttlMs` never makes a second call answer from the SDK cache). Called without a cursor, the SDK walks every page itself (up to its `listMaxPages` cap, 64), exactly as `listResourcesAll` relies on for `resources/list`.\n- `getPrompt?(name: string, args: Readonly<Record<string, string>>, opts: McpResourceCallOptions): Promise<McpPromptResult>` — one `client.getPrompt({ name, arguments: args }, { signal, timeout })` request. `getPrompt` is not a cacheable SDK verb, so its options are plain request options with no `cacheMode`.\n\nA failure rejects with `McpCallError` whose message is `MCP prompt list failed: <reason>` or `MCP prompt get <name> failed: <reason>`, the reason built by the existing `callFailureReason` (an SDK request timeout reads `timed out after <n> ms`), through the existing `resourceCall` helper. A closed connection rejects with the same prefix and the existing `CLOSED_REASON`.\n\nThe mapping from the SDK's prompt content to `McpPromptContent` lives in a new `packages/nax-agent/src/mcp/prompt-content.ts` (`toPromptContent`), so `connect.ts` stays under the 600-line ceiling.\n\n`McpServerConnection` in `server-types.ts` gains the same three members, the verbs taking `opts: { timeoutMs }`; `connectMcpServer` forwards them exactly as it forwards `listResources` / `readResource` (a signal of `AbortSignal.timeout(opts.timeoutMs)`), rejecting with `MCP prompt list failed: the connection does not support prompts` / `MCP prompt get <name> failed: the connection does not support prompts` when the shared connection has no such verb.\n\nTest fixture: `inMemoryServer` (`packages/nax-agent/test/helpers/mcp-servers.ts`) gains an optional sixth parameter `prompts?: FixturePrompts`; when given, the server declares the `prompts` capability and answers both verbs:\n\n```ts\nexport interface FixturePrompt {\n  readonly name: string;\n  readonly description?: string;\n  readonly arguments?: readonly { readonly name: string; readonly description?: string; readonly required?: boolean }[];\n}\nexport interface FixturePrompts {\n  readonly list: readonly FixturePrompt[];\n  /** Answers prompts/get; a throw becomes a JSON-RPC error answer. */\n  readonly get: (name: string, args: Record<string, string>) => GetPromptResult | Promise<GetPromptResult>;\n  /** When set, prompts/list answers this error instead of the list. */\n  readonly listError?: string;\n  /** When set, prompts/list answers carry this ttlMs. */\n  readonly listTtlMs?: number;\n}\n```\n\n`InMemoryFixture` gains `promptCalls: { method: \"prompts/list\" | \"prompts/get\"; name?: string; args?: Record<string, string> }[]`, one entry appended per request the server receives, in arrival order.\n\n**Scope** — In: add prompt types and the three optional members to types.ts/server-types.ts; extend liveConnection and connectMcpServer; add prompt-content.ts and extend the fixture without changing existing callers; create connect-prompts.test.ts. Existing members, resource and tool behaviour remain unchanged. Out: pool operations and public /mcp exports/API snapshot belong to US-002; chat authorization belongs to US-003; rendering belongs to US-004. Audio parts attached as audio: they are always a text note.\n\n**Interface** — `readonly prompts?: boolean`; `listPrompts?(opts: McpResourceCallOptions): Promise<readonly McpPromptInfo[]>`; `getPrompt?(name: string, args: Readonly<Record<string, string>>, opts: McpResourceCallOptions): Promise<McpPromptResult>`. The server-layer verbs replace the options with `opts: { timeoutMs }`; the prompt and fixture declarations above are the exact target interfaces.\n\nValidation context: AC fixtures list review (description Review a file, required file, focus without required) then hello with no declared arguments unless stated otherwise. Use connectMcp over inMemoryServer and the existing _mcpTransportDeps.create seam, with connection/fixture cleanup and seam restoration. The package's typecheck/check:all run as static gates, not acceptance criteria.",
+      "acceptanceCriteria": [
+        "[unit] connectMcp returns a connection whose prompts is true for an inMemoryServer fixture with prompts.",
+        "[unit] connectMcp returns a connection whose prompts is false for an inMemoryServer fixture without prompts.",
+        "[unit] listPrompts({ signal, timeoutMs: 1000 }) resolves review first, with description Review a file and arguments [{ name: 'file', required: true }, { name: 'focus', required: false }].",
+        "[unit] The hello entry from listPrompts has arguments equal to [].",
+        "[unit] Two listPrompts calls on a fixture whose listTtlMs is 60000 append two prompts/list entries to the fixture's promptCalls.",
+        "[unit] getPrompt('review', { file: 'a.ts' }, opts) appends { method: 'prompts/get', name: 'review', args: { file: 'a.ts' } } to the fixture's promptCalls.",
+        "[unit] When fixture get answers one user text message Review a.ts, getPrompt resolves messages [{ role: 'user', content: { type: 'text', text: 'Review a.ts' } }].",
+        "[unit] When fixture get answers an assistant text message, getPrompt resolves a message whose role is assistant.",
+        "[unit] A fixture image part { data: 'aGk=', mimeType: 'image/png' } resolves content { type: 'image', mimeType: 'image/png', data: 'aGk=' }.",
+        "[unit] A fixture audio part of base64 aGk= resolves content { type: 'audio', mimeType, bytes: 2 }.",
+        "[unit] A fixture embedded text resource resolves content { type: 'resource', uri, text }.",
+        "[unit] A fixture embedded blob resource of base64 aGk= resolves content { type: 'resource', uri, blobBytes: 2 }.",
+        "[unit] A fixture resource link resolves content { type: 'resource_link', uri, name }.",
+        "[unit] getPrompt('nope', {}, opts) against a fixture get that throws for nope rejects with McpCallError whose message starts with 'MCP prompt get nope failed: '.",
+        "[unit] listPrompts on a fixture with listError set rejects with McpCallError whose message starts with 'MCP prompt list failed: '.",
+        "[unit] listPrompts after close() rejects with McpCallError whose message starts with 'MCP prompt list failed: '.",
+        "[unit] connectMcpServer over the prompts fixture forwards prompts as true.",
+        "[unit] connectMcpServer's getPrompt('review', { file: 'a.ts' }, { timeoutMs: 1000 }) resolves the fixture's messages.",
+        "[unit] connectMcpServer over a stubbed shared connection with no listPrompts rejects listPrompts({ timeoutMs: 1000 }) with McpCallError 'MCP prompt list failed: the connection does not support prompts'.",
+        "[unit] connectMcpServer over a stubbed shared connection with no getPrompt rejects getPrompt('review', {}, { timeoutMs: 1000 }) with McpCallError 'MCP prompt get review failed: the connection does not support prompts'.",
+        "[unit] Given inMemoryServer([], 1000, undefined, undefined, resources) whose resources fixture reads mem://a as text t, the resulting connection's readResource('mem://a', opts) resolves [{ uri: 'mem://a', text: 't' }], preserving the existing fifth-parameter resource behavior without a prompts fixture."
+      ],
+      "tags": [
+        "feature",
+        "mcp",
+        "api"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "Multi-module SDK integration and content normalization across two connection contracts, with cache and timeout behavior; existing patterns avoid an architectural redesign."
+      },
+      "contextFiles": [
+        "packages/nax-agent/src/mcp/connect.ts",
+        "packages/nax-agent/src/mcp/server-connect.ts",
+        "packages/nax-agent/src/mcp/types.ts",
+        "packages/nax-agent/test/unit/mcp/connect-resources.test.ts",
+        "packages/nax-agent/test/helpers/mcp-servers.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax-agent/src/mcp/prompt-content.ts",
+        "packages/nax-agent/test/unit/mcp/connect-prompts.test.ts"
+      ],
+      "suggestedCriteria": [
+        "When getPrompt is called after close(), it rejects with McpCallError 'MCP prompt get review failed: the connection is closed' for prompt review.",
+        "When the SDK times out getPrompt('review', {}, { signal, timeoutMs: 100 }), its McpCallError message is 'MCP prompt get review failed: timed out after 100 ms'.",
+        "When a listed argument has a description, listPrompts preserves that description.",
+        "When prompts/get returns a description, getPrompt preserves that description."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/src/mcp/types.ts",
+          "reason": "adds the prompt types and the three optional prompt members of `McpConnection`; existing members unchanged."
+        },
+        {
+          "path": "packages/nax-agent/src/mcp/connect.ts",
+          "reason": "`liveConnection` sets `prompts` from the server's capabilities and implements `listPrompts` and `getPrompt` through `resourceCall`; resource and tool behaviour unchanged."
+        },
+        {
+          "path": "packages/nax-agent/src/mcp/server-types.ts",
+          "reason": "`McpServerConnection` gains the three optional prompt members."
+        },
+        {
+          "path": "packages/nax-agent/src/mcp/server-connect.ts",
+          "reason": "forwards the prompt flag and verbs like the resource verbs."
+        },
+        {
+          "path": "packages/nax-agent/test/helpers/mcp-servers.ts",
+          "reason": "`inMemoryServer` gains the optional sixth parameter `prompts?: FixturePrompts` and the fixture gains `promptCalls`, as the Design's fixture section states; existing callers unchanged."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-002",
+      "title": "Expose deadline-bounded pool prompt operations and public types",
+      "description": "**Goal** — Make createMcpPool always implement structured prompt listing and single-dispatch retrieval, and expose the prompt types through /mcp.\n\n**Motivation** — nax drops them today.\n\n**Approach** — Pool layer (US-002)\n\nNew file `packages/nax-agent/src/mcp/pool-prompts.ts` (`pool.ts` is near the 600-line source ceiling), built like `pool-resources.ts` and reaching connections only through the pool's `entry()`:\n\n```ts\nexport type McpPromptAnswer =\n  | { readonly ok: true; readonly result: McpPromptResult }\n  | { readonly ok: false; readonly reason: string };\n\nexport interface McpPromptOperations {\n  /** The server's prompts, or undefined on ANY failure (unknown, disabled, connect failed, no capability, rejection, deadline). Never throws. */\n  promptEntries(serverId: string, workdir: string, opts: { readonly timeoutMs: number }): Promise<readonly McpPromptInfo[] | undefined>;\n  /** One prompt, or the reason it could not be had. Never throws. Sent once, never re-dispatched. */\n  getPrompt(\n    serverId: string,\n    workdir: string,\n    name: string,\n    args: Readonly<Record<string, string>>,\n    opts: { readonly timeoutMs: number },\n  ): Promise<McpPromptAnswer>;\n}\nexport function createPromptOperations(args: {\n  entry: (serverId: string, workdir: string) => Promise<{ readonly connection: McpServerConnection } | undefined>;\n  servers: Readonly<Record<string, McpServerConfig>>;\n}): McpPromptOperations;\n```\n\n`getPrompt`'s `reason` for each failure, in this order:\n\n| Case | `reason` |\n|:--|:--|\n| `entry()` gives no connection (unknown, disabled, connect failed) | `MCP server \"<id>\" is unavailable` |\n| the connection's `prompts` is not `true`, or it has no `getPrompt` | `MCP server \"<id>\" offers no prompts` |\n| the request rejects | the error's message, passed through `redactMcpReason` with the server's config |\n| the request outlives `opts.timeoutMs` (the pool's own deadline, `cancellableDelay` like `listEntries`) | `MCP prompt get <name> failed: timed out after <timeoutMs> ms` |\n\n`McpPool` (baseline: `interface McpPool extends Partial<McpResourceOperations>, Partial<McpResourceListing> { … }`) target: also extends `Partial<McpPromptOperations>`; `createMcpPool` always implements it by spreading `createPromptOperations({ entry, servers })` into the pool, as it spreads `createResourceOperations`. The `./mcp` entry (`packages/nax-agent/src/mcp/index.ts`) additionally exports the types `McpPromptArgument`, `McpPromptInfo`, `McpPromptContent`, `McpPromptMessage`, `McpPromptResult` and `McpPromptAnswer`; the api snapshot `packages/nax-agent/api/nax-agent.api.txt` is regenerated with `bun run api:update`.\n\n**Scope** — In: new pool-prompts.ts, composition in pool.ts, six public /mcp type exports and regenerated snapshot, unit and real-connection seam tests in pool-prompts.test.ts. Out: shared connection/fixture changes belong to US-001; chat access control belongs to US-003; rendering and TUI belong to subsequent stories. A transfer cap on a `prompts/get` answer: the whole answer is received before the `MENTION_TOTAL_MAX_CHARS` check refuses an oversized body. Any change to the MCP lock format, `nax mcp lock`, 2a's provider gating, or the `<nax-mentions>` envelope.\n\n**Interface** — The McpPromptAnswer, McpPromptOperations and createPromptOperations declarations above are exact. McpPool additionally extends `Partial<McpPromptOperations>` so older pool implementations remain source-compatible, while the production factory always supplies the operations.\n\nValidation context: createMcpPool over enabled docs, fakeConnection extended with Object.assign to add prompts:true and verb spies; calls use workdir /w and timeoutMs 500 unless stated otherwise. Consume US-001's verbs rather than bypassing entry or using tool replay. Use cancellableDelay and abort its timer in finally regardless of winner. Preserve receivers when forwarding methods. Integration replaces _mcpTransportDeps.create with an inMemoryServer client transport, as connect-resources.test.ts does. Restore seams and close pools/fixtures. The public type-use AC is an API contract, not a generic quality gate. Run typecheck/check:all/check:api as package validation.",
+      "acceptanceCriteria": [
+        "[unit] pool.promptEntries('docs', '/w', { timeoutMs: 500 }) resolves the list the connection's listPrompts resolved.",
+        "[unit] pool.promptEntries calls the connection's listPrompts exactly once, with timeoutMs: 500.",
+        "[unit] pool.promptEntries for a server id the pool does not know resolves undefined.",
+        "[unit] pool.promptEntries whose connection's prompts is false resolves undefined without calling listPrompts.",
+        "[unit] pool.promptEntries whose listPrompts rejects resolves undefined.",
+        "[unit] pool.promptEntries with timeoutMs: 100 whose listPrompts never settles resolves undefined after the deadline.",
+        "[unit] pool.getPrompt('docs', '/w', 'review', { file: 'a.ts' }, { timeoutMs: 500 }) calls the connection's getPrompt once with 'review', { file: 'a.ts' } and { timeoutMs: 500 }.",
+        "[unit] pool.getPrompt resolves { ok: true, result } with the result the connection's getPrompt resolved.",
+        "[unit] pool.getPrompt for a server whose connect fails resolves { ok: false, reason: 'MCP server \"docs\" is unavailable' }.",
+        "[unit] pool.getPrompt whose connection's prompts is false resolves { ok: false, reason: 'MCP server \"docs\" offers no prompts' } without calling getPrompt.",
+        "[unit] pool.getPrompt whose getPrompt rejects with McpCallError('MCP prompt get review failed: boom') resolves { ok: false, reason: 'MCP prompt get review failed: boom' }.",
+        "[unit] pool.getPrompt for an http server docs configured with header value s3cret, whose getPrompt rejects with a message containing s3cret, resolves a reason that does not include s3cret.",
+        "[unit] pool.getPrompt with timeoutMs: 100 whose getPrompt never settles resolves { ok: false, reason: 'MCP prompt get review failed: timed out after 100 ms' }.",
+        "[unit] In the same deadline setup, the connection's getPrompt was called exactly once.",
+        "[unit] A value { ok: false, reason: 'x' } typed as McpPromptAnswer imported from @nathapp/nax-agent/mcp type-checks, and McpPromptInfo and McpPromptResult import from the same entry.",
+        "[integration] createMcpPool over one url server, with _mcpTransportDeps.create replaced to return an inMemoryServer fixture's client transport as connect-resources.test.ts does, whose fixture serves prompt hello answers getPrompt('docs', '/w', 'hello', {}, { timeoutMs: 1000 }) with ok: true and the fixture's one message.",
+        "[unit] Given a pool over the existing fakeConnection with no prompt members, pool.call('docs', '/w', 't', {}, { timeoutMs: 500, maxBytes: 100 }) resolves { content: 'ok', isError: false, bytesPreTruncation: 2 }, preserving existing tool-call behavior for legacy connections."
+      ],
+      "tags": [
+        "feature",
+        "mcp",
+        "api",
+        "security"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "The new operation factory mirrors pool-resources.ts's existing entry/deadline pattern with a small pool/index integration; strict isolation remains required for redaction of configured credential/header secrets."
+      },
+      "contextFiles": [
+        "packages/nax-agent/src/mcp/pool-resources.ts",
+        "packages/nax-agent/src/mcp/pool.ts",
+        "packages/nax-agent/src/mcp/index.ts",
+        "packages/nax-agent/test/helpers/mcp-pool-fakes.ts",
+        "packages/nax-agent/test/unit/mcp/pool-resource-entries.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax-agent/src/mcp/pool-prompts.ts",
+        "packages/nax-agent/test/unit/mcp/pool-prompts.test.ts"
+      ],
+      "suggestedCriteria": [
+        "pool.getPrompt for an unknown or disabled server resolves { ok: false, reason: 'MCP server \"docs\" is unavailable' } when docs is the requested id.",
+        "pool.getPrompt on a prompts:true connection without a getPrompt method resolves { ok: false, reason: 'MCP server \"docs\" offers no prompts' }.",
+        "pool.promptEntries on a prompts:true connection without a listPrompts method resolves undefined.",
+        "pool.promptEntries for a disabled server resolves undefined without connecting that server."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/src/mcp/pool.ts",
+          "reason": "`McpPool` also extends `Partial<McpPromptOperations>`; `createMcpPool` spreads `createPromptOperations`'s result into the pool."
+        },
+        {
+          "path": "packages/nax-agent/src/mcp/index.ts",
+          "reason": "exports the six prompt types."
+        },
+        {
+          "path": "packages/nax-agent/api/nax-agent.api.txt",
+          "reason": "regenerated by `bun run api:update` for the new exports."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-003",
+      "title": "Gate ChatMcpPrompts on the server's callable own tools",
+      "description": "**Goal** — Expose ChatMcpState.prompts whenever at least one server is attached, and gate each entries/get operation on the matching provider's current offer of at least one of that server's own tools.\n\n**Motivation** — MCP servers also publish prompts: named, parameterised messages (\"review this file\", \"summarise this ticket\") meant to be picked by a person.\n\n**Approach** — Chat state (US-003)\n\n`ChatMcpState` in `packages/nax/src/chat/chat-mcp.ts` (baseline: `{ servers; diagnostics; resources?; events(); withheld() }`) target adds `readonly prompts?: ChatMcpPrompts`, present exactly when `resources` is (at least one server attached). New interface in the same file:\n\n```ts\nexport interface ChatMcpPrompts {\n  /** The attached server ids, in row order (the same list as resources.ids). */\n  readonly ids: readonly string[];\n  /** The server's prompts when it passes the gate; undefined otherwise or on any failure. Never rejects. */\n  entries(serverId: string, workdir: string): Promise<readonly McpPromptInfo[] | undefined>;\n  /** One prompt when the server passes the gate; { ok: false } otherwise. Never rejects. */\n  get(serverId: string, workdir: string, name: string, args: Readonly<Record<string, string>>): Promise<McpPromptAnswer>;\n}\n```\n\nGate (ruling 1): the provider whose `id` is the server id is asked `tools(workdir)` on every `entries` and `get`, and the server passes when the answer contains at least one tool whose `builtin` is not `true`. A missing provider, a rejecting `tools`, or no such tool fails the gate. A failed gate makes `entries` resolve `undefined` and `get` resolve `{ ok: false, reason: 'MCP server \"<id>\" offers no prompts to this chat' }`, without calling the pool. A pass calls `pool.promptEntries` / `pool.getPrompt` with the server's configured `timeoutMs`. A pool without the method answers the same as a failed gate. Types come from `@nathapp/nax-agent/mcp`.\n\nUser ruling 1: **Gate.** A server's prompts are offered (menu rows) and run (`/server:prompt`) only when the server is attached to the chat AND the chat's provider for that server offers at least one of the server's OWN tools, i.e. a tool without the `builtin` marker (the lock admits it and `allowedTools` keeps it). The server must also advertise the `prompts` capability. No lock change.\n\n**Scope** — In: add ChatMcpPrompts, optional state.prompts and its gated methods in chat-mcp.ts; export the type from packages/nax/src/chat/index.ts; add chat-mcp-prompts.test.ts. Preserve existing fields/resources/provider behavior. Out: pool/connection implementations belong to US-001/002; rendering, parsing and menu/screen work belong to US-004 through US-009. Any change to the MCP lock format, `nax mcp lock`, 2a's provider gating, or the `<nax-mentions>` envelope.\n\n**Interface** — `readonly prompts?: ChatMcpPrompts` and the exact ChatMcpPrompts declaration above. The existing provider, pool and configured timeout are reused, with types from @nathapp/nax-agent/mcp.\n\nValidation context: stub _chatMcpDeps.createMcpPool with promptEntries/getPrompt spies, readLock and createMcpProviders. Default docs is enabled, timeoutMs 7000, and its provider returns search with no builtin marker. Restore seams between tests. Explicitly use real createMcpProviders plus lock fixtures for admitted and withheld own tools; no built-in resource tool can authorize prompts. Contracts never reject even when a host implementation breaks its own promise. Re-evaluate tools on every operation instead of caching authorization. A gate rejected at entries yields no rows; the run path turns undefined into the listed-no-prompts notice. When entries passes but get fails its gate, get's offers-no-prompts-to-this-chat reason is surfaced by preparation. Static validation is package typecheck/check:all.",
+      "acceptanceCriteria": [
+        "[unit] createChatMcp with no enabled MCP server returns state.prompts undefined.",
+        "[unit] createChatMcp with enabled configured servers docs and tickets returns state.prompts.ids equal to ['docs', 'tickets'].",
+        "[unit] state.prompts.entries('docs', '/w') calls the pool's promptEntries once with 'docs', '/w' and { timeoutMs: 7000 }.",
+        "[unit] state.prompts.entries('docs', '/w') resolves the list the pool's promptEntries resolved.",
+        "[unit] state.prompts.entries('docs', '/w') calls the docs provider's tools with '/w'.",
+        "[unit] state.prompts.entries when the docs provider's tools are only list_resources and read_resource marked builtin: true resolves undefined without calling promptEntries.",
+        "[unit] state.prompts.entries when the docs provider's tools resolves [] resolves undefined.",
+        "[unit] state.prompts.entries when the docs provider's tools rejects resolves undefined.",
+        "[unit] state.prompts.entries('ghost', '/w') for an id no provider has resolves undefined.",
+        "[unit] state.prompts.entries when the pool's promptEntries rejects resolves undefined.",
+        "[unit] state.prompts.get('docs', '/w', 'review', { file: 'a.ts' }) calls the pool's getPrompt once with 'docs', '/w', 'review', { file: 'a.ts' } and { timeoutMs: 7000 }.",
+        "[unit] state.prompts.get resolves the pool's getPrompt answer unchanged.",
+        "[unit] state.prompts.get when the docs provider offers only builtin tools resolves { ok: false, reason: 'MCP server \"docs\" offers no prompts to this chat' } without calling getPrompt.",
+        "[unit] state.prompts.get over a stub pool with no getPrompt method resolves { ok: false, reason: 'MCP server \"docs\" offers no prompts to this chat' }.",
+        "[unit] With real createMcpProviders over a stub pool whose listTools returns one tool search and a readLock whose lock lists docs with no admitted tool, state.prompts.entries('docs', '/w') resolves undefined without calling promptEntries.",
+        "[unit] With real createMcpProviders and a lock that admits search for docs, state.prompts.entries('docs', '/w') calls the pool's promptEntries once.",
+        "[unit] Given an attached docs server and a legacy pool with no promptEntries or getPrompt methods, createChatMcp still returns state.resources.ids equal to ['docs'], preserving the existing resource-mention surface."
+      ],
+      "tags": [
+        "feature",
+        "mcp",
+        "chat",
+        "security"
+      ],
+      "dependencies": [
+        "US-002"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Small additive chat adapter but security-critical access control: server-written text may become a user message only under the live provider's lock/allowedTools decision."
+      },
+      "contextFiles": [
+        "packages/nax/src/chat/chat-mcp.ts",
+        "packages/nax/src/chat/index.ts",
+        "packages/nax/test/unit/chat/chat-mcp-resources.test.ts",
+        "packages/nax-agent/src/mcp/provider.ts",
+        "packages/nax-agent/src/mcp/pool-prompts.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/chat/chat-mcp-prompts.test.ts"
+      ],
+      "suggestedCriteria": [
+        "When the provider admits search but allowedTools removes search, state.prompts.entries('docs', '/w') resolves undefined without calling promptEntries.",
+        "When tools('/w') changes from an own tool to builtin-only tools between entries and get, get resolves { ok: false, reason: 'MCP server \"docs\" offers no prompts to this chat' } without calling pool.getPrompt.",
+        "When the pool's getPrompt rejects, state.prompts.get resolves an ok:false answer rather than rejecting.",
+        "When the pool lacks promptEntries, state.prompts.entries resolves undefined."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/src/chat/chat-mcp.ts",
+          "reason": "adds `ChatMcpPrompts` and `ChatMcpState.prompts`; existing fields unchanged."
+        },
+        {
+          "path": "packages/nax/src/chat/index.ts",
+          "reason": "exports the `ChatMcpPrompts` type."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-004",
+      "title": "Render MCP prompt media and round-trip the prompt envelope",
+      "description": "**Goal** — Flatten ordered MCP prompt messages into one user-message body, extract permitted images and provide the MCP envelope builder/parser.\n\n**Motivation** — Claude Code offers them as slash commands; nax chat already runs skills and catalog commands as `/name`, so prompts join the same surface.\n\n**Approach** — Envelope (US-004)\n\nNew module `packages/nax/src/chat/mcp-prompt-message.ts`:\n\n- `renderMcpPrompt(result: McpPromptResult, opts: { readonly readsImages: boolean; readonly model: string }): { readonly body: string; readonly images: readonly ImageAttachment[] }`. The messages in order, joined by one blank line (`\"\\n\\n\"`). A user message is its content's text. An assistant message is the line `[assistant]`, a newline, then its content's text. Content text per type:\n\n  | Part | Text |\n  |:--|:--|\n  | text | the text as sent |\n  | resource with text | the text as sent |\n  | resource with blob | `[binary content, <blobBytes> bytes, not shown]` |\n  | resource_link | `[resource link: <name> <uri>]` |\n  | audio | `[audio content, <mimeType>, <bytes> bytes, not shown]` |\n  | image, attached | `[Image #<n>]`, n = 1-based position among this render's attachments |\n  | image, not attached | `[image content, <mimeType>, not attached: <why>]` |\n\n  An image is attached as `{ mimeType, data }` unless, checked in this order: `readsImages` is false (why = `<model> cannot read images`); `validateImageAttachments([image])` returns a reason (why = that reason); `MAX_IMAGES_PER_MESSAGE` images are already attached (why = `more than <MAX_IMAGES_PER_MESSAGE> images`); its `data.length` plus the attached images' total would exceed `MAX_REQUEST_IMAGE_BASE64_CHARS` (why = `images over the per-message size limit`). The prompt is still sent; only the image is replaced by its note.\n- `buildMcpPromptMessage({ server, name, args, body }): string` — `<mcp-prompt server=\"<server>\" name=\"<name>\">`, newline, body, then `\"\\n</mcp-prompt>\"`; followed by `\"\\n\\n\" + args` when `args` (the typed rest, trimmed) is not empty. Server ids match `MCP_SERVER_ID_RE`; a prompt name is never offered or run when it contains whitespace, `\"`, or a control character (US-007, US-009), so neither attribute needs escaping.\n- `parseMcpPromptMessage(message): { server; name; args; body } | undefined` — the inverse, with the delimiters `parseSkillInvocation` uses: a message ending in `\"\\n</mcp-prompt>\"` has no args; otherwise the LAST `\"\\n</mcp-prompt>\\n\\n\"` ends the body and the text after it is the args. So a body containing `</mcp-prompt>` round-trips. The header is the first line and must match `<mcp-prompt server=\"<id>\" name=\"<name>\">` exactly (attribute values with no `\"`); any other first line, or no closing delimiter, answers `undefined`.\n\n**Scope** — In: create mcp-prompt-message.ts and its tests; export renderMcpPrompt, buildMcpPromptMessage and parseMcpPromptMessage from packages/nax/src/chat/index.ts. Out: transcript origin/labels belong to US-005, arguments to US-006, prompt retrieval/name admission/body limits to US-007. Audio parts attached as audio: they are always a text note. Any change to the MCP lock format, `nax mcp lock`, 2a's provider gating, or the `<nax-mentions>` envelope.\n\n**Interface** — `renderMcpPrompt(result: McpPromptResult, opts: { readonly readsImages: boolean; readonly model: string }): { readonly body: string; readonly images: readonly ImageAttachment[] }`; `buildMcpPromptMessage({ server, name, args, body }): string`; `parseMcpPromptMessage(message): { server; name; args; body } | undefined`. McpPromptResult is from @nathapp/nax-agent/mcp; ImageAttachment, validateImageAttachments, MAX_IMAGES_PER_MESSAGE and MAX_REQUEST_IMAGE_BASE64_CHARS are from @nathapp/nax-agent.\n\nUser rulings: **Send shape.** All of the prompt's messages become ONE user turn inside an `<mcp-prompt>` envelope; an assistant message is kept under an `[assistant]` label line. The transcript shows one compact row, like a skill. **Non-text parts.** Image parts are attached as real images (subject to the brain and the image limits); audio, blobs and resource links become one-line text notes.\n\nValidation context: render defaults to readsImages:true/model:m1 and PNG denotes valid base64 PNG. Preserve body text and embedded close text byte-for-byte; do not create multiple turns or promote returned assistant text to model history. Test the image rejection decision order and aggregate accounting with valid under-per-image-cap base64 strings. Package typecheck/check:all are validation, not ACs.",
+      "acceptanceCriteria": [
+        "[unit] renderMcpPrompt of two user text messages a and b returns { body: 'a\n\nb', images: [] }.",
+        "[unit] renderMcpPrompt of a user text q then an assistant text r returns body 'q\n\n[assistant]\nr'.",
+        "[unit] renderMcpPrompt of one user image part { mimeType: 'image/png', data: PNG } returns { body: '[Image #1]', images: [{ mimeType: 'image/png', data: PNG }] }.",
+        "[unit] renderMcpPrompt of two image parts returns body '[Image #1]\n\n[Image #2]'.",
+        "[unit] renderMcpPrompt of an image part with readsImages: false returns { body: '[image content, image/png, not attached: m1 cannot read images]', images: [] }.",
+        "[unit] renderMcpPrompt of an image part with mimeType image/bmp returns images [].",
+        "[unit] renderMcpPrompt of an image part with mimeType image/bmp returns a body starting with '[image content, image/bmp, not attached: '.",
+        "[unit] renderMcpPrompt of MAX_IMAGES_PER_MESSAGE + 1 image parts returns MAX_IMAGES_PER_MESSAGE images.",
+        "[unit] In the same setup, the body's last paragraph is '[image content, image/png, not attached: more than 10 images]'.",
+        "[unit] renderMcpPrompt of five image/png parts whose data is each a valid base64 string of 4,194,308 characters (each under the per-image cap; together over MAX_REQUEST_IMAGE_BASE64_CHARS) returns a body whose fifth paragraph ends 'not attached: images over the per-message size limit]'.",
+        "[unit] renderMcpPrompt of an audio part { mimeType: 'audio/wav', bytes: 12 } returns body '[audio content, audio/wav, 12 bytes, not shown]'.",
+        "[unit] renderMcpPrompt of a resource part with text t returns body t.",
+        "[unit] renderMcpPrompt of a resource part with blobBytes: 5 returns body '[binary content, 5 bytes, not shown]'.",
+        "[unit] renderMcpPrompt of a resource link { uri: 'mem://a', name: 'a' } returns body '[resource link: a mem://a]'.",
+        "[unit] renderMcpPrompt of messages: [] returns body ''.",
+        "[unit] buildMcpPromptMessage({ server: 'docs', name: 'review', args: 'a.ts', body: 'B' }) returns '<mcp-prompt server=\"docs\" name=\"review\">\nB\n</mcp-prompt>\n\na.ts'.",
+        "[unit] buildMcpPromptMessage with args '' returns a message ending in '\n</mcp-prompt>'.",
+        "[unit] parseMcpPromptMessage of buildMcpPromptMessage(x) returns x for a body containing the text </mcp-prompt>.",
+        "[unit] parseMcpPromptMessage of buildMcpPromptMessage(x) with args '' returns x.",
+        "[unit] parseMcpPromptMessage('hello') returns undefined.",
+        "[unit] parseMcpPromptMessage of '<mcp-prompt server=\"docs\" name=\"r\">' followed by a newline and body with no closing delimiter returns undefined."
+      ],
+      "tags": [
+        "feature",
+        "chat",
+        "mcp",
+        "images"
+      ],
+      "dependencies": [
+        "US-001",
+        "US-002"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Pure deterministic renderer/envelope utilities and barrel exports with existing image-validation contracts; no I/O or new permission resolver."
+      },
+      "contextFiles": [
+        "packages/nax/src/chat/skill-invocation.ts",
+        "packages/nax-agent/src/session/image-input.ts",
+        "packages/nax-agent/src/mcp/types.ts",
+        "packages/nax/src/chat/index.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/chat/mcp-prompt-message.ts",
+        "packages/nax/test/unit/chat/mcp-prompt-message.test.ts"
+      ],
+      "suggestedCriteria": [
+        "When the MCP envelope first line has reordered attributes or extra trailing characters, parseMcpPromptMessage returns undefined.",
+        "When an image is rejected before a later valid image, the later attachment's first body marker is [Image #1]."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/src/chat/index.ts",
+          "reason": "exports `renderMcpPrompt`, `buildMcpPromptMessage` and `parseMcpPromptMessage`."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-005",
+      "title": "Display MCP prompt turns as compact transcript entries",
+      "description": "**Goal** — Recognize persisted MCP prompt envelopes as skill-shaped transcript entries with an MCP origin and compact expandable label.\n\n**Motivation** — Claude Code offers them as slash commands; nax chat already runs skills and catalog commands as `/name`, so prompts join the same surface.\n\n**Approach** — Transcript row (US-005)\n\nTranscript: the `skill` entry of `TranscriptEntry` (baseline `{ kind: \"skill\"; name; args; body; open? }`) target adds `origin?: \"mcp\"`. `sentEntries` (`packages/nax/src/tui/chat/mention-send.ts`) checks `parseMcpPromptMessage` right after `parseSkillInvocation` and returns `{ kind: \"skill\", name: \"<server>:<name>\", args, body, origin: \"mcp\" }` followed by `imageRows(images, 0, missing)`, so a live turn and a resumed one draw alike. `skillLines` (`packages/nax/src/tui/chat/layout.ts`) uses the label `MCP prompt <name> · <n> <line|lines> <hint>` when `origin` is `\"mcp\"`, and today's `skill <name> · …` otherwise.\n\n**Scope** — In: add optional origin in transcript-model.ts; consume US-004's parser in sentEntries while retaining ordinary-user fallback for malformed envelopes; change only the MCP-specific skillLines label; extend mention-send.test.ts and create layout-mcp-prompt.test.ts. Out: envelope/rendering implementation belongs to US-004, prompt fetching/preparation to US-007 and screen dispatch to US-008; no new history/store schema or image-row algorithm.\n\n**Interface** — The skill union member adds `origin?: \"mcp\"`; `sentEntries` produces `{ kind: \"skill\", name: \"<server>:<name>\", args, body, origin: \"mcp\" }` and then `imageRows(images, 0, missing)`. Consume `parseMcpPromptMessage(message): { server; name; args; body } | undefined` from US-004 through the chat barrel.\n\nThe invocation remains the person's typed slash line, then one compact row containing MCP prompt <server>:<prompt> · N lines, expandable just like a skill. Optional origin must be absent on ordinary skill rows, not a key whose value is undefined. Both live send and history replay already use sentEntries, so preserve the existing image and missing-image row sequence. Validation fixture M is buildMcpPromptMessage({ server: 'docs', name: 'review', args: 'a.ts', body: 'l1\\nl2\\nl3' }). Package typecheck/check:all are static validation.",
+      "acceptanceCriteria": [
+        "[unit] sentEntries(M) returns [{ kind: 'skill', name: 'docs:review', args: 'a.ts', body: 'l1\nl2\nl3', origin: 'mcp' }].",
+        "[unit] sentEntries(M, [one PNG image]) returns the same skill entry followed by one image row.",
+        "[unit] sentEntries of a buildSkillInvocationMessage message returns a skill entry with no origin key.",
+        "[unit] The layout of the mcp skill entry from sentEntries(M), collapsed, draws a row containing 'MCP prompt docs:review · 3 lines'.",
+        "[unit] The layout of a skill entry with no origin draws a row containing 'skill ' followed by its name.",
+        "[unit] sentEntries('<mcp-prompt server=\"docs\" name=\"review\">\nbody') returns [{ kind: 'user', text: '<mcp-prompt server=\"docs\" name=\"review\">\nbody' }], preserving the ordinary-user fallback when the prompt envelope has no closing delimiter."
+      ],
+      "tags": [
+        "feature",
+        "chat",
+        "tui",
+        "transcript"
+      ],
+      "dependencies": [
+        "US-004"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Additive discriminant metadata and existing parser/layout integration across three modules, retaining the current replay and image-row machinery."
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/mention-send.ts",
+        "packages/nax/src/tui/chat/layout.ts",
+        "packages/nax/src/tui/chat/transcript-model.ts",
+        "packages/nax/test/unit/tui/chat/mention-send.test.ts",
+        "packages/nax/src/chat/mcp-prompt-message.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/tui/chat/layout-mcp-prompt.test.ts"
+      ],
+      "suggestedCriteria": [
+        "When an MCP prompt skill entry is expanded, the layout draws its invocation and body lines under the MCP prompt label.",
+        "When sentEntries parses an MCP prompt envelope with a missing image slot, it keeps the MCP skill entry followed by the existing numbered missing-image row."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/src/tui/chat/transcript-model.ts",
+          "reason": "the `skill` entry gains `origin?: \"mcp\"`."
+        },
+        {
+          "path": "packages/nax/src/tui/chat/mention-send.ts",
+          "reason": "`sentEntries` recognises the mcp-prompt envelope right after the skill check."
+        },
+        {
+          "path": "packages/nax/src/tui/chat/layout.ts",
+          "reason": "`skillLines` labels an `mcp` entry `MCP prompt <name>`."
+        },
+        {
+          "path": "packages/nax/test/unit/tui/chat/mention-send.test.ts",
+          "reason": "gains the `sentEntries` cases for the mcp-prompt envelope; existing cases unchanged."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-006",
+      "title": "Parse positional MCP prompt arguments and usage",
+      "description": "**Goal** — Implement a positional argument tokenizer with quote-aware tokens, final-argument rest capture and deterministic usage text.\n\n**Motivation** — MCP servers also publish prompts: named, parameterised messages (\"review this file\", \"summarise this ticket\") meant to be picked by a person.\n\n**Approach** — Arguments (US-006)\n\nNew module `packages/nax/src/tui/chat/mcp-prompt-args.ts` (US-006) holds `parsePromptArgs` and `promptUsage`;\n\n- `parsePromptArgs(rest: string, declared: readonly McpPromptArgument[]): { ok: true; args: Record<string, string> } | { ok: false }`. Tokens are split on whitespace (space, tab, newline). A `\"` opens a quoted token only at the start of a token; it runs to the next `\"` (the quotes are removed; an unclosed quote runs to the end of the line), and text right after the closing quote starts the next token. A `\"` inside an unquoted token is literal. A quoted token may be empty (`\"\"`), and an empty value still counts as given. Token i fills declared argument i. When there are more tokens than declared arguments, the LAST declared argument takes the text of the line from the start of its token to the end, trimmed, exactly as typed (quotes included). An argument with no token is omitted from `args`. `ok: false` when a required argument has no token, or when no argument is declared and `rest` is not blank.\n- `promptUsage(serverId, prompt, declared): string` — `usage: /<server>:<prompt>` then, per declared argument, ` <name>` when required and ` [name]` when not.\n\nUser ruling 5: **Arguments.** Positional: a double-quoted token keeps its spaces, the last declared argument takes the rest of the line, a missing required argument shows the usage line and sends nothing.\n\n**Scope** — In: create only mcp-prompt-args.ts and mcp-prompt-args.test.ts, consuming US-001's McpPromptArgument type. Out: prompt rendering belongs to US-004, prompt lookup/get preparation to US-007, dispatch to US-008, menus to US-009. Argument completion (`completion/complete`) and any argument picker: arguments are typed positionally.\n\n**Interface** — `parsePromptArgs(rest: string, declared: readonly McpPromptArgument[]): { ok: true; args: Record<string, string> } | { ok: false }`; `promptUsage(serverId, prompt, declared): string`.\n\nUse the preserved raw rest from parseSlashCommand, not its whitespace-split args. Keep original token offsets for final-rest capture: quotes are removed from normal tokens, but preserved when overflow makes the last argument consume the original suffix. No token and an empty token are different. Default declared fixture [file req, focus opt] means [{ name: 'file', required: true }, { name: 'focus', required: false }]. Package typecheck/check:all are static validation.",
+      "acceptanceCriteria": [
+        "[unit] parsePromptArgs('a.ts \"be strict\"', [file req, focus opt]) returns { ok: true, args: { file: 'a.ts', focus: 'be strict' } }.",
+        "[unit] parsePromptArgs('a.ts be very strict', [file req, focus opt]) returns focus 'be very strict'.",
+        "[unit] parsePromptArgs('a.ts', [file req, focus opt]) returns args { file: 'a.ts' }.",
+        "[unit] parsePromptArgs('', [file req]) returns { ok: false }.",
+        "[unit] parsePromptArgs('x', []) returns { ok: false }.",
+        "[unit] parsePromptArgs('\"a b', [file req]) returns file 'a b'.",
+        "[unit] parsePromptArgs('\"\"', [file req]) returns { ok: true, args: { file: '' } }.",
+        "[unit] parsePromptArgs('\"a\"b', [file req, focus opt]) returns args { file: 'a', focus: 'b' }.",
+        "[unit] promptUsage('docs', 'review', [file req, focus opt]) returns 'usage: /docs:review <file> [focus]'.",
+        "[unit] parsePromptArgs('\"a b\" c', [file req]) returns file '\"a b\" c' (the last argument takes the rest of the line as typed)."
+      ],
+      "tags": [
+        "feature",
+        "chat",
+        "mcp",
+        "parsing"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Pure tokenizer and usage formatter in one source module, with explicit but nontrivial quote/overflow semantics and no I/O or security decisions."
+      },
+      "contextFiles": [
+        "packages/nax-agent/src/mcp/types.ts",
+        "packages/nax/src/tui/chat/slash-commands.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/tui/chat/mcp-prompt-args.ts",
+        "packages/nax/test/unit/tui/chat/mcp-prompt-args.test.ts"
+      ],
+      "suggestedCriteria": [
+        "parsePromptArgs(' \t\n ', []) returns { ok: true, args: {} }.",
+        "parsePromptArgs('a\"b c', [file req, focus opt]) returns args { file: 'a\"b', focus: 'c' }.",
+        "parsePromptArgs('a.ts\tbe\nstrict', [file req, focus opt]) returns focus 'be\nstrict'."
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-007",
+      "title": "Prepare one validated MCP prompt send or a refusal notice",
+      "description": "**Goal** — Compose fresh prompt discovery, safe-name admission, positional arguments, one get, media rendering and envelope construction into the screen's prepare step.\n\n**Motivation** — MCP servers also publish prompts: named, parameterised messages (\"review this file\", \"summarise this ticket\") meant to be picked by a person.\n\n**Approach** — Send preparation (US-007)\n\nNew module `packages/nax/src/tui/chat/mcp-prompt-send.ts` (US-007) holds `prepareMcpPromptSend`:\n\n- `prepareMcpPromptSend(input: { serverId; prompt; rest; prompts: ChatMcpPrompts; cwd; model; acceptsImages: () => Promise<boolean> }): Promise<{ message: string; images: readonly ImageAttachment[] } | { notice: string }>`. Steps, each failure a `notice` and nothing sent (`<line>` = `/<serverId>:<prompt>`):\n  1. `prompts.entries(serverId, cwd)`; `undefined` → `prompt <line> not sent: MCP server \"<serverId>\" listed no prompts`.\n  2. The entry whose `name` equals `prompt`; none, or a name with whitespace, `\"` or a control character → `prompt <line> not sent: no prompt \"<prompt>\" on MCP server \"<serverId>\"`.\n  3. `parsePromptArgs`; `ok: false` → the notice is `promptUsage(...)`.\n  4. `prompts.get(serverId, cwd, prompt, args)`; `ok: false` → `prompt <line> not sent: <reason's first line, cut to 200 characters>`.\n  5. `acceptsImages()` is called only when a message has an image part; a rejection reads as `false`.\n  6. `renderMcpPrompt`; an empty body (no messages, or only empty text) → `prompt <line> not sent: the prompt returned no content`; a body longer than `MENTION_TOTAL_MAX_CHARS` characters → `prompt <line> not sent: the prompt is longer than <MENTION_TOTAL_MAX_CHARS> characters`.\n  7. `{ message: buildMcpPromptMessage({ server, name: prompt, args: rest.trim(), body }), images }`.\n  A rejection anywhere (a host that broke the never-rejects contract) → `prompt <line> not sent: <error message>`.\n\n**Scope** — In: create mcp-prompt-send.ts and mcp-prompt-send.test.ts, consuming ChatMcpPrompts (US-003), render/build (US-004), parsePromptArgs/promptUsage (US-006), and MENTION_TOTAL_MAX_CHARS. No existing files are modified. Out: implementing those upstream interfaces, actual screen send/noteUserTurn/dispatch (US-008), transcript row (US-005), menu index and discovery lifecycle (US-009). Audio parts attached as audio: they are always a text note. A prompt name containing whitespace, `\"` or a control character: never offered and never run. A transfer cap on a `prompts/get` answer: the whole answer is received before the `MENTION_TOTAL_MAX_CHARS` check refuses an oversized body.\n\n**Interface** — `prepareMcpPromptSend(input: { serverId; prompt; rest; prompts: ChatMcpPrompts; cwd; model; acceptsImages: () => Promise<boolean> }): Promise<{ message: string; images: readonly ImageAttachment[] } | { notice: string }>`. serverId, prompt, rest, cwd and model are strings; do not weaken the upstream readonly argument/result types.\n\nFailure handling: a server failing entries' chat gate yields undefined and the listed-no-prompts notice, with nothing sent. `offers no prompts to this chat` reaches the person only when the gate passes at entries and fails at get. Unknown names, bad arguments and too-long bodies return notices without sends. Refused image parts become notes and the prompt is still sent.\n\nValidation defaults: serverId docs, prompt review, cwd /w, model m1, prompts.ids ['docs']; entries resolves [{ name: 'review', arguments: [{ name: 'file', required: true }, { name: 'focus', required: false }] }]; get resolves { ok: true, result: { messages: [{ role: 'user', content: { type: 'text', text: 'Review it' } }] } }. Use spies to assert exact calls and zero get calls for refused unsafe names/args. Run-time entries is fresh on every invocation, not the menu's cached listing. For get/result-path ACs supply rest ' a.ts' unless the AC explicitly exercises another argument line, so required-argument validation does not mask the branch under test. The screen owns sending: this helper only returns preparation or notice. Static validation uses typecheck/check:all.",
+      "acceptanceCriteria": [
+        "[unit] prepareMcpPromptSend with rest ' a.ts' calls prompts.get once with 'docs', '/w', 'review' and { file: 'a.ts' }.",
+        "[unit] prepareMcpPromptSend with rest ' a.ts' returns message equal to buildMcpPromptMessage({ server: 'docs', name: 'review', args: 'a.ts', body: 'Review it' }).",
+        "[unit] prepareMcpPromptSend with rest '' returns notice 'usage: /docs:review <file> [focus]'.",
+        "[unit] prepareMcpPromptSend with entries resolving undefined returns notice 'prompt /docs:review not sent: MCP server \"docs\" listed no prompts'.",
+        "[unit] prepareMcpPromptSend for prompt nope returns notice 'prompt /docs:nope not sent: no prompt \"nope\" on MCP server \"docs\"'.",
+        "[unit] prepareMcpPromptSend for prompt a\"b, with entries listing a prompt named a\"b, returns notice 'prompt /docs:a\"b not sent: no prompt \"a\"b\" on MCP server \"docs\"'.",
+        "[unit] prepareMcpPromptSend for a prompt whose listed name contains the control character U+0007 returns a notice starting with 'prompt /docs:'.",
+        "[unit] prepareMcpPromptSend with get resolving { ok: false, reason: 'boom\nmore' } returns notice 'prompt /docs:review not sent: boom'.",
+        "[unit] prepareMcpPromptSend with get resolving { ok: true, result: { messages: [] } } returns notice 'prompt /docs:review not sent: the prompt returned no content'.",
+        "[unit] prepareMcpPromptSend with get resolving a text message of MENTION_TOTAL_MAX_CHARS + 1 characters returns a notice starting with 'prompt /docs:review not sent: the prompt is longer than'.",
+        "[unit] prepareMcpPromptSend with a text-only result does not call acceptsImages.",
+        "[unit] prepareMcpPromptSend with a result carrying one PNG image part and acceptsImages resolving true returns images with that one image.",
+        "[unit] prepareMcpPromptSend with a result carrying one PNG image part and acceptsImages rejecting returns a message containing 'not attached: m1 cannot read images'.",
+        "[unit] prepareMcpPromptSend with entries rejecting new Error('x') returns notice 'prompt /docs:review not sent: x'.",
+        "[unit] prepareMcpPromptSend for prompt a\\u0007b, with entries listing a prompt with that name, does not call get.",
+        "[unit] When entries passes the chat gate but get resolves { ok: false, reason: 'MCP server \"docs\" offers no prompts to this chat' } because the gate now fails, prepareMcpPromptSend returns notice 'prompt /docs:review not sent: MCP server \"docs\" offers no prompts to this chat'."
+      ],
+      "tags": [
+        "feature",
+        "chat",
+        "mcp",
+        "security"
+      ],
+      "dependencies": [
+        "US-003",
+        "US-004",
+        "US-006"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "One bounded preparation module composes existing upstream helpers without new lifecycle state; strict TDD protects unsafe-name rejection before server-controlled names enter unescaped envelope attributes with user-message authority."
+      },
+      "contextFiles": [
+        "packages/nax/src/chat/chat-mcp.ts",
+        "packages/nax/src/chat/mcp-prompt-message.ts",
+        "packages/nax/src/chat/mentions/types.ts",
+        "packages/nax/src/tui/chat/mcp-prompt-args.ts",
+        "packages/nax/src/tui/chat/mention-send.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/tui/chat/mcp-prompt-send.ts",
+        "packages/nax/test/unit/tui/chat/mcp-prompt-send.test.ts"
+      ],
+      "suggestedCriteria": [
+        "When get returns an ok:false reason of 201 characters on its first line, prepareMcpPromptSend includes only the first 200 characters of that reason in its notice.",
+        "When the listed prompt name contains whitespace, prepareMcpPromptSend returns the no-prompt notice without calling get.",
+        "When get resolves only empty text messages, prepareMcpPromptSend returns the no-content notice.",
+        "When a rendered body is exactly MENTION_TOTAL_MAX_CHARS characters, prepareMcpPromptSend returns a prepared message rather than the too-long notice."
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-008",
+      "title": "Dispatch /server:prompt through the chat screen's send preparation",
+      "description": "**Goal** — Recognize native MCP slash invocations only after existing command/skill winners and send them through the existing turn slot with prompt preparation.\n\n**Motivation** — Claude Code offers them as slash commands; nax chat already runs skills and catalog commands as `/name`, so prompts join the same surface.\n\n**Approach** — Dispatch and screen wiring (US-008)\n\n`SlashOutcome` (`packages/nax/src/tui/chat/slash-commands.ts`) gains `{ kind: \"mcp-prompt\"; serverId: string; prompt: string; rest: string }`. `catalogCommand`, after the catalog command and skill lookups miss and before `unknown command`, returns that outcome when `host.mcp?.prompts` is present, the command name contains `:`, the part before the FIRST `:` is in `prompts.ids`, and the part after is not empty. Built-ins are matched earlier by the `switch`, and the catalog lookups run first, so ruling 2 holds without a new check. On an ACP brain `acpDispatch` forwards every non-built-in line as typed before this is reached (unchanged).\n\n`ChatApp.runCommand` (`packages/nax/src/tui/chat/ChatApp.tsx`, US-008) narrows `outcome.kind === \"mcp-prompt\"` BEFORE the existing catalog-command fall-through (which destructures `{ name, template, rest }`) and calls `sendTurn({ message: \"/<serverId>:<prompt><rest>\" }, prepare)`, where `prepare` calls `prepareMcpPromptSend` with the screen's `cwd`, `host.current().model` and `host.acceptsImages` (absent → `false`), returns a `notice` as is, and on success calls `noteUserTurn()` and returns `{ message, images }`.\n\nUser ruling 2: **Name clash.** Built-ins win, then catalog commands and skills (including plugin-qualified `/<plugin>:<name>`), then MCP prompts. A prompt whose `server:prompt` name a built-in or catalog entry answers is unreachable and has no menu row.\n\n**Scope** — In: extend SlashOutcome/catalogCommand and narrow it in ChatApp.runCommand; create chat-app-mcp-prompts.test.tsx with slash-outcome and mounted-screen tests. Consume US-007's preparation and US-005's row, not a second implementation. Preserve the typed rest and existing sendTurn/title/image/queue behavior. Out: helper/render/parser implementations belong to preceding stories, mount-time prompt index and menu items to US-009. A prompt name containing whitespace, `\"` or a control character: never offered and never run. MCP prompts on an ACP brain, in `nax agents run`, the ACP agent, koda, or any surface other than the nax chat TUI. `/help` overlay counts or rows for MCP prompts. Prompts whose `server:prompt` name a built-in, catalog command or skill already answers (ruling 2): unreachable by design.\n\n**Interface** — Add the exact union variant `{ kind: \"mcp-prompt\"; serverId: string; prompt: string; rest: string }`; call `prepareMcpPromptSend(input: { serverId; prompt; rest; prompts: ChatMcpPrompts; cwd; model; acceptsImages: () => Promise<boolean> }): Promise<{ message: string; images: readonly ImageAttachment[] } | { notice: string }>` from US-007.\n\nValidation context: native runSlashCommand host has mcp.prompts.ids ['docs'] and an empty catalog unless specified. Screen host prompts.entries resolves review with required file, and get returns one user text Review it. Mount ChatApp using the established Ink/React act pattern, type and submit /docs:review a.ts and inspect host.send's actual message, image attachments and drawn row. Refusals draw notices and send nothing. Do not call host.send directly from slash dispatch or increment noteUserTurn before preparation succeeds. typecheck/check:all are static validation; screen tests run under test:ui.",
+      "acceptanceCriteria": [
+        "[unit] runSlashCommand for /docs:review a.ts returns { kind: 'mcp-prompt', serverId: 'docs', prompt: 'review', rest: ' a.ts' }.",
+        "[unit] runSlashCommand for /docs:review when the catalog's findCommand('docs:review') returns a command returns the command outcome.",
+        "[unit] runSlashCommand for /docs:review when the catalog's findSkill('docs:review') returns a skill returns a send outcome.",
+        "[unit] runSlashCommand for /other:review shows 'unknown command /other:review'.",
+        "[unit] runSlashCommand for /docs: shows 'unknown command /docs:'.",
+        "[integration] Typing /docs:review a.ts and pressing return makes host.send receive buildMcpPromptMessage({ server: 'docs', name: 'review', args: 'a.ts', body: 'Review it' }).",
+        "[integration] After that send, the transcript draws a row containing 'MCP prompt docs:review'.",
+        "[integration] Typing /docs:review and pressing return draws the notice 'usage: /docs:review <file>', and host.send is not called.",
+        "[integration] With entries resolving undefined (the server failed the gate), typing /docs:review a.ts and pressing return draws the notice 'prompt /docs:review not sent: MCP server \"docs\" listed no prompts', and host.send is not called.",
+        "[integration] With get resolving one user image part (a valid PNG) and host.acceptsImages resolving true, typing /docs:review a.ts and pressing return makes host.send receive exactly one image."
+      ],
+      "tags": [
+        "feature",
+        "chat",
+        "tui",
+        "mcp"
+      ],
+      "dependencies": [
+        "US-005",
+        "US-007"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Two existing modules gain a union variant and an early prepare/send branch using the current turn slot; ordinary TDD and mounted-screen assertions cover integration while authorization remains owned by US-003 and validation by US-007."
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/slash-commands.ts",
+        "packages/nax/src/tui/chat/ChatApp.tsx",
+        "packages/nax/src/tui/chat/mcp-prompt-send.ts",
+        "packages/nax/test/ui/chat/slash-commands.test.tsx",
+        "packages/nax/test/ui/chat/chat-app-resource-mentions.test.tsx"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/ui/chat/chat-app-mcp-prompts.test.tsx"
+      ],
+      "suggestedCriteria": [
+        "On an ACP brain, runSlashCommand for /docs:review a.ts returns a send outcome whose message is the typed line unchanged, without invoking local prompts.entries or prompts.get.",
+        "runSlashCommand for /docs:review:strict a.ts returns an mcp-prompt outcome whose prompt is review:strict.",
+        "When host.acceptsImages is absent and the prompt result contains an image, the screen sends a text note stating that its current model cannot read images, without image attachments.",
+        "When a plugin-qualified skill answers docs:review, submitting /docs:review uses that skill rather than prompts.get."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/src/tui/chat/slash-commands.ts",
+          "reason": "`SlashOutcome` gains `mcp-prompt`; `catalogCommand` returns it before `unknown command`."
+        },
+        {
+          "path": "packages/nax/src/tui/chat/ChatApp.tsx",
+          "reason": "`runCommand` narrows the `mcp-prompt` outcome before the catalog-command fall-through and sends it through `sendTurn` with a prepare step."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-009",
+      "title": "Discover gated MCP prompts at mount and list precedence-safe slash rows",
+      "description": "**Goal** — Build a sequential, disposable mount-lifetime prompt index and append safe, unshadowed native prompt items to the slash menu.\n\n**Motivation** — Claude Code offers them as slash commands; nax chat already runs skills and catalog commands as `/name`, so prompts join the same surface.\n\n**Approach** — Menu rows (US-009)\n\nNew module `packages/nax/src/tui/chat/mcp-prompt-index.ts`:\n`createMcpPromptIndex(prompts: ChatMcpPrompts | undefined, workdir: string, onChange: () => void): { rows(): readonly McpPromptRow[]; dispose(): void }`\nwith `McpPromptRow = { serverId: string; prompt: McpPromptInfo }`. On creation it lists the servers ONE AFTER ANOTHER in `ids` order (the next `entries` call only after the previous settled), so this index has at most one listing in flight (the 2b-i resource index runs its own sequence beside it). Each listing that resolves a list is kept for the index's lifetime and calls `onChange` once; `undefined` or a rejection keeps no rows for that server and is not retried (the run path asks the server again). `rows()` returns the kept rows, servers in `ids` order, each server's prompts in its order. Listing at mount is intended (the menu must have rows before anyone types `/`); each listing may connect its server. The index also has `dispose()`: after it, a listing that settles keeps no rows and calls no `onChange`, and no further server is listed. `ChatApp` disposes the index on unmount.\n\n`slashMenuItemsForModel(catalog, model, promptRows = [])` (`packages/nax/src/tui/chat/slash-menu.ts`) appends, after the catalog items and only when the brain is not ACP, one item per row whose name `<serverId>:<prompt.name>` is not a built-in, `catalog.findCommand(name)` and `catalog.findSkill(name)` are both `undefined`, and `prompt.name` has no whitespace, `\"` or control character. The item's description is `(mcp prompt) <description>`, or `(mcp prompt)` when the description is absent or blank, through the same `displayText` the catalog items use. `ChatApp` creates the index once per mount with `host.mcp?.prompts` and the screen's `cwd`, keeps a counter state that `onChange` bumps, and passes `index.rows()` into the menu memo, whose dependencies gain the counter.\n\n**Scope** — In: new mcp-prompt-index.ts; optional promptRows parameter and filtering in slash-menu.ts; mount-lifetime index/counter/memo wiring and unmount disposal in ChatApp; new unit index and mounted-screen menu tests. Consume ChatMcpPrompts.entries from US-003 and name precedence from US-008. Out: run-time retrieval/preparation and dispatch belong to US-007/008, provider gating to US-003; do not change the resource index or copy its retries. Argument completion (`completion/complete`) and any argument picker: arguments are typed positionally. `notifications/prompts/list_changed`: the menu keeps the listing it made when the chat opened; the run path asks the server again each time. Retrying a menu listing that failed or timed out: that server has no menu rows until the next chat start. MCP prompts on an ACP brain, in `nax agents run`, the ACP agent, koda, or any surface other than the nax chat TUI. `/help` overlay counts or rows for MCP prompts. A prompt name containing whitespace, `\"` or a control character: never offered and never run. Prompts whose `server:prompt` name a built-in, catalog command or skill already answers (ruling 2): unreachable by design.\n\n**Interface** — `createMcpPromptIndex(prompts: ChatMcpPrompts | undefined, workdir: string, onChange: () => void): { rows(): readonly McpPromptRow[]; dispose(): void }`; `McpPromptRow = { serverId: string; prompt: McpPromptInfo }`; `slashMenuItemsForModel(catalog, model, promptRows = [])`. Preserve the existing two-argument menu calls through the empty-array default.\n\nValidation context: default prompts.ids ['docs'], entries and onChange spies, workdir /w. row(name, description?) means { serverId: 'docs', prompt: { name, description, arguments: [] } }. Use controllable promises for sequential ordering, no callbacks/next-server listings after disposal, and rejection behavior without sleeps. Menu tests must exercise catalog lookup precedence (including qualified entries), name rejection and displayText sanitization. Screen tests mount ChatApp, wait for listing, type /doc and inspect the real menu. entries must be called at mount before any typing; the index must not refresh when the query changes. Static gates are typecheck/check:all and screen tests run under test:ui.",
+      "acceptanceCriteria": [
+        "[unit] Creating createMcpPromptIndex(prompts, '/w', onChange) calls entries('docs', '/w') once.",
+        "[unit] With ids ['docs', 'tickets'], creating the index calls entries for docs only; entries for tickets is called once after the docs listing settles.",
+        "[unit] Before entries settles, rows() returns [].",
+        "[unit] After entries resolves [{ name: 'review', arguments: [] }], rows() returns [{ serverId: 'docs', prompt: { name: 'review', arguments: [] } }].",
+        "[unit] After entries resolves a list, onChange has been called exactly once.",
+        "[unit] When entries resolves undefined, onChange is not called.",
+        "[unit] When entries rejects, rows() returns [].",
+        "[unit] With prompts undefined, rows() returns [].",
+        "[unit] When dispose() is called before entries resolves a list, onChange is not called and rows() returns [].",
+        "[unit] slashMenuItemsForModel(undefined, 'm1', [row('review', 'Review a file')]) ends with the item { name: 'docs:review', description: '(mcp prompt) Review a file' }.",
+        "[unit] [row('review')] yields an item whose description is '(mcp prompt)'.",
+        "[unit] A row whose docs:review the catalog's findCommand answers yields no '(mcp prompt)' item.",
+        "[unit] A row whose docs:review the catalog's findSkill answers yields no '(mcp prompt)' item.",
+        "[unit] [row('re view')] yields no '(mcp prompt)' item.",
+        "[unit] [row('a\"b')] yields no '(mcp prompt)' item.",
+        "[unit] A row whose name contains the control character U+0007 yields no '(mcp prompt)' item.",
+        "[unit] [row('review', '\\u001b[31mred')] yields a description with no escape character.",
+        "[unit] slashMenuItemsForModel for a valid acp: model such as 'acp:codex', with [row('review')], returns no '(mcp prompt)' item.",
+        "[integration] When ChatApp is mounted with a host whose mcp.prompts has ids ['docs'] and an entries spy resolving [{ name: 'review', description: 'Review a file', arguments: [] }], after the listing resolves, typing /doc draws a menu row docs:review with '(mcp prompt) Review a file'.",
+        "[integration] In the same setup, entries was called once at mount, before anything was typed.",
+        "[unit] With promptRows omitted, slashMenuItemsForModel(catalog, 'm1') returns the same ordered items as slashMenuItems({ catalog }), preserving the existing native built-in and catalog menu for two-argument callers."
+      ],
+      "tags": [
+        "feature",
+        "chat",
+        "tui",
+        "mcp"
+      ],
+      "dependencies": [
+        "US-003",
+        "US-008"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "A new sequential async index must coordinate settlement/disposal with React mount, memo invalidation and menu precedence across three modules; lite isolation is sufficient because it consumes US-003's authorization rather than implementing access control."
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/slash-menu.ts",
+        "packages/nax/src/tui/chat/ChatApp.tsx",
+        "packages/nax/src/chat/mentions/mention-resource-index.ts",
+        "packages/nax/test/ui/chat/slash-menu-winners.test.tsx",
+        "packages/nax/test/ui/chat/slash-menu-acp.test.tsx"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/tui/chat/mcp-prompt-index.ts",
+        "packages/nax/test/unit/tui/chat/mcp-prompt-index.test.ts",
+        "packages/nax/test/ui/chat/slash-menu-mcp-prompts.test.tsx"
+      ],
+      "suggestedCriteria": [
+        "When the index is disposed while docs is in flight, tickets is never listed after docs settles.",
+        "When docs resolves undefined or rejects, tickets is still listed next in ids order.",
+        "When rows() is read repeatedly after a failed listing, entries is not called again.",
+        "When entries resolves [], onChange is called once and rows() returns [].",
+        "When a prompt description is whitespace-only, its slash item description is '(mcp prompt)' without a trailing space.",
+        "When listings return multiple prompts from multiple servers, rows() preserves server ids order and each server's prompt order."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/src/tui/chat/slash-menu.ts",
+          "reason": "`slashMenuItemsForModel` takes an optional third `promptRows` argument and appends the prompt items."
+        },
+        {
+          "path": "packages/nax/src/tui/chat/ChatApp.tsx",
+          "reason": "creates the prompt index once per mount and feeds its rows and change counter into the menu memo."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-010",
+      "title": "Document native chat MCP prompt commands and record both package changes",
+      "description": "**Goal** — Describe /server:prompt in the chat/MCP guides and record the connection, pool, type and TUI additions in both Unreleased changelogs.\n\n**Motivation** — Claude Code offers them as slash commands; nax chat already runs skills and catalog commands as `/name`, so prompts join the same surface.\n\n**Approach** — US-010: docs and changelogs\n\nThe chat and MCP guides describe /server:prompt; both changelogs record the change.\n\n- `docs/guides/chat.md` — the Skills, commands and subagents section gains a /server:prompt [args] entry: runs one MCP prompt, positional arguments, which servers qualify, the menu rows, name precedence.\n- `docs/guides/mcp-and-interception.md` — a prompts paragraph after the resources section: gate, what is sent, image handling.\n- `packages/nax-agent/CHANGELOG.md` — under the Unreleased heading, an Added entry: MCP prompts on the connection and the pool, and the exported prompt types.\n- `packages/nax/CHANGELOG.md` — under the Unreleased heading, an Added entry: /server:prompt MCP prompt commands in nax chat.\n\n**Scope** — In: only the four existing documentation/changelog files above; no files are created. Out: runtime source, tests, API snapshots and implementations belong to US-001 through US-009. No release/version bump, argument completion, menu refresh notifications, help overlay changes, or ACP prompt feature is introduced.\n\n**Interface** — User invocation: `/server:prompt [args]`; transcript envelope: `<mcp-prompt server=\"<server>\" name=\"<name>\">`. There is no new code interface in this story.\n\nExplain native-chat-only scope, attached/prompts-capable servers and the requirement that the chat's provider offers at least one of the server's own non-builtin tools after lock/allowedTools filtering; resource built-ins alone do not qualify. Positional arguments support double-quoted tokens, the last argument takes the rest when needed, and missing required values produce usage without a send. All server messages become one user turn, assistant content is labeled, the transcript is compact/expandable, and refused image attachments become notes rather than refusing the text. Precedence is built-ins, then catalog commands and skills (including plugin-qualified names), then MCP prompts. Menu listings are taken at chat open; invocation re-lists, rather than using stale cached menu data. No-test: documentation only; no code loads these files. Review the changed text against the implemented behavior and the explicit review ACs.",
+      "acceptanceCriteria": [
+        "[review] docs/guides/chat.md, under ## Skills, commands and subagents, has a /server:prompt [args] entry stating that it runs one MCP prompt with positional arguments.",
+        "[review] The same entry in docs/guides/chat.md states that only servers whose own tools the agent may call offer prompts, and that built-ins and catalog commands win a name clash.",
+        "[review] docs/guides/mcp-and-interception.md has a prompts paragraph after the resources section stating that image parts are attached when the model reads images and noted otherwise.",
+        "[review] packages/nax-agent/CHANGELOG.md has an entry in the Unreleased Added list for MCP prompts on the connection and the pool and the exported prompt types.",
+        "[review] packages/nax/CHANGELOG.md has an entry in the Unreleased Added list for /server:prompt MCP prompt commands in nax chat.",
+        "[review] The /server:prompt entry in docs/guides/chat.md states that a missing required positional argument shows usage without sending a turn."
+      ],
+      "tags": [
+        "feature",
+        "documentation",
+        "changelog",
+        "mcp"
+      ],
+      "dependencies": [
+        "US-001",
+        "US-002",
+        "US-003",
+        "US-004",
+        "US-005",
+        "US-006",
+        "US-007",
+        "US-008",
+        "US-009"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "simple",
+        "testStrategy": "no-test",
+        "reasoning": "Four bounded text updates across root docs and both packages, reviewed against the completed capability without runtime changes.",
+        "noTestJustification": "Documentation and changelog edits only; no runtime code loads these four files and no behavior changes in this story. The binding spec explicitly requires this separate documentation story with review-only ACs."
+      },
+      "contextFiles": [
+        "docs/guides/chat.md",
+        "docs/guides/mcp-and-interception.md",
+        "packages/nax-agent/CHANGELOG.md",
+        "packages/nax/CHANGELOG.md"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "docs/guides/chat.md",
+          "reason": "the Skills, commands and subagents section gains a /server:prompt [args] entry: runs one MCP prompt, positional arguments, which servers qualify, the menu rows, name precedence."
+        },
+        {
+          "path": "docs/guides/mcp-and-interception.md",
+          "reason": "a prompts paragraph after the resources section: gate, what is sent, image handling."
+        },
+        {
+          "path": "packages/nax-agent/CHANGELOG.md",
+          "reason": "under the Unreleased heading, an Added entry: MCP prompts on the connection and the pool, and the exported prompt types."
+        },
+        {
+          "path": "packages/nax/CHANGELOG.md",
+          "reason": "under the Unreleased heading, an Added entry: /server:prompt MCP prompt commands in nax chat."
+        }
+      ],
+      "workdirSource": "defaulted"
+    }
+  ],
+  "analysis": "This is an additive enhancement to existing MCP resources and native chat, not a greenfield subsystem. Goal: a native nax chat user invokes /server:prompt with positional arguments, retrieves one fresh MCP prompt and sends all returned messages as ONE user turn in a persistent <mcp-prompt> envelope, with supported images carried as actual attachments. Completion means the complete connection-to-pool-to-chat-to-TUI path, compact live/resumed transcript rows, precedence-safe menu discovery, notices without sends on failures, and both guides/changelogs. Discovery used direct Read/Grep because codebase-memory MCP tools were unavailable; references below are repository-root relative. No implementation or test execution was performed during PRD drafting.\n\nArchitecture and conventions: docs/architecture/ARCHITECTURE.md:9 indexes the engineering rules; :159 documents the 600-line hard source limit and function/DI conventions. nax-agent is Node-compatible TypeScript with #src imports and explicit .ts relative source extensions; nax is Bun/React/Ink with @/ aliases. MCP remains isolated behind @nathapp/nax-agent/mcp (packages/nax-agent/src/mcp/index.ts:1), never loaded from the root entry. Import ImageAttachment and existing image validation/constants from @nathapp/nax-agent, but prompt types from its /mcp entry. Add no dependency, new transport, lock schema or release/version changes. The binding ten-story graph is retained; US-010 genuinely spans packages and root docs and therefore omits workdir. The explicit docs story overrides generic prohibitions on documentation-only stories.\n\nUS-001 connection findings: packages/nax-agent/src/mcp/types.ts:89 defines McpResourceCallOptions and :94 defines McpConnection, whose optional resources flag/list/read demonstrate backward-compatible optional prompt members. packages/nax-agent/src/mcp/connect.ts:283 opens the client, :361 builds bypass-cache resource options, :392 lists resource pages through the SDK, :421 maps SDK request timeouts and :433 wraps errors retaining causes; :441 liveConnection owns capability flags, closed-state checks and verbs. It is currently 478 lines, so put SDK content mapping in new prompt-content.ts and avoid crossing 600 lines. listPrompts must use SDK pagination without a cursor and bypass cache even if ttlMs is present; getPrompt is a single non-cacheable request using plain signal/timeout options. Use SDK-typed content only inside this layer, preserve message order/roles and description, keep image base64 intact, reduce audio/blob payloads to decoded byte counts. packages/nax-agent/src/mcp/server-types.ts:38 is the server-layer connection, and server-connect.ts:118 forwards optional resource verbs with its own timeout signal; extend the same pattern rather than introducing SDK dependencies above connect.ts. Missing shared prompt verbs require exact McpCallError reasons. packages/nax-agent/test/helpers/mcp-servers.ts:60 defines InMemoryFixture, :86 FixtureResources, :94 inMemoryServer and :160 resource handlers: add the optional SIXTH parameter so the existing five arguments keep their meaning, advertise prompts only when given, and record prompt calls in arrival order. Existing coverage to mirror: packages/nax-agent/test/unit/mcp/connect-resources.test.ts:29 cleans up fixtures and restores _mcpTransportDeps.create, :49 connects a fresh in-memory fixture; create connect-prompts.test.ts with the same seam and cleanup.\n\nUS-002 pool findings: packages/nax-agent/src/mcp/pool.ts:58 exposes optional resource interfaces, :186 constructs the pool, :425 entry memoizes connections by server/workdir, and :447 spreads resource operations before tool-call replay machinery. New pool-prompts.ts must reach the same entry only and must never call the tool replay path or re-dispatch getPrompt. pool.ts is 545 lines, so isolate deadlines/results in the new module. packages/nax-agent/src/mcp/pool-resources.ts:158 listEntries races a single verb with cancellableDelay and aborts its timer in finally; :181 creates operations and :239 converts all structured-list failures to undefined. packages/nax-agent/src/mcp/delay.ts:2 clears timers/listeners on abort. Preserve connection receivers with call when taking optional methods off objects. For prompt get, distinguish unavailable, no capability/verb, redacted rejection and deadline in the specified order; no transfer/byte cap is added here. Reuse redactMcpReason before any downstream truncation. packages/nax-agent/test/helpers/mcp-pool-fakes.ts:27 provides fakeConnection without new members; extend per test with Object.assign, as packages/nax-agent/test/unit/mcp/pool-resource-entries.test.ts:74 does. That test's :11 describes the real connection integration seam using inMemoryServer and _mcpTransportDeps.create. Existing index.ts:25 exports McpPool and :44 exports connection types; export exactly the six new requested prompt types, including McpPromptAnswer from pool-prompts.ts, and regenerate api/nax-agent.api.txt with bun run api:update. Do not introduce root-entry MCP exports or export internal seams.\n\nUS-003 gate findings: packages/nax/src/chat/chat-mcp.ts:45 defines ChatMcpState, :65 ChatMcpResources, :86 _chatMcpDeps, :135 offersBuiltinResource, :157 createChatResources, and :203 createChatMcp. It merges config/catalog servers, excludes disabled/reserved ids, attaches catalog servers only when locked, freezes the chat's lock and builds one pool/providers set (:209-248). resources appears only when that pool exists (:250-256); prompts must have exactly the same presence and attached-id order. DO NOT reuse offersBuiltinResource: that function requires a particular builtin:true resource tool, whereas prompt authorization requires ANY tool whose builtin is NOT true from the matching server provider, recomputed on every entries/get call. packages/nax-agent/src/mcp/provider.ts:115 tools applies the pinned lock (:134-152), then allowedTools (:155-156), builds serverTools without builtin (:161-184) and appends built-in resource tools (:188-196). Reading that final provider result preserves both lock and allowedTools without changing 2a's rules or reimplementing authorization. Pool capability checks supply the separate prompts-advertisement requirement. Missing providers, rejections, empty/builtin-only results, unattached ids and missing optional pool methods fail closed without pool dispatch. Never-reject contracts must also guard broken pool hosts. packages/nax/src/chat/index.ts:67 re-exports ChatMcp types; add ChatMcpPrompts there. packages/nax/test/unit/chat/chat-mcp-resources.test.ts:15 restores _chatMcpDeps, :110 builds spy pools and :129 installs provider stubs; use both stubs and the real provider/lock seam to prove no-tool lock rejection and admitted-tool acceptance. This is access control over server-written text impersonating a user, so US-003 uses strict three-session-tdd.\n\nUS-004/005 rendering and persistence findings: packages/nax/src/chat/skill-invocation.ts:12 parses skill envelopes with endsWith/lastIndexOf delimiters, preserving embedded closing text; new MCP parser must instead match its own exact first-line header and last closing delimiter, not parse XML or split at the first close. packages/nax-agent/src/session/image-input.ts:3 lists PNG/JPEG/GIF/WebP, :5 sets the count to 10, :7 per-image cap 5_242_880 base64 chars, :10 aggregate cap 20_971_520, and :37 validates attachments without decoding image formats. Reuse these contracts, respecting the specified per-image decision order, attachment-relative numbering and successful-attachments-only aggregate accounting. Server assistant messages stay text under [assistant], not separate assistant/model turns. Blob/audio notes contain metadata only. packages/nax/src/chat/mentions/types.ts:71 sets MENTION_TOTAL_MAX_CHARS to 400_000; reject oversized rendered bodies after receiving the whole answer, not by truncation or a wire cap. packages/nax/src/tui/chat/transcript-model.ts:31 defines the skill union member; adding optional origin preserves all old rows. mention-send.ts:145 sentEntries first recognizes background notices, then skills (:154), then mentions; insert MCP detection immediately after skills and reuse its imageRows (:105). history-replay.ts:60 calls the same sentEntries, so no store/schema migration or replay special case is necessary. layout.ts:191 skillLines reconstructs the typed slash line, computes line count and expands body; only the origin-dependent label changes. Preserve original skills' lack of origin and existing image/missing-slot rows. Existing tests include test/unit/tui/chat/mention-send.test.ts and layout-expansion.test.ts. New message/render tests must assert byte-exact envelopes, delimiter round-trips, media notes, image count and aggregate limits; new layout test must assert the collapsed MCP label and unchanged skill label.\n\nUS-006/007 argument/send findings: packages/nax/src/tui/chat/slash-commands.ts:122 parseSlashCommand preserves leading whitespace in rest but derives naive args with split; parsePromptArgs must consume rest, NOT those args. It needs token start offsets to implement overflow: only when token count exceeds declared argument count does the final declared argument capture the original substring, retaining quotes; otherwise quoted tokens are unquoted. Empty quoted values count as supplied, internal unquoted quotes are literal, and required checks depend on token presence rather than truthiness. New prepareMcpPromptSend composes listing, exact safe-name match, argument mapping, one get, conditional image capability probing, rendering/body limits and envelope building. The fresh run-time listing intentionally differs from the menu snapshot. Unsafe names cannot reach get. It returns notices, never a partial send; no turn count increment occurs on any refusal. Probe acceptsImages only for results containing image parts; rejection means false and does not refuse the text turn. Error-AS-DATA get reasons take only the first line, at most 200 characters; a host-contract rejection follows the separate catch rule. US-007 uses strict TDD for validating the server-authored user-message boundary; test spies must prove no get on bad args/names and exact call inputs.\n\nUS-008/009 dispatch, screen and discovery findings: slash-commands.ts:201 acpDispatch forwards non-built-ins verbatim before the native switch; :307 catalogCommand prioritizes commands then skills; :363 runSlashCommand owns the built-in switch. Add prompt matching only after both catalog lookups miss and split at the FIRST colon, preserving additional colons in the prompt name. catalog-qualified plugin names must retain precedence. packages/nax/src/tui/chat/ChatApp.tsx:688 runCommand currently falls through from handled variants to destructuring command-only fields (:717); narrow the new outcome BEFORE that destructure. sendTurn at :1227 owns the synchronous turn slot, async preparation, notice refusal (:1252), compact sentEntries (:1259), title and images delivery (:1220); use it unchanged, never send directly from slash dispatch or bypass queue ownership. Use screen cwd and live host.current().model at preparation time; absent acceptsImages means false. Call noteUserTurn only after successful preparation, as catalog expansion currently does (:728). ChatHost already exposes mcp via ChatResources (chat-host.ts:76) and an acceptsImages method (:513); extending ChatMcpState flows through existing host contracts without a new brain/store API. slash-menu.ts:104 currently takes catalog/model and appends only catalog items on native models, :88 displayText sanitizes/flattens untrusted text, and :37-59 define catalog/builtin winners. Add an optional promptRows parameter so existing callers keep their menu exactly. ChatApp.tsx:442 memoizes menu items by catalog/model; add a mount-lifetime index and change counter dependency, with unmount disposal. Existing resource index is actually packages/nax/src/chat/mentions/mention-resource-index.ts:43 (not a TUI resource-mention-index.ts): it starts sequential listings at mount, but :94 RETRIES failed listings on get. Do NOT copy that retry behavior: prompt index lists each server once only, has at most one listing in flight, never retries failed/undefined listings and stops after dispose, including settled-in-flight suppression. Its sequence is independent of the existing resource sequence. ACP never shows prompt rows and continues forwarding typed non-built-ins. Existing UI patterns are test/ui/chat/chat-app-resource-mentions.test.tsx:15-28 (typed host, Ink render, React act), slash-menu-winners.test.tsx:13-16 and slash-menu-acp.test.tsx; tests must mount the real screen and inspect host.send/message/images and visible rows, not just invoke a helper. packages/nax/package.json:58 runs these under bun run test:ui; they are separate from ordinary unit tests.\n\nUS-010 docs: docs/guides/chat.md:139 has Skills, commands and subagents, with native catalog command execution explained at :149. docs/guides/mcp-and-interception.md:212-220 explains the existing resource-tools gate; add the prompt paragraph after resources and clearly distinguish own-tool prompt eligibility from resource built-ins. packages/nax-agent/CHANGELOG.md:7 already has Unreleased / Added; packages/nax/CHANGELOG.md:11 starts Unreleased (its Added subsection may be below Removed). Update the Unreleased Added lists, not a historical release. Document positional quotes/final-rest arguments, native-only scope, prompt capability/own-tool gate, precedence including skills/plugin-qualified names, one-user-turn/assistant labels, compact expandable row and image fallback. No code reads these files, so the binding docs story is no-test.\n\nRisks/compatibility/migration: all three connection members, pool operations, state.prompts and skill.origin are optional to keep old embedders/fakes/callers source-compatible; createMcpPool/connectMcp always implement production members. Keep resource and tool behavior unchanged. Existing envelope parser, mention envelope and stored images remain untouched; resume gets the new presentation through shared sentEntries, without migration. No lock refresh or new lock format is required; an existing lock plus allowedTools decides admission. Main risks are a builtin-only server bypassing authorization, unredacted server errors, get retries, stale menu rows being trusted for execution, malformed envelope names, aggregate image budget mistakes, a new slash union member hitting command fall-through, and async listing callbacks after unmount. Test those boundaries before implementation; security-critical gate/error-redaction stories use strict isolated TDD. Regression tests must demonstrably fail against old code before they count. Per-package typecheck/check:all are pipeline validation, not feature ACs; US-002 also updates/checks the API snapshot and UI stories run test:ui. Follow package-specific test commands, never bare bun test, and do not run coverage inside a sandboxed nax session. No package version bumps, nax-ai or ACP package edits, provider gate/lock changes, new help-overlay rows or model API changes are part of this feature.\n\nRefine-pass audit: enumerated and checked every explicit spec AC in order: US-001 20/20, US-002 16/16, US-003 16/16, US-004 21/21, US-005 5/5, US-006 10/10, US-007 15/15, US-008 10/10, US-009 20/20, US-010 5/5, totaling 138 preserved assertions. Qualifiers retained include the unchanged pool answer, same transcript row, the integration transport-fixture comparison, valid image size fixture constraints, failed-gate parenthetical, and final-rest-as-typed parenthetical. The prior table-derived gate-change notice remains in US-007. Six audit criteria are appended, not substituted: existing fifth-argument fixture resource reads (US-001), legacy fake tool calls (US-002), unchanged resources.ids with an older pool (US-003), malformed-envelope user-row fallback (US-005), unchanged two-argument menu results (US-009), and documented missing-required-argument usage without a send (US-010). The revised 145 criteria are observable through calls/results/errors/frames, the explicitly required public type-use contract, or document review; every story now has a refusal/failure case. No unsupported future capability was removed. Clarified that ChatMcpState.prompts presence depends only on attachment while entries/get are individually gated; clarified preparation fixtures must supply required file args when testing get/result branches. A valid ACP model such as acp:codex is used for the menu refusal AC, matching packages/nax/test/ui/chat/slash-menu-acp.test.tsx:74 rather than a malformed bare acp: string. All spec-recommended contextFiles are already included within the five-file cap, no created file is its own context, and all expectedFiles match the spec creates lists. Binding dependencies, ids and workdirs remain unchanged. All ten feature-level out-of-scope items remain verbatim, with no story-local exclusion hoisted. Corrected US-006's inter-story boundary: rendering belongs to US-004, not US-007. Routing now uses medium/strict for standard pool and preparation adapters with credential or envelope-authority validation, medium/simple for the two-module screen wiring that consumes those contracts, and complex/lite for the new async menu index lifecycle; only actual access-control/redaction/unsafe-attribute-validation code retains strict isolation. No runtime implementation, test execution, or automated JSON parsing was performed during this documentation-only refine pass.",
+  "outOfScope": [
+    "Argument completion (`completion/complete`) and any argument picker: arguments are typed positionally.",
+    "`notifications/prompts/list_changed`: the menu keeps the listing it made when the chat opened; the run path asks the server again each time.",
+    "Retrying a menu listing that failed or timed out: that server has no menu rows until the next chat start.",
+    "MCP prompts on an ACP brain, in `nax agents run`, the ACP agent, koda, or any surface other than the nax chat TUI.",
+    "Audio parts attached as audio: they are always a text note.",
+    "A prompt name containing whitespace, `\"` or a control character: never offered and never run.",
+    "A transfer cap on a `prompts/get` answer: the whole answer is received before the `MENTION_TOTAL_MAX_CHARS` check refuses an oversized body.",
+    "Any change to the MCP lock format, `nax mcp lock`, 2a's provider gating, or the `<nax-mentions>` envelope.",
+    "`/help` overlay counts or rows for MCP prompts.",
+    "Prompts whose `server:prompt` name a built-in, catalog command or skill already answers (ruling 2): unreachable by design."
+  ],
+  "routingProfile": "native-codex-ds"
+}
