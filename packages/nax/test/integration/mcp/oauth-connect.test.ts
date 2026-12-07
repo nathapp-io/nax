@@ -217,7 +217,12 @@ describe("a signed-out server asks a person to sign in (US-008)", () => {
         request.path.startsWith("/authorize") ||
         request.path.startsWith("/token"),
     );
-    expect(signIn).toEqual([]);
+    // The decision is made by discovery, which is what the 401's challenge names: no sign-in step
+    // was started, and nothing was registered, browsed or exchanged.
+    const discovered = origin.requests.some((request) =>
+      request.path.startsWith("/.well-known/oauth-protected-resource"),
+    );
+    expect({ signIn, discovered }).toEqual({ signIn: [], discovered: true });
   });
 
   test("AC-8: a server that advertises no OAuth reports that it advertises none", async () => {
