@@ -19,7 +19,16 @@
  *
  * The listener is closed and the timer cleared on every exit path: success, failure, timeout, abort.
  * Nothing this command prints carries a code, a PKCE verifier, a token or a client secret — the
- * point of the store is that they go there and nowhere else.
+ * point of the store is that they go there and nowhere else. A reason is built to be printed: an
+ * authorization server's own error text is free-form (RFC 6749 §5.2), so it can arrive echoing the
+ * code back or carrying terminal control characters, and both are removed before it reaches the
+ * screen ({@link printableReason}).
+ *
+ * A login registers a client only when it has to. The store's client is reused when it was
+ * registered against this very redirect URI, and an explicitly configured public `clientId` wins
+ * outright — `{@link createStoreOAuthProvider}` decides that, and this module only stores what the
+ * sign-in ended up with, so a reused client keeps its registration and the entry's `redirectUri`
+ * always describes the URI it was signed in on.
  *
  * nax never opens a browser or listens on a port from a connection (`./oauth-hook`), the pool, chat
  * or `nax run`: signing in is this command's job, and a connection that needs a person says so.
@@ -46,6 +55,13 @@ const REDIRECT_PREFIX = "Redirect URI: ";
 
 /** How long a person has to finish signing in before the command gives up. */
 const DEFAULT_LOGIN_TIMEOUT_MS = 300_000;
+
+/** What a reason prints in place of a value that must never reach the terminal. */
+const REDACTED = "[redacted]";
+
+/** C0 and C1 control characters: a reason is one line of text, not a byte stream for the terminal. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control bytes are exactly what is stripped here.
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/g;
 
 /**
  * Injectable seams: tests stub the config and catalog, replace `openUrl` with a "browser" that
@@ -114,7 +130,7 @@ async function signInToServer(workdir: string, serverId: string, signal: AbortSi
   // port is known. `state` arrives with the provider, which needs that URI — and nothing can reach
   // the listener before the flow below is running, so the accessor is read at callback time.
   let expectedState = "";
-  const listener = listenForCallback(server, () => expectedState);
+  const listener = listenForCallback(serverId, server, () => expectedState);
   try {
     const provider = createStoreOAuthProvider({
       mode: "login",
@@ -141,11 +157,58 @@ async function signInToServer(workdir: string, serverId: string, signal: AbortSi
         serverId,
       });
     }
-    await auth(provider, { serverUrl: url, authorizationCode: callback.code, iss: callback.iss });
+    await redeemCode(provider, serverId, url, callback);
     await commitSignIn(provider, serverId, url, listener.redirectUri);
   } finally {
     listener.close();
   }
+}
+
+/**
+ * Redeem the code the callback carried. A refusal is this sign-in's failure, so the reason names
+ * the server and the cause rather than surfacing the SDK's own error, and it is printed only once
+ * the code and the PKCE verifier have been taken out of it: the server's `error_description` is
+ * free-form and may quote the code straight back.
+ */
+async function redeemCode(
+  provider: ReturnType<typeof createStoreOAuthProvider>,
+  serverId: string,
+  url: string,
+  callback: CallbackGrant,
+): Promise<void> {
+  try {
+    await auth(provider, { serverUrl: url, authorizationCode: callback.code, iss: callback.iss });
+  } catch (error) {
+    const reason = printableReason(`the authorization server would not exchange the code: ${errorMessage(error)}`, [
+      callback.code,
+      loginVerifier(provider),
+    ]);
+    throw signInFailure(serverId, reason);
+  }
+}
+
+/** The PKCE verifier this sign-in saved, when the SDK reached that step: a value no reason may carry. */
+function loginVerifier(provider: ReturnType<typeof createStoreOAuthProvider>): string | undefined {
+  try {
+    return provider.codeVerifier();
+  } catch {
+    // No verifier was saved for this flow, so there is nothing to take out of the reason.
+    return undefined;
+  }
+}
+
+/**
+ * A reason safe to print. Text from outside this module — an authorization server's own error
+ * description, or the `error` a callback was redirected with — is untrusted: it can quote the code
+ * back, and it can carry control characters that would repaint the terminal it lands on. Both are
+ * removed here, and `secrets` are what this sign-in must never echo anywhere.
+ */
+function printableReason(text: string, secrets: readonly (string | undefined)[] = []): string {
+  const stripped = text.replace(CONTROL_CHARS, "");
+  return secrets.reduce<string>(
+    (carried, secret) => (secret === undefined || secret === "" ? carried : carried.split(secret).join(REDACTED)),
+    stripped,
+  );
 }
 
 /**
@@ -199,8 +262,14 @@ async function signInIssuer(provider: ReturnType<typeof createStoreOAuthProvider
   return discovery?.authorizationServerMetadata?.issuer ?? discovery?.authorizationServerUrl;
 }
 
+/** The code an accepted callback carried, and the issuer the authorization server named for it. */
+interface CallbackGrant {
+  readonly code: string;
+  readonly iss: string | undefined;
+}
+
 /** What the one accepted callback said: the code to redeem, or why this sign-in cannot finish. */
-type CallbackOutcome = { readonly code: string; readonly iss: string | undefined } | { readonly failed: string };
+type CallbackOutcome = CallbackGrant | { readonly failed: string };
 
 /** A loopback listener waiting for the browser to come back. */
 interface LoopbackListener {
@@ -217,21 +286,17 @@ interface LoopbackListener {
  * ephemeral port. A port another process holds makes `Bun.serve` refuse the bind, which is what
  * fails that login.
  */
-function listenForCallback(server: McpServerConfig, expectedState: () => string): LoopbackListener {
+function listenForCallback(serverId: string, server: McpServerConfig, expectedState: () => string): LoopbackListener {
   const { promise: outcome, resolve: settle } = Promise.withResolvers<CallbackOutcome>();
   let answered = false;
-  const listener = Bun.serve({
-    hostname: LOOPBACK_HOST,
-    port: server.oauth?.callbackPort ?? 0,
-    fetch(request) {
-      const url = new URL(request.url);
-      // One request is this sign-in's. Anything else — a second callback, another path — is refused.
-      if (url.pathname !== CALLBACK_PATH || answered) return new Response("not found", { status: 404 });
-      answered = true;
-      const result = readCallback(url.searchParams, expectedState());
-      settle(result);
-      return callbackPage(result);
-    },
+  const listener = bindCallbackPort(serverId, server, (request) => {
+    const url = new URL(request.url);
+    // One request is this sign-in's. Anything else — a second callback, another path — is refused.
+    if (url.pathname !== CALLBACK_PATH || answered) return new Response("not found", { status: 404 });
+    answered = true;
+    const result = readCallback(url.searchParams, expectedState());
+    settle(result);
+    return callbackPage(result);
   });
   return {
     redirectUri: `http://${LOOPBACK_HOST}:${listener.port}${CALLBACK_PATH}`,
@@ -242,13 +307,38 @@ function listenForCallback(server: McpServerConfig, expectedState: () => string)
   };
 }
 
+/**
+ * Bind the one port the browser is sent back to. A taken port is reported as this server's own
+ * callback port rather than as the bind error underneath, so the person reading the line knows
+ * which server to reconfigure instead of which syscall failed.
+ */
+function bindCallbackPort(
+  serverId: string,
+  server: McpServerConfig,
+  handle: (request: Request) => Response,
+): ReturnType<typeof Bun.serve> {
+  const requested = server.oauth?.callbackPort;
+  try {
+    return Bun.serve({ hostname: LOOPBACK_HOST, port: requested ?? 0, fetch: handle });
+  } catch (cause) {
+    const where = requested === undefined ? "a loopback callback port" : `the callback port ${requested}`;
+    throw new NaxError(`mcp server ${serverId}: ${where} is already in use`, "MCP_LOGIN_PORT_IN_USE", {
+      stage: "mcp",
+      serverId,
+      callbackPort: requested,
+      cause,
+    });
+  }
+}
+
 /** Read one callback's query: the code to redeem, or the reason it cannot be used. */
 function readCallback(params: URLSearchParams, expectedState: string): CallbackOutcome {
   // A callback this sign-in did not ask for cannot be trusted: another flow's redirect, or one an
   // attacker composed.
   if (params.get("state") !== expectedState) return { failed: "the callback's state does not match this sign-in" };
   const error = params.get("error");
-  if (error !== null) return { failed: `the authorization server answered ${error}` };
+  // The `error` parameter arrives in a URL anyone can compose, so it is printed as plain text.
+  if (error !== null) return { failed: `the authorization server answered ${printableReason(error)}` };
   const code = params.get("code");
   if (code === null || code === "") return { failed: "the callback carried no authorization code" };
   return { code, iss: params.get("iss") ?? undefined };

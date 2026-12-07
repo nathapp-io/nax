@@ -238,7 +238,14 @@ export async function fakeOAuthServer(opts: FakeOAuthServerOptions = {}): Promis
 
   /** The `authorization_code` grant: a live code whose PKCE verifier hashes to its challenge. */
   const codeGrant = (form: URLSearchParams): Response => {
-    if (opts.rejectCodeExchange === true) return oauthError("invalid_grant");
+    // A server that refuses the code and quotes it back in its (free-form, RFC 6749 §5.2) error
+    // description: the reason a login prints must never carry it on from here.
+    if (opts.rejectCodeExchange === true) {
+      return json(
+        { error: "invalid_grant", error_description: `the authorization code ${form.get("code") ?? ""} is not valid` },
+        400,
+      );
+    }
     const code = form.get("code") ?? "";
     const pending = codes.get(code);
     if (pending === undefined) return oauthError("invalid_grant");
