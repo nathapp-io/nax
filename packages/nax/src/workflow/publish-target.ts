@@ -16,7 +16,8 @@ import { _workflowDeps } from "./step-context";
 
 /**
  * The reason a run branch that is also the PR base is refused (US-003). Such a PR would ask the forge
- * to merge a branch into itself, and the `pr` mode guard runs before the push, so nothing leaves.
+ * to merge a branch into itself; the check runs before the push, in `pr` and `push` mode alike, so
+ * nothing leaves.
  */
 function sameBranchReason(prBase: string): string {
   return `branch "${prBase}" is the PR base (workflow.prBase)`;
