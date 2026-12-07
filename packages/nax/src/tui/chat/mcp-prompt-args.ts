@@ -85,19 +85,29 @@ function fillArgs(
 }
 
 /**
+ * Whether two declared arguments share a name. The wire record has one key per name, so a
+ * declaration that repeats one cannot carry both values: the line would silently overwrite the
+ * earlier token with the later one, and the server would see a different request than the typed one.
+ */
+function repeatsAName(declared: readonly McpPromptArgument[]): boolean {
+  return new Set(declared.map((argument) => argument.name)).size !== declared.length;
+}
+
+/**
  * The declared arguments filled from the typed line.
  *
  * `ok: false` when a required argument got no token, and when the line says something a prompt
  * declaring no argument cannot take: either way the caller shows the usage line and sends nothing.
  * A quoted empty token is a given value (`""`), while no token leaves the argument out — the two
- * are different, so the check is for the key rather than for an empty string.
+ * are different, so a token's presence is what fills an argument. Requiredness is a position, not a
+ * name: token i fills argument i, so the check is whether the line reached that argument at all.
  */
 export function parsePromptArgs(rest: string, declared: readonly McpPromptArgument[]): ParsedPromptArgs {
   const tokens = tokenize(rest);
   if (declared.length === 0) return rest.trim() === "" ? { ok: true, args: {} } : { ok: false };
-  const args = fillArgs(rest, tokens, declared);
-  const missing = declared.some((argument) => argument.required && !Object.hasOwn(args, argument.name));
-  return missing ? { ok: false } : { ok: true, args };
+  if (repeatsAName(declared)) return { ok: false };
+  const missing = declared.some((argument, index) => argument.required && index >= tokens.length);
+  return missing ? { ok: false } : { ok: true, args: fillArgs(rest, tokens, declared) };
 }
 
 /**

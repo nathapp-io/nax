@@ -114,6 +114,40 @@ describe("parsePromptArgs", () => {
       ok: false,
     });
   });
+
+  /**
+   * Requiredness is a position, not a name: the earlier token fills the optional argument, so the
+   * required one after it has none. Read by name, the optional argument's own value would satisfy
+   * the check.
+   */
+  test("refuses a required argument that follows an optional one sharing its name", () => {
+    expect(
+      parsePromptArgs("only-one", [
+        { name: "file", required: false },
+        { name: "file", required: true },
+      ]),
+    ).toEqual({ ok: false });
+  });
+
+  // Two arguments of one name cannot both reach the server: the record has one key, so the later
+  // token would silently replace the earlier one and the server would see a different request.
+  test("refuses a declaration that repeats an argument name", () => {
+    expect(
+      parsePromptArgs("a.ts be strict", [
+        { name: "file", required: false },
+        { name: "file", required: false },
+      ]),
+    ).toEqual({ ok: false });
+  });
+
+  test("refuses a repeated optional name even when both tokens are given", () => {
+    expect(
+      parsePromptArgs("one two", [
+        { name: "focus", required: false },
+        { name: "focus", required: false },
+      ]),
+    ).toEqual({ ok: false });
+  });
 });
 
 describe("promptUsage", () => {
