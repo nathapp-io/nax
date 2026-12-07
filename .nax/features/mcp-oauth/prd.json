@@ -3,7 +3,7 @@
   "feature": "mcp-oauth",
   "branchName": "feat/mcp-oauth",
   "createdAt": "2026-12-07T11:10:49.056Z",
-  "updatedAt": "2026-12-07T13:55:51.007Z",
+  "updatedAt": "2026-12-07T14:17:07.103Z",
   "userStories": [
     {
       "id": "US-001",
@@ -566,14 +566,17 @@
       "dependencies": [
         "US-008"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Existing hook and connector modules need SDK ClientCredentialsProvider wiring, grant metadata and cause-chain scope translation; issuer-pinned secret handling requires security-isolated TDD."
+        "reasoning": "Existing hook and connector modules need SDK ClientCredentialsProvider wiring, grant metadata and cause-chain scope translation; issuer-pinned secret handling requires security-isolated TDD.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/mcp/client.ts",
@@ -588,7 +591,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "26029a8023ee1fc1a744c83deb64f0c4e48fb25e"
     },
     {
       "id": "US-010",
