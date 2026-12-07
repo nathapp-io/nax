@@ -8,6 +8,7 @@ release may change the public API.
 
 ### Added
 
+- `McpPool.resourceEntries(serverId, workdir, opts)`, a structured listing of an MCP server's resources and resource templates for consumers such as the chat picker.
 - The `transport` field of an `mcp` server config: `"http"` or `"sse"`, optional, with no schema
   default. A `url` server without it stays streamable HTTP and carries no `transport` key;
   `transport` together with `command` is refused (`transport applies only to a url server`), and
