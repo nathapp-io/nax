@@ -483,6 +483,32 @@ describe("nax mcp login failures (US-011)", () => {
       const stored = await readMcpOAuthEntry(SERVER_ID, origin.mcpUrl);
       expect(stored?.redirectUri).toBe(printedRedirectUri());
     });
+
+    test("an issuer stamped onto a stored client is not a new registration", async () => {
+      const port = await releasePort();
+      const redirectUri = `http://127.0.0.1:${port}/callback`;
+      const seeded = origin.seedEntry();
+      // The client a previous login stored before the SDK knew the issuer: nothing about it changed
+      // except that the authorization server has now named itself.
+      await writeMcpOAuthEntry(SERVER_ID, {
+        ...seeded,
+        redirectUri,
+        clientInformation: { client_id: "client-stored", redirect_uris: [redirectUri] },
+      });
+
+      await login({ server: { oauth: { grant: "authorization_code", callbackPort: port } } });
+
+      expect({ signedIn: stdout.includes(`Signed in to ${SERVER_ID}.`), registrations: origin.registrations }).toEqual({
+        signedIn: true,
+        registrations: [],
+      });
+      // The entry records the issuer this login resolved, without re-registering the client it reused.
+      const stored = await readMcpOAuthEntry(SERVER_ID, origin.mcpUrl);
+      expect({ storedClient: stored?.clientInformation?.client_id, issuer: stored?.issuer }).toEqual({
+        storedClient: "client-stored",
+        issuer: origin.issuer,
+      });
+    });
   });
 
   describe("a pre-registered client", () => {
