@@ -10,25 +10,41 @@ import { readdir, realpath, stat } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
 import type { ImageAttachment } from "@nathapp/nax-agent";
 import { errorMessage, GIT_TIMEOUT_MS, gitWithTimeout } from "@nathapp/nax-agent/internal";
+import type { McpServerCallResult } from "@nathapp/nax-agent/mcp";
+import type { ChatMcpResources } from "../chat-mcp";
 import { imageDescription, imageFromBytes, sniffImage } from "../images";
 import { formatMentionMessage } from "./mention-envelope";
+import {
+  lineCount,
+  type ResourceMention,
+  resourceMentionOf,
+  resourceRecord,
+  resourceRefusal,
+} from "./mention-resources";
 import { findMentionTokens } from "./mention-tokens";
 import {
   type ExpandedMentions,
   MENTION_BINARY_PROBE_BYTES,
   MENTION_FILE_MAX_CHARS,
   MENTION_READ_MAX_BYTES,
+  MENTION_REFUSAL_PREFIX,
   MENTION_TOTAL_MAX_CHARS,
+  MENTION_TRAILING_PUNCTUATION,
   type MentionRecord,
   type MentionToken,
 } from "./types";
 
-/** Where a mention is being resolved: the user's cwd, the repo it must stay inside, and whether images travel. */
+/**
+ * Where a mention is being resolved: the user's cwd, the repo it must stay inside, whether images
+ * travel, and — when the chat attached one — the servers a `@server:uri` token may name.
+ */
 export interface MentionWhere {
   readonly cwd: string;
   readonly repoRoot: string;
   /** Whether the brain reads images; absent means it does not, and a mention keeps its path alone. */
   readonly images?: boolean;
+  /** The attached servers' resources; absent means no token is a resource mention. */
+  readonly resources?: ChatMcpResources;
 }
 
 export const _mentionExpandDeps = {
@@ -71,7 +87,11 @@ interface ExpandContext {
   readonly realRoot: string | undefined;
   /** Whether the brain reads images: a mentioned image is the path alone when it does not. */
   readonly readsImages: boolean;
+  /** The attached servers' resources; absent means no token is a resource mention. */
+  readonly resources: ChatMcpResources | undefined;
   readonly seen: Set<string>;
+  /** The `<server>:<uri>` keys already recorded, in typed order, so a repeat sends no read. */
+  readonly seenResources: Set<string>;
   /** Characters of record bodies kept so far; the running total step 9 caps. */
   chars: number;
   /** The images collected so far, in the order their mentions were typed. */
@@ -84,7 +104,6 @@ interface FolderEntry {
   readonly folder: boolean;
 }
 
-const REFUSAL_PREFIX = "not attached: ";
 const OUTSIDE_REPO = "outside the repo";
 const INSIDE_GIT_DIR = "inside .git";
 const GIT_TIMED_OUT = "git timed out";
@@ -129,8 +148,6 @@ const NEWLINE = "\n";
 const PATH_SEPARATOR = "/";
 const FOLDER_SUFFIX = "/";
 const NUL = "\0";
-/** Sentence punctuation an unquoted path picks up when it ends a sentence. */
-const TRAILING_PUNCTUATION = /[.,;:!?)]+$/;
 
 /**
  * Expand every resolvable `@path` in `text` into one record, in the order typed.
@@ -143,7 +160,9 @@ export async function expandChatMentions(text: string, where: MentionWhere): Pro
     cwd: where.cwd,
     realRoot: await realPathOrUndefined(where.repoRoot),
     readsImages: where.images === true,
+    resources: where.resources,
     seen: new Set(),
+    seenResources: new Set(),
     chars: 0,
     images: [],
   };
@@ -156,7 +175,16 @@ export async function expandChatMentions(text: string, where: MentionWhere): Pro
   return ctx.images.length === 0 ? { message, records } : { message, records, images: ctx.images };
 }
 
+/**
+ * Resolve one token. The resource branch runs first and wins a tie: a file named `<server>:<uri>`
+ * loses to the attached server the typed id names, quoting included.
+ */
 async function expandToken(token: MentionToken, ctx: ExpandContext): Promise<MentionRecord | undefined> {
+  const resources = ctx.resources;
+  if (resources !== undefined) {
+    const resource = resourceMentionOf(token, resources.ids);
+    if (resource !== undefined) return expandResource(resources, resource, ctx);
+  }
   const located = await locate(token, ctx.cwd);
   if (located === undefined || ctx.seen.has(located.realPath)) return undefined;
   ctx.seen.add(located.realPath);
@@ -171,12 +199,54 @@ async function expandToken(token: MentionToken, ctx: ExpandContext): Promise<Men
   }
 }
 
+/**
+ * Resolution: one record per distinct `<server>:<uri>`, the read through the server's own
+ * provider, and the refusal every failure becomes.
+ *
+ * The stripped uri is tried first because that is what sentence punctuation leaves behind. Only a
+ * failed stripped read that actually lost characters is retried verbatim, so a listed uri ending
+ * in ")" or "?" still resolves; a rejection is never retried, since nothing was learned from it.
+ */
+async function expandResource(
+  resources: ChatMcpResources,
+  mention: ResourceMention,
+  ctx: ExpandContext,
+): Promise<MentionRecord | undefined> {
+  const path = resourcePath(mention.serverId, mention.uri);
+  if (ctx.seenResources.has(path)) return undefined;
+  ctx.seenResources.add(path);
+  // The per-mention cap is a byte cap for a resource: a character is at least one byte, so the
+  // body still fits the character cap the file branch applies.
+  const maxBytes = MENTION_FILE_MAX_CHARS;
+  try {
+    const answer = await resources.read(mention.serverId, ctx.cwd, mention.uri, maxBytes);
+    if (!answer.isError || mention.uri === mention.verbatim) return cappedRecord(path, answer, ctx);
+    const verbatim = await resources.read(mention.serverId, ctx.cwd, mention.verbatim, maxBytes);
+    return verbatim.isError
+      ? cappedRecord(path, answer, ctx)
+      : cappedRecord(resourcePath(mention.serverId, mention.verbatim), verbatim, ctx);
+  } catch (err) {
+    return resourceRefusal(path, errorMessage(err));
+  }
+}
+
+/** The path a resource record carries: the server id, then the uri the read that answered used. */
+function resourcePath(serverId: string, uri: string): string {
+  return `${serverId}:${uri}`;
+}
+
+/** A refusal carries no body, so only content the message keeps is charged against its total cap. */
+function cappedRecord(path: string, answer: McpServerCallResult, ctx: ExpandContext): MentionRecord {
+  const record = resourceRecord(path, answer);
+  return record.status === "refused" ? record : applyTotalCap(record, ctx);
+}
+
 /** Step 1: resolve the typed path, retrying once without trailing punctuation when unquoted. */
 async function locate(token: MentionToken, cwd: string): Promise<Located | undefined> {
   const direct = await realPathOrUndefined(resolve(cwd, token.path));
   if (direct !== undefined) return { path: token.path, realPath: direct };
   if (token.quoted) return undefined;
-  const stripped = token.path.replace(TRAILING_PUNCTUATION, "");
+  const stripped = token.path.replace(MENTION_TRAILING_PUNCTUATION, "");
   if (stripped === "" || stripped === token.path) return undefined;
   const retried = await realPathOrUndefined(resolve(cwd, stripped));
   return retried === undefined ? undefined : { path: stripped, realPath: retried };
@@ -344,19 +414,12 @@ function applyTotalCap(record: MentionRecord, ctx: ExpandContext): MentionRecord
   return record;
 }
 
-/** Newlines, plus a final unterminated line; an empty file has none. */
-function lineCount(text: string): number {
-  if (text === "") return 0;
-  const newlines = text.split(NEWLINE).length - 1;
-  return text.endsWith(NEWLINE) ? newlines : newlines + 1;
-}
-
 function pathOnly(path: string, note: string): MentionRecord {
   return { path, status: "path-only", note, body: "" };
 }
 
 function refused(path: string, reason: string): MentionRecord {
-  return { path, status: "refused", note: `${REFUSAL_PREFIX}${reason}`, body: "" };
+  return { path, status: "refused", note: `${MENTION_REFUSAL_PREFIX}${reason}`, body: "" };
 }
 
 async function realPathOrUndefined(path: string): Promise<string | undefined> {

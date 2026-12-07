@@ -75,3 +75,13 @@ export const MENTION_READ_MAX_BYTES = 8 * 1024 * 1024;
 export const MENTION_BINARY_PROBE_BYTES = 8_000;
 /** How long the picker's file index may be reused, in milliseconds. */
 export const MENTION_FILE_INDEX_MAX_AGE_MS = 5_000;
+/**
+ * What every refusal note opens with, whichever branch produced it: a file mention and a
+ * resource mention word their refusal identically in the transcript.
+ */
+export const MENTION_REFUSAL_PREFIX = "not attached: ";
+/**
+ * Sentence punctuation an unquoted token picks up when it ends a sentence. Stripped from a file
+ * path and from a resource uri alike, so a mentioned uri may be retried verbatim after a failure.
+ */
+export const MENTION_TRAILING_PUNCTUATION = /[.,;:!?)]+$/;
