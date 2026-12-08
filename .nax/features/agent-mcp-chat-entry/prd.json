@@ -3,7 +3,7 @@
   "feature": "agent-mcp-chat-entry",
   "branchName": "feat/agent-mcp-chat-entry",
   "createdAt": "2026-12-08T03:05:08.815Z",
-  "updatedAt": "2026-12-08T04:00:27.366Z",
+  "updatedAt": "2026-12-08T04:07:57.740Z",
   "userStories": [
     {
       "id": "US-001",
@@ -344,14 +344,17 @@
         "US-003",
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "One existing preparation module is renamed and rewired to upstream parser, renderer, constants and access types; it consumes the access gate rather than implementing authorization or session lifecycle."
+        "reasoning": "One existing preparation module is renamed and rewired to upstream parser, renderer, constants and access types; it consumes the access gate rather than implementing authorization or session lifecycle.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/mcp-prompt-send.ts",
@@ -382,7 +385,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "0c19d8a8f7c0d2d683ca5b968bba24a16d6afb52"
     },
     {
       "id": "US-006",
