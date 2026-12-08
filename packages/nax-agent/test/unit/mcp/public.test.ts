@@ -16,7 +16,7 @@ const CONFIG_NAMES = [
   "parseMcpConfig",
 ];
 
-test("the mcp entry exports exactly the connection, config, lock, pool and provider runtime names", () => {
+test("the mcp entry exports exactly the connection, config, lock, pool, prompt and provider runtime names", () => {
   expect(Object.keys(mcp).sort()).toEqual(
     [
       ...CONFIG_NAMES,
@@ -35,6 +35,8 @@ test("the mcp entry exports exactly the connection, config, lock, pool and provi
       "createMcpProviders",
       "lockedReadOnlyTools",
       "parseMcpLock",
+      "parsePromptArgs",
+      "promptUsage",
       "readMcpLockAt",
       "redactMcpReason",
       "redactMcpUrl",

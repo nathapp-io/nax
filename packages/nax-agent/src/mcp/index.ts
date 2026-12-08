@@ -37,6 +37,7 @@ export {
   type McpServerEvent,
 } from "#src/mcp/pool";
 export type { McpPromptAnswer } from "#src/mcp/pool-prompts";
+export { type ParsedPromptArgs, parsePromptArgs, promptUsage } from "#src/mcp/prompt-args";
 export { createMcpProviders, type McpWithheldEntry } from "#src/mcp/provider";
 export { redactMcpReason, redactMcpUrl } from "#src/mcp/redact";
 export { resultText } from "#src/mcp/result-text";

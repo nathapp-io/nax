@@ -1278,6 +1278,7 @@ type McpToolInfo
 type McpTransportConfig
 type McpUnauthorizedContext
 type McpWithheldEntry
+type ParsedPromptArgs
 type WithheldTool
 applyLock
 connectMcp
@@ -1287,6 +1288,8 @@ createMcpProviders
 lockedReadOnlyTools
 parseMcpConfig
 parseMcpLock
+parsePromptArgs
+promptUsage
 readMcpLockAt
 redactMcpReason
 redactMcpUrl
