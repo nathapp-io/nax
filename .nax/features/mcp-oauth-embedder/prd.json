@@ -3,7 +3,7 @@
   "feature": "mcp-oauth-embedder",
   "branchName": "feat/mcp-oauth-embedder",
   "createdAt": "2026-12-08T16:11:43.025Z",
-  "updatedAt": "2026-12-08T16:46:44.546Z",
+  "updatedAt": "2026-12-08T16:54:36.068Z",
   "userStories": [
     {
       "id": "US-001",
@@ -185,14 +185,17 @@
       "dependencies": [
         "US-002"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Extends one existing provider module with the specified login branch and resume precedence, plus its focused test and API snapshot; PKCE and session secrets mandate strict three-session TDD."
+        "reasoning": "Extends one existing provider module with the specified login branch and resume precedence, plus its focused test and API snapshot; PKCE and session secrets mandate strict three-session TDD.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/mcp/oauth-provider.ts",
@@ -213,7 +216,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "3537dc9b98ddca1af3129b618dcdea00189f454d"
     },
     {
       "id": "US-004",
