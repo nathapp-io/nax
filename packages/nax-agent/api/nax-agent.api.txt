@@ -1260,12 +1260,14 @@ McpAuthRequiredError
 McpCallError
 type McpCallOptions
 type McpCallResult
+type McpClientCredentialsOptions
 type McpConfig
 McpConfigSchema
 McpConnectError
 type McpConnection
 type McpLockFile
 type McpMentionExpandOptions
+type McpMintedToken
 type McpOAuthBeginInput
 type McpOAuthBegun
 type McpOAuthConfig
@@ -1323,6 +1325,7 @@ beginMcpOAuthSignIn
 buildMcpPromptMessage
 connectMcp
 connectMcpServer
+createMcpClientCredentialsProvider
 createMcpOAuthProvider
 createMcpPool
 createMcpPromptAccess
@@ -1337,6 +1340,7 @@ hasPromptContent
 isPromptNameSafe
 lineCount
 lockedReadOnlyTools
+mintMcpClientCredentialsToken
 parseMcpConfig
 parseMcpLock
 parseMcpPromptMessage

@@ -61,6 +61,12 @@ export {
 } from "#src/mcp/mention-types";
 export { type SafeOAuthFetchOptions, safeOAuthFetch } from "#src/mcp/oauth-guard";
 export {
+  createMcpClientCredentialsProvider,
+  type McpClientCredentialsOptions,
+  type McpMintedToken,
+  mintMcpClientCredentialsToken,
+} from "#src/mcp/oauth-machine";
+export {
   createMcpOAuthProvider,
   McpOAuthProvider,
   type McpOAuthProviderOptions,
