@@ -34,9 +34,6 @@ import type { ChatConfig } from "./runtime-types-chat";
 /** Fix rounds the spec loop gets when `chat.workflow.specFixRounds` is unset. */
 export const DEFAULT_SPEC_FIX_ROUNDS = 2;
 
-/** The native chat session's absolute compaction trigger when `chat.compaction.compactAtTokens` is unset. */
-export const DEFAULT_CHAT_COMPACT_AT_TOKENS = 200_000; // removed by US-004; no longer applied as a default
-
 /** Minutes of chat idleness before an idle compaction when `chat.compaction.idleCompactAfterMinutes` is unset. */
 export const DEFAULT_IDLE_COMPACT_AFTER_MINUTES = 55;
 

@@ -9,14 +9,9 @@
 
 import { mergeCompaction, type ResolvedCompaction } from "@nathapp/nax-agent/internal";
 import type { NaxConfig } from "@/config";
-import { DEFAULT_CHAT_COMPACT_AT_TOKENS, DEFAULT_IDLE_COMPACT_AFTER_MINUTES } from "@/config";
+import { DEFAULT_IDLE_COMPACT_AFTER_MINUTES } from "@/config";
 
 const MS_PER_MINUTE = 60_000;
-
-/** Legacy cap resolver; deleted by US-004. */
-export function chatCompactAtTokens(config: NaxConfig): number {
-  return config.chat?.compaction?.compactAtTokens ?? DEFAULT_CHAT_COMPACT_AT_TOKENS;
-}
 
 /** The compaction the native chat session runs with: execution's settings under the chat's overrides. */
 export function chatSessionCompaction(config: NaxConfig): ResolvedCompaction {
