@@ -3,7 +3,7 @@
   "feature": "agent-mcp-chat-entry",
   "branchName": "feat/agent-mcp-chat-entry",
   "createdAt": "2026-12-08T03:05:08.815Z",
-  "updatedAt": "2026-12-08T03:33:47.769Z",
+  "updatedAt": "2026-12-08T03:42:23.086Z",
   "userStories": [
     {
       "id": "US-001",
@@ -179,14 +179,17 @@
         "refactor"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Four existing pure modules move with unchanged signatures and framing rules; splitting shared vocabulary from file-picker types introduces no new abstraction or authorization logic."
+        "reasoning": "Four existing pure modules move with unchanged signatures and framing rules; splitting shared vocabulary from file-picker types introduces no new abstraction or authorization logic.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/chat/mentions/types.ts",
@@ -222,7 +225,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "98bdc6159af14852016ae91d70ba46ae623646bf"
     },
     {
       "id": "US-004",
