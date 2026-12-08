@@ -1,4 +1,7 @@
-/** The branch's seed (spec §7 step 2, P4-R15): where the feature branch left the default branch. */
+/**
+ * The branch's seed (spec §7 step 2, P4-R15): where the feature branch left its base — `origin/<prBase>`
+ * when `workflow.prBase` is set (US-004), otherwise the default branch as it always was.
+ */
 import type { PRD } from "@/prd";
 import { _workflowDeps } from "./step-context";
 
@@ -18,11 +21,29 @@ async function mergeBase(projectDir: string, ref: string): Promise<string | null
   return exitCode === 0 && sha !== "" ? sha : null;
 }
 
-export async function resolveSeed(projectDir: string, prd: PRD): Promise<string | null> {
+/**
+ * US-004: the seed against the configured PR base. Only the two sources that describe THIS branch's
+ * work are consulted: where it left `origin/<prBase>` (the commits the review and the advisor read as
+ * its own), then the first persisted story start ref. `origin/HEAD`'s target and `main` are
+ * deliberately not tried — on a repo integrated on `dev` they place the seed far below the base and
+ * every commit between the two reads as this run's work.
+ */
+async function seedFromPrBase(projectDir: string, prd: PRD, prBase: string): Promise<string | null> {
+  const fromBase = await mergeBase(projectDir, `${ORIGIN_PREFIX}${prBase}`);
+  if (fromBase) return fromBase;
+  return firstStoryRef(prd);
+}
+
+function firstStoryRef(prd: PRD): string | null {
+  return prd.userStories.find((s) => s.storyGitRef)?.storyGitRef ?? null;
+}
+
+export async function resolveSeed(projectDir: string, prd: PRD, prBase?: string): Promise<string | null> {
+  if (prBase !== undefined) return seedFromPrBase(projectDir, prd, prBase);
   const origin = await originDefaultRef(projectDir);
   const fromOrigin = origin ? await mergeBase(projectDir, origin) : null;
   if (fromOrigin) return fromOrigin;
   const fromMain = await mergeBase(projectDir, FALLBACK_BRANCH);
   if (fromMain) return fromMain;
-  return prd.userStories.find((s) => s.storyGitRef)?.storyGitRef ?? null;
+  return firstStoryRef(prd);
 }

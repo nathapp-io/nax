@@ -154,6 +154,71 @@ describe("refuseInvalidPublishOverride (US-001)", () => {
   });
 });
 
+describe("refuseInvalidPublishOverride — --pr-base (US-002)", () => {
+  const exitError = new Error("exit");
+  let stderr: ReturnType<typeof spyOn<typeof console, "error">>;
+  let exit: ReturnType<typeof spyOn<typeof process, "exit">>;
+  const colorLevel = chalk.level;
+
+  beforeEach(() => {
+    chalk.level = 1;
+    stderr = spyOn(console, "error").mockImplementation(() => {});
+    exit = spyOn(process, "exit").mockImplementation(() => {
+      throw exitError;
+    });
+  });
+  afterEach(() => {
+    stderr.mockRestore();
+    exit.mockRestore();
+    chalk.level = colorLevel;
+  });
+
+  test("AC-8 an invalid --pr-base is printed in red and exits 1 before any config loads", () => {
+    expect(() => refuseInvalidPublishOverride(options({ feature: "f1", prBase: "-x" }))).toThrow(exitError);
+    expect(stderr.mock.calls).toEqual([
+      [
+        '\u001b[31mnax run --pr-base must be a branch name: letters, digits, ".", "_", "/" or "-", not starting with "-" or "/", not ending with "/" or ".lock", without ".." or "//", and not HEAD (got "-x")\u001b[39m',
+      ],
+    ]);
+    expect(exit.mock.calls).toEqual([[1]]);
+  });
+
+  test("AC-9 a valid --pr-base passes without printing or exiting", () => {
+    expect(() => refuseInvalidPublishOverride(options({ feature: "f1", prBase: "dev" }))).not.toThrow();
+    expect(stderr).not.toHaveBeenCalled();
+    expect(exit).not.toHaveBeenCalled();
+  });
+});
+
+describe("resolveRunProjectContext — --pr-base (US-002)", () => {
+  let workdir: string;
+
+  beforeEach(() => {
+    // A directory with no `.nax` above it: findProjectDir returns null, so no profile or
+    // context override is added and the `workflow` key is the only thing under test.
+    workdir = makeTempDir("nax-run-pr-base-context-");
+  });
+
+  afterEach(() => {
+    cleanupTempDir(workdir);
+  });
+
+  test("AC-6 --pr-base alone becomes the workflow block of cliOverrides", async () => {
+    const { cliOverrides } = await resolveRunProjectContext(workdir, options({ feature: "f1", prBase: "dev" }));
+
+    expect(cliOverrides.workflow).toEqual({ prBase: "dev" });
+  });
+
+  test("AC-7 --pr-base combines with --publish in the workflow block", async () => {
+    const { cliOverrides } = await resolveRunProjectContext(
+      workdir,
+      options({ feature: "f1", publish: "push", prBase: "dev" }),
+    );
+
+    expect(cliOverrides.workflow).toEqual({ publish: "push", prBase: "dev" });
+  });
+});
+
 describe("resolveRunProjectContext — --publish (US-001)", () => {
   let workdir: string;
 

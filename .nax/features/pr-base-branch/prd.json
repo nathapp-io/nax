@@ -1,0 +1,373 @@
+{
+  "project": "nax-monorepo",
+  "feature": "pr-base-branch",
+  "branchName": "feat/pr-base-branch",
+  "createdAt": "2026-12-07T14:26:49.083Z",
+  "updatedAt": "2026-12-07T15:54:11.895Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Add the `workflow.prBase` config key and the `isValidPrBase` predicate",
+      "description": "**Goal** — Add `workflow.prBase`, an optional branch name, to the workflow config schema and runtime type, together with the exported `isValidPrBase` predicate that the schema refine, the CLI refusal and every later story share.\n\n**Motivation** — A repo whose integration branch is not the forge default (default `main`, feature PRs go into `dev`) currently cannot have nax open its PR against that branch; `workflow.prBase` is the config channel that closes that gap, and `--pr-base` (US-002) is its per-run override.\n\n**Approach** — verbatim from the spec's Design section:\n\n> `workflow.prBase` is a plain optional string on the root-only `workflow` block, next to `workflow.publish`.\n\n> **Default when unset: unchanged.** Inferring the base from the starting branch was rejected in #3139. It would silently retarget PRs for existing users who run from feature or stacked branches.\n\n> **Branch-name validation (argv safety).** `prBase` reaches `gh`/`glab` as an argv element, and a value starting with `-` would be parsed as a flag. One exported predicate, `isValidPrBase(value: string): boolean`, lives in `src/config/schemas-workflow.ts`. It is the single source for both the schema and the CLI refusal. A value is valid when it meets all of these:\n>\n> - It is non-empty.\n> - Every character is in `A-Z a-z 0-9 . _ / -`.\n> - It does not start with `-` or `/`.\n> - It does not end with `/` or `.lock`.\n> - It contains neither `..` nor `//`.\n> - It is not exactly `HEAD`.\n>\n> The schema uses `z.string().refine(isValidPrBase).optional()`.\n\n**Scope** — In: `isValidPrBase` in `src/config/schemas-workflow.ts`; `prBase` on `WorkflowConfigObjectSchema` (`z.string().refine(isValidPrBase).optional()`, **no default** — an unset key must stay `undefined`, because `WORKFLOW_DEFAULTS` is `WorkflowConfigObjectSchema.parse({})` and a default would give every existing config a base); `prBase?: string` on `WorkflowConfig` in `src/config/runtime-types-workflow.ts`; a `\"workflow.prBase\"` entry in `FIELD_DESCRIPTIONS` in `src/cli/config-descriptions.ts`; and `isValidPrBase` added to the named-export list from `./schemas-workflow` in `src/config/index.ts` so US-002's new CLI module imports it from the `@/config` barrel (internal-path imports are banned in source files). The refine must produce an issue whose path is `[\"workflow\", \"prBase\"]`, which a plain `.refine` on the field value already does. Out: the `--pr-base` flag and its mapping module (US-002), every consumer of `workflow.prBase` (US-003/US-004/US-005), and the docs (US-006).\n\n**Interface**\n```typescript\n// packages/nax/src/config/schemas-workflow.ts\nexport function isValidPrBase(value: string): boolean;\n\n// inside WorkflowConfigObjectSchema\nexport const WorkflowConfigObjectSchema = z.object({\n  // ...existing keys...\n  prBase: z.string().refine(isValidPrBase).optional(),\n});\n\n// packages/nax/src/config/runtime-types-workflow.ts\nexport interface WorkflowConfig {\n  // ...existing keys...\n  prBase?: string;\n}\n\n// packages/nax/src/config/index.ts — added to the existing ./schemas-workflow export list\nexport { isValidPrBase } from \"./schemas-workflow\";\n```",
+      "acceptanceCriteria": [
+        "[unit] `NaxConfigSchema.safeParse` of a config with no `workflow` block succeeds and the parsed `workflow.prBase` is `undefined`.",
+        "[unit] `NaxConfigSchema.safeParse` of `{ workflow: { prBase: \"dev\" } }` succeeds with `workflow.prBase === \"dev\"`.",
+        "[unit] `NaxConfigSchema.safeParse` of `{ workflow: { prBase: \"release/2.0\" } }` succeeds with `workflow.prBase === \"release/2.0\"`.",
+        "[unit] `isValidPrBase(\"-x\")` returns `false`.",
+        "[unit] `isValidPrBase(\"a..b\")` returns `false`.",
+        "[unit] `isValidPrBase(\"\")` returns `false`.",
+        "[unit] `isValidPrBase(\"dev branch\")` returns `false`.",
+        "[unit] `isValidPrBase(\"HEAD\")` returns `false`.",
+        "[unit] `isValidPrBase(\"dev/\")` returns `false`.",
+        "[unit] `isValidPrBase(\"x.lock\")` returns `false`.",
+        "[unit] `isValidPrBase(\"a//b\")` returns `false`.",
+        "[unit] `NaxConfigSchema.safeParse` of `{ workflow: { prBase: \"-x\" } }` fails with an issue whose path is `[\"workflow\", \"prBase\"]`.",
+        "[unit] `FIELD_DESCRIPTIONS[\"workflow.prBase\"]` is a non-empty string."
+      ],
+      "tags": [
+        "feature",
+        "config"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "simple",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Purely additive schema/type change plus one pure predicate and a description string, all inside the config and cli-description modules; no new abstraction, no consumer wiring, and the existing `WORKFLOW_DEFAULTS` derivation absorbs the new optional key without further edits.",
+        "initialComplexity": "simple",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
+      },
+      "contextFiles": [
+        "packages/nax/src/config/schemas-workflow.ts",
+        "packages/nax/src/config/runtime-types-workflow.ts",
+        "packages/nax/src/cli/config-descriptions.ts",
+        "packages/nax/src/config/index.ts"
+      ],
+      "suggestedCriteria": [
+        "`isValidPrBase(\"release/2.0-rc.1\")` returns `true`.",
+        "`isValidPrBase(\"/abs\")` returns `false`.",
+        "`NaxConfigSchema.safeParse` of `{ workflow: { prBase: \"release/2.0\" } }` leaves every other workflow value at its default (for example `workflow.publish === \"pr\"` and `workflow.maxFixRounds === 5`).",
+        "`WORKFLOW_DEFAULTS.prBase` is `undefined`."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/src/config/index.ts",
+          "reason": "add `isValidPrBase` to the named-export list from the workflow schema module, so the new CLI module imports it from the config barrel; internal-path imports are banned in source files."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "42cc6aa81951623b70ee0a0bded02875b8759819"
+    },
+    {
+      "id": "US-002",
+      "title": "Add the `nax run --pr-base <branch>` override",
+      "description": "**Goal** — Add a `--pr-base <branch>` flag to `nax run` that sets `workflow.prBase` for this run only, composing with the existing `--publish` override and refusing an invalid value before any config loads.\n\n**Motivation** — A repo whose integration branch is not the forge default cannot have nax open its PR against that branch; the flag is the per-run way to retarget it without editing config.\n\n**Approach** — verbatim from the spec's Design section:\n\n> The `--pr-base` flag follows the existing `--publish` flag:\n>\n> - A pure mapping function in `src/cli/`.\n> - An early refusal in `bin/run-action.ts`, before any config loads.\n> - A CLI-layer override that deep-merges last.\n>\n> `nax config` shows the resolved value.\n\nThe validity predicate is **not** implemented here: US-001 owns `isValidPrBase` in `src/config/schemas-workflow.ts` and exports it from the `@/config` barrel. This story only calls it — do not duplicate the predicate or re-derive the rule list inside `src/cli/`.\n\n### CLI Behavior (verbatim)\n\n> `nax run -f <feature> --pr-base <branch>` sets `workflow.prBase` for this run only:\n>\n> - It overrides every config layer (global, project, profile).\n> - It leaves every other `workflow` key, including `publish`, at its configured value.\n> - It combines with `--publish`: `--publish push --pr-base dev` yields `{ workflow: { publish: \"push\", prBase: \"dev\" } }`.\n>\n> An invalid value is refused before any config loads: red stderr, exit 1, the same path `--publish` uses. When both flags are invalid, the `--publish` error is printed. The `--pr-base` refusal text is:\n>\n> ```\n> nax run --pr-base must be a branch name: letters, digits, \".\", \"_\", \"/\" or \"-\", not starting with \"-\" or \"/\", not ending with \"/\" or \".lock\", without \"..\" or \"//\", and not HEAD (got \"-x\")\n> ```\n\n### Integration targets (verbatim)\n\n> - **`RunActionOptions`** (`packages/nax/bin/run-action.ts`)\n>   - Target: add `prBase?: string`.\n>   - `resolveRunProjectContext` sets `cliOverrides.workflow` from `resolveWorkflowCliOverrides({ publish: options.publish, prBase: options.prBase })`.\n>   - `refuseInvalidPublishOverride` refuses an error from that same function. It keeps its name.\n\n**Scope** — In:\n- New `packages/nax/src/cli/run-workflow-overrides.ts` exporting `resolveWorkflowCliOverrides`, which **composes `resolvePublishCliOverride` (checked first)** with the `--pr-base` mapping and returns the merged `{ workflow: {...} }`, an `{ error }`, or `undefined`. `--publish` is consulted first so that when both flags are invalid the `--publish` error is the one returned. An unset flag contributes no key, so `{ prBase: \"dev\" }` alone yields `{ workflow: { prBase: \"dev\" } }` with no `publish` key and `{}` yields `undefined`. The refusal text is built from the flag name plus the offending value: `nax run --pr-base must be a branch name: letters, digits, \".\", \"_\", \"/\" or \"-\", not starting with \"-\" or \"/\", not ending with \"/\" or \".lock\", without \"..\" or \"//\", and not HEAD (got \"<value>\")`.\n- Export it from the `packages/nax/src/cli/index.ts` barrel next to `resolvePublishCliOverride` (line 254) — `bin/` may not use `../../` relative imports.\n- `packages/nax/bin/nax.ts`: `.option(\"--pr-base <branch>\", \"Override workflow.prBase for this run: the branch the PR/MR targets\")` on the `run` command, next to the `--publish` declaration at line 266. The existing `refuseInvalidPublishOverride(options)` call at line 282 keeps its position (before bake-off, `--schedule` and `resolveRunProjectContext`).\n- `packages/nax/bin/run-action.ts`: `prBase?: string` on `RunActionOptions`; `resolveRunProjectContext` and `refuseInvalidPublishOverride` both route through `resolveWorkflowCliOverrides({ publish: options.publish, prBase: options.prBase })` instead of `resolvePublishCliOverride(options.publish)`. `refuseInvalidPublishOverride` keeps its name and its one-line `error` arm; `resolveRunProjectContext` keeps skipping an `{ error }` result (the caller exits on it first).\n- `packages/nax/test/unit/cli/run-action.test.ts`: add the `--pr-base` cases. The existing assertions stay exactly as they are (`cliOverrides.workflow` equals `{ publish: \"none\" }` for `--publish none` alone; no `workflow` key when neither flag is passed).\n\nOut: the config key itself (`isValidPrBase`, the schema and the runtime type — US-001); any consumer of `workflow.prBase` (US-003/US-004/US-005); exposing `--pr-base` on the chat job surface (`packages/nax/src/chat/jobs/`) or on `bin/nax.ts`'s other commands; the docs (US-006).",
+      "acceptanceCriteria": [
+        "[unit] `resolveWorkflowCliOverrides({})` returns `undefined`.",
+        "[unit] `resolveWorkflowCliOverrides({ prBase: \"dev\" })` returns `{ workflow: { prBase: \"dev\" } }`.",
+        "[unit] `resolveWorkflowCliOverrides({ publish: \"push\", prBase: \"dev\" })` returns `{ workflow: { publish: \"push\", prBase: \"dev\" } }`.",
+        "[unit] `resolveWorkflowCliOverrides({ prBase: \"\" })` returns an `{ error }` whose text is the `--pr-base` refusal with `(got \"\")`.",
+        "[unit] `resolveWorkflowCliOverrides({ publish: \"bogus\", prBase: \"-x\" })` returns an `{ error }` equal to the error `resolvePublishCliOverride(\"bogus\")` returns.",
+        "[unit] `resolveRunProjectContext` in a directory with no `.nax`, with options `{ feature: \"f1\", prBase: \"dev\" }`, yields `cliOverrides.workflow` equal to `{ prBase: \"dev\" }`.",
+        "[unit] `resolveRunProjectContext` with options `{ feature: \"f1\", publish: \"push\", prBase: \"dev\" }` yields `cliOverrides.workflow` equal to `{ publish: \"push\", prBase: \"dev\" }`.",
+        "[unit] `refuseInvalidPublishOverride` with options `{ feature: \"f1\", prBase: \"-x\" }` writes the `--pr-base` refusal text to stderr and calls `process.exit(1)`.",
+        "[unit] `refuseInvalidPublishOverride` with options `{ feature: \"f1\", prBase: \"dev\" }` neither writes to stderr nor calls `process.exit`.",
+        "[cli] Spawning `nax run -f f1 -d <projectDir> --pr-base -x` exits with code 1 and prints the `--pr-base` refusal text with `(got \"-x\")` on stderr.",
+        "[integration] `loadConfig` on a project whose `.nax/config.json` sets `workflow: { prBase: \"main\", maxFixRounds: 2 }`, with the overrides from `resolveWorkflowCliOverrides({ prBase: \"dev\" })`, resolves both `workflow.prBase === \"dev\"` and `workflow.maxFixRounds === 2`."
+      ],
+      "tags": [
+        "feature",
+        "cli"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "One new pure mapping module mirroring the existing `run-publish-override.ts` (which already has its own unit test), plus a one-line commander declaration, a barrel line and four lines of wiring in `bin/run-action.ts`; the pattern is established, so a single red-green session suffices.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/cli/run-publish-override.ts",
+        "packages/nax/bin/run-action.ts",
+        "packages/nax/bin/nax.ts",
+        "packages/nax/test/unit/cli/run-publish-override.test.ts",
+        "packages/nax/test/unit/cli/run-action.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/cli/run-workflow-overrides.ts",
+        "packages/nax/test/unit/cli/run-workflow-overrides.test.ts"
+      ],
+      "suggestedCriteria": [
+        "`resolveWorkflowCliOverrides({ publish: \"none\" })` returns `{ workflow: { publish: \"none\" } }` with no `prBase` key.",
+        "`refuseInvalidPublishOverride` with options `{ feature: \"f1\", publish: \"bogus\", prBase: \"-x\" }` writes the `--publish` refusal text (not the `--pr-base` text) to stderr.",
+        "`resolveRunProjectContext` with options `{ feature: \"f1\", publish: \"none\" }` still yields `cliOverrides.workflow` equal to `{ publish: \"none\" }` with no `prBase` key."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/cli/run-action.test.ts",
+          "reason": "add the `--pr-base` cases for `resolveRunProjectContext` and `refuseInvalidPublishOverride`. The existing assertions stay as they are: `cliOverrides.workflow` equals `{ publish: \"none\" }` for `--publish none` alone, and there is no `workflow` key when neither flag is passed."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "01323e5041c5191f2d4c10bcd7c0f0faebe13691"
+    },
+    {
+      "id": "US-003",
+      "title": "Publish the PR against `prBase` and guard the publish target",
+      "description": "**Goal** — Thread an optional `base` through every PR-create argv and move `publishTarget` into its own module with two new base-derived refusals.\n\n**Motivation** — `openPr`, `openOrPromotePr` and `openDraftFinishPr` build their create argv with no base at all, so a run cut from `dev` opens a PR into `main` whose diff carries every commit `dev` has and `main` lacks.\n\n**Approach** — verbatim from the spec's Integration section:\n\n> - **`OpenPrInput`** (`packages/nax/src/forge/pr.ts`)\n>   - Baseline: `{ title: string; body: string; branch: string; draft: boolean }`\n>   - Target: `{ title: string; body: string; branch: string; draft: boolean; base?: string }`.\n>   - When `base` is set, `openPr` appends `[\"--base\", base]` (github) or `[\"--target-branch\", base]` (gitlab), directly after the head/source-branch pair and before `--draft`. When `base` is unset, the argv is byte-identical to today's.\n> - **`OpenOrPromoteArgs`** (`packages/nax/src/finish/pr/open.ts`)\n>   - Baseline: `{ workdir; branch; title; body; forge; committedThisRun; keepDraft? }`\n>   - Target: the same fields plus `base?: string`.\n>   - The inline create argv in `openOrPromotePr` and the `openPr` call in `createDraftPr` both carry `base`, placed as in `openPr`.\n> - **`openDraftFinishPr(args, deps)`** (`packages/nax/src/finish/pr/open.ts`)\n>   - Baseline args: `{ workdir; branch; title; body; forge }`\n>   - Target args: `{ workdir; branch; title; body; forge; base?: string }`. `base` is passed through to `openPr`.\n> - **`PrParts.pr`** and **`prMode`** (`packages/nax/src/workflow/finalize.ts`)\n>   - Target: the `pr` object built in `prMode` gains `...(fc.workflow.prBase ? { base: fc.workflow.prBase } : {})`.\n>   - `finishPr` already spreads `...parts.pr` into `openOrPromotePr`'s args, so both PR calls carry it.\n> - **`publishTarget`** (`packages/nax/src/workflow/finalize.ts`)\n>   - Baseline: a file-local function in `finalize.ts`.\n>   - Target: moved to the new `packages/nax/src/workflow/publish-target.ts` and exported. It adds two checks, in this order, after the existing `isPublishableBranch` check and before forge detection:\n>     - The run branch equals `prBase`.\n>     - `refs/remotes/origin/<prBase>` does not resolve through `_workflowDeps.git`.\n>   - `finalize.ts` imports it. `finalize.ts` is exactly 600 lines. The budget is:\n>     - Removing `publishTarget` and its blank line frees 9 lines.\n>     - The import adds 1 line. `readDefaultBranch` drops out of the existing `./git` import, which stays one line.\n>     - The `pr` object in `prMode` is one 110-character line today. With the `base` spread, Biome wraps it to about 7 lines, a net of about +6.\n>     - `PrParts.pr` gains `; base?: string` on its existing line.\n>     - The result is about 598 lines. Keep it at or under 600; if the wrap pushes it over, build the `pr` object in a small helper in `publish-target.ts`.\n\n### Failure Handling rows this story owns (verbatim)\n\n> | Condition | Where | Behaviour |\n> |:---|:---|:---|\n> | `prBase` set, `refs/remotes/origin/<b>` missing at publish (`pr` or `push` mode; ref deleted mid-run) | `publishTarget` | Publish ends `local-only` with reason `PR base \"<b>\" not found at origin/<b>`; nothing is pushed |\n> | Run branch equals `prBase` (`pr` or `push` mode) | `publishTarget` | Publish ends `local-only` with reason `branch \"<b>\" is the PR base (workflow.prBase)`; nothing is pushed |\n\n### Seam (verbatim)\n\n> `publish()` is the entry point that reaches `openDraftFinishPr` and `openOrPromotePr` (via `prMode` → `finishPr`) and `publishTarget`. The ACs use `wireFinalize`. Its default `_workflowDeps.git` reply is `{ stdout: \"\", exitCode: 0 }`, so the ref resolves unless the test overrides the `rev-parse` reply. Its `openDraftFinishPr` and `openOrPromotePr` stubs log only the body, so the `base` ACs re-assign those two `_featureDeps` fields after `wireFinalize()` to capture the args object. The shared helper (`test/helpers/finalize.ts`) is not edited.\n\n**Scope** — In: the three argv builders; the two prBase reasons in the moved `publishTarget`; and the `base` key on `prMode`'s `pr` object (absent, not `undefined`, when `prBase` is unset). The base-existence probe goes through `_workflowDeps.git` (`src/workflow/step-context.ts`) as `[\"rev-parse\", \"--verify\", \"--quiet\", \"refs/remotes/origin/<prBase>\"]`, and a non-zero exit **or a rejection** means \"not found\"; the two new checks run only when `prBase` is set, after `isPublishableBranch` and before `_featureDeps.detectForge`, so a `dryRun` context still short-circuits to `{ reason: \"dry run\" }` first. `publish-target.ts` imports `isPublishableBranch` from `@/utils/git`, `readDefaultBranch` from `./git`, `_workflowDeps` from `./step-context` and `_featureDeps` from `./feature-deps`; `finalize.ts` keeps its `export { isPublishableBranch }` re-export at line 93 working (other modules read it from there), so its `@/utils/git` import must stay even though `readDefaultBranch` drops out of the `./git` import.\n\nOut: the run-setup refusal (US-005), the seed (US-004), the config key and schema (US-001), the CLI flag (US-002), retargeting an already-open PR whose base differs (feature-level out of scope), and `nax` fetching the base branch (feature-level out of scope).",
+      "acceptanceCriteria": [
+        "[unit] `openPr(\"github\", { title: \"T\", body: \"B\", branch: \"feat/x\", draft: true, base: \"dev\" }, deps, cwd)` runs exactly `[\"gh\", \"pr\", \"create\", \"--title\", \"T\", \"--body\", \"B\", \"--head\", \"feat/x\", \"--base\", \"dev\", \"--draft\"]`.",
+        "[unit] `openPr(\"gitlab\", { title: \"T\", body: \"B\", branch: \"feat/x\", draft: true, base: \"dev\" }, deps, cwd)` runs exactly `[\"glab\", \"mr\", \"create\", \"--title\", \"T\", \"--description\", \"B\", \"--source-branch\", \"feat/x\", \"--target-branch\", \"dev\", \"--draft\"]`.",
+        "[unit] `openPr(\"github\", { title: \"T\", body: \"B\", branch: \"feat/x\", draft: false }, deps, cwd)` with no `base` runs exactly `[\"gh\", \"pr\", \"create\", \"--title\", \"T\", \"--body\", \"B\", \"--head\", \"feat/x\"]`.",
+        "[unit] `openOrPromotePr` with `forge: \"github\"`, `base: \"dev\"`, no `keepDraft`, and a view command exiting non-zero runs a create argv equal to `[\"gh\", \"pr\", \"create\", \"--title\", <title>, \"--body\", <body>, \"--head\", <branch>, \"--base\", \"dev\"]`.",
+        "[unit] `openOrPromotePr` with `forge: \"gitlab\"`, `base: \"dev\"`, no `keepDraft`, and a view command exiting non-zero runs a create argv whose last four elements are `\"--source-branch\", <branch>, \"--target-branch\", \"dev\"`.",
+        "[unit] `openOrPromotePr` with `forge: \"github\"`, `base: \"dev\"`, `keepDraft: true`, and a view command exiting non-zero runs a create argv whose last three elements are `\"--base\", \"dev\", \"--draft\"`.",
+        "[unit] `openDraftFinishPr` with `forge: \"github\"`, `base: \"dev\"`, and an open-PR check that finds none runs a create argv whose last three elements are `\"--base\", \"dev\", \"--draft\"`.",
+        "[unit] `publish` in `pr` mode (via `wireFinalize`) with `fc.workflow.prBase === \"dev\"`, on branch `feat/x`, calls `_featureDeps.openDraftFinishPr` with an args object whose `base` is `\"dev\"`.",
+        "[unit] `publish` in `pr` mode with `fc.workflow.prBase === \"dev\"`, on branch `feat/x`, calls `_featureDeps.openOrPromotePr` with an args object whose `base` is `\"dev\"`.",
+        "[unit] `publish` in `pr` mode with `fc.workflow.prBase` unset calls `_featureDeps.openDraftFinishPr` with an args object that has no `base` key.",
+        "[unit] `publish` in `pr` mode with `fc.workflow.prBase === \"dev\"` on branch `dev` returns outcome `local-only` whose reasons include `branch \"dev\" is the PR base (workflow.prBase)`.",
+        "[unit] `publish` in `pr` mode with `fc.workflow.prBase === \"dev\"` on branch `dev` never calls `_featureDeps.commitAndPush`.",
+        "[unit] `publish` in `pr` mode with `fc.workflow.prBase === \"dev\"` on branch `feat/x`, where `_workflowDeps.git` answers `rev-parse --verify --quiet refs/remotes/origin/dev` with a non-zero exit, returns outcome `local-only` whose reasons include `PR base \"dev\" not found at origin/dev`.",
+        "[unit] `publish` in `pr` mode with `fc.workflow.prBase === \"dev\"` on branch `feat/x`, where that `rev-parse` exits non-zero, never calls `_featureDeps.commitAndPush`.",
+        "[unit] `publish` in `push` mode with `fc.workflow.prBase === \"dev\"` on branch `dev` returns outcome `local-only` whose reasons include `branch \"dev\" is the PR base (workflow.prBase)`.",
+        "[unit] `publish` in `push` mode with `fc.workflow.prBase === \"dev\"` on branch `feat/x`, where that `rev-parse` exits non-zero, returns outcome `local-only` whose reasons include `PR base \"dev\" not found at origin/dev`."
+      ],
+      "tags": [
+        "feature",
+        "workflow",
+        "publish"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "Touches three modules (forge argv, finish PR creation, workflow finalize), forces a function extraction out of a file sitting exactly at the 600-line ceiling, and requires both an unset-base argv and an unset-base args object to stay byte-for-byte identical while a shared test harness (`test/helpers/finalize.ts`) must not be edited.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/workflow/finalize.ts",
+        "packages/nax/src/finish/pr/open.ts",
+        "packages/nax/src/forge/pr.ts",
+        "packages/nax/test/helpers/finalize.ts",
+        "packages/nax/test/unit/forge/pr.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/workflow/publish-target.ts",
+        "packages/nax/test/unit/workflow/publish-target.test.ts"
+      ],
+      "suggestedCriteria": [
+        "`openPr` with `base: \"dev\"` and `draft: false` omits `--draft` while still placing `[\"--base\", \"dev\"]` directly after the head pair.",
+        "`publish` in `pr` mode with `fc.workflow.prBase` unset calls `_featureDeps.openOrPromotePr` with an args object that has no `base` key.",
+        "`publish` for a `dryRun` feature context returns the `dry run` outcome even when `workflow.prBase` is set and the ref check would fail.",
+        "`publish` in `pr` mode with `fc.workflow.prBase === \"dev\"` on branch `feat/x`, where the `rev-parse` call rejects instead of exiting non-zero, returns outcome `local-only` whose reasons include `PR base \"dev\" not found at origin/dev`."
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "531d07577243a4c9c23bca7c3820c24185034f46"
+    },
+    {
+      "id": "US-004",
+      "title": "Seed the feature branch from `origin/<prBase>`",
+      "description": "**Goal** — Make `resolveSeed` take an optional `prBase` and merge-base against `refs/remotes/origin/<prBase>` instead of `origin/HEAD`.\n\n**Motivation** — `resolveSeed()` takes the seed as `merge-base refs/remotes/origin/HEAD HEAD`, and the branch review and the approval advisor diff `seed..HEAD`, so on a repo whose integration branch is `dev` they review all of `dev`'s extra commits as if this run had written them.\n\n**Approach** — verbatim from the spec's Integration section:\n\n> - **`resolveSeed`** (`packages/nax/src/workflow/seed.ts`)\n>   - Baseline: `resolveSeed(projectDir: string, prd: PRD): Promise<string | null>`. It tries, in order: merge-base with `origin/HEAD`'s target, then with `main`, then the first story's `storyGitRef`.\n>   - Target: `resolveSeed(projectDir: string, prd: PRD, prBase?: string): Promise<string | null>`.\n>     - With `prBase`, it tries `merge-base refs/remotes/origin/<prBase> HEAD`, then the first story's `storyGitRef`. It never consults `origin/HEAD` or `main`.\n>     - Without `prBase`, it behaves as the baseline.\n>   - The call in `freshRecord` (`packages/nax/src/workflow/feature.ts`) passes `fc.workflow.prBase`.\n\n> **The base must exist as the local remote-tracking ref** `refs/remotes/origin/<b>`. nax does not fetch. The existence check is `git rev-parse --verify --quiet refs/remotes/origin/<b>`. The local ref is also what `merge-base` needs for the seed, so the check and the seed agree by construction.\n\n### Seam (verbatim)\n\n> US-004: `runWorkflowFeature()` is the entry point that reaches `resolveSeed` on a fresh record (`startRecord` → `freshRecord`). The AC stubs `_workflowDeps.git` and asserts the seed on the record handed to the feature machine.\n\n**Scope** — In: `packages/nax/src/workflow/seed.ts` (the new third parameter and the prBase-first branch, which returns after the `merge-base` attempt and the first `storyGitRef` fallback and never touches `ORIGIN_HEAD` or `FALLBACK_BRANCH`), `packages/nax/src/workflow/feature.ts` (`freshRecord`'s `seed: await resolveSeed(fc.projectDir, fc.prd, fc.workflow.prBase)`), and the two tests (`test/unit/workflow/seed.test.ts`'s `fakeGit` reply map, `test/unit/workflow/_feature-run-harness.ts`'s `runWorkflowFeature` harness). git calls keep going through `_workflowDeps.git` (`src/workflow/step-context.ts`) so tests can stub them. Out: the run-setup refusal for a missing `origin/<prBase>` (US-005), the publish-target ref check (US-003), the config key (US-001), the CLI flag (US-002), and `git fetch` (feature-level out of scope).\n\n**Interface**\n```typescript\n// packages/nax/src/workflow/seed.ts\nexport async function resolveSeed(projectDir: string, prd: PRD, prBase?: string): Promise<string | null>;\n```",
+      "acceptanceCriteria": [
+        "[unit] `resolveSeed(\"/repo\", prd, \"dev\")`, where `git merge-base refs/remotes/origin/dev HEAD` prints `abc123`, returns `\"abc123\"`.",
+        "[unit] `resolveSeed(\"/repo\", prd, \"dev\")` never runs a git command whose argv contains `refs/remotes/origin/HEAD` or the bare argument `main`.",
+        "[unit] `resolveSeed(\"/repo\", prd, \"dev\")`, where that `merge-base` exits non-zero and the PRD's first story has `storyGitRef: \"s1\"`, returns `\"s1\"`.",
+        "[unit] `resolveSeed(\"/repo\", prd)` with no `prBase` runs `symbolic-ref refs/remotes/origin/HEAD` as its first git command.",
+        "[integration] `runWorkflowFeature` with no prior feature record, `workflow.prBase === \"dev\"`, and `_workflowDeps.git` answering `merge-base refs/remotes/origin/dev HEAD` with `abc123` hands the feature machine a record whose `seed` is `\"abc123\"`."
+      ],
+      "tags": [
+        "feature",
+        "workflow"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "An optional third parameter on one small function with an explicit alternative fallback order, plus a one-line call-site change and the two existing tests that already stub `_workflowDeps.git`; the risk is behavioural (the prBase branch must not consult `origin/HEAD` or `main`) rather than architectural.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/workflow/seed.ts",
+        "packages/nax/src/workflow/feature.ts",
+        "packages/nax/test/unit/workflow/seed.test.ts",
+        "packages/nax/test/unit/workflow/_feature-run-harness.ts"
+      ],
+      "suggestedCriteria": [
+        "`resolveSeed(\"/repo\", prd, \"dev\")`, where the `merge-base` exits non-zero and no story has a `storyGitRef`, returns `null`.",
+        "`resolveSeed(\"/repo\", prd)` with no `prBase` still falls back to `merge-base main HEAD` when `symbolic-ref refs/remotes/origin/HEAD` exits non-zero, preserving today's order."
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "9a014b12d45262a7467dd105f14090c33c7449cc"
+    },
+    {
+      "id": "US-005",
+      "title": "Run-setup guard: refuse a missing `origin/<prBase>` and warn on pre-run commits",
+      "description": "**Goal** — Add `runPrBaseGuard` and call it unconditionally from `setupRun` so a workflow run is refused before any story when `refs/remotes/origin/<prBase>` is missing, and warned when the PR would carry commits that predate the run.\n\n**Motivation** — The existing precheck cannot carry the run-start refusal: `runPrecheckValidation` returns early unless `process.env.NAX_PRECHECK === \"1\"`, so it is off for a default local run.\n\n**Approach** — verbatim from the spec's Design section:\n\n> ### Run-setup guard, not precheck\n>\n> A new `packages/nax/src/execution/lifecycle/pr-base-guard.ts` exports two things:\n>\n> - `runPrBaseGuard({ config, prd, workdir }): Promise<void>`.\n> - `_prBaseGuardDeps = { git }`, an injectable git runner whose default is `gitWithTimeout` from `@/utils/git`. That is the same hardened runner `_workflowDeps.git` uses.\n>\n> `setupRun` (`packages/nax/src/execution/lifecycle/run-setup.ts`) calls the guard on the line after the `if (!skipPrecheck) { … } else { … }` precheck block. The call is unconditional, as a single dynamic-import line: `await (await import(\"./pr-base-guard\")).runPrBaseGuard({ config, prd, workdir });`. `run-setup.ts` is at 597 lines and the source limit is 600, so the call must stay one line plus at most one comment line.\n>\n> The guard's behaviour:\n>\n> 1. When `config.execution.mode !== \"workflow\"`, it returns at once.\n> 2. When `workflow.prBase` is set and `refs/remotes/origin/<b>` does not resolve, it throws `NaxError` with code `PR_BASE_MISSING` and context `{ stage: \"run-setup\", prBase: <b> }`. This applies in every publish mode, `none` included, because the seed still uses `prBase`. A `rev-parse` call that rejects (git cannot be spawned, or `workdir` does not exist) counts as \"does not resolve\".\n> 3. When `workflow.publish` (default `\"pr\"`) is `\"pr\"`, it resolves the PR target:\n>    - With `prBase` set, the target is `refs/remotes/origin/<prBase>`.\n>    - Otherwise it is the output of `git symbolic-ref refs/remotes/origin/HEAD`.\n> 4. The probe is the first story's `storyGitRef` if any story has one, otherwise `HEAD`. A resumed run's own commits therefore do not count.\n> 5. It runs `git rev-list --count <target>..<probe>`. When the count is above 0, it calls `getSafeLogger()?.warn(\"pr-base\", <message>, { storyId: \"_setup\" })`.\n> 6. In steps 3 to 5, a git call that rejects or exits non-zero means \"unknown\": no warning and no throw.\n>\n> The guard runs on dry runs too: `dryRun` does not change it. A guard rejection writes no `status.json` state, unlike a precheck failure. It throws from inside `setupRun`'s existing try, before any checkout or feature lock is taken. The catch there already runs crash-handler cleanup and closes the runtime.\n>\n> The warning is expected to fire on the common `nax plan` → commit spec and PRD → `nax run` flow. In that flow the branch already carries commits that the PR will include, and the warning says so.\n\n### Failure Handling rows this story owns (verbatim)\n\n> | Condition | Where | Behaviour |\n> |:---|:---|:---|\n> | `prBase` set, `refs/remotes/origin/<b>` missing at run setup | `runPrBaseGuard` | Throws `NaxError` code `PR_BASE_MISSING`, message `workflow.prBase \"<b>\" not found at origin/<b> — run git fetch origin <b> or correct the branch name`; no story runs |\n> | Commits on the PR target's range that predate the run (`publish: \"pr\"`) | `runPrBaseGuard` | Warning only: `<N> commit(s) on this branch are not on origin/<target> and predate this run; the PR will include them`, where `<target>` is the branch name without `refs/remotes/origin/` |\n> | `rev-parse` for a set `prBase` rejects (git cannot spawn, `workdir` missing) | `runPrBaseGuard` | Treated as unresolved: throws `PR_BASE_MISSING` |\n> | Warning target cannot be resolved, or `symbolic-ref` / `rev-list` exits non-zero or rejects | `runPrBaseGuard` | No warning, no throw |\n\n### Seam (verbatim)\n\n> US-005: `setupRun()` is the entry point that reaches `runPrBaseGuard`. The ACs use a real temp git repo, so the guard's default git runner is exercised, and `NAX_PRECHECK` stays unset.\n\n**Scope** — In: the new guard module and its unit test; the single-line unconditional call in `setupRun`, placed on the line after the existing `if (!skipPrecheck) { … } else { … }` block (`run-setup.ts:435-449`) and before the stale-session sweep, so a refusal lands before the checkout lock and the feature lock; `prd` is already loaded at `run-setup.ts:398` and is in scope. `NaxError` comes from `@/errors` and the logger from `getSafeLogger` in `@/logger` (both already imported in that area of `run-setup.ts`). Out: the publish-time target checks (US-003), the seed (US-004), the config key and predicate (US-001), the CLI flag (US-002), changes to `src/precheck/` (feature-level out of scope), and any effect in pipeline execution mode (feature-level out of scope: the guard returns without effect there).",
+      "acceptanceCriteria": [
+        "[unit] `runPrBaseGuard` with `execution.mode: \"pipeline\"` and `workflow.prBase: \"dev\"` resolves and makes no `_prBaseGuardDeps.git` call.",
+        "[unit] `runPrBaseGuard` with `execution.mode: \"workflow\"`, `workflow.publish: \"none\"` and `workflow.prBase` unset resolves and makes no `_prBaseGuardDeps.git` call.",
+        "[unit] `runPrBaseGuard` with `execution.mode: \"workflow\"`, `workflow.prBase: \"dev\"`, and `rev-parse --verify --quiet refs/remotes/origin/dev` exiting non-zero rejects with a `NaxError` whose code is `PR_BASE_MISSING`.",
+        "[unit] `runPrBaseGuard` with `execution.mode: \"workflow\"`, `workflow.prBase: \"dev\"`, `workflow.publish: \"none\"`, and that `rev-parse` exiting non-zero rejects with code `PR_BASE_MISSING`.",
+        "[unit] `runPrBaseGuard` with `execution.mode: \"workflow\"`, `workflow.prBase: \"dev\"`, and `_prBaseGuardDeps.git` rejecting on the `rev-parse` call rejects with code `PR_BASE_MISSING`.",
+        "[unit] `runPrBaseGuard` with `workflow.prBase` unset, `publish: \"pr\"`, and `_prBaseGuardDeps.git` rejecting on every call resolves without a `logger.warn` call.",
+        "[unit] The `PR_BASE_MISSING` error's context has `stage` equal to `\"run-setup\"`.",
+        "[unit] That `PR_BASE_MISSING` error's message is `workflow.prBase \"dev\" not found at origin/dev — run git fetch origin dev or correct the branch name`.",
+        "[unit] `runPrBaseGuard` with `execution.mode: \"workflow\"`, `workflow.prBase: \"dev\"`, `workflow.publish: \"push\"`, and that `rev-parse` exiting non-zero still rejects with code `PR_BASE_MISSING`.",
+        "[unit] `runPrBaseGuard` with `workflow.prBase: \"dev\"`, `publish: \"pr\"`, the ref resolving, a PRD with no `storyGitRef`, and `rev-list --count refs/remotes/origin/dev..HEAD` printing `3` calls `logger.warn` with stage `pr-base` and message `3 commit(s) on this branch are not on origin/dev and predate this run; the PR will include them`.",
+        "[unit] `runPrBaseGuard` with `workflow.prBase: \"dev\"`, `publish: \"pr\"`, the ref resolving, and `rev-list --count` printing `0` makes no `logger.warn` call.",
+        "[unit] `runPrBaseGuard` with `workflow.prBase: \"dev\"`, `publish: \"pr\"`, the ref resolving, and a PRD whose first story with a `storyGitRef` has `storyGitRef: \"abc\"` runs `rev-list --count refs/remotes/origin/dev..abc`.",
+        "[unit] `runPrBaseGuard` with `workflow.prBase` unset, `publish: \"pr\"`, and `symbolic-ref refs/remotes/origin/HEAD` printing `refs/remotes/origin/main` runs `rev-list --count refs/remotes/origin/main..HEAD`.",
+        "[unit] `runPrBaseGuard` with `workflow.prBase` unset, `publish: \"pr\"`, and `symbolic-ref refs/remotes/origin/HEAD` exiting non-zero resolves, makes no `logger.warn` call, and runs no `rev-list`.",
+        "[unit] `runPrBaseGuard` with `workflow.prBase: \"dev\"`, `publish: \"pr\"`, the ref resolving, and `rev-list --count` exiting non-zero resolves without a `logger.warn` call.",
+        "[unit] `runPrBaseGuard` with `workflow.prBase: \"dev\"`, `publish: \"push\"`, and the ref resolving runs no `rev-list`.",
+        "[integration] `setupRun` with `dryRun: true`, `skipPrecheck: true`, `NAX_PRECHECK` unset, a config with `execution.mode: \"workflow\"` and `workflow.prBase: \"dev\"`, in a temp directory initialised with `git init` and one commit, with no `origin` remote, rejects with a `NaxError` whose code is `PR_BASE_MISSING`.",
+        "[integration] `setupRun` with `dryRun: true`, `skipPrecheck: true`, a config with `execution.mode: \"workflow\"` and `workflow.prBase` unset, in a temp directory initialised with `git init` and one commit, with no `origin` remote, does not reject with code `PR_BASE_MISSING`."
+      ],
+      "tags": [
+        "feature",
+        "workflow",
+        "validation"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "A new module implementing a six-step ordered algorithm with two distinct failure modes (hard `PR_BASE_MISSING` refusal vs best-effort warning that must never throw), a new injectable git seam, and an unconditional call inserted into a 597-line file whose 600-line ceiling caps the addition at one line; the order of the steps and the \"rejecting git call means unknown\" rule are exactly what the tests pin.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/execution/lifecycle/run-setup.ts",
+        "packages/nax/src/execution/lifecycle/precheck-runner.ts",
+        "packages/nax/test/unit/execution/lifecycle/run-setup-chat-asks.test.ts",
+        "packages/nax/src/workflow/step-context.ts",
+        "packages/nax/src/utils/git.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/execution/lifecycle/pr-base-guard.ts",
+        "packages/nax/test/unit/execution/lifecycle/pr-base-guard.test.ts"
+      ],
+      "suggestedCriteria": [
+        "`runPrBaseGuard` passes `storyId: \"_setup\"` on the commit-count warning call.",
+        "`runPrBaseGuard` with `workflow.prBase: \"dev\"` runs no `symbolic-ref` call.",
+        "`runPrBaseGuard` with `workflow.prBase: \"dev\"`, the ref resolving and `rev-list --count` printing `1` calls `logger.warn` with a message starting `1 commit(s)`.",
+        "`setupRun` rejects with `PR_BASE_MISSING` before any lock file exists in the workdir."
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "346d8dc1a0dabeab5cb70ffe0408bb97f5a619cd"
+    },
+    {
+      "id": "US-006",
+      "title": "Document `workflow.prBase` and `nax run --pr-base`",
+      "description": "**Goal** — Document the new `workflow.prBase` config key and its `--pr-base` per-run override in the configuration and workflow-mode guides.\n\n**Motivation** — A repo whose integration branch is not the forge default can now choose the PR target; users need to know the key exists, that `origin/<branch>` must already exist locally (nax does not fetch), and that changing it mid-feature does not re-seed a resumed run.\n\n**Approach** — No runtime behaviour changes; two Markdown files only.\n\n- `docs/guides/configuration.md`, the `workflow` key table (the one carrying the `publish` row): add a `prBase` row. It states the default is unset, that the PR/MR targets this branch instead of the forge default, and that the branch must exist locally as `origin/<branch>` because nax does not fetch.\n- `docs/guides/workflow-mode.md`, the Publishing section, must state all five of:\n  1. `workflow.prBase` or `nax run --pr-base <branch>` sets the PR target.\n  2. The branch review diffs against the merge-base with `origin/<branch>`.\n  3. A run with `workflow.prBase` set is refused at setup when `origin/<branch>` is missing, independent of precheck.\n  4. A run warns when the PR would carry commits that predate the run, with or without `workflow.prBase`.\n  5. A resumed feature keeps the seed it recorded, so changing `workflow.prBase` mid-feature re-seeds only on a fresh record.\n\n**Scope** — In: those two guide files. Out: every source change (US-001 through US-005); documenting `workflow.prBase` for the `autoPr` plugin, the chat job surface or `nax bot` — none of them read the key (feature-level out of scope); and documenting a `nax` fetch of the base branch, which does not exist (feature-level out of scope).",
+      "acceptanceCriteria": [
+        "[review] `docs/guides/configuration.md`, `workflow` key table (the one with the `publish` row): a `prBase` row states default unset, that the PR/MR targets this branch instead of the forge default, and that it must exist as `origin/<branch>`.",
+        "[review] `docs/guides/workflow-mode.md`, Publishing section: states that `workflow.prBase` or `nax run --pr-base <branch>` sets the PR target, and that the branch review diffs against the merge-base with `origin/<branch>`.",
+        "[review] `docs/guides/workflow-mode.md`, Publishing section: states that a run with `workflow.prBase` set is refused at setup when `origin/<branch>` is missing, independent of precheck.",
+        "[review] `docs/guides/workflow-mode.md`, Publishing section: states that a run warns when the PR would carry commits that predate the run, with or without `workflow.prBase`.",
+        "[review] `docs/guides/workflow-mode.md`, Publishing section: states that a resumed feature keeps the seed it recorded, so changing `workflow.prBase` mid-feature re-seeds only on a fresh record."
+      ],
+      "tags": [
+        "docs"
+      ],
+      "dependencies": [
+        "US-001",
+        "US-002",
+        "US-003",
+        "US-004",
+        "US-005"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "simple",
+        "testStrategy": "no-test",
+        "reasoning": "Two Markdown files with no code, verified by the five `[review]` criteria rather than by an automated test.",
+        "noTestJustification": "Documentation only; no runtime behaviour changes, so there is nothing for a behavioral test to assert. The spec marks this story **No-test** and gates it on review of the two guide files.",
+        "initialComplexity": "simple",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
+      },
+      "contextFiles": [
+        "docs/guides/configuration.md",
+        "docs/guides/workflow-mode.md"
+      ],
+      "workdirSource": "defaulted",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "8479c8a7025fdbc3f6a3c61f5d51d35b5faf8612"
+    }
+  ],
+  "analysis": "## What exists today (verified)\n\n**PR creation argv (three sites, none carries a base):**\n- `packages/nax/src/forge/pr.ts:160-186` — `OpenPrInput { title; body; branch; draft }` (line 152-157) and `openPr()`. It builds `baseCmd` = `[\"gh\",\"pr\",\"create\",\"--title\",title,\"--body\",body]` or the `glab mr create --description` twin, then `branchArg` (`--head` / `--source-branch`) then `draftArg`. Insertion point for `--base` / `--target-branch` is between those two, so the unset case stays byte-identical.\n- `packages/nax/src/finish/pr/open.ts:188-196` — `openOrPromotePr()`'s inline `createCmd` in the `!parsedView || parsedView.closed` branch, same shape, same gap. `createDraftPr` (line 76-93) also calls `openPr` without a base. `OpenOrPromoteArgs` at line 58-67.\n- `packages/nax/src/workflow/finalize.ts:496-566` — `prMode()` builds `pr = { workdir, branch, title, forge }` (line 536, one 110-char line) and calls `_featureDeps.openDraftFinishPr({ ...pr, body })`; `finishPr()` (line 419) spreads `...parts.pr` into `_featureDeps.openOrPromotePr`. `PrParts.pr` is declared at finalize.ts:322. So adding `base` to the `pr` object reaches both call sites with no other plumbing.\n\n**Publish target guard:** `finalize.ts:100-107` — file-local `publishTarget(fc)` returns `{ reason: \"dry run\" }`, then `readDefaultBranch` + `isPublishableBranch(fc.branch, defaultBranch)`, then `_featureDeps.detectForge`. `publish()` at finalize.ts:589 calls it after the `mode === \"none\"` early return and hands `target.forge` to `pushMode`/`prMode`. Note `finalize.ts:93` re-exports `isPublishableBranch` for importers that already read it from this module (\"US-007: the publish guard now lives in `@/utils/git`\"), so the move must not disturb that re-export. `finalize.ts` is **exactly 600 lines** (the source limit), so the extraction to `src/workflow/publish-target.ts` is mandatory, not cosmetic: removing the 8-line function plus its blank line frees 9 lines, +1 for the new import, ≈+6 for the Biome-wrapped `pr` object, +0 for `PrParts.pr`'s `; base?: string` — landing near 598.\n\n**Branch seed:** `packages/nax/src/workflow/seed.ts:23-28` — `resolveSeed(projectDir, prd)` tries `symbolic-ref refs/remotes/origin/HEAD` → `merge-base <ref> HEAD`, then `merge-base main HEAD`, then the first `storyGitRef`. It goes through `_workflowDeps.git` (`src/workflow/step-context.ts:58`), whose production default is `gitWithTimeout` from `@/utils/git`. Called from `freshRecord` at `src/workflow/feature.ts:141-148` (`seed: await resolveSeed(fc.projectDir, fc.prd)`); `FeatureContext` exposes `readonly workflow: WorkflowConfig` (`src/workflow/feature-context.ts:39`), so `fc.workflow.prBase` is already reachable there.\n\n**Run setup / precheck:** `src/execution/lifecycle/run-setup.ts:435-449` holds the `if (!skipPrecheck) { … } else { … }` block (597 lines, limit 600 — the guard call must be one line, plus at most one comment); the stale-session sweep follows immediately after it. `prd` is loaded at line 398 and is in scope there. `precheck-runner.ts:42` returns early unless `process.env.NAX_PRECHECK === \"1\"`, which is exactly why the new refusal cannot live in precheck. A guard throw lands inside the existing outer try, whose catch already runs `cleanupCrashHandlers()` and closes the runtime (see the `LockAcquisitionError` comment at ~line 487) — so no site-specific cleanup is needed, and the throw precedes both `acquireLock(workdir)` and `acquireFeatureLock`.\n\n**CLI:** `packages/nax/bin/nax.ts:266` declares `--publish <mode>`; the action (line 278-289) calls `refuseInvalidPublishOverride(options)` **before** `resolveRunWorkdir`, `validateBakeoffPreflight`, `resolveRunScheduleAndPlanFlags` and `resolveRunProjectContext`, then `loadConfig(naxDir ?? undefined, cliOverrides)`. `bin/run-action.ts:352-358` maps `--publish` to `cliOverrides.workflow` via `resolvePublishCliOverride`; the comment there records that the CLI layer deep-merges last, so sibling `workflow` keys survive (pinned by the US-002 integration AC on `maxFixRounds`). `resolvePublishCliOverride` (`src/cli/run-publish-override.ts`) returns `{ workflow: { publish } } | { error } | undefined` and is exported from the `src/cli/index.ts` barrel (line 254) — the new module must be exported the same way, since `bin/` may not use `../../` relative imports.\n\n**Config:** `NaxConfigSchema` is real and exported (`src/config/schemas.ts:92`, barrel `src/config/index.ts:121`), so the US-001 `safeParse` ACs bind to an existing symbol. `src/config/schemas-workflow.ts:57-92` — `WorkflowConfigObjectSchema` is a plain `z.object` whose `publish` is `z.enum(WORKFLOW_PUBLISH_MODES).default(\"pr\")`; `WORKFLOW_DEFAULTS = WorkflowConfigObjectSchema.parse({})`, so a new key with `.optional()` and no default simply appears as absent. `WorkflowConfig` in `src/config/runtime-types-workflow.ts:64-92` mirrors it. `src/config/index.ts:197-204` is the barrel list that must gain `isValidPrBase`. `root-only-keys.ts` strips the whole `workflow` block from package-level config, so no per-key entry is needed. `FIELD_DESCRIPTIONS` (`src/cli/config-descriptions.ts:83-130`) is where `workflow.publish` is described (line 100) — `workflow.prBase` goes adjacent. `NaxError` is re-exported from `@/errors` (itself a re-export from `@nathapp/nax-agent/internal`); error codes are free-form strings, so `PR_BASE_MISSING` needs no registry entry.\n\n## Impact / risk\n\n- **Backward compatibility is the dominant risk.** Every unset path must be byte-identical: `openPr` argv without `base`, `resolveSeed` without `prBase`, `prMode`'s `pr` object with no `base` key (an AC asserts the key is *absent*, not `undefined`, because `_featureDeps.openDraftFinishPr` args is compared by shape), and `publishTarget`'s existing two reasons. The prBase checks are inserted after `isPublishableBranch` and before `detectForge`, so a dry run still short-circuits first.\n- **File-size ceilings are load-bearing.** `finalize.ts` is at 600/600 and `run-setup.ts` at 597/600; the spec's line budget is a hard constraint, and the escape hatch if the `pr` wrap overflows is a small builder in `publish-target.ts`.\n- **New behaviour for default configs.** The pre-run commit warning fires with `prBase` unset, so the guard's second half is not gated on the feature's config key. It must never throw: a rejecting or non-zero git call is \"unknown\" → no warning.\n- **Test seams.** `_workflowDeps.git` (step-context) and `_featureDeps` (feature-deps) are the two seams; `test/helpers/finalize.ts` `wireFinalize` stubs both — its `git` default replies `{ stdout: \"\", exitCode: 0 }` (so refs resolve unless a test overrides the `rev-parse` reply) and its `openDraftFinishPr`/`openOrPromotePr` stubs log only `args.body`, so the `base` ACs must re-assign those two `_featureDeps` fields after `wireFinalize()`. The shared helper must not be edited (many other publish tests depend on it). `_prBaseGuardDeps.git` is a new, separate seam so the guard can be unit-tested without touching `_workflowDeps`. All contextFiles paths used below were verified to exist on disk (`test/unit/workflow/_feature-run-harness.ts`, `test/unit/cli/run-publish-override.test.ts`, `test/unit/cli/run-action.test.ts`, `test/unit/workflow/seed.test.ts`, `test/unit/forge/pr.test.ts`, `test/unit/execution/lifecycle/run-setup-chat-asks.test.ts`).\n- **Trust boundary.** `prBase` reaches a subprocess argv, so `isValidPrBase` is a security-relevant predicate (rejects a leading `-`, which `gh`/`glab` would parse as a flag). It is the single source for both the zod refine and the CLI refusal, and it must be written once in US-001 — US-002 only calls it.\n\n## Migration path\n\nPurely additive. No existing key, argv, log line or outcome changes when `prBase`/`--pr-base` is unset. The only visible difference for existing users is the new advisory warning when the run branch already carries commits the PR will include — which the spec explicitly calls out as intended new behaviour and which is warning-only (never a refusal). No data migration: `WorkflowFeatureRecord.seed` is unchanged in shape, and a resumed record keeps the seed it recorded (documented in US-006).",
+  "outOfScope": [
+    "The `autoPr` post-run plugin (`packages/nax/src/plugins/builtin/auto-pr/`) is not changed and does not read `workflow.prBase`; it is a pipeline-era opt-in action, and pipeline mode is frozen.",
+    "nax does not `git fetch` the base branch; a stale or missing `refs/remotes/origin/<b>` is the user's to refresh.",
+    "An already-open PR whose base differs from `workflow.prBase` is not retargeted; nax updates its title and body as today and leaves its base alone.",
+    "A resumed feature record keeps the seed it recorded; changing `workflow.prBase` after a feature's workflow has started takes effect on the seed only for a fresh record (a new feature, or a restart after HEAD moved). The docs say so.",
+    "Inferring the base from the branch the run started on is not done; with `prBase` unset the PR targets the forge default branch as today.",
+    "`nax bot review` / `nax bot fix` are unchanged; they already read the base from the PR.",
+    "The chat job surface (`packages/nax/src/chat/jobs/`) does not expose `--pr-base`; a chat-launched run reads `workflow.prBase` from config only.",
+    "Pipeline execution mode: `runPrBaseGuard` returns without effect when `execution.mode` is `\"pipeline\"`.",
+    "The existing precheck (`packages/nax/src/precheck/`) is not changed."
+  ],
+  "routingProfile": "default"
+}

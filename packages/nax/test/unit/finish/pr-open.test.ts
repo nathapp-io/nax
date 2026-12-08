@@ -79,6 +79,16 @@ describe("parseView", () => {
 });
 
 describe("openDraftFinishPr", () => {
+  // US-003: the draft PR a `pr`-mode publish opens targets `workflow.prBase`.
+  test("AC-7 base rides the create argv after the head pair and before --draft", async () => {
+    const { deps, calls } = depsFor((cmd) =>
+      cmd.includes("list") ? { exitCode: 0, stdout: "[]" } : { exitCode: 0, stdout: "https://x/9" },
+    );
+    await openDraftFinishPr({ ...args, base: "dev" }, deps);
+    const create = calls.find((cmd) => cmd.includes("create"));
+    expect(create?.slice(-3)).toEqual(["--base", "dev", "--draft"]);
+  });
+
   test.each(["github", "gitlab"] as const)("AC-16/17 %s unreadable PR list holds creation", async (forge) => {
     const { deps, calls } = depsFor((cmd) => ({
       exitCode: 0,
@@ -151,6 +161,49 @@ describe("openDraftFinishPr", () => {
 });
 
 describe("openOrPromotePr", () => {
+  // US-003: a PR created here targets `workflow.prBase` too. The view fails in these three tests, so
+  // each one takes the create path the publish actually reaches when the branch has no PR yet.
+  test("AC-4 base rides the github create argv after the head pair", async () => {
+    const { deps, calls } = depsFor((cmd) =>
+      cmd.includes("view") ? { exitCode: 1 } : { exitCode: 0, stdout: "https://x/10" },
+    );
+    await openOrPromotePr({ ...args, base: "dev" }, deps);
+    expect(calls.find((cmd) => cmd.includes("create"))).toEqual([
+      "gh",
+      "pr",
+      "create",
+      "--title",
+      "feat: demo",
+      "--body",
+      "body",
+      "--head",
+      "feat/demo",
+      "--base",
+      "dev",
+    ]);
+  });
+
+  test("AC-5 base becomes --target-branch on the gitlab create argv", async () => {
+    const { deps, calls } = depsFor((cmd) =>
+      cmd.includes("view") ? { exitCode: 1 } : { exitCode: 0, stdout: "https://x/10" },
+    );
+    await openOrPromotePr({ ...args, forge: "gitlab" as const, base: "dev" }, deps);
+    expect(calls.find((cmd) => cmd.includes("create"))?.slice(-4)).toEqual([
+      "--source-branch",
+      "feat/demo",
+      "--target-branch",
+      "dev",
+    ]);
+  });
+
+  test("AC-6 the keepDraft create carries --base before --draft", async () => {
+    const { deps, calls } = depsFor((cmd) =>
+      cmd.includes("view") ? { exitCode: 1 } : { exitCode: 0, stdout: "https://x/10" },
+    );
+    await openOrPromotePr({ ...args, base: "dev", keepDraft: true }, deps);
+    expect(calls.find((cmd) => cmd.includes("create"))?.slice(-3)).toEqual(["--base", "dev", "--draft"]);
+  });
+
   test("requests GitHub state alongside draft and URL fields", async () => {
     const { deps, calls } = depsFor((cmd) =>
       cmd.includes("view") ? { exitCode: 0, stdout: '{"isDraft":false,"url":"u1","state":"OPEN"}' } : { exitCode: 0 },

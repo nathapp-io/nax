@@ -96,6 +96,22 @@ export interface OpenPrInput {
   body: string;
   branch: string;
   draft: boolean;
+  /**
+   * The branch the PR/MR targets (US-003). Absent leaves the forge's own default branch as the base,
+   * which is what every caller did before `workflow.prBase` existed — so the argv is unchanged then.
+   */
+  base?: string;
+}
+
+/**
+ * The base-branch flag pair, empty when no base was requested. Placed directly after the head/source
+ * pair and before `--draft`: `gh`/`glab` accept the flags in any order, but a stable position keeps
+ * the argv readable and the tests exact. Exported so the inline create argv in `finish/pr/open.ts`
+ * spells the flags here rather than in a second copy (US-003).
+ */
+export function baseArgv(forge: ForgeKind, base: string | undefined): string[] {
+  if (base === undefined) return [];
+  return forge === "github" ? ["--base", base] : ["--target-branch", base];
 }
 
 /**
@@ -122,7 +138,7 @@ export async function openPr(
   const branchArg = forge === "github" ? ["--head", input.branch] : ["--source-branch", input.branch];
   const draftArg = input.draft ? ["--draft"] : [];
 
-  const result = await deps.run([...baseCmd, ...branchArg, ...draftArg], { cwd });
+  const result = await deps.run([...baseCmd, ...branchArg, ...baseArgv(forge, input.base), ...draftArg], { cwd });
   if (result.exitCode !== 0) {
     return {
       success: false,

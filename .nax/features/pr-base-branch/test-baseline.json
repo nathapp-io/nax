@@ -1,0 +1,17 @@
+{
+  "kind": "captured",
+  "source": "preflight",
+  "capturedAt": "2026-12-07T14:35:23.639Z",
+  "baseRef": "42cc6aa81951623b70ee0a0bded02875b8759819",
+  "packageDirs": [
+    ".",
+    "packages/nax"
+  ],
+  "entries": [
+    {
+      "file": "test/unit/cli/rules-lint.test.ts",
+      "testName": "globHasMatch — #1471 scan-cap false negative > finds a match under bin/ even when node_modules/ noise exceeds the scan cap",
+      "packageDir": "packages/nax"
+    }
+  ]
+}

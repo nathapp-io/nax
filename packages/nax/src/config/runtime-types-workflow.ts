@@ -71,6 +71,8 @@ export interface WorkflowConfig {
   preflight: boolean;
   /** What publishing does after the final gates. Optional so a hand-built config reads as the `pr` default. */
   publish?: WorkflowPublishMode;
+  /** Optional branch that newly opened PRs target. */
+  prBase?: string;
   /** US-003: the continue budget for an implementer turn that hit its step limit. */
   interruptRetry: WorkflowInterruptRetryConfig;
   timeouts: WorkflowTimeoutsConfig;

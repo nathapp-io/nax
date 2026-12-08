@@ -195,6 +195,7 @@ export { AdversarialReviewConfigSchema, ReviewConfigSchema, SemanticReviewConfig
 export { StoryRouterConfigSchema } from "./schemas-router";
 export {
   ExecutionModeSchema,
+  isValidPrBase,
   resolveWorkflowConfig,
   WORKFLOW_DEFAULTS,
   WORKFLOW_ITEM_PUBLISH_DEFAULTS,

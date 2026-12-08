@@ -55,3 +55,44 @@ describe("resolveSeed", () => {
     expect(await resolveSeed("/repo", prd)).toBeNull();
   });
 });
+
+// US-004: with `workflow.prBase` set, the seed is where this branch left the PR base, never where it
+// left `origin/HEAD`'s target or `main` — reviewing `dev..HEAD` is the whole point of the setting.
+describe("resolveSeed with a PR base (US-004)", () => {
+  const ORIGIN_HEAD = "refs/remotes/origin/HEAD";
+  const ORIGIN_DEV = "refs/remotes/origin/dev";
+
+  test("AC-1: the merge-base against origin/<prBase> is the seed", async () => {
+    const calls = fakeGit({ [`merge-base ${ORIGIN_DEV}`]: { stdout: "abc123\n", exitCode: 0 } });
+    expect(await resolveSeed("/repo", prd, "dev")).toBe("abc123");
+    expect(calls).toEqual([["merge-base", ORIGIN_DEV, "HEAD"]]);
+  });
+
+  test("AC-2: origin/HEAD and main are never consulted", async () => {
+    const calls = fakeGit({
+      [`symbolic-ref ${ORIGIN_HEAD}`]: { stdout: `refs/remotes/origin/trunk\n`, exitCode: 0 },
+      "merge-base refs/remotes/origin/trunk": { stdout: "fromOrigin\n", exitCode: 0 },
+      "merge-base main": { stdout: "fromMain\n", exitCode: 0 },
+    });
+    expect(await resolveSeed("/repo", prd, "dev")).toBeNull();
+    const argv = calls.flat();
+    expect(argv).not.toContain(ORIGIN_HEAD);
+    expect(argv).not.toContain("main");
+  });
+
+  test("AC-3: no merge-base against origin/<prBase> falls back to the first story start ref", async () => {
+    const calls = fakeGit({});
+    const withRef = makeTestPRD([makeTestStory({ id: "US-001", storyGitRef: "s1" })]);
+    expect(await resolveSeed("/repo", withRef, "dev")).toBe("s1");
+    expect(calls).toEqual([["merge-base", ORIGIN_DEV, "HEAD"]]);
+  });
+
+  test("AC-4: with no prBase the first git command is symbolic-ref refs/remotes/origin/HEAD", async () => {
+    const calls = fakeGit({
+      [`symbolic-ref ${ORIGIN_HEAD}`]: { stdout: `refs/remotes/origin/main\n`, exitCode: 0 },
+      "merge-base refs/remotes/origin/main": { stdout: "abc123\n", exitCode: 0 },
+    });
+    expect(await resolveSeed("/repo", prd)).toBe("abc123");
+    expect(calls[0]).toEqual(["symbolic-ref", ORIGIN_HEAD]);
+  });
+});

@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { ledgerPath } from "@/advisor";
 import type { WorkflowStatusBlock } from "@/execution";
@@ -44,6 +45,15 @@ describe("runWorkflowFeature", () => {
     expect(envs[0]?.record.step).toBe("repo-gates");
     expect(result).toEqual({ passed: false, outcome: "draft", url: "u", reasons: ["CI failed"] });
     expect(disposed()).toBe(1);
+  });
+
+  // US-004: the branch review and the advisor diff `seed..HEAD`, so a fresh record seeds from where
+  // this branch left `origin/<workflow.prBase>` — not from `origin/HEAD`'s target.
+  test("AC-5: a fresh record's seed follows workflow.prBase", async () => {
+    const { input, envs, featureDir } = setup({ prBase: "dev" });
+    expect(existsSync(featureDir)).toBe(false);
+    await runWorkflowFeature(input);
+    expect(envs[0]?.record.seed).toBe("abc123");
   });
 
   test("an unfinished prior record is resumed (P4-R1)", async () => {

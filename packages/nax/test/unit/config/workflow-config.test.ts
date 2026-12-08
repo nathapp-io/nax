@@ -1,8 +1,55 @@
 import { describe, expect, test } from "bun:test";
 import { makeNaxConfig } from "@test/helpers";
 import { FIELD_DESCRIPTIONS } from "@/cli/config-descriptions";
-import { NaxConfigSchema, resolveWorkflowConfig, WORKFLOW_DEFAULTS, WORKFLOW_ITEM_PUBLISH_DEFAULTS } from "@/config";
+import {
+  isValidPrBase,
+  NaxConfigSchema,
+  resolveWorkflowConfig,
+  WORKFLOW_DEFAULTS,
+  WORKFLOW_ITEM_PUBLISH_DEFAULTS,
+} from "@/config";
 import { pinRootOnlyKeysRaw } from "@/config/root-only-keys";
+
+describe("workflow.prBase", () => {
+  test("AC-1: unset workflow.prBase remains undefined", () => {
+    const parsed = NaxConfigSchema.safeParse({});
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.workflow.prBase).toBeUndefined();
+  });
+
+  test("AC-2: accepts dev", () => {
+    const parsed = NaxConfigSchema.safeParse({ workflow: { prBase: "dev" } });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.workflow.prBase).toBe("dev");
+  });
+
+  test("AC-3: accepts release/2.0", () => {
+    const parsed = NaxConfigSchema.safeParse({ workflow: { prBase: "release/2.0" } });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.workflow.prBase).toBe("release/2.0");
+  });
+
+  test.each([
+    ["AC-4", "-x"],
+    ["AC-5", "a..b"],
+    ["AC-6", ""],
+    ["AC-7", "dev branch"],
+    ["AC-8", "HEAD"],
+    ["AC-9", "dev/"],
+    ["AC-10", "x.lock"],
+    ["AC-11", "a//b"],
+  ])("%s rejects invalid branch %j", (_ac, prBase) => expect(isValidPrBase(prBase)).toBe(false));
+
+  test("AC-12: invalid config reports the workflow.prBase path", () => {
+    const parsed = NaxConfigSchema.safeParse({ workflow: { prBase: "-x" } });
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) expect(parsed.error.issues[0]?.path).toEqual(["workflow", "prBase"]);
+  });
+
+  test("AC-13: has a non-empty CLI description", () => {
+    expect(FIELD_DESCRIPTIONS["workflow.prBase"]?.trim().length).toBeGreaterThan(0);
+  });
+});
 
 describe("workflow config", () => {
   test("defaults: workflow mode, every workflow default filled (Zod 4 prefault)", () => {
