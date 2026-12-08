@@ -253,17 +253,37 @@ Web search and fetch are off until you turn them on:
 {
   "chat": {
     "compaction": {
-      "compactAtTokens": 200000,
+      "compactAtPercent": 80,
+      "compactAtTokens": 150000,
       "idleCompactAfterMinutes": 55
     }
   }
 }
 ```
 
-`compactAtTokens` is the token count that triggers compaction (0 turns it off).
-`idleCompactAfterMinutes` (0-1440, 0 turns it off) compacts in the background after the session has
-been idle that long. These settings apply to the chat session only; story sessions and chat
-subagents keep `execution.compaction`.
+`chat.compaction` overrides `execution.compaction` for the main chat session. Leave a shared field
+out and it inherits the value from `execution.compaction`: `enabled`, `compactAtPercent` (50-99,
+default 90) and `keepRecentPercent` (5-79, default 30). `keepRecentPercent` must stay at least 20
+points below the resolved `compactAtPercent`, or the config is rejected at `chat.compaction`.
+Setting `enabled: false` turns off automatic compaction in the chat alone; `/compact` still compacts
+on demand.
+
+`compactAtTokens` is the one field that is never inherited, in either direction: the chat takes no
+cap from `execution.compaction`, and nothing else takes one from chat. Unset, the chat has no
+absolute cap, and `compactAtPercent` alone triggers compaction: about 900k tokens on a 1M-token
+window with the default percentages. The chat used to carry a 200,000-token default of its own and
+no longer does; set `chat.compaction.compactAtTokens: 200000` to keep the old trigger. A cap is 0 or
+at least 10,000, and compaction fires at the lower of the cap and the percentage.
+`compactAtTokens: 0` turns off the absolute cap only; the percentage still triggers compaction.
+
+`idleCompactAfterMinutes` (0-1440, default 55; 0 turns it off) compacts the chat in the background
+once it has been idle that long, whether or not a job is running. It happens at most once between
+two of your messages: the idle compaction takes the turn itself, so the next idle stretch only
+starts counting again when you send. Idle compaction applies to native models; an `acp:` agent owns
+its own context.
+
+Story sessions and chat subagents keep `execution.compaction` exactly as configured;
+`chat.compaction` never reaches them.
 
 ---
 
