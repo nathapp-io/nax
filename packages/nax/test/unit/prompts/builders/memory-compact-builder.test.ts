@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import type { MemoryNote } from "@nathapp/nax-agent";
+import { MEMORY_DESCRIPTION_MAX_CHARS, type MemoryNote } from "@nathapp/nax-agent";
 import { buildMemoryCompactPrompt, type MemoryCompactInput } from "@/prompts/builders/memory-compact-builder";
 
 /** A candidate note, every field set so a rendered record is complete. */
@@ -174,6 +174,13 @@ describe("buildMemoryCompactPrompt", () => {
     );
     expect(prompt).toContain("Write NONE on a line by itself when no note should be retired or merged.");
     expect(prompt).not.toContain("JSON");
+  });
+
+  // #3152: a longer description is refused after the call, so the reply section states the cap.
+  test("the reply section states the merged note's description limit", () => {
+    const prompt = buildMemoryCompactPrompt(input());
+    const reply = prompt.slice(prompt.indexOf("## Reply"));
+    expect(reply).toContain(`at most ${MEMORY_DESCRIPTION_MAX_CHARS} characters`);
   });
 
   test("US-004 AC-4: the merge line asks for no body, while every candidate body stays in the prompt", () => {

@@ -45,6 +45,11 @@ const UNPARSEABLE_REASON = "the reply was empty";
 
 type SelectedMerge = MemoryCompactSelection["merge"][number];
 
+/** A selected merge as the validator reads it before its body is written: the description stands in. */
+export function skeletonOf(merge: SelectedMerge): MemoryCompactionMerge {
+  return { from: merge.from, into: { ...merge.into, body: merge.into.description } };
+}
+
 /** The merge's source notes, taken from the candidates by slug in the order `from` lists them. */
 function sourcesOf(merge: SelectedMerge, candidates: readonly MemoryNote[]): MemoryNote[] {
   const bySlug = new Map(candidates.map((note) => [note.slug, note]));
@@ -72,6 +77,40 @@ async function writeMerge(
   const check = validateMemoryCompactionPlan({ retire: [], merge: [written] }, input.candidates, input.existingSlugs);
   if (!check.ok) return { reason: `rejected: ${check.reasons.join("; ")}` };
   return { merge: written };
+}
+
+/** The selected merges split by their own check: the ones worth a merge call, and the ones dropped before it. */
+export interface MemoryCompactSelectedMerges {
+  readonly kept: MemoryCompactSelection["merge"];
+  readonly dropped: readonly MemoryCompactDroppedMerge[];
+  /** Every reason a merge's own check gave: what a whole-selection check may blame on one merge. */
+  readonly ownReasons: ReadonlySet<string>;
+}
+
+/**
+ * Check each selected merge on its own, with its description standing in for the body it has not
+ * been written yet, and drop the ones that fail with their reasons (#3152). A merge group's own
+ * fault, such as a description over the cap, then costs that group alone and no merge call;
+ * faults that span the plan are left to the check over the whole selection.
+ */
+export function partitionSelectedMerges(
+  merges: MemoryCompactSelection["merge"],
+  candidates: readonly MemoryNote[],
+  existingSlugs: ReadonlySet<string>,
+): MemoryCompactSelectedMerges {
+  const kept: SelectedMerge[] = [];
+  const dropped: MemoryCompactDroppedMerge[] = [];
+  const ownReasons = new Set<string>();
+  for (const merge of merges) {
+    const check = validateMemoryCompactionPlan({ retire: [], merge: [skeletonOf(merge)] }, candidates, existingSlugs);
+    if (check.ok) {
+      kept.push(merge);
+      continue;
+    }
+    for (const reason of check.reasons) ownReasons.add(reason);
+    dropped.push({ from: merge.from, into: merge.into.slug, reason: `rejected: ${check.reasons.join("; ")}` });
+  }
+  return { kept, dropped, ownReasons };
 }
 
 /** Run every merge call in order, never in parallel, and keep what was written apart from what was dropped. */

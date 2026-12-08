@@ -105,6 +105,7 @@ describe("compactProjectMemory skipped lines", () => {
     expect(h.calls.confirm).toEqual([]);
   });
 
+  // Revised by #3152: the merge's own fault drops that merge, with the validator's reason, before any merge call.
   test("AC-19: a merge into an existing non-source slug keeps the validator's reasons", async () => {
     const h = makeCompactProjectHarness({
       candidates: COMPACT_CANDIDATES,
@@ -117,9 +118,16 @@ describe("compactProjectMemory skipped lines", () => {
       },
     });
     expect(await compactProjectMemory(h.input)).toEqual({
-      kind: "invalid",
-      reasons: ['merge target "delta": the slug already exists and is not one of the merge\'s own sources'],
+      kind: "merges-failed",
+      dropped: [
+        {
+          from: ["beta", "gamma"],
+          into: "delta",
+          reason: 'rejected: merge target "delta": the slug already exists and is not one of the merge\'s own sources',
+        },
+      ],
     });
+    expect(mergeCalls(h)).toBe(0);
   });
 
   test("AC-20: a select reply stopped at the output limit answers truncated", async () => {

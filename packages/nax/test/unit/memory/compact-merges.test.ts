@@ -9,6 +9,7 @@ import { describe, expect, test } from "bun:test";
 import type { MemoryCompactionPlan } from "@nathapp/nax-agent/internal";
 import { COMPACT_CANDIDATES, compactNote, makeCompactProjectHarness, withDepsRestore } from "@test/helpers";
 import { _compactProjectDeps, compactProjectMemory } from "@/memory";
+import { partitionSelectedMerges } from "@/memory/compact-merges";
 import { memoryCompactMergeOp, memoryCompactOp } from "@/operations";
 
 const FIRST = {
@@ -253,5 +254,75 @@ describe("compactProjectMemory — select then merge", () => {
 
     expect((await compactProjectMemory(h.input)).kind).toBe("nothing-to-compact");
     expect(h.calls.closes).toBe(1);
+  });
+});
+
+describe("partitionSelectedMerges", () => {
+  const sound = {
+    from: ["beta", "gamma"],
+    into: { slug: "beta-gamma", type: "project", description: "b and g" },
+  } as const;
+  const tooLong = {
+    from: ["alpha", "beta"],
+    into: { slug: "alpha-beta", type: "project", description: "x".repeat(201) },
+  } as const;
+
+  test("keeps a merge that passes its own check and drops one that does not, with its reasons", () => {
+    const { kept, dropped, ownReasons } = partitionSelectedMerges([sound, tooLong], COMPACT_CANDIDATES, new Set());
+
+    expect(kept).toEqual([sound]);
+    expect(dropped).toEqual([
+      {
+        from: ["alpha", "beta"],
+        into: "alpha-beta",
+        reason: 'rejected: merge target "alpha-beta": description must be at most 200 characters',
+      },
+    ]);
+    expect([...ownReasons]).toEqual(['merge target "alpha-beta": description must be at most 200 characters']);
+  });
+
+  test("judges each merge alone, so two merges sharing a source both pass here", () => {
+    const other = {
+      from: ["gamma", "alpha"],
+      into: { slug: "gamma-alpha", type: "project", description: "g and a" },
+    } as const;
+
+    const { kept, dropped } = partitionSelectedMerges([sound, other], COMPACT_CANDIDATES, new Set());
+
+    expect(kept).toEqual([sound, other]);
+    expect(dropped).toEqual([]);
+  });
+});
+
+describe("dropped merges across both stages", () => {
+  withDepsRestore(_compactProjectDeps);
+
+  test("lists the merges dropped by their own check before the merges dropped by their merge call", async () => {
+    const candidates = [...COMPACT_CANDIDATES, compactNote("delta"), compactNote("epsilon")];
+    const plan: MemoryCompactionPlan = {
+      retire: [{ slug: "alpha", reason: "shipped" }],
+      merge: [
+        { from: ["beta", "gamma"], into: { slug: "beta-gamma", type: "project", description: "b and g", body: "x" } },
+        {
+          from: ["delta", "epsilon"],
+          into: { slug: "delta-epsilon", type: "project", description: "d".repeat(201), body: "y" },
+        },
+      ],
+    };
+    const h = makeCompactProjectHarness({
+      candidates,
+      projectNotes: candidates,
+      plan,
+      dryRun: true,
+      mergeReplies: [{ kind: "truncated" }],
+    });
+
+    const outcome = await compactProjectMemory(h.input);
+
+    expect(outcome.kind).toBe("dry-run");
+    if (outcome.kind !== "dry-run") return;
+    expect(outcome.preview.dropped.map((drop) => drop.into)).toEqual(["delta-epsilon", "beta-gamma"]);
+    expect(outcome.preview.plan.retire).toEqual(plan.retire);
+    expect(outcome.preview.plan.merge).toEqual([]);
   });
 });

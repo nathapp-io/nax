@@ -55,7 +55,13 @@ import {
 } from "@/operations";
 import { createRuntime } from "@/runtime";
 import { readMemoryCompactFacts } from "./compact-facts";
-import { type MemoryCompactDroppedMerge, type MemoryCompactMergeRun, runMemoryCompactMerges } from "./compact-merges";
+import {
+  type MemoryCompactDroppedMerge,
+  type MemoryCompactMergeRun,
+  partitionSelectedMerges,
+  runMemoryCompactMerges,
+  skeletonOf,
+} from "./compact-merges";
 import { memoryIndexFill } from "./fill";
 import type { MemoryHost } from "./host";
 
@@ -222,12 +228,18 @@ type PlannedCompaction =
     }
   | { readonly kind: "failed"; readonly outcome: MemoryCompactOutcome };
 
+/** A selection worth merge calls: the merges that passed their own check, and the ones dropped before. */
+interface SelectedCompaction {
+  readonly selection: MemoryCompactSelection;
+  readonly dropped: readonly MemoryCompactDroppedMerge[];
+}
+
 /** The select call, read as a selection or as the outcome that stops the compaction. */
 async function selectCompaction(
   ctx: CallContext,
   planInput: MemoryCompactInput,
   reads: CompactReads,
-): Promise<{ readonly selection: MemoryCompactSelection } | { readonly outcome: MemoryCompactOutcome }> {
+): Promise<SelectedCompaction | { readonly outcome: MemoryCompactOutcome }> {
   const reply = await _compactProjectDeps.callOp(ctx, memoryCompactOp, planInput);
   if (reply.kind === "truncated") return { outcome: { kind: "truncated" } };
   if (reply.kind === "unparseable") {
@@ -244,15 +256,27 @@ async function selectCompaction(
     }
     return { outcome: { kind: "nothing-to-compact", fill: reads.fillBefore } };
   }
-  // The skeleton check: each merge stands in with its description as its body.
-  const skeleton: MemoryCompactionPlan = {
-    retire: selection.retire,
-    merge: selection.merge.map((m) => ({ from: m.from, into: { ...m.into, body: m.into.description } })),
-  };
+  // The whole selection is checked first. A reason no merge's own check gives spans more than one
+  // action, such as a dropped merge's source that is also retired, so it refuses the plan with every
+  // reason. Only when each reason is one merge's own are those merges dropped and the rest kept (#3152).
   const existing = new Set(reads.projectNotes.map((note) => note.slug));
-  const check = validateMemoryCompactionPlan(skeleton, reads.candidates, existing);
+  const whole = validateMemoryCompactionPlan(
+    { retire: selection.retire, merge: selection.merge.map(skeletonOf) },
+    reads.candidates,
+    existing,
+  );
+  const { kept, dropped, ownReasons } = partitionSelectedMerges(selection.merge, reads.candidates, existing);
+  if (!whole.ok && whole.reasons.some((reason) => !ownReasons.has(reason))) {
+    return { outcome: { kind: "invalid", reasons: whole.reasons } };
+  }
+  if (selection.retire.length === 0 && kept.length === 0) return { outcome: { kind: "merges-failed", dropped } };
+  const check = validateMemoryCompactionPlan(
+    { retire: selection.retire, merge: kept.map(skeletonOf) },
+    reads.candidates,
+    existing,
+  );
   if (!check.ok) return { outcome: { kind: "invalid", reasons: check.reasons } };
-  return { selection };
+  return { selection: { ...selection, merge: kept }, dropped };
 }
 
 /**
@@ -296,13 +320,14 @@ async function planCompaction(
     await close();
   }
   const plan: MemoryCompactionPlan = { retire: selected.selection.retire, merge: run.written };
+  const dropped = [...selected.dropped, ...run.dropped];
   if (plan.retire.length === 0 && plan.merge.length === 0) {
-    return { kind: "failed", outcome: { kind: "merges-failed", dropped: run.dropped } };
+    return { kind: "failed", outcome: { kind: "merges-failed", dropped } };
   }
   const existingSlugs = new Set(reads.projectNotes.map((note) => note.slug));
   const check = validateMemoryCompactionPlan(plan, reads.candidates, existingSlugs);
   if (!check.ok) return { kind: "failed", outcome: { kind: "invalid", reasons: check.reasons } };
-  return { kind: "planned", plan, dropped: run.dropped, skipped: selected.selection.skipped };
+  return { kind: "planned", plan, dropped, skipped: selected.selection.skipped };
 }
 
 /**
