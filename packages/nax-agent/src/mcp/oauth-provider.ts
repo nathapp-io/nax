@@ -1,0 +1,198 @@
+/** Host-store OAuth provider. No filesystem, environment, or interactive sign-in dependencies. */
+import { randomBytes } from "node:crypto";
+import type {
+  OAuthClientInformationContext,
+  OAuthClientMetadata,
+  OAuthClientProvider,
+  OAuthDiscoveryState,
+  StoredOAuthClientInformation,
+  StoredOAuthTokens,
+} from "@modelcontextprotocol/client";
+import { NaxError } from "#src/infra/nax-error";
+import type { McpOAuthConfig } from "./config-types.ts";
+import { McpAuthRequiredError } from "./errors.ts";
+import type { McpOAuthEntry, McpOAuthStore } from "./oauth-types.ts";
+
+interface McpOAuthProviderCommon {
+  readonly serverUrl: string;
+  readonly oauth?: McpOAuthConfig;
+  /** A host store already bound to this server's identity and URL. */
+  readonly store: McpOAuthStore;
+  readonly clientName: string;
+  /** Appended to "needs sign-in" when an interactive step is refused. */
+  readonly signInHint?: string;
+  /** Advertised only; connect mode never navigates to this URI. */
+  readonly placeholderRedirectUrl?: string;
+  /** Clock for every store write's savedAt field. */
+  readonly now?: () => Date;
+}
+
+/** A non-interactive provider that may refresh a stored session, never register or sign in. */
+export type McpOAuthProviderOptions = McpOAuthProviderCommon & { readonly mode: "connect" };
+
+const DEFAULT_REDIRECT_URL = "http://127.0.0.1/callback";
+const STATE_BYTES = 32;
+
+/** The store's JSON is opaque to the provider: the SDK owns the stored shapes. */
+function asRecord<T>(value: Record<string, unknown> | undefined): T | undefined {
+  return value as T | undefined;
+}
+
+function stampIssuer(
+  client: StoredOAuthClientInformation | undefined,
+  ctx: OAuthClientInformationContext | undefined,
+): StoredOAuthClientInformation | undefined {
+  if (client === undefined || ctx === undefined || client.issuer !== undefined) return client;
+  return { ...client, issuer: ctx.issuer };
+}
+
+interface EntryPatch {
+  readonly clientInformation?: StoredOAuthClientInformation;
+  readonly tokens?: StoredOAuthTokens;
+  readonly issuer?: string;
+}
+
+/**
+ * The SDK provider for a host's stored MCP session. Await ready() before passing it to the SDK:
+ * redirectUrl and clientMetadata are synchronous and depend on the initial store read.
+ */
+export class McpOAuthProvider implements OAuthClientProvider {
+  readonly #opts: McpOAuthProviderOptions;
+  readonly #primed: Promise<void>;
+  #snapshot: McpOAuthEntry | undefined;
+  #tokensDropped = false;
+  #clientDropped = false;
+  #verifier: string | undefined;
+  #discovery: OAuthDiscoveryState | undefined;
+
+  constructor(opts: McpOAuthProviderOptions) {
+    this.#opts = opts;
+    this.#primed = this.#entry().then(
+      () => undefined,
+      // Priming is best effort, as in the original provider. Explicit reads still propagate failures.
+      () => undefined,
+    );
+  }
+
+  /** Idempotent, never rejects. Primes the synchronous redirect and metadata getters. */
+  async ready(): Promise<void> {
+    await this.#primed;
+  }
+
+  get redirectUrl(): string {
+    return this.#snapshot?.redirectUri ?? this.#opts.placeholderRedirectUrl ?? DEFAULT_REDIRECT_URL;
+  }
+
+  get clientMetadata(): OAuthClientMetadata {
+    const metadata: OAuthClientMetadata = {
+      client_name: this.#opts.clientName,
+      redirect_uris: [this.redirectUrl],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    };
+    if (this.#opts.oauth?.scope !== undefined) metadata.scope = this.#opts.oauth.scope;
+    return metadata;
+  }
+
+  state(): string {
+    return randomBytes(STATE_BYTES).toString("base64url");
+  }
+
+  async clientInformation(ctx?: OAuthClientInformationContext): Promise<StoredOAuthClientInformation | undefined> {
+    return stampIssuer(await this.#client(), ctx);
+  }
+
+  async saveClientInformation(info: StoredOAuthClientInformation): Promise<void> {
+    const current = await this.#client();
+    if (current === undefined || current.client_id !== info.client_id) {
+      throw new McpAuthRequiredError(this.#needsSignIn());
+    }
+    // An issuer stamp on the existing client is not registration. Configured clients are not persisted.
+    if (this.#opts.oauth?.clientId === undefined) await this.#write({ clientInformation: info });
+  }
+
+  async tokens(): Promise<StoredOAuthTokens | undefined> {
+    if (this.#tokensDropped) return undefined;
+    return asRecord<StoredOAuthTokens>((await this.#entry())?.tokens);
+  }
+
+  async saveTokens(tokens: StoredOAuthTokens, ctx?: OAuthClientInformationContext): Promise<void> {
+    await this.#write(ctx?.issuer === undefined ? { tokens } : { tokens, issuer: ctx.issuer });
+  }
+
+  async redirectToAuthorization(_authorizationUrl: URL): Promise<void> {
+    throw new McpAuthRequiredError(this.#needsSignIn());
+  }
+
+  saveCodeVerifier(codeVerifier: string): void {
+    this.#verifier = codeVerifier;
+  }
+
+  codeVerifier(): string {
+    if (this.#verifier === undefined) {
+      throw new NaxError("no PKCE code verifier was saved for this flow", "MCP_OAUTH_NO_VERIFIER", { stage: "mcp" });
+    }
+    return this.#verifier;
+  }
+
+  saveDiscoveryState(state: OAuthDiscoveryState): void {
+    this.#discovery = state;
+  }
+
+  async discoveryState(): Promise<OAuthDiscoveryState | undefined> {
+    return this.#discovery;
+  }
+
+  async invalidateCredentials(scope: "all" | "client" | "tokens" | "verifier" | "discovery"): Promise<void> {
+    if (scope === "verifier") {
+      this.#verifier = undefined;
+      return;
+    }
+    if (scope === "discovery") {
+      this.#discovery = undefined;
+      return;
+    }
+    // Invalidation is local for this provider's lifetime; the host's persisted session is never deleted.
+    if (scope === "client" || scope === "all") this.#clientDropped = true;
+    if (scope === "tokens" || scope === "client" || scope === "all") this.#tokensDropped = true;
+  }
+
+  #needsSignIn(): string {
+    return this.#opts.signInHint === undefined ? "needs sign-in" : `needs sign-in: ${this.#opts.signInHint}`;
+  }
+
+  async #client(): Promise<StoredOAuthClientInformation | undefined> {
+    if (this.#clientDropped) return undefined;
+    const clientId = this.#opts.oauth?.clientId;
+    if (clientId !== undefined) return { client_id: clientId };
+    return asRecord<StoredOAuthClientInformation>((await this.#entry())?.clientInformation);
+  }
+
+  /** Read fresh for async lookups, so another process's store updates are visible. */
+  async #entry(): Promise<McpOAuthEntry | undefined> {
+    const entry = await this.#opts.store.read();
+    this.#snapshot = entry;
+    return entry;
+  }
+
+  /** Merge only the supplied fields against a fresh entry, retaining all other host fields. */
+  async #write(patch: EntryPatch): Promise<void> {
+    const current = await this.#opts.store.read();
+    const written: McpOAuthEntry = {
+      ...(current ?? {}),
+      url: this.#opts.serverUrl,
+      ...(patch.clientInformation === undefined ? {} : { clientInformation: { ...patch.clientInformation } }),
+      ...(patch.tokens === undefined ? {} : { tokens: { ...patch.tokens } }),
+      ...(patch.issuer === undefined ? {} : { issuer: patch.issuer }),
+      savedAt: (this.#opts.now?.() ?? new Date()).toISOString(),
+    };
+    await this.#opts.store.write(written);
+    this.#snapshot = written;
+  }
+}
+
+/** Create the SDK OAuth provider over the host's server-bound store. */
+export function createMcpOAuthProvider(opts: McpOAuthProviderOptions): McpOAuthProvider {
+  return new McpOAuthProvider(opts);
+}

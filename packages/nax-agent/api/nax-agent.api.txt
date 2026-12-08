@@ -1269,6 +1269,8 @@ type McpMentionExpandOptions
 type McpOAuthConfig
 type McpOAuthEntry
 type McpOAuthPendingSignIn
+McpOAuthProvider
+type McpOAuthProviderOptions
 McpOAuthSignInError
 type McpOAuthStore
 type McpPool
@@ -1316,6 +1318,7 @@ applyLock
 buildMcpPromptMessage
 connectMcp
 connectMcpServer
+createMcpOAuthProvider
 createMcpPool
 createMcpPromptAccess
 createMcpProviders

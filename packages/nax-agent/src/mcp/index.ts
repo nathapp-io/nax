@@ -61,6 +61,11 @@ export {
 } from "#src/mcp/mention-types";
 export { type SafeOAuthFetchOptions, safeOAuthFetch } from "#src/mcp/oauth-guard";
 export {
+  createMcpOAuthProvider,
+  McpOAuthProvider,
+  type McpOAuthProviderOptions,
+} from "#src/mcp/oauth-provider";
+export {
   type McpOAuthEntry,
   type McpOAuthPendingSignIn,
   McpOAuthSignInError,
