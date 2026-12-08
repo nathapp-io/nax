@@ -115,13 +115,13 @@ describe("todo tool calls", () => {
     const o = await open("read", { todo: true });
     const events = await callTodo(o, THREE);
     expect(events.some((e) => e.type === "approval_requested")).toBe(false);
-    expect(resultOf(o).content).toBe("Todo updated: 1/3 completed.");
+    expect(resultOf(o).content).toBe('Todo updated: 1/3 completed. In progress: "b". Next: "c".');
   });
 
   test("AC-8: summary text and non-error", async () => {
     const o = await open("full", { todo: true });
     await callTodo(o, THREE);
-    expect(resultOf(o)).toMatchObject({ content: "Todo updated: 1/3 completed." });
+    expect(resultOf(o)).toMatchObject({ content: 'Todo updated: 1/3 completed. In progress: "b". Next: "c".' });
     expect(resultOf(o).isError).not.toBe(true);
   });
 
@@ -174,6 +174,22 @@ describe("todo tool calls", () => {
     o.provider.push(textRound("hi"));
     await collect(o.session.send("hi"));
     expect(o.provider.requests[0]?.system).toContain("three or more steps");
+  });
+
+  test("US-001 AC-7: instructions say the user sees the list live", async () => {
+    const o = await open("full", { todo: true });
+    o.provider.push(textRound("hi"));
+    await collect(o.session.send("hi"));
+    expect(o.provider.requests[0]?.system).toContain("The user sees this list update live as you work.");
+  });
+
+  test("US-001 AC-9: two in_progress keeps the strict error result", async () => {
+    const o = await open("full", { todo: true });
+    await callTodo(o, [
+      { text: "x", status: "in_progress" },
+      { text: "y", status: "in_progress" },
+    ]);
+    expect(resultOf(o)).toMatchObject({ isError: true, content: "at most one todo item may be in_progress" });
   });
 });
 

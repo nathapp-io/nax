@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { normalizeTodoList, TODO_MAX_ITEMS, TODO_MAX_TEXT, type TodoStatus } from "@nathapp/nax-agent";
+import { todoProgressText } from "#src/session/todo-list";
 
 const item = (text: string, status: TodoStatus = "pending") => ({ text, status });
 const many = (n: number) => Array.from({ length: n }, (_, i) => item(`t${i}`));
@@ -66,6 +67,23 @@ describe("normalizeTodoList lenient", () => {
   });
   test("non-array yields empty", () => {
     expect(normalizeTodoList(7, "lenient")).toEqual({ ok: true, items: [] });
+  });
+});
+
+describe("todoProgressText", () => {
+  test("AC-1 completed, in progress and next", () => {
+    expect(todoProgressText([item("a", "completed"), item("b", "in_progress"), item("c")])).toBe(
+      '1/3 completed. In progress: "b". Next: "c".',
+    );
+  });
+  test("AC-2 only pending names next", () => {
+    expect(todoProgressText([item("a"), item("b")])).toBe('0/2 completed. Next: "a".');
+  });
+  test("AC-3 all completed", () => {
+    expect(todoProgressText([item("a", "completed"), item("b", "completed")])).toBe("2/2 completed.");
+  });
+  test("AC-4 next is first pending in list order", () => {
+    expect(todoProgressText([item("a"), item("b", "in_progress")])).toBe('0/2 completed. In progress: "b". Next: "a".');
   });
 });
 

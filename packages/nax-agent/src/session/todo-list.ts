@@ -86,6 +86,17 @@ export function applyTodoEvent(
   return body.items.length === 0 ? undefined : body.items;
 }
 
+/** `<done>/<total> completed.` plus the in-progress and next-pending items when present. */
+export function todoProgressText(items: readonly TodoItem[]): string {
+  const done = items.filter((i) => i.status === "completed").length;
+  let text = `${done}/${items.length} completed.`;
+  const current = items.find((i) => i.status === "in_progress");
+  if (current) text += ` In progress: "${current.text}".`;
+  const next = items.find((i) => i.status === "pending");
+  if (next) text += ` Next: "${next.text}".`;
+  return text;
+}
+
 const TODO_TOOL = "nax-todo__todo";
 
 function isSuccessText(content: string): boolean {

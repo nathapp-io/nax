@@ -125,6 +125,21 @@ describe("session.todos(): resume", () => {
     await s.close();
   });
 
+  test("US-001 AC-8: a richer stored success result still seeds the list", async () => {
+    const items: readonly TodoItem[] = [
+      { text: "a", status: "completed" },
+      { text: "b", status: "in_progress" },
+    ];
+    const rich = {
+      role: "tool-result" as const,
+      toolCallId: "1",
+      content: 'Todo updated: 1/2 completed. In progress: "b".',
+    };
+    const s = await resumeWith([asst(call("1", items)), rich]);
+    expect(s.todos?.()).toEqual(items);
+    await s.close();
+  });
+
   test("AC-5: an error result is skipped", async () => {
     const s = await resumeWith([
       asst(call("1", OLD)),
