@@ -189,13 +189,31 @@ async function releasePort(): Promise<number> {
   return port;
 }
 
-/** A browser whose callback carries a `state` this sign-in never sent. */
-function browserWithForeignState(): Browser["open"] {
-  return async (url: string): Promise<void> => {
-    const callback = new URL(await followRedirect(url));
-    callback.searchParams.set("state", FOREIGN_STATE);
-    await (await fetch(callback)).text();
+/** What a foreign-state browser saw: the status each callback request answered, in order. */
+interface ForeignStateBrowser {
+  readonly open: Browser["open"];
+  readonly statuses: number[];
+}
+
+/**
+ * A browser that first requests the callback with a `state` this sign-in never sent — another flow's
+ * redirect, or a request any local page can compose — and then, when `thenReal` is set, the real one.
+ */
+function browserWithForeignState(opts: { thenReal: boolean }): ForeignStateBrowser {
+  const statuses: number[] = [];
+  const open = async (url: string): Promise<void> => {
+    const real = new URL(await followRedirect(url));
+    const foreign = new URL(real);
+    foreign.searchParams.set("state", FOREIGN_STATE);
+    const answered = await fetch(foreign);
+    await answered.text();
+    statuses.push(answered.status);
+    if (!opts.thenReal) return;
+    const finished = await fetch(real);
+    await finished.text();
+    statuses.push(finished.status);
   };
+  return { open, statuses };
 }
 
 /** A stored sign-in whose client was registered for a redirect URI this login will not use. */
@@ -302,25 +320,42 @@ describe("nax mcp login failures (US-011)", () => {
     await rm(mcpCredentialsPath(), { force: true });
   });
 
+  // A callback whose `state` is not this sign-in's is not this sign-in's: it is answered and ignored,
+  // so a stray or composed request to the loopback port cannot end a person's sign-in.
   describe("a callback for another sign-in", () => {
-    test("AC-1: fails the login with a reason naming the state", async () => {
-      await login({ openUrl: browserWithForeignState() });
+    test("is refused with 400 and the real callback that follows still signs in", async () => {
+      const browser = browserWithForeignState({ thenReal: true });
 
-      expect(failureReason()).toContain("state");
+      await login({ openUrl: browser.open });
+
+      expect(browser.statuses).toEqual([400, 200]);
+      expect(failed()).toBe(false);
+      expect(stdout).toContain(`Signed in to ${SERVER_ID}.`);
+      expect(process.exitCode).toBe(0);
     });
 
-    test("AC-2: sets process.exitCode 1", async () => {
-      await login({ openUrl: browserWithForeignState() });
+    test("writes a notice naming the mismatched state to stderr", async () => {
+      await login({ openUrl: browserWithForeignState({ thenReal: true }).open });
 
-      expect(process.exitCode).toBe(1);
+      expect(stderr.some((line) => line.includes("state") && line.includes(SERVER_ID))).toBe(true);
     });
 
-    test("AC-3: leaves the store's entry for s exactly as it was", async () => {
+    test("stores the session the real callback earned", async () => {
+      await login({ openUrl: browserWithForeignState({ thenReal: true }).open });
+
+      const entry = await readMcpOAuthEntry(SERVER_ID, origin.mcpUrl);
+      expect(String(entry?.tokens?.access_token)).toMatch(/^at-[0-9a-f]{8}-/);
+    });
+
+    test("with no real callback after it, the login waits and fails on its deadline, store unchanged", async () => {
+      _mcpLoginDeps.timeoutMs = 500;
       const seeded = origin.seedEntry();
       await writeMcpOAuthEntry(SERVER_ID, seeded);
 
-      await login({ openUrl: browserWithForeignState() });
+      await login({ openUrl: browserWithForeignState({ thenReal: false }).open });
 
+      expect(failureReason()).toContain("timed out");
+      expect(process.exitCode).toBe(1);
       expect(await readMcpOAuthEntry(SERVER_ID, origin.mcpUrl)).toEqual(seeded);
     });
   });

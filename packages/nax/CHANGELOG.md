@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`nax mcp login` survives a stray callback.** A request to the loopback `/callback` whose `state` is not this
+  sign-in's (another flow's redirect, or one any local page composed) is answered 400 and ignored, with a notice
+  on stderr, instead of ending the sign-in. The login keeps waiting for the real callback until its deadline; an
+  `error` on the matching callback still fails it.
 - **Run log, review round 2 (nax#2491).** The repeated-tool-error line releases its per-run ledger of reported
   rows when the feature workflow ends, and the model preview shares one endpoint resolver with dispatch
   (`resolveOpEndpoint`) so the two cannot drift.
