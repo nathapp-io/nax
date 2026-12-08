@@ -144,12 +144,22 @@ describe("session.todos(): resume", () => {
     const nudged = (id: string, text: string) => ({
       role: "tool-result" as const,
       toolCallId: id,
-      content: `host-note\n\n${text}`,
+      content: `host-note\n\n---\n\n${text}`,
     });
     const s = await resumeWith([asst(call("1", NEW)), nudged("1", "Todo updated: 1 item.")]);
     expect(s.todos?.()).toEqual(NEW);
     const c = await resumeWith([asst(call("1", OLD)), ok("1"), asst(call("2", [])), nudged("2", "Todo cleared.")]);
     expect(c.todos?.()).toBeUndefined();
+  });
+
+  test("B1: a refusal whose nudge quotes a success marker leaves the prior list", async () => {
+    const refusal = {
+      role: "tool-result" as const,
+      toolCallId: "2",
+      content: "host-note\n\nTodo updated: example\n\n---\n\nRefused by host.",
+    };
+    const s = await resumeWith([asst(call("1", OLD)), ok("1"), asst(call("2", NEW)), refusal]);
+    expect(s.todos?.()).toEqual(OLD);
   });
 
   test("AC-5: an error result is skipped", async () => {

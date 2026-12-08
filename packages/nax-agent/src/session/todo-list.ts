@@ -100,14 +100,12 @@ export function todoProgressText(items: readonly TodoItem[]): string {
 const TODO_TOOL = "nax-todo__todo";
 
 function isSuccessText(content: string): boolean {
-  // A host nudge is prefixed as `<nudge>\n\n<result>`; the successful result
-  // is recognised after that separator too.
-  return (
-    content.startsWith("Todo updated:") ||
-    content.includes("\n\nTodo updated:") ||
-    content === "Todo cleared." ||
-    content.endsWith("\n\nTodo cleared.")
-  );
+  // Host notes are prefixed as `<notes>\n\n---\n\n<result>`; judge only the
+  // underlying result after the last separator, never text inside the notes.
+  const sep = "\n\n---\n\n";
+  const at = content.lastIndexOf(sep);
+  const result = at === -1 ? content : content.slice(at + sep.length);
+  return result.startsWith("Todo updated:") || result === "Todo cleared.";
 }
 
 /**
