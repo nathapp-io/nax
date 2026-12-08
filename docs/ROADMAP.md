@@ -73,7 +73,6 @@ Releases from v0.52 to v0.80 are recorded in git tags and in the merged PRs for 
 
 ## Planned
 
-- **Plan mode in `nax chat`** — a read-only planning mode that proposes a plan for approval before any edit (the todo tool shipped in v0.96.0).
 - **Rewind and session fork in `nax chat`** — return to an earlier point of a session, or branch a new session from it.
 - **Claude Code hooks** — Claude Code plugin hooks are listed in chat but not executed; nax runs its own `.nax/hooks.json`.
 - **OS sandbox on Ubuntu 26.04** — blocked upstream by the AppArmor bwrap profile ([#2866](https://github.com/nathapp-io/nax/issues/2866)); CI is pinned to Ubuntu 24.04.
