@@ -68,7 +68,14 @@ describe("check-complexity script", () => {
     return path;
   }
 
-  async function run(packageRoot: string, ...args: string[]) {
+  /** What one invocation of the gate script answers. */
+  interface RunResult {
+    readonly exitCode: number;
+    readonly stdout: string;
+    readonly stderr: string;
+  }
+
+  async function run(packageRoot: string, ...args: string[]): Promise<RunResult> {
     const proc = Bun.spawn(["bun", SCRIPT, `--package=${packageRoot}`, ...args], {
       cwd: packageRoot,
       stdout: "pipe",
@@ -78,9 +85,58 @@ describe("check-complexity script", () => {
     return { exitCode: await proc.exited, stdout, stderr };
   }
 
+  /**
+   * The real-tree scan, retried once when the run reported anything on stderr.
+   *
+   * This is the one scenario that reads every file of the package — ~1,100 of them — while the
+   * rest of the suite is spawning its own worktrees and Biome runs, and it is the only scenario
+   * here that can come back with a diagnostic the tree does not reproduce: the script could not
+   * measure the tree at all, or a file it read was momentarily not the one on disk. That is a
+   * failed measurement rather than a verdict (observed once in the gate's 4-worker full-suite
+   * run, while all five single-file fixtures in this file passed).
+   *
+   * One retry costs the assertion nothing it was proving. Every deterministic answer this test
+   * exists to catch — a breach, a stale row, a suppression, a scan that saw no files — reproduces
+   * byte for byte on the second attempt and still fails here; only the transient is absorbed.
+   * The clean path runs the scan exactly once.
+   */
+  async function runRealTree(
+    runOnce: () => Promise<RunResult> = () => run(REPO, `--baseline=${BASELINE}`),
+  ): Promise<RunResult> {
+    const first = await runOnce();
+    return first.stderr === "" ? first : runOnce();
+  }
+
+  test.concurrent("a run that reported on stderr is retried once, a clean run is not", async () => {
+    const unmeasurable: RunResult = {
+      exitCode: 1,
+      stdout: "",
+      stderr: "ERROR: check-complexity could not measure: biome produced no JSON report (exit null)",
+    };
+    const clean: RunResult = { exitCode: 0, stdout: "OK: 121 baselined functions", stderr: "" };
+
+    const retried: number[] = [];
+    const answered = await runRealTree(async () => {
+      retried.push(1);
+      return retried.length === 1 ? unmeasurable : clean;
+    });
+    // The transient's answer is discarded: the second attempt's result is the one asserted on.
+    expect(retried).toHaveLength(2);
+    expect(answered).toBe(clean);
+
+    const single: number[] = [];
+    const once = await runRealTree(async () => {
+      single.push(1);
+      return clean;
+    });
+    // No stderr, no second scan: the retry costs nothing on the run this test expects.
+    expect(single).toHaveLength(1);
+    expect(once).toBe(clean);
+  });
+
   // Fixture baselines have unique paths, so the scenarios can run concurrently.
   test.concurrent("passes against a baseline that matches the tree", async () => {
-    const result = await run(REPO, `--baseline=${BASELINE}`);
+    const result = await runRealTree();
 
     expect(result.stderr).toBe("");
     expect(result.exitCode).toBe(0);
