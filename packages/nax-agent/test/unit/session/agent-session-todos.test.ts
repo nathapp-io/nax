@@ -140,6 +140,18 @@ describe("session.todos(): resume", () => {
     await s.close();
   });
 
+  test("B1: a host-nudged success result still seeds the list; a nudged clear clears it", async () => {
+    const nudged = (id: string, text: string) => ({
+      role: "tool-result" as const,
+      toolCallId: id,
+      content: `host-note\n\n${text}`,
+    });
+    const s = await resumeWith([asst(call("1", NEW)), nudged("1", "Todo updated: 1 item.")]);
+    expect(s.todos?.()).toEqual(NEW);
+    const c = await resumeWith([asst(call("1", OLD)), ok("1"), asst(call("2", [])), nudged("2", "Todo cleared.")]);
+    expect(c.todos?.()).toBeUndefined();
+  });
+
   test("AC-5: an error result is skipped", async () => {
     const s = await resumeWith([
       asst(call("1", OLD)),

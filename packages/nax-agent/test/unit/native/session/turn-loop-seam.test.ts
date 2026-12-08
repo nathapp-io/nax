@@ -546,6 +546,46 @@ describe("runNativeTurn — before_tool outcomes (AC5–AC8)", () => {
     // The eventual tool-result content starts with the handler's nudge text.
     expect(result.content.startsWith("nudge-prefix")).toBe(true);
   });
+
+  test("B2: a nudged call whose tool throws keeps the nudge on the error result", async () => {
+    const registry = createLoopEventRegistry();
+    registry.register("before_tool", () => ({ kind: "nudge", text: "nudge-prefix" }));
+    let roundTrip = 0;
+    await runNativeTurn(
+      handle,
+      "hi",
+      baseOpts({
+        interactionHandler: {
+          onInteraction: async () => {
+            throw new Error("boom");
+          },
+        },
+      }),
+      {
+        sessionState,
+        complete: async () => {
+          roundTrip += 1;
+          if (roundTrip === 1) {
+            return {
+              text: "",
+              toolCalls: [{ id: "c1", name: "Read", input: { path: "a.ts" } }],
+              usage: baseUsage,
+              costUsd: 0,
+            };
+          }
+          return { text: "done", usage: baseUsage, costUsd: 0 };
+        },
+        loopEvents: registry,
+      },
+    );
+
+    const saved = await loadTranscript(dir, handle.id);
+    const result = saved.find((m) => m.role === "tool-result" && m.toolCallId === "c1");
+    if (result === undefined || result.role !== "tool-result") throw new Error("unreachable");
+    expect(result.content.startsWith("nudge-prefix")).toBe(true);
+    expect(result.content).toContain("boom");
+    expect(result.isError).toBe(true);
+  });
 });
 
 describe("runNativeTurn — preserved behaviour (AC17/AC18)", () => {

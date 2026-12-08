@@ -143,6 +143,7 @@ export async function runToolBatch(args: ToolBatchArgs): Promise<ToolBatchResult
       break;
     }
     deps.onActivity?.({ kind: "tool", toolName: call.name });
+    let pendingNudge: string | undefined;
     try {
       if (call.name === ASK_HUMAN_TOOL_NAME) {
         // These push sites — and the spin notice below — are answers to a call no
@@ -210,6 +211,7 @@ export async function runToolBatch(args: ToolBatchArgs): Promise<ToolBatchResult
       const input = rewritten ?? call.input;
       if (rewritten !== undefined) messages = rewriteToolCallInput(messages, call.id, rewritten);
       const nudgeText = outcome.kind === "nudge" ? outcome.text : undefined;
+      pendingNudge = nudgeText;
       const kind = codingToolNames.has(call.name) ? "coding-tool" : "context-tool";
       if (kind === "coding-tool") codingToolsCalled.push(call.name);
       turnEvents.toolCall(call, rewritten);
@@ -321,10 +323,11 @@ export async function runToolBatch(args: ToolBatchArgs): Promise<ToolBatchResult
         isError: true,
         toolName: call.name,
         callId: call.id,
+        ...(pendingNudge !== undefined ? { nudgeText: pendingNudge } : {}),
       });
       const failed = buildToolResult({
         toolCallId: call.id,
-        content: patch.content ?? errorText,
+        content: withNudge(pendingNudge, patch.content ?? errorText),
         isError: patch.isError ?? true,
       });
       messages.push(failed);
