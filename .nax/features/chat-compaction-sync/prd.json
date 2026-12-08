@@ -3,7 +3,7 @@
   "feature": "chat-compaction-sync",
   "branchName": "feat/chat-compaction-sync",
   "createdAt": "2026-12-08T02:47:03.716Z",
-  "updatedAt": "2026-12-08T03:01:58.634Z",
+  "updatedAt": "2026-12-08T03:08:49.787Z",
   "userStories": [
     {
       "id": "US-001",
@@ -104,14 +104,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd-lite",
-        "reasoning": "Complex integration spans the upstream schema, root cross-section validation, runtime types and the nativeBackend call; three-session-tdd-lite provides isolated contract tests without the security-critical strategy because only compaction options change, not authentication, permissions or the session contract."
+        "reasoning": "Complex integration spans the upstream schema, root cross-section validation, runtime types and the nativeBackend call; three-session-tdd-lite provides isolated contract tests without the security-critical strategy because only compaction options change, not authentication, permissions or the session contract.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/config/schemas-chat.ts",
@@ -137,7 +140,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "5c237e47b3d44283d228bb5b00b4d52b99b9b0d0"
     },
     {
       "id": "US-003",
