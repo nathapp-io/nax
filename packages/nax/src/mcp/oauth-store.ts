@@ -96,9 +96,9 @@ export async function readMcpOAuthEntry(serverId: string, url: string): Promise<
  * Store `entry` for `serverId`, keeping every other server's entry.
  *
  * `opts.signal` is the caller's cancellation, and it is checked at the last moment before the file is
- * replaced: reading the store and creating the directory both wait, and a sign-in cancelled during
- * either of them must leave the previous session exactly as it was rather than replace it with one
- * the person was already told did not finish.
+ * replaced: reading the store, creating the directory and staging the file all wait. A sign-in
+ * cancelled during any of them must leave the previous session exactly as it was rather than replace
+ * it with one the person was already told did not finish.
  */
 export async function writeMcpOAuthEntry(
   serverId: string,
@@ -157,18 +157,19 @@ function parseServers(raw: string): Record<string, McpOAuthEntry> {
  * directory (created 0700 when missing) so a symlinked `~/.nax` never puts the stage
  * and the target on different filesystems.
  *
- * The cancellation check sits between the directory's creation and the replacement, which is the
- * last await a write has: it is the one place nothing can slip past it.
+ * Check cancellation before staging and again in the atomic writer's pre-publish hook, so a
+ * cancellation during asynchronous staging cannot replace the previous session.
  */
 async function writeServers(servers: Record<string, McpOAuthEntry>, signal?: AbortSignal): Promise<void> {
   const dir = _oauthStoreDeps.realOrRaw(globalConfigDir());
   await _oauthStoreDeps.mkdir(dir);
   const document = { version: MCP_CREDENTIALS_VERSION, servers };
   const text = `${JSON.stringify(document, null, 2)}\n`;
-  // Checked at the last moment: a sign-in cancelled while this write waited throws its own reason
-  // here, and the store keeps the session it had.
   signal?.throwIfAborted();
-  await _oauthStoreDeps.writeFileAtomic(join(dir, MCP_CREDENTIALS_FILENAME), text, { mode: STORE_FILE_MODE });
+  await _oauthStoreDeps.writeFileAtomic(join(dir, MCP_CREDENTIALS_FILENAME), text, {
+    mode: STORE_FILE_MODE,
+    beforePublish: async () => signal?.throwIfAborted(),
+  });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

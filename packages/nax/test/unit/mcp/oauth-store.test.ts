@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readdir, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
-import { errorMessage } from "@nathapp/nax-agent/internal";
+import { _atomicWriteDeps, errorMessage } from "@nathapp/nax-agent/internal";
 import { cleanupTempDir, makeTempDir } from "@test/helpers";
 import type { McpOAuthEntry } from "@/mcp";
 import { _oauthStoreDeps, deleteMcpOAuthEntry, mcpCredentialsPath, readMcpOAuthEntry, writeMcpOAuthEntry } from "@/mcp";
@@ -192,6 +192,42 @@ describe("a write its caller cancels", () => {
       refresh_token: "rt-1",
       token_type: "Bearer",
     });
+  });
+
+  test("cancellation while atomic staging is paused rejects and preserves the previous session", async () => {
+    const seeded = entry();
+    await writeMcpOAuthEntry("s", seeded);
+    const previous = await Bun.file(mcpCredentialsPath()).text();
+    const stage = _atomicWriteDeps.stage;
+    const staged = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const controller = new AbortController();
+    const reason = new Error("the sign-in was cancelled during staging");
+    _atomicWriteDeps.stage = async (dir, mode) => {
+      await stage(dir, mode);
+      staged.resolve();
+      await resume.promise;
+    };
+    const write = writeMcpOAuthEntry("s", entry({ tokens: { access_token: "at-new" } }), {
+      signal: controller.signal,
+    }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    try {
+      await staged.promise;
+      controller.abort(reason);
+      resume.resolve();
+      const result = await write;
+
+      expect(await Bun.file(mcpCredentialsPath()).text()).toBe(previous);
+      expect(await readMcpOAuthEntry("s", MCP_URL)).toEqual(seeded);
+      expect(result).toBe(reason);
+    } finally {
+      resume.resolve();
+      await write;
+      _atomicWriteDeps.stage = stage;
+    }
   });
 
   test("a write whose signal was never aborted still stores the entry", async () => {
