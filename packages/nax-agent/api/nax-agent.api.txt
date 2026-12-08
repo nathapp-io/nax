@@ -1266,6 +1266,11 @@ McpConnectError
 type McpConnection
 type McpLockFile
 type McpMentionExpandOptions
+type McpOAuthConfig
+type McpOAuthEntry
+type McpOAuthPendingSignIn
+McpOAuthSignInError
+type McpOAuthStore
 type McpPool
 type McpPoolCallOptions
 type McpPromptAccess
@@ -1305,6 +1310,7 @@ type ParsedPromptArgs
 type RenderMcpPromptOptions
 type RenderedMcpPrompt
 type ResourceMention
+type SafeOAuthFetchOptions
 type WithheldTool
 applyLock
 buildMcpPromptMessage
@@ -1337,6 +1343,7 @@ resourceMentionOf
 resourceRecord
 resourceRefusal
 resultText
+safeOAuthFetch
 schemaHash
 wellFormedReadOnly
 

@@ -20,6 +20,7 @@ export {
   McpStageSchema,
   parseMcpConfig,
 } from "#src/mcp/config-public";
+export type { McpOAuthConfig } from "#src/mcp/config-types";
 export { connectMcp, DEFAULT_CLOSE_GRACE_MS } from "#src/mcp/connect";
 export { McpAuthRequiredError, McpCallError, McpConnectError } from "#src/mcp/errors";
 export {
@@ -58,6 +59,13 @@ export {
   type MentionToken,
   type ParsedMentionMessage,
 } from "#src/mcp/mention-types";
+export { type SafeOAuthFetchOptions, safeOAuthFetch } from "#src/mcp/oauth-guard";
+export {
+  type McpOAuthEntry,
+  type McpOAuthPendingSignIn,
+  McpOAuthSignInError,
+  type McpOAuthStore,
+} from "#src/mcp/oauth-types";
 export {
   createMcpPool,
   MCP_CONNECT_TIMEOUT_MS,
