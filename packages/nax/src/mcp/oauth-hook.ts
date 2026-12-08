@@ -32,13 +32,17 @@
 
 import {
   auth,
-  ClientCredentialsProvider,
   discoverAuthorizationServerMetadata,
   discoverOAuthProtectedResourceMetadata,
   extractWWWAuthenticateParams,
   type OAuthProtectedResourceMetadata,
 } from "@modelcontextprotocol/client";
-import { type McpAuthHook, McpAuthRequiredError, type McpUnauthorizedContext } from "@nathapp/nax-agent/mcp";
+import {
+  createMcpClientCredentialsProvider,
+  type McpAuthHook,
+  McpAuthRequiredError,
+  type McpUnauthorizedContext,
+} from "@nathapp/nax-agent/mcp";
 import type { McpServerConfig } from "@/config";
 import { NaxError } from "@/errors";
 import { safeOAuthFetch } from "./oauth-guard";
@@ -151,7 +155,7 @@ function machineAuth(serverId: string, server: McpServerConfig): McpAuthHook {
  * different one never sees this client's secret. An unset or empty variable is a sign-in demand
  * naming the variable, never its value, so the pool spends one attempt and caches nothing.
  */
-function machineProvider(serverId: string, server: McpServerConfig): ClientCredentialsProvider {
+function machineProvider(serverId: string, server: McpServerConfig) {
   const oauth = server.oauth;
   const clientId = oauth?.clientId;
   const secretEnv = oauth?.clientSecretEnv;
@@ -172,11 +176,11 @@ function machineProvider(serverId: string, server: McpServerConfig): ClientCrede
       serverId,
     });
   }
-  return new ClientCredentialsProvider({
+  return createMcpClientCredentialsProvider({
     clientId,
     clientSecret: secret,
     ...(oauth?.scope === undefined ? {} : { scope: oauth.scope }),
-    expectedIssuer: issuer,
+    issuer,
   });
 }
 
