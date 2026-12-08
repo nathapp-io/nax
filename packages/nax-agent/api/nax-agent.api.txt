@@ -1266,6 +1266,8 @@ McpConnectError
 type McpConnection
 type McpLockFile
 type McpMentionExpandOptions
+type McpOAuthBeginInput
+type McpOAuthBegun
 type McpOAuthConfig
 type McpOAuthEntry
 type McpOAuthPendingSignIn
@@ -1315,6 +1317,7 @@ type ResourceMention
 type SafeOAuthFetchOptions
 type WithheldTool
 applyLock
+beginMcpOAuthSignIn
 buildMcpPromptMessage
 connectMcp
 connectMcpServer
