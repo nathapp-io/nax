@@ -3,7 +3,7 @@
   "feature": "mcp-oauth-embedder",
   "branchName": "feat/mcp-oauth-embedder",
   "createdAt": "2026-12-08T16:11:43.025Z",
-  "updatedAt": "2026-12-08T17:02:54.203Z",
+  "updatedAt": "2026-12-08T17:14:04.484Z",
   "userStories": [
     {
       "id": "US-001",
@@ -334,14 +334,17 @@
       "dependencies": [
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Callback validation and resumed PKCE exchange must preserve issuer checks and redact diagnostics; credentials require strict isolated TDD."
+        "reasoning": "Callback validation and resumed PKCE exchange must preserve issuer checks and redact diagnostics; credentials require strict isolated TDD.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/cli/mcp-login.ts",
@@ -367,7 +370,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "da39eba21849e98f42de3a942c72f0debf85ae06"
     },
     {
       "id": "US-006",
