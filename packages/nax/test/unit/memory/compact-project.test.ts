@@ -24,6 +24,7 @@ import {
   COMPACT_REPO_ROOT,
   COMPACT_RESULT,
   COMPACT_REUSE_PLAN,
+  compactNote,
   makeCompactProjectHarness,
   makeNaxConfig,
   withDepsRestore,
@@ -46,11 +47,35 @@ const COLLIDING_PLAN: MemoryCompactionPlan = {
 /** A plan that retires and merges nothing: the planner found no overlap or stale note. */
 const EMPTY_PLAN: MemoryCompactionPlan = { retire: [], merge: [] };
 
-/** The two reasons that plan is refused with, in the order the validator reports them. */
+/** The two reasons that merge is refused with, in the order the validator reports them. */
 const COLLISION_REASONS = [
   'merge into "delta": a merge needs at least 2 sources, it lists 1',
   'merge target "delta": the slug already exists and is not one of the merge\'s own sources',
 ];
+
+/** A description one character over the cap the validator holds a merge target to. */
+const LONG_DESCRIPTION = "d".repeat(201);
+
+/** A plan whose one retire and first merge are sound, and whose second merge's description is too long. */
+const ONE_LONG_DESCRIPTION_PLAN: MemoryCompactionPlan = {
+  retire: [{ slug: "alpha", reason: "shipped" }],
+  merge: [
+    {
+      from: ["beta", "gamma"],
+      into: { slug: "beta-gamma", type: "project", description: "beta and gamma, together", body: "merged body" },
+    },
+    {
+      from: ["epsilon", "zeta"],
+      into: { slug: "epsilon-zeta", type: "project", description: LONG_DESCRIPTION, body: "never written" },
+    },
+  ],
+};
+
+/** A plan that retires a slug no candidate holds: a fault of the plan, not of one merge. */
+const UNKNOWN_RETIRE_PLAN: MemoryCompactionPlan = {
+  retire: [{ slug: "omega", reason: "not a candidate" }],
+  merge: [],
+};
 
 describe("compactProjectMemory", () => {
   withDepsRestore(_compactProjectDeps);
@@ -125,17 +150,95 @@ describe("compactProjectMemory", () => {
     expect(h.calls.apply).toEqual([]);
   });
 
-  // AC-12
-  test("answers invalid with every reason, and does not confirm, when a merge target is a taken slug", async () => {
+  // AC-12, revised by #3152: a merge that fails its own check is dropped, not the plan.
+  test("answers merges-failed with every reason, and does not confirm, when the only merge targets a taken slug", async () => {
     const h = makeCompactProjectHarness({
       candidates: COMPACT_CANDIDATES,
       projectNotes: [...COMPACT_CANDIDATES, COMPACT_PENDING_NOTE],
       plan: COLLIDING_PLAN,
     });
 
-    expect(await compactProjectMemory(h.input)).toEqual({ kind: "invalid", reasons: COLLISION_REASONS });
+    expect(await compactProjectMemory(h.input)).toEqual({
+      kind: "merges-failed",
+      dropped: [{ from: ["beta"], into: "delta", reason: `rejected: ${COLLISION_REASONS.join("; ")}` }],
+    });
+    expect(h.calls.dispatch.map((call) => call.op.name)).toEqual(["memory-compact"]);
     expect(h.calls.confirm).toEqual([]);
     expect(h.calls.apply).toEqual([]);
+  });
+
+  // #3152: one merge group with a too-long description no longer sinks the retires and the other merges.
+  test("drops a selected merge whose description is too long, writes no body for it, and keeps the rest", async () => {
+    const candidates = [...COMPACT_CANDIDATES, compactNote("epsilon"), compactNote("zeta")];
+    const h = makeCompactProjectHarness({
+      candidates,
+      projectNotes: candidates,
+      plan: ONE_LONG_DESCRIPTION_PLAN,
+      dryRun: true,
+    });
+
+    const outcome = await compactProjectMemory(h.input);
+
+    expect(outcome.kind).toBe("dry-run");
+    if (outcome.kind !== "dry-run") return;
+    expect(outcome.preview.plan.retire).toEqual(ONE_LONG_DESCRIPTION_PLAN.retire);
+    expect(outcome.preview.plan.merge.map((merge) => merge.into.slug)).toEqual(["beta-gamma"]);
+    expect(outcome.preview.dropped).toEqual([
+      {
+        from: ["epsilon", "zeta"],
+        into: "epsilon-zeta",
+        reason: 'rejected: merge target "epsilon-zeta": description must be at most 200 characters',
+      },
+    ]);
+    expect(h.calls.dispatch.map((call) => call.op.name)).toEqual(["memory-compact", "memory-compact-merge"]);
+  });
+
+  // Review of #3152: dropping a merge first must not hide its clash with a retire.
+  test("answers invalid with every reason when a dropped merge's source is also retired", async () => {
+    const plan: MemoryCompactionPlan = {
+      retire: [{ slug: "alpha", reason: "shipped" }],
+      merge: [
+        {
+          from: ["alpha", "beta"],
+          into: { slug: "alpha-beta", type: "project", description: LONG_DESCRIPTION, body: "never written" },
+        },
+      ],
+    };
+    const h = makeCompactProjectHarness({ plan });
+
+    const outcome = await compactProjectMemory(h.input);
+
+    expect(outcome.kind).toBe("invalid");
+    if (outcome.kind !== "invalid") return;
+    expect(outcome.reasons.some((reason) => reason.includes("description must be at most 200 characters"))).toBe(true);
+    expect(outcome.reasons.some((reason) => reason.includes('"alpha"'))).toBe(true);
+    expect(h.calls.dispatch.map((call) => call.op.name)).toEqual(["memory-compact"]);
+  });
+
+  // A clash between two merges that each pass alone is the plan's fault, not either merge's.
+  test("answers invalid when two merges share a source", async () => {
+    const plan: MemoryCompactionPlan = {
+      retire: [],
+      merge: [
+        { from: ["alpha", "beta"], into: { slug: "ab", type: "project", description: "a and b", body: "x" } },
+        { from: ["beta", "gamma"], into: { slug: "bg", type: "project", description: "b and g", body: "y" } },
+      ],
+    };
+    const h = makeCompactProjectHarness({ plan });
+
+    expect((await compactProjectMemory(h.input)).kind).toBe("invalid");
+    expect(h.calls.dispatch.map((call) => call.op.name)).toEqual(["memory-compact"]);
+  });
+
+  // A fault of the plan itself, not of one merge group, still refuses the whole plan.
+  test("answers invalid when the plan retires a slug that is not a candidate", async () => {
+    const h = makeCompactProjectHarness({ plan: UNKNOWN_RETIRE_PLAN });
+
+    expect(await compactProjectMemory(h.input)).toEqual({
+      kind: "invalid",
+      reasons: ['retire "omega": it is not a compaction candidate'],
+    });
+    expect(h.calls.confirm).toEqual([]);
   });
 
   // #3091: the planner's own answer that nothing overlaps or is stale is not a rejected plan.

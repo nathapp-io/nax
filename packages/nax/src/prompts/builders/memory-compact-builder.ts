@@ -15,7 +15,7 @@
  *
  * Pure: no config, no file reads, no model calls.
  */
-import type { MemoryNote } from "@nathapp/nax-agent";
+import { MEMORY_DESCRIPTION_MAX_CHARS, type MemoryNote } from "@nathapp/nax-agent";
 import type { ConfiguredModel } from "@/config";
 import { markdownFence } from "@/utils/markdown-fence";
 
@@ -105,6 +105,7 @@ const REPLY_SECTION = [
   "Write NONE on a line by itself when no note should be retired or merged.",
   "Name a note in one action at most, and leave out a note that should stay as it is.",
   "A merge folds at least two listed sources of one type into one note. Do not write the merged body here: it is written in a later call, one merge at a time.",
+  `The description after \`|\` on a MERGE line is at most ${MEMORY_DESCRIPTION_MAX_CHARS} characters; a longer one is rejected and that merge is dropped.`,
 ].join("\n");
 
 /**
