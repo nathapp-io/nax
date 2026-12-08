@@ -11,7 +11,7 @@ import type {
 import { NaxError } from "#src/infra/nax-error";
 import type { McpOAuthConfig } from "./config-types.ts";
 import { McpAuthRequiredError } from "./errors.ts";
-import type { McpOAuthEntry, McpOAuthStore } from "./oauth-types.ts";
+import type { McpOAuthEntry, McpOAuthPendingSignIn, McpOAuthStore } from "./oauth-types.ts";
 
 interface McpOAuthProviderCommon {
   readonly serverUrl: string;
@@ -27,8 +27,16 @@ interface McpOAuthProviderCommon {
   readonly now?: () => Date;
 }
 
-/** A non-interactive provider that may refresh a stored session, never register or sign in. */
-export type McpOAuthProviderOptions = McpOAuthProviderCommon & { readonly mode: "connect" };
+/** Connect refreshes a stored session; login holds one browser flow in memory until the host commits it. */
+export type McpOAuthProviderOptions =
+  | (McpOAuthProviderCommon & { readonly mode: "connect" })
+  | (McpOAuthProviderCommon & {
+      readonly mode: "login";
+      readonly redirectUri: string;
+      readonly onRedirect: (authorizationUrl: URL) => void | Promise<void>;
+      /** Restore the first request's flow when handling a web callback. */
+      readonly resume?: McpOAuthPendingSignIn;
+    });
 
 const DEFAULT_REDIRECT_URL = "http://127.0.0.1/callback";
 const STATE_BYTES = 32;
@@ -63,11 +71,19 @@ export class McpOAuthProvider implements OAuthClientProvider {
   #snapshot: McpOAuthEntry | undefined;
   #tokensDropped = false;
   #clientDropped = false;
+  #savedTokens: StoredOAuthTokens | undefined;
+  #savedClient: StoredOAuthClientInformation | undefined;
+  #loginState: string | undefined;
   #verifier: string | undefined;
   #discovery: OAuthDiscoveryState | undefined;
 
   constructor(opts: McpOAuthProviderOptions) {
     this.#opts = opts;
+    if (opts.mode === "login" && opts.resume !== undefined) {
+      this.#loginState = opts.resume.state;
+      this.#verifier = opts.resume.codeVerifier;
+      this.#discovery = asRecord<OAuthDiscoveryState>(opts.resume.discoveryState);
+    }
     this.#primed = this.#entry().then(
       () => undefined,
       // Priming is best effort, as in the original provider. Explicit reads still propagate failures.
@@ -81,6 +97,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
   }
 
   get redirectUrl(): string {
+    if (this.#opts.mode === "login") return this.#opts.redirectUri;
     return this.#snapshot?.redirectUri ?? this.#opts.placeholderRedirectUrl ?? DEFAULT_REDIRECT_URL;
   }
 
@@ -97,7 +114,9 @@ export class McpOAuthProvider implements OAuthClientProvider {
   }
 
   state(): string {
-    return randomBytes(STATE_BYTES).toString("base64url");
+    if (this.#opts.mode !== "login") return randomBytes(STATE_BYTES).toString("base64url");
+    this.#loginState ??= randomBytes(STATE_BYTES).toString("base64url");
+    return this.#loginState;
   }
 
   async clientInformation(ctx?: OAuthClientInformationContext): Promise<StoredOAuthClientInformation | undefined> {
@@ -105,6 +124,10 @@ export class McpOAuthProvider implements OAuthClientProvider {
   }
 
   async saveClientInformation(info: StoredOAuthClientInformation): Promise<void> {
+    if (this.#opts.mode === "login") {
+      this.#savedClient = info;
+      return;
+    }
     const current = await this.#client();
     if (current === undefined || current.client_id !== info.client_id) {
       throw new McpAuthRequiredError(this.#needsSignIn());
@@ -114,16 +137,22 @@ export class McpOAuthProvider implements OAuthClientProvider {
   }
 
   async tokens(): Promise<StoredOAuthTokens | undefined> {
+    if (this.#opts.mode === "login") return this.#savedTokens;
     if (this.#tokensDropped) return undefined;
     return asRecord<StoredOAuthTokens>((await this.#entry())?.tokens);
   }
 
   async saveTokens(tokens: StoredOAuthTokens, ctx?: OAuthClientInformationContext): Promise<void> {
+    if (this.#opts.mode === "login") {
+      this.#savedTokens = tokens;
+      return;
+    }
     await this.#write(ctx?.issuer === undefined ? { tokens } : { tokens, issuer: ctx.issuer });
   }
 
-  async redirectToAuthorization(_authorizationUrl: URL): Promise<void> {
-    throw new McpAuthRequiredError(this.#needsSignIn());
+  async redirectToAuthorization(authorizationUrl: URL): Promise<void> {
+    if (this.#opts.mode !== "login") throw new McpAuthRequiredError(this.#needsSignIn());
+    await this.#opts.onRedirect(authorizationUrl);
   }
 
   saveCodeVerifier(codeVerifier: string): void {
@@ -154,6 +183,12 @@ export class McpOAuthProvider implements OAuthClientProvider {
       this.#discovery = undefined;
       return;
     }
+    if (this.#opts.mode === "login") {
+      // A login may retry with a resumed/configured/stored client; only its newly saved values are dropped.
+      if (scope === "client" || scope === "all") this.#savedClient = undefined;
+      if (scope === "tokens" || scope === "client" || scope === "all") this.#savedTokens = undefined;
+      return;
+    }
     // Invalidation is local for this provider's lifetime; the host's persisted session is never deleted.
     if (scope === "client" || scope === "all") this.#clientDropped = true;
     if (scope === "tokens" || scope === "client" || scope === "all") this.#tokensDropped = true;
@@ -165,9 +200,16 @@ export class McpOAuthProvider implements OAuthClientProvider {
 
   async #client(): Promise<StoredOAuthClientInformation | undefined> {
     if (this.#clientDropped) return undefined;
+    if (this.#savedClient !== undefined) return this.#savedClient;
+    if (this.#opts.mode === "login" && this.#opts.resume?.clientInformation !== undefined) {
+      return asRecord<StoredOAuthClientInformation>(this.#opts.resume.clientInformation);
+    }
     const clientId = this.#opts.oauth?.clientId;
     if (clientId !== undefined) return { client_id: clientId };
-    return asRecord<StoredOAuthClientInformation>((await this.#entry())?.clientInformation);
+    const entry = await this.#entry();
+    // Dynamic registrations are bound to one redirect URI, so another login must register again.
+    if (this.#opts.mode === "login" && entry?.redirectUri !== this.#opts.redirectUri) return undefined;
+    return asRecord<StoredOAuthClientInformation>(entry?.clientInformation);
   }
 
   /** Read fresh for async lookups, so another process's store updates are visible. */
