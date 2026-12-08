@@ -142,9 +142,7 @@ describe("a successful answer that is really a refusal is reduced too", () => {
   // shape, not the status, is what decides whether an answer may pass through.
 
   test("a 200 answer carrying an error document keeps its status and drops the description", async () => {
-    const response = await answer(
-      jsonResponse({ error: "invalid_client", error_description: "secret s-1" }, 200),
-    );
+    const response = await answer(jsonResponse({ error: "invalid_client", error_description: "secret s-1" }, 200));
 
     expect({ status: response.status, body: await response.json() }).toEqual({
       status: 200,
