@@ -1269,6 +1269,8 @@ type McpPromptContent
 type McpPromptEnvelope
 type McpPromptInfo
 type McpPromptMessage
+type McpPromptPrepareInput
+type McpPromptPrepared
 type McpPromptResult
 type McpReplaySafety
 type McpResourceAccess
@@ -1316,6 +1318,7 @@ parseMcpLock
 parseMcpPromptMessage
 parseMentionMessage
 parsePromptArgs
+prepareMcpPrompt
 promptUsage
 readMcpLockAt
 redactMcpReason

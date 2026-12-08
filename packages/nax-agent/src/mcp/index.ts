@@ -75,6 +75,11 @@ export {
   type RenderMcpPromptOptions,
   renderMcpPrompt,
 } from "#src/mcp/prompt-message";
+export {
+  type McpPromptPrepared,
+  type McpPromptPrepareInput,
+  prepareMcpPrompt,
+} from "#src/mcp/prompt-prepare";
 export { createMcpProviders, type McpWithheldEntry } from "#src/mcp/provider";
 export { redactMcpReason, redactMcpUrl } from "#src/mcp/redact";
 export { resultText } from "#src/mcp/result-text";
