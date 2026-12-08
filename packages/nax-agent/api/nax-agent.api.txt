@@ -1260,6 +1260,7 @@ McpConfigSchema
 McpConnectError
 type McpConnection
 type McpLockFile
+type McpMentionExpandOptions
 type McpPool
 type McpPoolCallOptions
 type McpPromptAccess
@@ -1289,9 +1290,11 @@ type McpToolInfo
 type McpTransportConfig
 type McpUnauthorizedContext
 type McpWithheldEntry
+type MentionExpandBudget
 type MentionRecord
 type MentionStatus
 type MentionToken
+type MentionTokenHook
 type ParsedMentionMessage
 type ParsedPromptArgs
 type RenderMcpPromptOptions
@@ -1306,6 +1309,7 @@ createMcpPool
 createMcpPromptAccess
 createMcpProviders
 createMcpResourceAccess
+expandMcpMentions
 findMentionTokens
 formatMentionMessage
 formatMentionToken

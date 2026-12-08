@@ -34,6 +34,12 @@ export {
 } from "#src/mcp/lock";
 export { formatMentionMessage, parseMentionMessage } from "#src/mcp/mention-envelope";
 export {
+  expandMcpMentions,
+  type McpMentionExpandOptions,
+  type MentionExpandBudget,
+  type MentionTokenHook,
+} from "#src/mcp/mention-expand";
+export {
   lineCount,
   type ResourceMention,
   resourceMentionOf,
