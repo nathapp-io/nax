@@ -1,27 +1,31 @@
 /**
- * The chat session's own compaction policy (US-006).
+ * The chat session's compaction policy.
  *
- * The native chat compacts when `execution.compaction` says so, which is a percentage of the
- * model's window. On the largest windows that percentage is hundreds of thousands of tokens, so
- * a chat that runs for hours reaches it far later than an operator wants. `chat.compaction`
- * holds the chat-specific policy: an absolute token cap for the native chat session's history and
- * the idle delay before a background compact.
- *
- * Only the native chat session (`open-chat-session.ts`) takes the cap. Story sessions and chat
- * subagents keep `execution.compaction` exactly as configured — the chat cap is chat policy, and
- * `0` turns it off rather than falling back.
+ * `chat.compaction` is an optional override layer over `execution.compaction`: `chatSessionCompaction`
+ * merges the two with the shared `mergeCompaction`. Only the native chat session
+ * (`open-chat-session.ts`) takes the result; story sessions and chat subagents keep
+ * `execution.compaction` exactly as configured. `compactAtTokens` comes only from the chat block.
  */
-import { DEFAULT_CHAT_COMPACT_AT_TOKENS, DEFAULT_IDLE_COMPACT_AFTER_MINUTES, type NaxConfig } from "@/config";
+
+import { mergeCompaction, type ResolvedCompaction } from "@nathapp/nax-agent/internal";
+import type { NaxConfig } from "@/config";
+import { DEFAULT_CHAT_COMPACT_AT_TOKENS, DEFAULT_IDLE_COMPACT_AFTER_MINUTES } from "@/config";
 
 const MS_PER_MINUTE = 60_000;
 
-/** The absolute trigger the native chat session compacts at; 0 when the operator turned it off. */
+/** Legacy cap resolver; deleted by US-004. */
 export function chatCompactAtTokens(config: NaxConfig): number {
   return config.chat?.compaction?.compactAtTokens ?? DEFAULT_CHAT_COMPACT_AT_TOKENS;
 }
 
-/** How long the chat may sit idle before an idle compaction; 0 when the operator turned it off. */
+/** The compaction the native chat session runs with: execution's settings under the chat's overrides. */
+export function chatSessionCompaction(config: NaxConfig): ResolvedCompaction {
+  return mergeCompaction(config.execution.compaction, config.chat?.compaction);
+}
+
+/** How long the chat may sit idle before an idle compaction; 0 when compaction is disabled or the delay is 0. */
 export function idleCompactAfterMs(config: NaxConfig): number {
+  if (!chatSessionCompaction(config).enabled) return 0;
   return (config.chat?.compaction?.idleCompactAfterMinutes ?? DEFAULT_IDLE_COMPACT_AFTER_MINUTES) * MS_PER_MINUTE;
 }
 

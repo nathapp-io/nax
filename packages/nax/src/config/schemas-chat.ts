@@ -9,10 +9,10 @@
  * input; the launch path (`src/chat/jobs/job-argv.ts`) reads these two constants rather than
  * re-spelling them, so config load and launch cannot drift.
  *
- * `compaction` (US-006) is the chat session's own policy: an absolute token cap for the native
- * chat session and the idle delay before a background compact. It is deliberately separate from
- * the shared `execution.compaction` (US-005) — the chat defaults must not land there, because
- * story sessions and chat subagents keep the execution settings.
+ * `compaction` is an optional override layer over `execution.compaction`: the four shared
+ * fields (enabled, compactAtPercent, keepRecentPercent, compactAtTokens) inherit from execution
+ * unless set here, and `compactAtTokens` has no default. `idleCompactAfterMinutes` is chat-only.
+ * Story sessions and chat subagents keep reading `execution.compaction` unchanged.
  *
  * `web` (US-015) is the chat session's web policy: whether the web tools are offered, which
  * search backend they use, what one fetch may spend, and which hosts a sandboxed command may
@@ -21,7 +21,13 @@
  */
 
 import type { WebSearchBackendId } from "@nathapp/nax-agent/internal";
-import { MIN_COMPACT_AT_TOKENS } from "@nathapp/nax-agent/internal";
+import {
+  COMPACTION_KEEP_GAP_MESSAGE,
+  compactionKeepGapError,
+  compactionOverrideSchema,
+  mergeCompaction,
+  type ResolvedCompaction,
+} from "@nathapp/nax-agent/internal";
 import { z } from "zod";
 import type { ChatConfig } from "./runtime-types-chat";
 
@@ -29,7 +35,7 @@ import type { ChatConfig } from "./runtime-types-chat";
 export const DEFAULT_SPEC_FIX_ROUNDS = 2;
 
 /** The native chat session's absolute compaction trigger when `chat.compaction.compactAtTokens` is unset. */
-export const DEFAULT_CHAT_COMPACT_AT_TOKENS = 200_000;
+export const DEFAULT_CHAT_COMPACT_AT_TOKENS = 200_000; // removed by US-004; no longer applied as a default
 
 /** Minutes of chat idleness before an idle compaction when `chat.compaction.idleCompactAfterMinutes` is unset. */
 export const DEFAULT_IDLE_COMPACT_AFTER_MINUTES = 55;
@@ -66,15 +72,8 @@ const ChatWorkflowConfigSchema = z.object({
   specFixRounds: z.number().int().min(1).max(10).default(DEFAULT_SPEC_FIX_ROUNDS),
 });
 
-/** The chat session's compaction policy. 0 turns either half off. */
-const ChatCompactionConfigSchema = z.object({
-  compactAtTokens: z
-    .number()
-    .int()
-    .refine((tokens) => tokens === 0 || tokens >= MIN_COMPACT_AT_TOKENS, {
-      message: `compactAtTokens must be 0 (off) or at least ${MIN_COMPACT_AT_TOKENS}`,
-    })
-    .default(DEFAULT_CHAT_COMPACT_AT_TOKENS),
+/** The chat session's compaction overrides over `execution.compaction`, plus the chat-only idle delay. */
+const ChatCompactionConfigSchema = compactionOverrideSchema.extend({
   idleCompactAfterMinutes: z
     .number()
     .int()
@@ -82,6 +81,27 @@ const ChatCompactionConfigSchema = z.object({
     .max(MAX_IDLE_COMPACT_AFTER_MINUTES)
     .default(DEFAULT_IDLE_COMPACT_AFTER_MINUTES),
 });
+
+/** The slice of the root config `validateChatCompaction` reads. */
+interface ChatCompactionInput {
+  readonly execution: { readonly compaction: ResolvedCompaction };
+  readonly chat?: { readonly compaction?: unknown };
+}
+
+/**
+ * Cross-section: the merged chat settings must keep the keep gap. One issue at `chat.compaction`;
+ * nothing when a chat field already failed its range or execution itself breaks the gap.
+ */
+export function validateChatCompaction(data: ChatCompactionInput, ctx: z.RefinementCtx): void {
+  const chat = data.chat?.compaction;
+  if (chat === undefined) return;
+  const parsed = compactionOverrideSchema.safeParse(chat);
+  if (!parsed.success) return;
+  const base = data.execution.compaction;
+  if (compactionKeepGapError(base) !== undefined) return;
+  if (compactionKeepGapError(mergeCompaction(base, parsed.data)) === undefined) return;
+  ctx.addIssue({ code: "custom", path: ["chat", "compaction"], message: COMPACTION_KEEP_GAP_MESSAGE });
+}
 
 /** `chat.web.search.maxResults` when the key is unset. */
 export const DEFAULT_CHAT_WEB_MAX_RESULTS = 8;

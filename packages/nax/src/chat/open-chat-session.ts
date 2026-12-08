@@ -38,7 +38,7 @@ import {
   recordAcpTurns,
   unseenMessages,
 } from "./acp";
-import { chatCompactAtTokens } from "./chat-compaction";
+import { chatSessionCompaction } from "./chat-compaction";
 import { type ChatMode, chatBackendPosture, chatModeOfMeta, chatSessionSettings } from "./chat-mode";
 import { createHostQueue, type HostQueue } from "./host-queue";
 import { persistSessionWeb, sessionWebProviders } from "./session-web";
@@ -206,9 +206,8 @@ async function sessionOptions(
   });
   const mode = meta.mode === "full" ? "full" : "guarded";
   const catalogOverrides = request.config.agent?.native?.catalogOverrides;
-  // US-006: chat compaction is the execution percentages with the chat's own absolute cap on
-  // top. `0` in `chat.compaction` turns the cap off rather than falling back to execution's.
-  const compaction = { ...request.config.execution.compaction, compactAtTokens: chatCompactAtTokens(request.config) };
+  // Chat compaction is execution.compaction with the optional chat.compaction overrides merged in.
+  const compaction = chatSessionCompaction(request.config);
   return {
     backend: deps.nativeBackend({
       ...chatBackendPosture(mode, request.config, posture),

@@ -36,6 +36,7 @@ export {
 export { type ChatAgentRow, formatAgentsListing } from "./chat-agents-listing";
 export {
   chatCompactAtTokens,
+  chatSessionCompaction,
   createIdleCompactor,
   IDLE_COMPACT_MIN_TOKENS,
   type IdleCompactor,

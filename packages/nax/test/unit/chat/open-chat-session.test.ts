@@ -45,6 +45,7 @@ let storage: SessionStorage;
 let request: OpenChatSessionRequest;
 let deps: typeof _openChatSessionDeps;
 let doc: TranscriptDoc | null;
+let openedCompaction: object = {};
 const releases: (() => Promise<void>)[] = [];
 
 beforeEach(() => {
@@ -63,7 +64,10 @@ beforeEach(() => {
     ..._openChatSessionDeps,
     randomUUID: () => ID,
     now: () => NOW,
-    nativeBackend: mock(() => backend),
+    nativeBackend: mock((options) => {
+      openedCompaction = options.compaction ?? {};
+      return backend;
+    }),
     createAgentSession: mock(async () => session),
     resumeAgentSession: mock(async () => session),
     createFileTranscriptStore: mock(() => ({
@@ -86,6 +90,10 @@ async function open(overrides: Partial<OpenChatSessionRequest> = {}) {
   const handle = await openChatSession({ ...request, ...overrides }, deps);
   releases.push(handle.release);
   return handle;
+}
+/** The `compaction` the native backend was opened with. */
+function nativeCompaction(): Record<string, unknown> {
+  return { ...openedCompaction };
 }
 async function seed(overrides: Partial<SessionMeta> = {}) {
   await storage.writeMeta({
@@ -170,11 +178,31 @@ describe("openChatSession", () => {
       }),
     );
   });
-  test("US-006 AC-13 no chat block forwards the chat default cap", async () => {
+  test("US-006 AC-13 no chat block forwards execution's settings and no cap", async () => {
     await open();
-    expect(deps.nativeBackend).toHaveBeenCalledWith(
-      expect.objectContaining({ compaction: expect.objectContaining({ compactAtTokens: 200_000 }) }),
-    );
+    expect(nativeCompaction()).toEqual({ enabled: true, compactAtPercent: 90, keepRecentPercent: 30 });
+    expect(nativeCompaction()).not.toHaveProperty("compactAtTokens");
+  });
+  test("US-002 AC-18 chat overrides merge over execution", async () => {
+    await open({ config: makeNaxConfig({ chat: { compaction: { compactAtPercent: 80, compactAtTokens: 0 } } }) });
+    expect(nativeCompaction()).toEqual({
+      enabled: true,
+      compactAtPercent: 80,
+      keepRecentPercent: 30,
+      compactAtTokens: 0,
+    });
+  });
+  test("US-002 AC-19 an execution cap is not inherited by the chat", async () => {
+    await open({ config: makeNaxConfig({ execution: { compaction: { compactAtTokens: 150_000 } } }) });
+    expect(nativeCompaction()).not.toHaveProperty("compactAtTokens");
+  });
+  test("US-002 AC-20 execution disabled reaches the chat", async () => {
+    await open({ config: makeNaxConfig({ execution: { compaction: { enabled: false } } }) });
+    expect(nativeCompaction().enabled).toBe(false);
+  });
+  test("US-002 AC-22 chat.compaction.enabled false reaches the chat", async () => {
+    await open({ config: makeNaxConfig({ chat: { compaction: { enabled: false } } }) });
+    expect(nativeCompaction().enabled).toBe(false);
   });
   test("US-006 a chat cap of 0 overrides an execution cap rather than falling back to it", async () => {
     const config = makeNaxConfig({
