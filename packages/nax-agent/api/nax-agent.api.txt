@@ -1249,6 +1249,7 @@ MENTION_FILE_MAX_CHARS
 MENTION_REFUSAL_PREFIX
 MENTION_TOTAL_MAX_CHARS
 MENTION_TRAILING_PUNCTUATION
+type McpAccessInput
 type McpAuthHook
 McpAuthRequiredError
 McpCallError
@@ -1261,6 +1262,7 @@ type McpConnection
 type McpLockFile
 type McpPool
 type McpPoolCallOptions
+type McpPromptAccess
 type McpPromptAnswer
 type McpPromptArgument
 type McpPromptContent
@@ -1269,6 +1271,7 @@ type McpPromptInfo
 type McpPromptMessage
 type McpPromptResult
 type McpReplaySafety
+type McpResourceAccess
 type McpResourceContents
 type McpResourceList
 type McpServerCallResult
@@ -1298,7 +1301,9 @@ buildMcpPromptMessage
 connectMcp
 connectMcpServer
 createMcpPool
+createMcpPromptAccess
 createMcpProviders
+createMcpResourceAccess
 findMentionTokens
 formatMentionMessage
 formatMentionToken

@@ -4,6 +4,13 @@
  * the MCP SDK.
  */
 
+export {
+  createMcpPromptAccess,
+  createMcpResourceAccess,
+  type McpAccessInput,
+  type McpPromptAccess,
+  type McpResourceAccess,
+} from "#src/mcp/chat-access";
 export type { McpConfig, McpServerConfig, McpStage } from "#src/mcp/config-public";
 export {
   MCP_DEFAULT_TIMEOUT_MS,
