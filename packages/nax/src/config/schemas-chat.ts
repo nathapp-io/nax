@@ -9,9 +9,9 @@
  * input; the launch path (`src/chat/jobs/job-argv.ts`) reads these two constants rather than
  * re-spelling them, so config load and launch cannot drift.
  *
- * `compaction` is an optional override layer over `execution.compaction`: the four shared
- * fields (enabled, compactAtPercent, keepRecentPercent, compactAtTokens) inherit from execution
- * unless set here, and `compactAtTokens` has no default. `idleCompactAfterMinutes` is chat-only.
+ * Chat inherits `enabled`, `compactAtPercent`, and `keepRecentPercent` from `execution.compaction`
+ * unless overridden in `chat.compaction`. Chat has no token cap unless `chat.compaction.compactAtTokens`
+ * is set; it never inherits the execution cap. `idleCompactAfterMinutes` is chat-only.
  * Story sessions and chat subagents keep reading `execution.compaction` unchanged.
  *
  * `web` (US-015) is the chat session's web policy: whether the web tools are offered, which

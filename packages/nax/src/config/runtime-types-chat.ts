@@ -70,7 +70,7 @@ export interface ChatCompactionConfig {
 /** The optional `chat` root config key. */
 export interface ChatConfig {
   readonly workflow?: ChatWorkflowConfig;
-  /** Chat-session compaction policy; absent means execution.compaction applies unchanged. */
+  /** When absent, chat inherits `enabled`, `compactAtPercent`, and `keepRecentPercent` from execution, but not its token cap. */
   readonly compaction?: ChatCompactionConfig;
   /** The chat session's web policy; absent means `nax chat` reaches no network at all. */
   readonly web?: ChatWebConfig;
