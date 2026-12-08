@@ -1270,6 +1270,7 @@ type McpOAuthBeginInput
 type McpOAuthBegun
 type McpOAuthConfig
 type McpOAuthEntry
+type McpOAuthFinishInput
 type McpOAuthPendingSignIn
 McpOAuthProvider
 type McpOAuthProviderOptions
@@ -1328,6 +1329,7 @@ createMcpProviders
 createMcpResourceAccess
 expandMcpMentions
 findMentionTokens
+finishMcpOAuthSignIn
 formatMentionMessage
 formatMentionToken
 hasPromptContent

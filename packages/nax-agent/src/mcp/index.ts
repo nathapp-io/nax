@@ -71,7 +71,13 @@ export {
   McpOAuthSignInError,
   type McpOAuthStore,
 } from "#src/mcp/oauth-types";
-export { beginMcpOAuthSignIn, type McpOAuthBeginInput, type McpOAuthBegun } from "#src/mcp/oauth-web";
+export {
+  beginMcpOAuthSignIn,
+  finishMcpOAuthSignIn,
+  type McpOAuthBeginInput,
+  type McpOAuthBegun,
+  type McpOAuthFinishInput,
+} from "#src/mcp/oauth-web";
 export {
   createMcpPool,
   MCP_CONNECT_TIMEOUT_MS,

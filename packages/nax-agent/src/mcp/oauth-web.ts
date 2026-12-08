@@ -23,6 +23,23 @@ export interface McpOAuthBegun {
   readonly pending: McpOAuthPendingSignIn;
 }
 
+export interface McpOAuthFinishInput {
+  readonly pending: McpOAuthPendingSignIn;
+  readonly oauth?: McpOAuthConfig;
+  readonly clientName: string;
+  readonly callback: {
+    readonly code?: string;
+    readonly state?: string;
+    readonly iss?: string;
+    readonly error?: string;
+  };
+  /** The host's address-guarded fetch. */
+  readonly fetch: typeof fetch;
+  readonly signal?: AbortSignal;
+  /** Clock for the returned entry's savedAt. */
+  readonly now?: () => Date;
+}
+
 /** SDK seam, intentionally absent from the public MCP entry. */
 export const _mcpOAuthWebDeps = { auth };
 
@@ -84,6 +101,81 @@ export async function beginMcpOAuthSignIn(input: McpOAuthBeginInput): Promise<Mc
       "begin_failed",
     );
   }
+}
+
+/** Redeem a host-bound callback; the host alone persists the returned complete entry. */
+export async function finishMcpOAuthSignIn(input: McpOAuthFinishInput): Promise<McpOAuthEntry> {
+  const code = validateCallback(input);
+  const { pending } = input;
+  const provider = createMcpOAuthProvider({
+    mode: "login",
+    serverUrl: pending.serverUrl,
+    oauth: input.oauth,
+    redirectUri: pending.redirectUri,
+    clientName: input.clientName,
+    store: { read: async () => undefined, write: async () => undefined },
+    resume: pending,
+    onRedirect: () => {
+      throw new McpOAuthSignInError("the code exchange unexpectedly requested a redirect", "exchange_refused");
+    },
+  });
+  try {
+    await provider.ready();
+    await _mcpOAuthWebDeps.auth(provider, {
+      serverUrl: pending.serverUrl,
+      authorizationCode: code,
+      iss: input.callback.iss,
+      fetchFn: safeOAuthFetch(input.fetch, { signal: input.signal }),
+    });
+    return await finishedEntry(input, provider);
+  } catch (error) {
+    // Deliberately no SDK cause: it can contain OAuth request credentials.
+    throw new McpOAuthSignInError(
+      printableReason(`could not finish MCP OAuth sign-in: ${errorMessage(error)}`, [code, pending.codeVerifier]),
+      "exchange_refused",
+    );
+  }
+}
+
+/** Validation order is significant: no callback refusal may trigger a network request. */
+function validateCallback(input: McpOAuthFinishInput): string {
+  if (input.oauth?.grant === "client_credentials") {
+    throw new McpOAuthSignInError("client_credentials cannot finish a browser sign-in", "exchange_refused");
+  }
+  if (input.callback.state !== input.pending.state) {
+    throw new McpOAuthSignInError("the callback state does not match this sign-in", "state_mismatch");
+  }
+  if (input.callback.error) {
+    throw new McpOAuthSignInError(
+      printableReason(`the authorization server refused sign-in: ${input.callback.error}`, [
+        input.callback.code,
+        input.pending.codeVerifier,
+      ]),
+      "exchange_refused",
+    );
+  }
+  if (!input.callback.code) {
+    throw new McpOAuthSignInError("the callback supplied no authorization code", "exchange_refused");
+  }
+  return input.callback.code;
+}
+
+async function finishedEntry(input: McpOAuthFinishInput, provider: McpOAuthProvider): Promise<McpOAuthEntry> {
+  const tokens = await provider.tokens();
+  if (tokens === undefined) {
+    throw new McpOAuthSignInError("the authorization server issued no tokens", "exchange_refused");
+  }
+  const clientInformation = await provider.clientInformation();
+  const discovery = await provider.discoveryState();
+  const issuer = discovery?.authorizationServerMetadata?.issuer ?? discovery?.authorizationServerUrl;
+  return {
+    url: input.pending.serverUrl,
+    redirectUri: input.pending.redirectUri,
+    tokens: { ...tokens },
+    ...(clientInformation === undefined ? {} : { clientInformation: { ...clientInformation } }),
+    ...(issuer === undefined ? {} : { issuer }),
+    savedAt: (input.now?.() ?? new Date()).toISOString(),
+  };
 }
 
 async function pendingSignIn(input: McpOAuthBeginInput, provider: McpOAuthProvider): Promise<McpOAuthPendingSignIn> {
