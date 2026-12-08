@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { MemoryNote } from "@nathapp/nax-agent";
+import { MEMORY_NOTE_BODY_MAX_BYTES, type MemoryNote } from "@nathapp/nax-agent";
 import { buildMemoryCompactMergePrompt } from "@/prompts";
 
 function note(slug: string, body: string): MemoryNote {
@@ -53,5 +53,12 @@ describe("buildMemoryCompactMergePrompt", () => {
     const outer = prompt.match(/^`{4,}$/gm) ?? [];
     expect(outer).toHaveLength(2);
     expect(outer[0]).toBe(outer[1]);
+  });
+
+  // #3150: a body over the cap is rejected after the call, so the prompt states the cap.
+  test("states the body size limit the merge is validated against", () => {
+    const prompt = buildMemoryCompactMergePrompt({ sources: [note("one", "b")], into });
+    const reply = prompt.slice(prompt.indexOf("## Reply"));
+    expect(reply).toContain(`at most ${MEMORY_NOTE_BODY_MAX_BYTES} bytes`);
   });
 });

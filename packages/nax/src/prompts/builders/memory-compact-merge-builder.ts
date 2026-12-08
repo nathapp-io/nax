@@ -6,7 +6,7 @@
  * the mirror is. The sources go in one fenced, labelled data block in the select prompt's record
  * format, and the prompt carries no repository facts. Pure: no config, no file reads.
  */
-import type { MemoryNote } from "@nathapp/nax-agent";
+import { MEMORY_NOTE_BODY_MAX_BYTES, type MemoryNote } from "@nathapp/nax-agent";
 import type { ConfiguredModel } from "@/config";
 import { markdownFence } from "@/utils/markdown-fence";
 import type { MemoryCompactSelectionInto } from "./memory-compact-builder";
@@ -24,6 +24,7 @@ const REPLY_SECTION = [
   "## Reply",
   "Reply with the merged note's body as Markdown and nothing else: no JSON, no code fence around it, no heading that repeats the slug, no sentence before or after it.",
   "The body is the one note body that keeps what is still true in the source notes.",
+  `A note body holds at most ${MEMORY_NOTE_BODY_MAX_BYTES} bytes of UTF-8 text; a longer body is rejected and the merge is dropped, so its source notes stay as they are.`,
 ].join("\n");
 
 export function buildMemoryCompactMergePrompt(input: MemoryCompactMergeInput): string {

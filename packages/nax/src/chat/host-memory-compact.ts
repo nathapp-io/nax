@@ -53,7 +53,11 @@ import { errorMessage } from "@nathapp/nax-agent/internal";
 import { type ConfiguredModel, getProjectKey, memoryConfigOf, type NaxConfig } from "@/config";
 import type { Logger } from "@/logger";
 import { compactProjectMemory, type MemoryCompactOutcome, type MemoryHost, memoryIndexFill } from "@/memory";
-import { buildMemoryCompactToolInstructions, MEMORY_COMPACT_TOOL_DESCRIPTION } from "@/prompts";
+import {
+  buildMemoryCompactToolInstructions,
+  MEMORY_COMPACT_MODEL_FIELD_DESCRIPTION,
+  MEMORY_COMPACT_TOOL_DESCRIPTION,
+} from "@/prompts";
 import type { ChatAskController } from "./ask-controller";
 import type { ChatCompactInput, ChatCompactReport, ChatHostDeps } from "./chat-host-types";
 import { compactModelOf } from "./compact-model";
@@ -99,7 +103,7 @@ const FAILED_PREFIX = "[memory] compaction failed";
 /** The `compact` tool's input: one optional model, and nothing else. */
 const COMPACT_SCHEMA = {
   type: "object",
-  properties: { model: { type: "string", minLength: 1 } },
+  properties: { model: { type: "string", minLength: 1, description: MEMORY_COMPACT_MODEL_FIELD_DESCRIPTION } },
   additionalProperties: false,
 };
 
