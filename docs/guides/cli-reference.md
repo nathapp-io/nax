@@ -907,6 +907,22 @@ nax advisor import-finish <result.json> --sha <sha> [--all-findings]
 
 ---
 
+### `nax chat`
+
+Open an interactive chat session with the native agent in the terminal. See [Chat](chat.md) for the screen, slash commands, permission modes and jobs.
+
+```bash
+nax chat                         # new session in the current directory
+nax chat --resume                # resume the latest session
+nax chat --resume <id>           # resume one session by its full id
+nax chat --mode full             # start in full mode (default for a new session: guarded)
+nax chat --model <provider/model>
+nax chat --profile <name>        # repeatable; later profiles override earlier ones
+nax chat -d <path>               # working directory
+```
+
+---
+
 ### `nax agents`
 
 List installed coding agents and which models they support.
@@ -914,6 +930,31 @@ List installed coding agents and which models they support.
 ```bash
 nax agents
 ```
+
+#### `nax agents run <agent>`
+
+Run one agent from the resource catalog (an agent file such as `.claude/agents/<name>.md`, or a plugin agent by its qualified name) on one task, unattended, and print its result.
+
+```bash
+nax agents run spec-reviewer --task "Review .nax/features/x/spec.md"
+nax agents run spec-reviewer --task-file task.md      # relative to --dir
+nax agents run spec-reviewer --task-file task.md --json --timeout 600
+nax agents -d <path> run <agent> --task "..."        # --dir belongs to the parent command
+```
+
+| Option | Meaning |
+|:--|:--|
+| `--task <text>` / `--task-file <path>` | The task. Pass exactly one; an empty task is refused |
+| `--model <id>` | Provider/model id, in place of the agent file's model |
+| `--profile <name>` | Profile(s) to overlay (repeatable) |
+| `--json` | Print one JSON object: `agent`, `model`, `status`, `output`, `deniedAsks`, and `costUsd` when the turn reported a price |
+| `--timeout <seconds>` | Abort the run after this many seconds (a positive whole number) |
+
+Nobody is attached to the run, so every approval ask is denied and every question goes unanswered; each is recorded in `deniedAsks` (and, without `--json`, printed to stderr as `[agents run] denied <tool>: …` or `[agents run] unanswered question: …`). A native agent whose file declares no `tools:` line gets read-only tools only; an agent that declares `tools:` gets what it names, guarded by `execution.permissions`. The run attaches no memory, catalog MCP servers, job tools or subagents.
+
+`status` is `completed`, `failed`, `cancelled` (SIGINT/SIGTERM) or `timeout`. Without `--json`, a completed run prints its final text on stdout; any other status prints the error text on stderr.
+
+Exit codes: `0` completed, `1` any other run status, `2` a usage, trust or config error before the run starts (for example an untrusted project, an unknown agent, or `--timeout` that is not a positive whole number). The project must already be trusted; the command never prompts.
 
 ---
 
@@ -995,6 +1036,57 @@ nax mcp lock --global    # write ~/.nax/mcp-lock.json instead
 ```
 
 Flags: `--global` writes the lock to the global config dir (`~/.nax`, or `NAX_GLOBAL_CONFIG_DIR`) and prints `Wrote <path>`. A project lock, when present, fully overrides the global lock. See [MCP and interception](mcp-and-interception.md#global-lock).
+
+A server that refuses the connection because it needs a sign-in prints `<id>: not locked: <reason>` and keeps the entry and `readOnly` grants the previous lock recorded for it, rather than being locked empty.
+
+---
+
+### `nax mcp login <id>`
+
+Sign in to a url (HTTP or SSE) MCP server in the browser with OAuth (authorization code with PKCE) and store the session in `~/.nax/credentials-mcp.json` (mode 0600). Every surface that connects — `nax chat`, `nax run`, `nax mcp lock` and the memory provider — then uses the stored session and refreshes it when the server rejects the access token.
+
+```bash
+nax mcp login tracker
+```
+
+The command prints the redirect URI (`http://127.0.0.1:<port>/callback`; set `mcp.servers.<id>.oauth.callbackPort` to fix the port for a pre-registered client), prints the authorization URL and opens it in the browser, then waits up to five minutes for the callback. A callback whose `state` is not this sign-in's is answered 400 and ignored. Without `oauth.clientId` the client is registered dynamically. The server id comes from repository config, so the project must be trusted.
+
+It refuses a server that is not configured, a command (stdio) server, and a server whose `headers` already set `Authorization`. A server with `oauth.grant: "client_credentials"` needs no sign-in: the command says so and exits 0. Exit codes: `0` signed in (or nothing to do), `1` refused or failed.
+
+A connection to a server that needs a sign-in nax does not have fails once with `needs sign-in: run nax mcp login <id>`. See [MCP and interception](mcp-and-interception.md) for the `oauth` config block.
+
+### `nax mcp logout <id>`
+
+Delete this machine's stored sign-in for a server. The grant is not revoked at the authorization server. Needs no project or trust; runs from any directory.
+
+```bash
+nax mcp logout tracker     # "Signed out of tracker." or "No stored sign-in for tracker."
+```
+
+---
+
+### `nax memory`
+
+Manage the memory notes the agent reads and writes. See [Memory](memory.md) for the store, providers and the review flow.
+
+| Command | Purpose |
+|:--|:--|
+| `nax memory status` | Report what the memory mirror holds |
+| `nax memory list` | List saved notes, project notes first, then user notes |
+| `nax memory show <slug>` | Print one note |
+| `nax memory sync` | Synchronise the mirror with its provider |
+| `nax memory save` | Save one note from inline text or a file |
+| `nax memory forget <slug>` | Retire one note, recording why |
+| `nax memory approve <slug>` | Put a pending note in force |
+| `nax memory link <koda-project>` | Link this repository to the koda project that holds its memories |
+| `nax memory reset` | Rebuild the project mirror by pulling every note from koda again |
+| `nax memory requeue [slug]` | Put undelivered memory writes back in the queue for the next sync |
+| `nax memory discard [slug]` | Drop undelivered memory writes for good |
+| `nax memory compact` | Retire stale notes and merge overlapping ones, after showing the plan |
+| `nax memory undo [id]` | Undo a compaction, restoring the notes it archived |
+| `nax memory mirrors` | List the global memory mirrors, and remove the ones holding nothing |
+
+Run `nax memory <command> --help` for each command's options.
 
 ---
 
@@ -1143,6 +1235,19 @@ List installed plugins.
 
 ```bash
 nax plugins list
+```
+
+---
+
+### `nax completion <shell>`
+
+Print the shell completion script for `bash` or `zsh`. Add the matching line to your shell's startup file, then open a new shell:
+
+```bash
+# ~/.zshrc
+eval "$(nax completion zsh)"
+# ~/.bashrc
+eval "$(nax completion bash)"
 ```
 
 ---

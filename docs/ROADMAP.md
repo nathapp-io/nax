@@ -6,10 +6,11 @@
 
 ---
 
-## Current status (2026-10-16)
+## Current status (2026-12-08)
 
-- **Released:** v0.88.0 (stable, 2026-10-16). `@nathapp/nax-ai`, `@nathapp/nax-agent`, `@nathapp/nax-agent-acp` and `@nathapp/nax` share one version and release together.
-- **Default execution mode:** workflow ([guide](guides/workflow-mode.md), [ADR-034](adr/ADR-034-workflow-execution-mode.md)). The pipeline mode is deprecated and frozen.
+- **Released:** v0.96.2 (stable, 2026-12-08). `@nathapp/nax-ai`, `@nathapp/nax-agent`, `@nathapp/nax-agent-acp` and `@nathapp/nax` share one version and release together.
+- **Execution mode:** workflow is the only mode ([guide](guides/workflow-mode.md), [ADR-034](adr/ADR-034-workflow-execution-mode.md)). Pipeline mode was removed in v0.91.8; `execution.mode: "pipeline"` fails the config load with `CONFIG_PIPELINE_MODE_REMOVED`.
+- **Interactive agent:** `nax chat` is a terminal coding agent over the native session that can also start and follow `nax plan`, `nax run` and `nax bot` jobs ([guide](guides/chat.md)).
 - **Stable is not yet 1.0.0.** The packages are versioned in lockstep and will move to 1.0.0 together.
 
 ---
@@ -20,6 +21,14 @@
 
 | Release | Date | Theme |
 |:--------|:-----|:------|
+| v0.96.x | 2026-12-05 to 12-08 | MCP: SDK v2, SSE transport, resource tools, `@server:uri` mentions, prompts as `/server:prompt` commands, OAuth sign-in (`nax mcp login`). Todo tool. `chat.compaction` as an override over `execution.compaction`. `workflow.prBase` / `nax run --pr-base`. Chat transcript and picker polish |
+| v0.95.x | 2026-12-01 to 12-04 | Public `@nathapp/nax-agent/web` and `@nathapp/nax-agent/mcp` entries for embedding hosts. Per-machine `config.local.json` layers. Classifier model settings. Memory compaction replies bounded |
+| v0.94.x | 2026-11-27 to 11-30 | Chat web search and fetch, choice asks, tool result cards. Memory compaction. Headless-only `nax run`. Sandbox placeholders. Run-integrity and session-memory fixes from a whole-repo review |
+| v0.93.0 | 2026-11-24 | Fixes from a whole-repo review: workflow verification, chat, ACP sessions |
+| v0.92.x | 2026-11-11 to 11-23 | Background subagents and live shell output in chat. Model aliases. Bot convergence, finding origin and reviewed-head tracking. Branch review of the whole diff. Shell completion (`nax completion`) |
+| v0.91.x | 2026-10-20 to 11-10 | `nax chat`: skills and plugin loader, MCP servers, subagents, image attachments, `@` file mentions. Memory store with a koda provider. `nax agents run`. Agent hooks. Pipeline mode removed (v0.91.8) |
+| v0.90.x | 2026-10-17 to 10-19 | Lazy rules delivery. ACP shell sandbox, read-only ACP reviewers for Codex, Cursor, Gemini, OpenCode and Pi. Story-router hook |
+| v0.89.0 | 2026-10-17 | `nax workflow status`, `record` and `promote`. `nax gates run`. Re-login recovery for provider auth |
 | v0.88.0 | 2026-10-16 | Workflow mode is the default; pipeline mode deprecated. Configurable branch-fix rounds and a final-gate repair pass. Sandboxed Bash for reviewers and ACP Claude implementers. Workflow publish integrity and pre-release hardening. CI time cut |
 | v0.87.1 | 2026-10-12 | Config reads gated on a secret scan (writes stay refused). Native session transcripts archived on close. ACP MCP tool delivery |
 | v0.87.0 | 2026-10-11 | Finish rebuilt as a branch review that always opens a PR, with no escalation and honest stop reporting |
@@ -56,15 +65,18 @@ Releases from v0.52 to v0.80 are recorded in git tags and in the merged PRs for 
 ### Items from the earlier backlog that have shipped
 
 - **Scoped permissions** — `execution.permissions` per-stage `allow` / `deny` / `ask` rules and the `scoped` permission profile. See [Permissions](guides/permissions.md).
+- **Pipeline removal** — pipeline mode, its stages and its commands (`nax accept`, `nax prompts`) were removed in v0.91.8. Workflow mode is the only execution mode.
+- **Cost view across features and agents** — `nax cost --by feature,model` (also `stage`, `role`, `project`, `run`, `story`) groups the per-call cost ledger. See [Cost ledger](guides/cost-ledger.md).
 - **CI speed** — nax CI job time was cut (#2560, in v0.88.0): duplicate suite runs dropped and tests confined for parallel execution.
 
 ---
 
 ## Planned
 
-- **Pipeline removal** — `execution.mode: "pipeline"` is deprecated and will be removed in a future release. Workflow mode is the only path that receives new work.
+- **Rewind and session fork in `nax chat`** — return to an earlier point of a session, or branch a new session from it.
+- **Claude Code hooks** — Claude Code plugin hooks are listed in chat but not executed; nax runs its own `.nax/hooks.json`.
+- **OS sandbox on Ubuntu 26.04** — blocked upstream by the AppArmor bwrap profile ([#2866](https://github.com/nathapp-io/nax/issues/2866)); CI is pinned to Ubuntu 24.04.
 - **Auto-decompose oversized stories** — `nax plan --decompose <storyId>` is manual today. Offer or perform decomposition automatically when the precheck story-size gate triggers.
-- **Cost tracking view across features and agents** — `nax status` shows per-run cost. A dedicated view that aggregates spend across features and agents is not built.
 - **Fire plugin hooks on plan failure** — load plugins before the plan phase and emit `onRunEnd` with a failure status when `nax run --plan` fails.
 - **`nax diagnose --ai`** — an LLM-assisted diagnostics command. No CLI command exists yet.
 - **VitePress documentation site** — full CLI reference hosted as a standalone docs site. The docs are Markdown in `docs/` only.
