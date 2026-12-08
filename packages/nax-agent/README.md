@@ -196,6 +196,66 @@ await pool.close();
 - `@nathapp/nax-agent/mcp-config` exports only the config schema, for a config loader that must not
   load the MCP SDK.
 
+### MCP OAuth for hosts
+
+A host that runs MCP servers for people in a web app can keep the browser flow and credentials in its
+own service. The host starts the sign-in, sends the authorization URL to the person's browser, and
+forwards the callback values to the service; no nax-agent loopback listener or terminal login is
+involved. These APIs are all on the existing `@nathapp/nax-agent/mcp` entry:
+
+```ts
+import {
+  beginMcpOAuthSignIn,
+  finishMcpOAuthSignIn,
+  refreshMcpOAuthSession,
+} from "@nathapp/nax-agent/mcp";
+
+const begun = await beginMcpOAuthSignIn({
+  serverUrl,
+  redirectUri: "https://app.example/oauth/callback",
+  clientName: "my-app",
+  fetch: addressGuardedFetch,
+});
+await savePendingSignIn(accountId, begun.pending); // treat as secret-grade state
+showAuthorizationLink(begun.authorizationUrl);
+
+// In the callback handler, load the pending state for this account and pass
+// the callback's code and state to finish. Persist the returned entry yourself.
+const entry = await finishMcpOAuthSignIn({
+  pending: await loadPendingSignIn(accountId),
+  clientName: "my-app",
+  callback: { code, state },
+  fetch: addressGuardedFetch,
+});
+await saveOAuthEntry(serverUrl, entry);
+
+// Later, refresh from the stored snapshot and replace it with the returned one.
+const refreshed = await refreshMcpOAuthSession({
+  serverUrl,
+  entry: await loadOAuthEntry(serverUrl),
+  clientName: "my-app",
+  fetch: addressGuardedFetch,
+});
+await saveOAuthEntry(serverUrl, refreshed);
+```
+
+The host stores both the pending sign-in and the resulting `McpOAuthEntry`; nax-agent never persists
+either. Pending state contains the PKCE verifier and must be handled as secret-grade data. The host is
+responsible for binding pending state to the initiating account, enforcing its expiry and one-time use,
+and persisting it securely. The entry contains OAuth tokens and may include client information, so
+store it in the host's protected credential store. When `finishMcpOAuthSignIn` succeeds, save the
+returned entry; when `refreshMcpOAuthSession` succeeds, replace the stored snapshot with its returned
+entry, which may contain a rotated refresh token.
+
+Refreshes consume rotating refresh tokens. The host must serialize refreshes of one session so
+concurrent requests do not spend the same stored refresh token; nax-agent provides no refresh lock or
+cross-process coordination. Supply the host's own address-guarded `fetch` to these APIs.
+`safeOAuthFetch` wraps a fetch to sanitize OAuth error responses, but it does not enforce an address
+policy. The other host-facing helpers are `createMcpOAuthProvider` for the MCP SDK provider and
+`mintMcpClientCredentialsToken` for an issuer-pinned client-credentials exchange; protect client
+secrets in host storage and pass the same guarded fetch. These helpers return values to the host and do
+not persist credentials.
+
 ### MCP prompts and resource mentions for hosts
 
 The MCP entry also exports the host-neutral rules for offering prompts and expanding resource

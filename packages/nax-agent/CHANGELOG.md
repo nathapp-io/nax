@@ -4,6 +4,20 @@ All notable changes to `@nathapp/nax-agent` are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While the version is `0.x`, a minor
 release may change the public API.
 
+## [Unreleased]
+
+### Added
+
+- Host-facing MCP OAuth APIs in `@nathapp/nax-agent/mcp`: `safeOAuthFetch`,
+  `createMcpOAuthProvider`, `createMcpClientCredentialsProvider`,
+  `mintMcpClientCredentialsToken`, `beginMcpOAuthSignIn`, `finishMcpOAuthSignIn` and
+  `refreshMcpOAuthSession`.
+- MCP OAuth types: `SafeOAuthFetchOptions`, `McpOAuthEntry`, `McpOAuthStore`,
+  `McpOAuthPendingSignIn`, `McpOAuthSignInError`, `McpOAuthProvider`,
+  `McpOAuthProviderOptions`, `McpClientCredentialsOptions`, `McpMintedToken`,
+  `McpOAuthBeginInput`, `McpOAuthBegun`, `McpOAuthFinishInput`, `McpOAuthRefreshInput` and
+  `McpOAuthConfig`.
+
 ## [0.96.3] - 2026-12-08
 
 ### Changed
