@@ -3,7 +3,7 @@
   "feature": "mcp-oauth-embedder",
   "branchName": "feat/mcp-oauth-embedder",
   "createdAt": "2026-12-08T16:11:43.025Z",
-  "updatedAt": "2026-12-08T16:54:36.068Z",
+  "updatedAt": "2026-12-08T17:02:54.203Z",
   "userStories": [
     {
       "id": "US-001",
@@ -256,14 +256,17 @@
       "dependencies": [
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Integrates SDK discovery, dynamic registration, PKCE and sanitized failures for a new web flow; authentication mandates strict isolated TDD."
+        "reasoning": "Integrates SDK discovery, dynamic registration, PKCE and sanitized failures for a new web flow; authentication mandates strict isolated TDD.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/cli/mcp-login.ts",
@@ -290,7 +293,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "917294415c1f52520856e1ab99d0b8144a0c7041"
     },
     {
       "id": "US-005",
