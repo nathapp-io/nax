@@ -16,7 +16,7 @@ const CONFIG_NAMES = [
   "parseMcpConfig",
 ];
 
-test("the mcp entry exports exactly the connection, config, lock, pool, prompt and provider runtime names", () => {
+test("the mcp entry exports exactly the connection, config, lock, pool, prompt, mention and provider runtime names", () => {
   expect(Object.keys(mcp).sort()).toEqual(
     [
       ...CONFIG_NAMES,
@@ -25,6 +25,10 @@ test("the mcp entry exports exactly the connection, config, lock, pool, prompt a
       "MCP_DEFAULT_REPLAY_SAFETY",
       "MCP_DEFAULT_RETRY",
       "MCP_MAX_RECONNECTS",
+      "MENTION_FILE_MAX_CHARS",
+      "MENTION_REFUSAL_PREFIX",
+      "MENTION_TOTAL_MAX_CHARS",
+      "MENTION_TRAILING_PUNCTUATION",
       "McpAuthRequiredError",
       "McpCallError",
       "McpConnectError",
@@ -34,17 +38,25 @@ test("the mcp entry exports exactly the connection, config, lock, pool, prompt a
       "connectMcpServer",
       "createMcpPool",
       "createMcpProviders",
+      "findMentionTokens",
+      "formatMentionMessage",
+      "formatMentionToken",
       "hasPromptContent",
       "isPromptNameSafe",
+      "lineCount",
       "lockedReadOnlyTools",
       "parseMcpLock",
       "parseMcpPromptMessage",
+      "parseMentionMessage",
       "parsePromptArgs",
       "promptUsage",
       "readMcpLockAt",
       "redactMcpReason",
       "redactMcpUrl",
       "renderMcpPrompt",
+      "resourceMentionOf",
+      "resourceRecord",
+      "resourceRefusal",
       "resultText",
       "schemaHash",
       "wellFormedReadOnly",

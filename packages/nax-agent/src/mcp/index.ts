@@ -25,6 +25,26 @@ export {
   type WithheldTool,
   wellFormedReadOnly,
 } from "#src/mcp/lock";
+export { formatMentionMessage, parseMentionMessage } from "#src/mcp/mention-envelope";
+export {
+  lineCount,
+  type ResourceMention,
+  resourceMentionOf,
+  resourceRecord,
+  resourceRefusal,
+} from "#src/mcp/mention-resources";
+export { findMentionTokens, formatMentionToken } from "#src/mcp/mention-tokens";
+export {
+  type ExpandedMentions,
+  MENTION_FILE_MAX_CHARS,
+  MENTION_REFUSAL_PREFIX,
+  MENTION_TOTAL_MAX_CHARS,
+  MENTION_TRAILING_PUNCTUATION,
+  type MentionRecord,
+  type MentionStatus,
+  type MentionToken,
+  type ParsedMentionMessage,
+} from "#src/mcp/mention-types";
 export {
   createMcpPool,
   MCP_CONNECT_TIMEOUT_MS,

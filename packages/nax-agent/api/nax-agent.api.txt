@@ -1238,12 +1238,17 @@ writeTool
 [./mcp]
 type ConnectMcpOptions
 DEFAULT_CLOSE_GRACE_MS
+type ExpandedMentions
 MCP_CONNECT_TIMEOUT_MS
 MCP_DEFAULT_REPLAY_SAFETY
 MCP_DEFAULT_RETRY
 MCP_DEFAULT_TIMEOUT_MS
 MCP_MAX_RECONNECTS
 MCP_SERVER_ID_RE
+MENTION_FILE_MAX_CHARS
+MENTION_REFUSAL_PREFIX
+MENTION_TOTAL_MAX_CHARS
+MENTION_TRAILING_PUNCTUATION
 type McpAuthHook
 McpAuthRequiredError
 McpCallError
@@ -1279,9 +1284,14 @@ type McpToolInfo
 type McpTransportConfig
 type McpUnauthorizedContext
 type McpWithheldEntry
+type MentionRecord
+type MentionStatus
+type MentionToken
+type ParsedMentionMessage
 type ParsedPromptArgs
 type RenderMcpPromptOptions
 type RenderedMcpPrompt
+type ResourceMention
 type WithheldTool
 applyLock
 buildMcpPromptMessage
@@ -1289,18 +1299,26 @@ connectMcp
 connectMcpServer
 createMcpPool
 createMcpProviders
+findMentionTokens
+formatMentionMessage
+formatMentionToken
 hasPromptContent
 isPromptNameSafe
+lineCount
 lockedReadOnlyTools
 parseMcpConfig
 parseMcpLock
 parseMcpPromptMessage
+parseMentionMessage
 parsePromptArgs
 promptUsage
 readMcpLockAt
 redactMcpReason
 redactMcpUrl
 renderMcpPrompt
+resourceMentionOf
+resourceRecord
+resourceRefusal
 resultText
 schemaHash
 wellFormedReadOnly
