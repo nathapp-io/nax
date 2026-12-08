@@ -68,6 +68,26 @@ describe("host snapshot OAuth refresh", () => {
     expect(entry).not.toBe(input.entry);
     expect(entry.tokens).not.toBe(input.entry.tokens);
   });
+  test.each(["unstamped", "discovered"])(
+    "entry-level issuer prevents refresh at a changed issuer (token stamp %s)",
+    async (stamp) => {
+      const { origin, input } = await setup();
+      const entry = {
+        ...input.entry,
+        issuer: "https://original.test",
+        // A plain token response is a supported host-store shape.
+        tokens: {
+          access_token: input.entry.tokens?.access_token,
+          refresh_token: input.entry.tokens?.refresh_token,
+          token_type: "Bearer",
+          ...(stamp === "unstamped" ? {} : { issuer: origin.issuer }),
+        },
+        clientInformation: { client_id: input.entry.clientInformation?.client_id },
+      };
+      await refused({ ...input, entry });
+      expect(origin.tokenRequests).toHaveLength(0);
+    },
+  );
   test("AC-7: refused refresh requires sign-in with the host hint", async () => {
     const { origin, input } = await setup({ rejectRefresh: true });
     expect(await refused(input)).toMatchObject({ message: "needs sign-in: run x" });

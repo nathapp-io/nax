@@ -132,6 +132,20 @@ test.each(["\u0000", "\u001b", "\u007f", "\u009f"])(
   },
 );
 
+test.each(["\u0000", "\u001b", "\u007f", "\u009f"])(
+  "AC-21: stripping inserted control %j cannot reconstruct code or verifier",
+  async (control) => {
+    _mcpOAuthWebDeps.auth = async () => {
+      throw new Error(`refused secret-${control}code and secret-${control}verifier`);
+    };
+    const error = await failure(INPUT);
+    expect(String(error)).toContain("refused [redacted] and [redacted]");
+    expect(String(error)).not.toContain(INPUT.callback.code);
+    expect(String(error)).not.toContain(pending.codeVerifier);
+    expect(String(error)).not.toContain(control);
+  },
+);
+
 test("empty callback error is absent and issuer falls back to discovery URL", async () => {
   _mcpOAuthWebDeps.auth = async (provider) => {
     await provider.saveTokens({ access_token: "access", token_type: "Bearer" });

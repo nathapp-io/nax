@@ -219,24 +219,37 @@ const begun = await beginMcpOAuthSignIn({
 await savePendingSignIn(accountId, begun.pending); // treat as secret-grade state
 showAuthorizationLink(begun.authorizationUrl);
 
-// In the callback handler, load the pending state for this account and pass
-// the callback's code and state to finish. Persist the returned entry yourself.
+// In the callback handler, atomically consume this account's pending state.
+// The host validates its expiry and account binding; do not trust a callback's account id.
+const pending = await consumePendingSignIn(accountId);
+const query = new URL(request.url).searchParams;
 const entry = await finishMcpOAuthSignIn({
-  pending: await loadPendingSignIn(accountId),
+  pending,
   clientName: "my-app",
-  callback: { code, state },
+  callback: {
+    code: query.get("code") ?? undefined,
+    state: query.get("state") ?? undefined,
+    iss: query.get("iss") ?? undefined,
+    error: query.get("error") ?? undefined,
+  },
   fetch: addressGuardedFetch,
 });
-await saveOAuthEntry(serverUrl, entry);
+// Use the pending flow's server identity, not an untrusted callback parameter.
+await withOAuthSessionLock(accountId, pending.serverUrl, async () => {
+  await saveOAuthEntry(accountId, pending.serverUrl, entry);
+});
 
-// Later, refresh from the stored snapshot and replace it with the returned one.
-const refreshed = await refreshMcpOAuthSession({
-  serverUrl,
-  entry: await loadOAuthEntry(serverUrl),
-  clientName: "my-app",
-  fetch: addressGuardedFetch,
+// Later, hold the same account-and-server lock across the entire load–refresh–save.
+await withOAuthSessionLock(accountId, serverUrl, async () => {
+  const current = await loadOAuthEntry(accountId, serverUrl);
+  const refreshed = await refreshMcpOAuthSession({
+    serverUrl,
+    entry: current,
+    clientName: "my-app",
+    fetch: addressGuardedFetch,
+  });
+  await saveOAuthEntry(accountId, serverUrl, refreshed);
 });
-await saveOAuthEntry(serverUrl, refreshed);
 ```
 
 The host stores both the pending sign-in and the resulting `McpOAuthEntry`; nax-agent never persists
@@ -247,9 +260,16 @@ store it in the host's protected credential store. When `finishMcpOAuthSignIn` s
 returned entry; when `refreshMcpOAuthSession` succeeds, replace the stored snapshot with its returned
 entry, which may contain a rotated refresh token.
 
-Refreshes consume rotating refresh tokens. The host must serialize refreshes of one session so
-concurrent requests do not spend the same stored refresh token; nax-agent provides no refresh lock or
-cross-process coordination. Supply the host's own address-guarded `fetch` to these APIs.
+Credential reads, writes and lock keys must include both the account and server identity: two accounts
+using the same MCP URL must never share an entry. `withOAuthSessionLock` above is a host-provided lock
+shared by all writers, including callback commits, and must coordinate across every worker/process that
+can update that session. Refreshes consume rotating refresh tokens: hold the lock before loading the
+snapshot until after saving its replacement, not just around the network call. nax-agent provides no
+refresh lock or cross-process coordination. Its SDK provider queues its own writes and checks a stored
+client's identity against the actual merge base, but cannot make an external read–write pair atomic.
+Hosts using `createMcpOAuthProvider` must likewise serialize the provider's operations with other
+writers, or implement conditional store updates that reject stale writes. Supply the host's own
+address-guarded `fetch` to these APIs.
 `safeOAuthFetch` wraps a fetch to sanitize OAuth error responses, but it does not enforce an address
 policy. The other host-facing helpers are `createMcpOAuthProvider` for the MCP SDK provider and
 `mintMcpClientCredentialsToken` for an issuer-pinned client-credentials exchange; protect client

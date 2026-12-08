@@ -128,18 +128,30 @@ export class McpOAuthProvider implements OAuthClientProvider {
       this.#savedClient = info;
       return;
     }
-    const current = await this.#client();
-    if (current === undefined || current.client_id !== info.client_id) {
-      throw new McpAuthRequiredError(this.#needsSignIn());
+    // Configured clients are not persisted; stored clients are checked against the queued merge base.
+    if (this.#opts.oauth?.clientId !== undefined) {
+      if (this.#clientDropped || this.#opts.oauth.clientId !== info.client_id) {
+        throw new McpAuthRequiredError(this.#needsSignIn());
+      }
+      return;
     }
-    // An issuer stamp on the existing client is not registration. Configured clients are not persisted.
-    if (this.#opts.oauth?.clientId === undefined) await this.#write({ clientInformation: info });
+    await this.#write({ clientInformation: info });
   }
 
-  async tokens(): Promise<StoredOAuthTokens | undefined> {
+  async tokens(ctx?: OAuthClientInformationContext): Promise<StoredOAuthTokens | undefined> {
     if (this.#opts.mode === "login") return this.#savedTokens;
     if (this.#tokensDropped) return undefined;
-    return asRecord<StoredOAuthTokens>((await this.#entry())?.tokens);
+    const entry = await this.#entry();
+    const tokens = asRecord<StoredOAuthTokens>(entry?.tokens);
+    if (tokens === undefined || entry?.issuer === undefined) return tokens;
+    if (
+      (tokens.issuer !== undefined && tokens.issuer !== entry.issuer) ||
+      (ctx !== undefined && ctx.issuer !== entry.issuer)
+    ) {
+      throw new McpAuthRequiredError(this.#needsSignIn());
+    }
+    // Preserve plain reads; bind SDK auth lookups to the recorded issuer, never discovery's new issuer.
+    return ctx === undefined ? tokens : { ...tokens, issuer: entry.issuer };
   }
 
   async saveTokens(tokens: StoredOAuthTokens, ctx?: OAuthClientInformationContext): Promise<void> {
@@ -230,6 +242,12 @@ export class McpOAuthProvider implements OAuthClientProvider {
   /** Merge only the supplied fields against a fresh entry, retaining all other host fields. */
   async #mergeWrite(patch: EntryPatch): Promise<void> {
     const current = await this.#opts.store.read();
+    if (
+      patch.clientInformation !== undefined &&
+      (this.#clientDropped || current?.clientInformation?.client_id !== patch.clientInformation.client_id)
+    ) {
+      throw new McpAuthRequiredError(this.#needsSignIn());
+    }
     const written: McpOAuthEntry = {
       ...(current ?? {}),
       url: this.#opts.serverUrl,

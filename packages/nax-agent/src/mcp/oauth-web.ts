@@ -54,7 +54,14 @@ function printableReason(text: string, secrets: readonly (string | undefined)[] 
     (carried, secret) => (secret === undefined || secret === "" ? carried : carried.split(secret).join(REDACTED)),
     text,
   );
-  return redacted.replace(CONTROL_CHARS, "");
+  // Stripping injected controls can reconstruct a secret that did not match the raw pass.
+  return secrets.reduce<string>(
+    (carried, secret) => {
+      const normalized = secret?.replace(CONTROL_CHARS, "");
+      return normalized === undefined || normalized === "" ? carried : carried.split(normalized).join(REDACTED);
+    },
+    redacted.replace(CONTROL_CHARS, ""),
+  );
 }
 
 function loginVerifier(provider: McpOAuthProvider): string | undefined {

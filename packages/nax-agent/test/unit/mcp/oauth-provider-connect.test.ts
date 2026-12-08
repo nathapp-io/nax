@@ -66,6 +66,15 @@ describe("createMcpOAuthProvider connect mode", () => {
   test("AC-2: tokens returns the store's tokens", async () => {
     expect(await setup().provider.tokens()).toEqual(TOKENS);
   });
+  test("plain stored tokens inherit only the entry's issuer without mutating the store", async () => {
+    const { provider } = setup();
+    expect(await provider.tokens({ issuer: ISSUER })).toEqual({ ...TOKENS, issuer: ISSUER });
+    expect(ENTRY.tokens).toEqual(TOKENS);
+  });
+  test("inconsistent token and entry issuer stamps are refused", async () => {
+    const { provider } = setup({}, { ...ENTRY, tokens: { ...TOKENS, issuer: "https://other.test" } });
+    await expect(provider.tokens()).rejects.toBeInstanceOf(mcp.McpAuthRequiredError);
+  });
   test("AC-3: saveTokens writes exactly once", async () => {
     expect((await saved()).write).toHaveBeenCalledTimes(1);
   });
@@ -210,6 +219,33 @@ describe("createMcpOAuthProvider connect mode", () => {
     expect(readsBeforeFirstWriteCompletes).toBe(readsBeforeSecondSave);
     expect(write).toHaveBeenCalledTimes(2);
     expect(write.mock.calls[1]?.[0]).toMatchObject({ clientInformation: client, tokens });
+  });
+  test("queued client stamp refuses a client replaced before its merge", async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const { provider, write, setEntry } = setup();
+    await provider.ready();
+    const replacement = {
+      ...ENTRY,
+      clientInformation: { client_id: "new-login" },
+      tokens: { access_token: "new-session", token_type: "Bearer" },
+    };
+    write.mockImplementationOnce(async () => {
+      started.resolve();
+      await release.promise;
+      setEntry(replacement);
+    });
+    const tokenSave = provider.saveTokens(TOKENS);
+    await started.promise;
+    const clientSave = provider.saveClientInformation({ ...CLIENT, issuer: ISSUER });
+    // Let any pre-queue lookup observe the old client before the replacement commits.
+    await provider.clientInformation();
+    release.resolve();
+    await tokenSave;
+    await expect(clientSave).rejects.toBeInstanceOf(mcp.McpAuthRequiredError);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(await provider.clientInformation()).toEqual(replacement.clientInformation);
+    expect(await provider.tokens()).toEqual(replacement.tokens);
   });
   test.each(["read", "write"] as const)(
     "a failed merge %s rejects its save without poisoning queued saves",
