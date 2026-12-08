@@ -251,14 +251,62 @@ export function findSuppressions(file: string, source: string): string[] {
   return source.split("\n").flatMap((text, i) => (suppressesRule(text) ? [`${file}:${i + 1}`] : []));
 }
 
-function scanSuppressions(): string[] {
+/** gitignore syntax this gate cannot honour as a plain directory prefix. */
+const IGNORE_GLOB_META = /[*?[\]{}!]/;
+
+/**
+ * The directories the package's own `.gitignore` calls scratch, package-relative (`dir/`).
+ *
+ * The suite writes throwaway sources into them and deletes them again while it runs: nax's
+ * `check-story-workdir-access.test.ts` builds a live TypeScript project under
+ * `test/tmp/story-workdir-access-fixtures/` in `beforeAll` and removes it in `afterAll`. A scan
+ * that reads them measures a tree changing underneath it — a file the glob or Biome listed and
+ * then could not open answers `ENOENT` or `internalError/io` — so the gate reports a failed
+ * measurement as if it were a verdict. Every entry taken here is glob-free, gitignored and
+ * therefore untracked: no source file can hide behind one.
+ */
+export function scratchDirs(packageRoot: string): string[] {
+  const ignoreFile = join(packageRoot, ".gitignore");
+  if (!existsSync(ignoreFile)) return [];
+  const dirs = readFileSync(ignoreFile, "utf8")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(
+      (line) => line.endsWith("/") && !line.startsWith("!") && !line.startsWith("#") && !IGNORE_GLOB_META.test(line),
+    )
+    .map((line) => line.replace(/^\/+/, ""));
+  return [...new Set(dirs)].sort(byCodePoint);
+}
+
+/** True when a package-relative path lies in one of `dirs` (which are `dir/` prefixes). */
+function isScratch(rel: string, dirs: readonly string[]): boolean {
+  return dirs.some((dir) => rel.startsWith(dir));
+}
+
+/**
+ * Every source file the gate measures, package-relative and sorted — the one list both arms read.
+ *
+ * Biome is handed these files rather than the directories. A directory scan re-discovers the tree
+ * itself, so a file a test creates and deletes mid-run — nax's own suite builds a live TypeScript
+ * project under `test/tmp/` in `beforeAll` and removes it in `afterAll`, inside the window this
+ * gate's real-tree run occupies — can be listed by Biome and then be gone when Biome opens it,
+ * which it reports as `internalError/io`. `files.includes` cannot exclude those directories
+ * reliably either: the package's own `biome.json` wins the merge with the config written to the
+ * generated `--config-path`, so the exclusion is lost. A list settles both, and keeps the
+ * suppression scan and the score scan reading exactly the same files.
+ */
+function sourceFiles(packageRoot: string, dirs: readonly string[], scratch: readonly string[]): string[] {
   const glob = new Bun.Glob(SOURCE_GLOB);
-  return SCAN_DIRS.flatMap((dir) =>
-    [...glob.scanSync({ cwd: join(ROOT, dir) })]
-      .filter((rel) => !rel.includes("node_modules/"))
-      .sort(byCodePoint)
-      .flatMap((rel) => findSuppressions(`${dir}${rel}`, readRepoSource(`${dir}${rel}`))),
+  return dirs.flatMap((dir) =>
+    [...glob.scanSync({ cwd: join(packageRoot, dir) })]
+      .map((rel) => `${dir}${rel}`)
+      .filter((rel) => !rel.includes("node_modules/") && !isScratch(rel, scratch))
+      .sort(byCodePoint),
   );
+}
+
+function scanSuppressions(): string[] {
+  return sourceFiles(ROOT, SCAN_DIRS, scratchDirs(ROOT)).flatMap((rel) => findSuppressions(rel, readRepoSource(rel)));
 }
 
 interface RepoBiomeConfig {
@@ -301,6 +349,10 @@ const BIOME_BIN = join(ROOT, "node_modules", ".bin", "biome");
 export function runBiome(root = ROOT, dirs = SCAN_DIRS): Score[] {
   if (!existsSync(BIOME_BIN)) throw new Error(`${BIOME_BIN} not found — run \`bun install\` first`);
   const repoConfig = JSON.parse(readFileSync(join(ROOT, "biome.json"), "utf8")) as RepoBiomeConfig;
+  const files = sourceFiles(root, dirs, scratchDirs(root));
+  if (files.length === 0) {
+    throw new Error(`no source files under ${root} — does a files.includes exclusion match the whole checkout?`);
+  }
   const configDir = mkdtempSync(join(tmpdir(), "nax-complexity-"));
   try {
     writeFileSync(join(configDir, "biome.json"), JSON.stringify(buildStrictConfig(repoConfig, STRICT_LIMIT)));
@@ -312,7 +364,7 @@ export function runBiome(root = ROOT, dirs = SCAN_DIRS): Score[] {
         `--only=${RULE}`,
         "--max-diagnostics=none",
         "--reporter=json",
-        ...dirs,
+        ...files,
       ],
       { cwd: root, stdout: "pipe", stderr: "pipe" },
     );

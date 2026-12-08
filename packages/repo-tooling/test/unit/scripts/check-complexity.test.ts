@@ -11,6 +11,7 @@ import {
   loadBaseline,
   parseScores,
   runBiome,
+  scratchDirs,
   tallyByFile,
 } from "#scripts/check-complexity";
 
@@ -364,4 +365,67 @@ describe("runBiome from a checkout inside a worktree directory", () => {
     },
     30_000,
   );
+});
+
+/**
+ * A package's `.gitignore` is where its scratch directories are declared, and the gate must not
+ * measure them: the suite creates and deletes sources under nax's `test/tmp/` while the real-tree
+ * run is in progress, and reading one measured a tree changing underneath the scan.
+ */
+describe("gitignored scratch", () => {
+  /** Seven nested ifs: cognitive complexity 1+2+…+7 = 28, over STRICT_LIMIT. */
+  const DEEP = `export function deep(a: number): number {
+  if (a > 0) {
+    if (a > 1) {
+      if (a > 2) {
+        if (a > 3) {
+          if (a > 4) {
+            if (a > 5) {
+              if (a > 6) return 7;
+            }
+          }
+        }
+      }
+    }
+  }
+  return a;
+}
+`;
+  let dir: string;
+
+  beforeAll(() => {
+    dir = makeTempDir();
+  });
+  afterAll(() => cleanupTempDir(dir));
+
+  test("lists the directory entries, ignoring negations, comments and glob patterns", () => {
+    writeFileSync(
+      join(dir, ".gitignore"),
+      ["# scratch", "test/tmp/", "test/integration/tmp/", "!keep/", "logs-test/", "*.tsbuildinfo", "dist"].join("\n"),
+    );
+
+    expect(scratchDirs(dir)).toEqual(["logs-test/", "test/integration/tmp/", "test/tmp/"]);
+  });
+
+  test("is empty when the package has no .gitignore", () => {
+    const bare = join(dir, "bare");
+    mkdirSync(bare, { recursive: true });
+
+    expect(scratchDirs(bare)).toEqual([]);
+  });
+
+  test("does not measure a source file under a gitignored scratch directory", () => {
+    const root = join(dir, "package");
+    mkdirSync(join(root, "src"), { recursive: true });
+    mkdirSync(join(root, "test", "tmp", "scratch"), { recursive: true });
+    writeFileSync(join(root, "src", "deep.ts"), DEEP);
+    writeFileSync(join(root, "test", "tmp", "scratch", "fixture-1.ts"), DEEP);
+    writeFileSync(join(root, ".gitignore"), "test/tmp/\n");
+
+    const scores = runBiome(root, ["src/", "test/"]);
+
+    // The tracked file is measured — so the skip cannot be mistaken for an empty scan — and the
+    // scratch copy of the same over-limit function is not.
+    expect(scores).toEqual([{ file: "src/deep.ts", score: 28, label: "deep", line: 1, column: 17 }]);
+  }, 30_000);
 });
