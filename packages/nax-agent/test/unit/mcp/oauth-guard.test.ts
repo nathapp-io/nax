@@ -100,6 +100,24 @@ describe("a failed OAuth answer is reduced to its protocol code", () => {
   });
 });
 
+describe("responses whose status forbids a body", () => {
+  test.each([204, 205, 304])("a %s response passes through unchanged with no body", async (status) => {
+    const original = new Response(null, {
+      status,
+      headers: { etag: '"metadata-v1"', "cache-control": "max-age=60" },
+    });
+
+    const response = await answer(original);
+
+    expect(response).toBe(original);
+    expect(response.status).toBe(status);
+    expect(response.body).toBeNull();
+    expect(await response.text()).toBe("");
+    expect(response.headers.get("etag")).toBe('"metadata-v1"');
+    expect(response.headers.get("cache-control")).toBe("max-age=60");
+  });
+});
+
 describe("a successful answer is handed back untouched", () => {
   test("the body, status and headers of a token answer pass through", async () => {
     const original = jsonResponse({ access_token: "at", token_type: "Bearer" }, 200, { "x-seen": "yes" });

@@ -37,6 +37,9 @@ const OAUTH_ERROR_CODE = /^[a-z][a-z0-9_]{0,63}$/;
 /** What a failed answer is reduced to when it carries no usable OAuth error code. */
 const SERVER_ERROR = "server_error";
 
+/** Fetch null-body statuses: no OAuth error text to reduce, and no replacement body is permitted. */
+const NULL_BODY_STATUSES = new Set([101, 103, 204, 205, 304]);
+
 export interface SafeOAuthFetchOptions {
   /** Aborts every request made through this fetch: the sign-in's own deadline and cancellation. */
   readonly signal?: AbortSignal;
@@ -50,11 +53,12 @@ export interface SafeOAuthFetchOptions {
  * the code is kept when it is one (`invalid_grant`, `invalid_client`, …) and becomes `server_error`
  * otherwise, including when the body is not JSON at all — the SDK otherwise echoes an unparseable
  * body into the error it throws. Any other answer is handed back untouched, so tokens, metadata
- * documents and registrations are unaffected.
+ * documents and registrations are unaffected. Statuses that forbid a body also pass through unchanged.
  */
 export function safeOAuthFetch(base: typeof fetch, opts: SafeOAuthFetchOptions = {}): typeof fetch {
   const guarded = async (input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> => {
     const response = await base(input, withSignal(init, opts.signal));
+    if (NULL_BODY_STATUSES.has(response.status)) return response;
     // One read of the body decides this, whichever way it goes: an unreadable one leaves the caller
     // the response it would have had.
     const text = await readClone(response);
