@@ -3,7 +3,7 @@
   "feature": "agent-mcp-chat-entry",
   "branchName": "feat/agent-mcp-chat-entry",
   "createdAt": "2026-12-08T03:05:08.815Z",
-  "updatedAt": "2026-12-08T03:24:47.121Z",
+  "updatedAt": "2026-12-08T03:33:47.769Z",
   "userStories": [
     {
       "id": "US-001",
@@ -99,14 +99,17 @@
         "refactor"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Existing pure renderer and codec move together with internal image validation reuse; exact framing compatibility is the principal risk, not a new access-control mechanism."
+        "reasoning": "Existing pure renderer and codec move together with internal image validation reuse; exact framing compatibility is the principal risk, not a new access-control mechanism.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/chat/mcp-prompt-message.ts",
@@ -137,7 +140,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "c41e2988bd8d41b5be627824050449e157466da0"
     },
     {
       "id": "US-003",
