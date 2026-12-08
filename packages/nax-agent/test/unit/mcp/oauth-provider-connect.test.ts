@@ -17,7 +17,10 @@ const ENTRY: mcp.McpOAuthEntry = {
   savedAt: "2026-01-01T00:00:00.000Z",
 };
 
-function setup(overrides: Partial<mcp.McpOAuthProviderOptions> = {}, initial: mcp.McpOAuthEntry | undefined = ENTRY) {
+function setup(
+  overrides: Partial<Extract<mcp.McpOAuthProviderOptions, { mode: "connect" }>> = {},
+  initial: mcp.McpOAuthEntry | undefined = ENTRY,
+) {
   let entry: mcp.McpOAuthEntry | undefined = initial;
   const read = mock(async () => entry);
   const write = mock(async (value: mcp.McpOAuthEntry) => {
