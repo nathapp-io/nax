@@ -561,3 +561,50 @@ describe("both handles — an id with no provider, and a provider that cannot an
     expect(stub.readResource).not.toHaveBeenCalled();
   });
 });
+
+describe("both handles — only an OWN server id is attached", () => {
+  /**
+   * An id a plain object inherits rather than holds. `servers` is a host's record, so a lookup that
+   * reads inherited members would answer `Object.prototype.constructor` (a function) and
+   * `__proto__` (an object) as if a server had been attached under those names.
+   */
+  const INHERITED_IDS = ["constructor", "__proto__"] as const;
+
+  for (const id of INHERITED_IDS) {
+    test(`AC-8 "${id}" is not an attached server`, async () => {
+      const stub = stubPool();
+      // Precondition: the record really does answer this id by inheritance, and a provider answers
+      // for it too — so the ONLY thing standing between the id and a pool request is the ownership
+      // check, and the gate itself is open.
+      expect(Object.hasOwn(SERVERS, id)).toBe(false);
+      expect(SERVERS[id]).toBeDefined();
+      const providers = [defaultProvider(id).provider];
+      const prompts = createMcpPromptAccess(inputOf({ providers, pool: stub.pool }));
+      const resources = createMcpResourceAccess(inputOf({ providers, pool: stub.pool }));
+
+      expect(await prompts.entries(id, WORKDIR)).toBeUndefined();
+      expect(await prompts.get(id, WORKDIR, "review", {})).toEqual({
+        ok: false,
+        reason: `MCP server "${id}" offers no prompts to this chat`,
+      });
+      expect(await resources.entries(id, WORKDIR)).toBeUndefined();
+      const read = await resources.read(id, WORKDIR, URI, MAX_BYTES);
+      expect(read.isError).toBe(true);
+      expect(read.content).toBe(`MCP server "${id}" offers no mentionable resources`);
+
+      expect(stub.promptEntries).not.toHaveBeenCalled();
+      expect(stub.getPrompt).not.toHaveBeenCalled();
+      expect(stub.resourceEntries).not.toHaveBeenCalled();
+      expect(stub.readResource).not.toHaveBeenCalled();
+    });
+  }
+
+  test("AC-8 an own server id still passes the same guard", async () => {
+    // The control: the ownership check above must not refuse a server the host really attached.
+    const stub = stubPool();
+    expect(Object.hasOwn(SERVERS, DOCS)).toBe(true);
+    const prompts = createMcpPromptAccess(inputOf({ providers: [defaultProvider().provider], pool: stub.pool }));
+    expect(await prompts.get(DOCS, WORKDIR, "review", {})).toBe(ANSWER);
+    expect(stub.getPrompt).toHaveBeenCalledTimes(1);
+  });
+});

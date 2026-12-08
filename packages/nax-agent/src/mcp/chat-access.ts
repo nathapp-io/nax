@@ -79,6 +79,20 @@ const READ_RESOURCE = "read_resource";
 const LIST_RESOURCES = "list_resources";
 
 /**
+ * The server the host attached under this id, or `undefined` when it attached none.
+ *
+ * The ownership check is the point: `servers` is a host's plain record, so a bare lookup answers
+ * `Object.prototype`'s members — `constructor`, `__proto__`, `toString` — as though a server were
+ * attached under those names, and an id whose provider happens to answer would then reach the pool
+ * with a `timeoutMs` nothing configured. `Object.hasOwn` makes "attached" mean "a key of this
+ * record", which is what the input contract says.
+ */
+function attachedServer(input: McpAccessInput, serverId: string): { readonly timeoutMs: number } | undefined {
+  if (!Object.hasOwn(input.servers, serverId)) return undefined;
+  return input.servers[serverId];
+}
+
+/**
  * Whether the server's provider offers at least one of the server's OWN tools RIGHT NOW.
  *
  * Asked per operation rather than remembered, for the reason {@link offersBuiltinResource} is:
@@ -117,7 +131,7 @@ export function createMcpPromptAccess(input: McpAccessInput): McpPromptAccess {
     ids: input.ids,
 
     async entries(serverId, workdir) {
-      const server = input.servers[serverId];
+      const server = attachedServer(input, serverId);
       // Asked for an attached server only, so an id nothing attached costs neither a call nor a listing.
       if (server === undefined) return undefined;
       if (!(await offers(serverId, workdir))) return undefined;
@@ -137,7 +151,7 @@ export function createMcpPromptAccess(input: McpAccessInput): McpPromptAccess {
     },
 
     async get(serverId, workdir, name, promptArgs) {
-      const server = input.servers[serverId];
+      const server = attachedServer(input, serverId);
       // Fail closed, before any connection: a server this host never attached cannot produce a
       // prompt, so the answer says so instead of asking the server.
       if (server === undefined) return noPromptsToThisChat(serverId);
@@ -211,7 +225,7 @@ export function createMcpResourceAccess(input: McpAccessInput): McpResourceAcces
     ids: input.ids,
 
     async entries(serverId, workdir) {
-      const server = input.servers[serverId];
+      const server = attachedServer(input, serverId);
       // A pool written before the listing existed carries no `resourceEntries` at all; kept bound to
       // the pool, so a class-based one answers with its own receiver rather than this factory's input.
       const list = input.pool.resourceEntries;
@@ -229,7 +243,7 @@ export function createMcpResourceAccess(input: McpAccessInput): McpResourceAcces
     },
 
     async read(serverId, workdir, uri, maxBytes) {
-      const server = input.servers[serverId];
+      const server = attachedServer(input, serverId);
       const read = input.pool.readResource;
       // Fail closed, before any connection: a server this host never attached, or a pool with no
       // read, cannot produce a resource, so the answer says so instead of asking the server.
