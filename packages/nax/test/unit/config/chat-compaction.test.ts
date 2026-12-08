@@ -69,6 +69,12 @@ describe("chat.compaction validation", () => {
     expect(parsed.success).toBe(true);
   });
 
+  test("AC-8: an idle-delay range failure reports no keep-gap issue", () => {
+    expect(issuePaths({ chat: { compaction: { keepRecentPercent: 79, idleCompactAfterMinutes: -1 } } })).toEqual([
+      "chat.compaction.idleCompactAfterMinutes",
+    ]);
+  });
+
   test("accepts the 1440 idle ceiling", () => {
     expect(NaxConfigSchema.safeParse({ chat: { compaction: { idleCompactAfterMinutes: 1440 } } }).success).toBe(true);
   });

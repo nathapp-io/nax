@@ -92,7 +92,7 @@ interface ChatCompactionInput {
 export function validateChatCompaction(data: ChatCompactionInput, ctx: z.RefinementCtx): void {
   const chat = data.chat?.compaction;
   if (chat === undefined) return;
-  const parsed = compactionOverrideSchema.safeParse(chat);
+  const parsed = ChatCompactionConfigSchema.safeParse(chat);
   if (!parsed.success) return;
   const base = data.execution.compaction;
   if (compactionKeepGapError(base) !== undefined) return;
