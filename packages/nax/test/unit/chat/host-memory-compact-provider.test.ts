@@ -243,7 +243,20 @@ describe("createMemoryCompactProvider", () => {
       readonly properties?: { readonly model?: { readonly type?: string; readonly minLength?: number } };
     };
 
-    expect(schema.properties?.model).toEqual({ type: "string", minLength: 1 });
+    expect(schema.properties?.model).toMatchObject({ type: "string", minLength: 1 });
+  });
+
+  // #3150: the agent filled `model` from config though the user named none. The rule sits on
+  // the tool and on the field, where a model reads it while filling the arguments.
+  test("the tool and its model field say an omitted model compacts on the conversation's model", async () => {
+    const tool = await compactTool(recorder(APPLIED));
+    const schema = tool.inputSchema as {
+      readonly properties?: { readonly model?: { readonly description?: string } };
+    };
+
+    expect(tool.description).toContain("conversation's own model");
+    expect(schema.properties?.model?.description).toContain("Only when the user named a model");
+    expect(schema.properties?.model?.description).toContain("memory.compact.model");
   });
 
   // AC-9

@@ -443,7 +443,7 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
   "memory.compact.threshold":
     "Index fill at or above which memory counts as nearly full, 0 < threshold <= 1. Fill is the larger of the byte ratio and the line ratio of the rendered index (default: 0.8)",
   "memory.compact.model":
-    'Model that plans a compaction: a tier name such as "balanced", or { "agent": "<agent>", "model": "<model>" } (default: balanced)',
+    'Model `nax memory compact` plans a compaction with: a tier name such as "balanced", or { "agent": "<agent>", "model": "<model>" } (default: balanced). A chat compaction runs on the conversation\'s own model instead',
   "memory.compact.keepArchives":
     "How many compaction archives `nax memory compact` keeps, newest first, 1..50 (default: 5)",
 

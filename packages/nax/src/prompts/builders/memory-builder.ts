@@ -36,7 +36,13 @@ export function buildMemoryToolInstructions(options?: { readonly remoteServer?: 
  * and the condition under which it may be called at all.
  */
 export const MEMORY_COMPACT_TOOL_DESCRIPTION =
-  "Compact this project's memory once the user has agreed to it in this conversation.";
+  "Compact this project's memory once the user has agreed to it in this conversation. " +
+  "With `model` omitted, the compaction runs on the conversation's own model.";
+
+/** The compact tool's `model` field: when to set it, read where the arguments are filled in (#3150). */
+export const MEMORY_COMPACT_MODEL_FIELD_DESCRIPTION =
+  "Only when the user named a model for this compaction. Leave it out otherwise, " +
+  "including when the config sets memory.compact.model: that key is the CLI's default, not the chat's.";
 
 /**
  * The `nax-memory-compact` provider's instructions: when an agent may compact, and what it

@@ -61,6 +61,7 @@ export {
   buildMemoryReferenceSection,
   buildMemorySection,
   buildMemoryToolInstructions,
+  MEMORY_COMPACT_MODEL_FIELD_DESCRIPTION,
   MEMORY_COMPACT_TOOL_DESCRIPTION,
   type MemoryFullNoticeInput,
   memoryReferenceSectionOf,
