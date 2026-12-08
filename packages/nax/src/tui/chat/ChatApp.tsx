@@ -359,6 +359,8 @@ export function ChatApp({
    */
   const promptRevision = useRef(0);
   const sending = useRef(false);
+  /** Person sends so far: host-generated (`automatic`) sends never count. Keys idle compaction. */
+  const userTurns = useRef(0);
   /**
    * The queue as it stands, ahead of React: the drain runs after a send's `await`s, and it
    * must read the lines queued in that window — the newest state, not the last render's.
@@ -1328,6 +1330,7 @@ export function ChatApp({
         }
         return false;
       }
+      if (composed.automatic !== true) userTurns.current += 1;
       appendAll(sentEntries(prepared.message, prepared.images));
       setFollowToken((token) => token + 1);
       const onEvent = (event: SessionEvent): void => {
@@ -1370,13 +1373,16 @@ export function ChatApp({
   // The running Bash card's live tail: display only, and only on a host that keeps shell tails.
   useForegroundTails({ host, entries, setEntries });
 
-  // A job leaves the chat idle for a long time (US-007), so its history is compacted once per
-  // job after the configured delay — through the screen's own `/compact` path, so the working
-  // line, the notices and the turn slot behave exactly as they do for the command.
+  // Any idle stretch compacts the history once per person turn after the configured delay
+  // (US-007): the key is the session plus the person-send count, so the compaction's own turn
+  // and host-generated sends never re-arm it. It runs through the screen's own `/compact` path,
+  // so the working line, the notices and the turn slot behave exactly as they do for the command.
   useIdleCompact({
     host,
     delayMs: idleCompactAfterMs,
     turnRunning,
+    sessionId: state.sessionId,
+    userTurns: userTurns.current,
     // Undefined until a usage event reports one; the compactor needs a real count to qualify.
     contextTokens: status.contextTokens,
     compact: compactTurn,

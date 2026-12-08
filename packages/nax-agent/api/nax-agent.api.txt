@@ -643,6 +643,7 @@ type BeforeTurnPatch
 type BeforeTurnPayload
 type BuildNativeClientOptions
 type BuildToolResultArgs
+COMPACTION_KEEP_GAP_MESSAGE
 COMPACTION_SUMMARY_PREFIX
 COMPACTION_SUMMARY_SUFFIX
 type CatalogModelOverride
@@ -661,6 +662,7 @@ type CommandInterceptor
 type CommandLauncher
 type CommandLauncherOptions
 type CompactionOptions
+type CompactionOverride
 type CompactionPlan
 type CompleteCallOptions
 type CompleteStepArgs
@@ -982,6 +984,8 @@ closeNativeSession
 codingToolSupportModule
 codingToolsToDefinitions
 commandSpecIncludes
+compactionKeepGapError
+compactionOverrideSchema
 compactionSettingsSchema
 compactionThreshold
 compileToolPolicy
@@ -1085,6 +1089,7 @@ markNativeTurnOutcome
 maskForPrompt
 mcpRuleAdmits
 memoryCompactionCandidates
+mergeCompaction
 mirrorCoordinationDir
 namespacedToolName
 narrowGrants

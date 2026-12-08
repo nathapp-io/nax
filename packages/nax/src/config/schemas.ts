@@ -23,7 +23,7 @@ import {
 import { AdvisorConfigObjectSchema } from "./schemas-advisor";
 import { AuthConfigSchema } from "./schemas-auth";
 import { BotConfigSchema } from "./schemas-bot";
-import { ChatConfigSchema } from "./schemas-chat";
+import { ChatConfigSchema, validateChatCompaction } from "./schemas-chat";
 import { ContextConfigSchema } from "./schemas-context";
 import {
   AutoModeConfigSchema,
@@ -189,6 +189,8 @@ export const NaxConfigSchema = z
       // above): a literal here would shadow the field's own default and leave
       // `execution.preRun` undefined from NaxConfigSchema.parse({}).
       preRun: ExecutionConfigSchema.shape.preRun.parse(undefined),
+      // Derived (same rationale): the literal default is not parsed, and the chat merges over it.
+      compaction: ExecutionConfigSchema.shape.compaction.parse(undefined),
     } as unknown as Parameters<typeof ExecutionConfigSchema.default>[0]),
     install: InstallConfigSchema.default({ allowScripts: false }),
     quality: QualityConfigSchema.default({
@@ -539,4 +541,5 @@ export const NaxConfigSchema = z
     // and what shape a native model id must take. See schemas-protocol-gate.ts.
     validateProtocolGate(data, ctx);
     validateMemoryProvider(data, ctx);
+    validateChatCompaction(data, ctx);
   });

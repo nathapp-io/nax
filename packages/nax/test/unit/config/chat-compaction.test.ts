@@ -4,12 +4,7 @@
  * the chat defaults must never be installed on that shared setting.
  */
 import { describe, expect, test } from "bun:test";
-import {
-  DEFAULT_CHAT_COMPACT_AT_TOKENS,
-  DEFAULT_CONFIG,
-  DEFAULT_IDLE_COMPACT_AFTER_MINUTES,
-  NaxConfigSchema,
-} from "@/config";
+import { DEFAULT_CONFIG, DEFAULT_IDLE_COMPACT_AFTER_MINUTES, NaxConfigSchema } from "@/config";
 import { ExecutionConfigSchema } from "@/config/schemas-execution";
 
 /** Every issue path a rejected config reports, dotted -- the shape the operator sees. */
@@ -26,10 +21,10 @@ function issueMessage(input: unknown, path: string): string | undefined {
 }
 
 describe("chat.compaction defaults", () => {
-  test("AC-1: an empty compaction resolves compactAtTokens to 200000", () => {
+  test("AC-1: an empty compaction resolves to only the idle delay, with no compactAtTokens", () => {
     const parsed = NaxConfigSchema.parse({ chat: { compaction: {} } });
-    expect(parsed.chat?.compaction?.compactAtTokens).toBe(200_000);
-    expect(DEFAULT_CHAT_COMPACT_AT_TOKENS).toBe(200_000);
+    expect(parsed.chat?.compaction).toEqual({ idleCompactAfterMinutes: 55 });
+    expect(parsed.chat?.compaction).not.toHaveProperty("compactAtTokens");
   });
 
   test("AC-2: an empty compaction resolves idleCompactAfterMinutes to 55", () => {
@@ -72,6 +67,12 @@ describe("chat.compaction validation", () => {
       chat: { compaction: { compactAtTokens: 10_000, idleCompactAfterMinutes: 0 } },
     });
     expect(parsed.success).toBe(true);
+  });
+
+  test("AC-8: an idle-delay range failure reports no keep-gap issue", () => {
+    expect(issuePaths({ chat: { compaction: { keepRecentPercent: 79, idleCompactAfterMinutes: -1 } } })).toEqual([
+      "chat.compaction.idleCompactAfterMinutes",
+    ]);
   });
 
   test("accepts the 1440 idle ceiling", () => {

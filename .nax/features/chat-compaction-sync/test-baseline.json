@@ -1,0 +1,23 @@
+{
+  "kind": "captured",
+  "source": "preflight",
+  "capturedAt": "2026-12-08T02:49:48.823Z",
+  "baseRef": "51b869e6016ec12f4f1942a24d130950c5fa154a",
+  "packageDirs": [
+    ".",
+    "packages/nax",
+    "packages/nax-agent"
+  ],
+  "entries": [
+    {
+      "file": "test/unit/scripts/check-complexity-nax.test.ts",
+      "testName": "check-complexity script > passes against a baseline that matches the tree",
+      "packageDir": "packages/nax"
+    },
+    {
+      "file": "unknown",
+      "testName": "writes under a literal /tmp path",
+      "packageDir": "packages/nax-agent"
+    }
+  ]
+}

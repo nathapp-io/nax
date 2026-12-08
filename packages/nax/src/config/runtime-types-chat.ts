@@ -54,10 +54,15 @@ export interface ChatWorkflowConfig {
   readonly specFixRounds: number;
 }
 
-/** The chat session's own compaction policy (US-006). `0` turns either half off. */
+/**
+ * Chat-session compaction overrides over `execution.compaction`. Unset shared fields inherit;
+ * `compactAtTokens` is never inherited and has no default (0 turns it off).
+ */
 export interface ChatCompactionConfig {
-  /** Absolute token trigger for the native chat session; 0 turns the cap off. */
-  readonly compactAtTokens: number;
+  readonly enabled?: boolean;
+  readonly compactAtPercent?: number;
+  readonly keepRecentPercent?: number;
+  readonly compactAtTokens?: number;
   /** Minutes of idleness before a background compact; 0 turns idle compaction off. */
   readonly idleCompactAfterMinutes: number;
 }
@@ -65,7 +70,7 @@ export interface ChatCompactionConfig {
 /** The optional `chat` root config key. */
 export interface ChatConfig {
   readonly workflow?: ChatWorkflowConfig;
-  /** Chat-session compaction policy; absent means the resolver defaults apply. */
+  /** When absent, chat inherits `enabled`, `compactAtPercent`, and `keepRecentPercent` from execution, but not its token cap. */
   readonly compaction?: ChatCompactionConfig;
   /** The chat session's web policy; absent means `nax chat` reaches no network at all. */
   readonly web?: ChatWebConfig;
