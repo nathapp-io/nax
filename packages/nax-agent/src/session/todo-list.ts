@@ -99,13 +99,16 @@ export function todoProgressText(items: readonly TodoItem[]): string {
 
 const TODO_TOOL = "nax-todo__todo";
 
-function isSuccessText(content: string): boolean {
-  // Host notes are prefixed as `<notes>\n\n---\n\n<result>`; judge only the
-  // underlying result after the last separator, never text inside the notes.
-  const sep = "\n\n---\n\n";
-  const at = content.lastIndexOf(sep);
-  const result = at === -1 ? content : content.slice(at + sep.length);
-  return result.startsWith("Todo updated:") || result === "Todo cleared.";
+function isSuccessResult(message: Extract<TranscriptDoc["messages"][number], { role: "tool-result" }>): boolean {
+  let content = message.content;
+  // Only the result builder can establish a nudge boundary. A separator in
+  // arbitrary tool output is not evidence of a nudge (including old history).
+  if ("nudgePrefixLength" in message) {
+    const length = message.nudgePrefixLength;
+    if (typeof length !== "number" || !Number.isInteger(length) || length < 0 || length > content.length) return false;
+    content = content.slice(length);
+  }
+  return content.startsWith("Todo updated:") || content === "Todo cleared.";
 }
 
 /**
@@ -128,7 +131,7 @@ function successfulTodoCalls(messages: TranscriptDoc["messages"]): readonly { re
       round = new Map();
       ok = new Set();
       for (const c of m.toolCalls ?? []) if (c.name === TODO_TOOL) round.set(c.id, c.input);
-    } else if (m.role === "tool-result" && m.isError !== true && isSuccessText(m.content) && round.has(m.toolCallId)) {
+    } else if (m.role === "tool-result" && m.isError !== true && isSuccessResult(m) && round.has(m.toolCallId)) {
       ok.add(m.toolCallId);
     }
   }

@@ -27,6 +27,8 @@ export type TranscriptMessage =
       readonly role: "tool-result";
       readonly toolCallId: string;
       readonly content: string;
+      /** Host-authored nudge boundary in UTF-16 code units, retained on disk. */
+      readonly nudgePrefixLength?: number;
       readonly isError?: boolean;
       readonly denied?: AdapterInteractionResponse["denied"];
       /** Images the tool produced (US-002), mirroring the nax-ai arm above. */

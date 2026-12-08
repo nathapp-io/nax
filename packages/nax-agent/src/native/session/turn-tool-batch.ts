@@ -25,7 +25,6 @@ import { ASK_HUMAN_TOOL_NAME } from "./ask-human.ts";
 import type { TranscriptMessage as NativeTranscriptMessage } from "./compaction.ts";
 import { type InvalidCallBudget, rewriteToolCallInput } from "./handle-invalid-tool-call.ts";
 import type { LoopEventRegistry } from "./loop-events/index.ts";
-import { withNudge } from "./nudge.ts";
 import { buildToolResult } from "./tool-result.ts";
 import { runAskHumanCall } from "./turn-ask-human.ts";
 import type { TurnEventEmitter } from "./turn-event-emitter.ts";
@@ -292,11 +291,10 @@ export async function runToolBatch(args: ToolBatchArgs): Promise<ToolBatchResult
         callId: call.id,
         ...(nudgeText !== undefined ? { nudgeText } : {}),
       });
-      const finalContent = withNudge(nudgeText, patch.content ?? answerText);
-      answer?.finalizeAudit?.(finalContent);
       const result = buildToolResult({
         toolCallId: call.id,
-        content: finalContent,
+        content: patch.content ?? answerText,
+        nudgeText,
         isError: patch.isError,
         denied: answer?.denied,
         // The images come from the handler's answer, beside the patch rather
@@ -305,6 +303,7 @@ export async function runToolBatch(args: ToolBatchArgs): Promise<ToolBatchResult
         // an absent or empty list off the message, as it does for `isError`.
         images: answer?.images,
       });
+      answer?.finalizeAudit?.(result.content);
       messages.push(result);
       turnEvents.toolResult(result, answer?.sandbox);
       // The breaker observed the call through the seam, i.e. with whatever
@@ -331,7 +330,8 @@ export async function runToolBatch(args: ToolBatchArgs): Promise<ToolBatchResult
       });
       const failed = buildToolResult({
         toolCallId: call.id,
-        content: withNudge(pendingNudge, patch.content ?? errorText),
+        content: patch.content ?? errorText,
+        nudgeText: pendingNudge,
         isError: patch.isError ?? true,
       });
       messages.push(failed);

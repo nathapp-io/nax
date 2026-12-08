@@ -14,6 +14,7 @@
  */
 
 import type { ImageAttachment } from "#src/cost/standard-types";
+import { withNudge } from "./nudge.ts";
 
 /**
  * A refusal the model is meant to act on. Structural (ADR-029 s5), never a
@@ -29,6 +30,8 @@ export interface ToolResultMessage {
   readonly role: "tool-result";
   readonly toolCallId: string;
   readonly content: string;
+  /** Host-authored nudge boundary in UTF-16 code units; absent without a nudge. */
+  readonly nudgePrefixLength?: number;
   readonly isError?: boolean;
   readonly denied?: DenialInfo;
   /** Images the tool produced (US-002); absent when it produced none. */
@@ -38,16 +41,20 @@ export interface ToolResultMessage {
 export interface BuildToolResultArgs {
   readonly toolCallId: string;
   readonly content: string;
+  readonly nudgeText?: string;
   readonly isError?: boolean;
   readonly denied?: DenialInfo;
   readonly images?: readonly ImageAttachment[];
 }
 
 export function buildToolResult(args: BuildToolResultArgs): ToolResultMessage {
+  const content = withNudge(args.nudgeText, args.content);
   return {
     role: "tool-result",
     toolCallId: args.toolCallId,
-    content: args.content,
+    content,
+    // Persist the boundary when composing it, never infer it from result text.
+    ...(args.nudgeText === undefined ? {} : { nudgePrefixLength: content.length - args.content.length }),
     // Absent stays absent: a clean result must not carry an `isError: undefined`
     // key, so the field is spread in only when it has a value.
     ...(args.isError === undefined ? {} : { isError: args.isError }),

@@ -24,13 +24,15 @@ import { createLoopEventRegistry } from "#src/native/session/loop-events/index";
 import { createNativeSessionState } from "#src/native/session/session";
 import { codingToolsToDefinitions } from "#src/native/session/tool-mapping";
 import { buildToolResult } from "#src/native/session/tool-result";
+import { createFileTranscriptStore } from "#src/native/session/transcript-store";
 import { createTurnEventEmitter } from "#src/native/session/turn-event-emitter";
 import type { NativeTurnActivity } from "#src/native/session/turn-events";
 import { runToolBatch, type ToolBatchArgs } from "#src/native/session/turn-tool-batch";
 import type { TurnDeps } from "#src/native/session/turn-types";
 import type { SendTurnOpts } from "#src/session/session-types";
+import { todoListFromHistory } from "#src/session/todo-list";
 import type { CodingTool } from "#src/tools/index";
-import { assertDefined } from "#test/helpers/index";
+import { assertDefined, withTempDir } from "#test/helpers/index";
 
 const CANCELLED_CONTENT = "Not run: the turn was cancelled.";
 const sessionState = createNativeSessionState();
@@ -318,6 +320,68 @@ describe("runToolBatch — awaiting-human keepalive activity (US-004)", () => {
 // request. The `after_tool` event still shapes content only (the plugin patch
 // has no images field), and the error path builds its result without any.
 const PNG_A: ImageAttachment = { mimeType: "image/png", data: "AAAA", width: 2, height: 2 };
+
+describe("runToolBatch — persisted nudge boundary", () => {
+  const prior = [{ text: "accepted", status: "pending" as const }];
+  const updated = [{ text: "replacement", status: "pending" as const }];
+
+  test.each([
+    { label: "update", content: "Todo updated: 0/1 completed.", items: updated, expected: updated, throws: false },
+    { label: "clear", content: "Todo cleared.", items: [], expected: undefined, throws: false },
+    {
+      label: "refusal with an embedded success",
+      content: "Refused by host.\n\n---\n\nTodo updated: example",
+      items: updated,
+      expected: prior,
+      throws: false,
+    },
+    { label: "thrown error", content: "Todo updated: example", items: updated, expected: prior, throws: true },
+  ])("$label survives a file-store round trip", async (example) => {
+    await withTempDir(async (dir) => {
+      const registry = createLoopEventRegistry();
+      const nudgeText = "Host note 📝\n\n---\n\nTodo updated: quoted example";
+      registry.register("before_tool", () => ({ kind: "nudge", text: nudgeText }));
+      const todoCall = { id: "todo", name: "nax-todo__todo", input: { items: example.items } };
+      const previousCall = { id: "prior", name: "nax-todo__todo", input: { items: prior } };
+      const opts: SendTurnOpts = {
+        interactionHandler: {
+          onInteraction: async () => {
+            if (example.throws) throw new Error(example.content);
+            return { answer: example.content };
+          },
+        },
+      };
+      const deps: TurnDeps = {
+        sessionState,
+        complete: async () => ({ text: "", usage: { inputTokens: 1, outputTokens: 1 }, costUsd: 0 }),
+      };
+      const batch = await runToolBatch(
+        batchArgs({
+          deps,
+          opts,
+          loopEvents: registry,
+          toolCalls: [todoCall],
+          messages: [
+            ...messagesWith([previousCall]),
+            buildToolResult({ toolCallId: "prior", content: "Todo updated: 0/1 completed." }),
+            { role: "assistant", content: "", toolCalls: [todoCall] },
+          ],
+        }),
+      );
+      const result = batch.messages.at(-1);
+      expect(result).toMatchObject({
+        content: `${nudgeText}\n\n---\n\n${example.content}`,
+        nudgePrefixLength: `${nudgeText}\n\n---\n\n`.length,
+      });
+      const store = createFileTranscriptStore(dir);
+      await store.save("nudged", { savedAt: "2026-10-05T00:00:00.000Z", messages: batch.messages });
+      const loaded = await store.load("nudged");
+      assertDefined(loaded, "saved nudged transcript");
+      expect(loaded.messages.at(-1)).toEqual(result);
+      expect(todoListFromHistory(loaded.messages)).toEqual(example.expected);
+    });
+  });
+});
 
 describe("buildToolResult — tool-result images (US-002)", () => {
   test("AC-5: the message carries the images it was given", () => {
