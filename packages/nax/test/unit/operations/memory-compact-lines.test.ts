@@ -2,6 +2,7 @@
  * memory-compact-plain-replies US-001 — the line reader for the select reply.
  */
 import { describe, expect, test } from "bun:test";
+import { MEMORY_FORGET_REASON_MAX_CHARS } from "@nathapp/nax-agent";
 import { compactNote } from "@test/helpers";
 import { readMemoryCompactSelectionLines } from "@/operations";
 
@@ -72,6 +73,25 @@ describe("readMemoryCompactSelectionLines", () => {
     const result = read("RETIRE a\nRETIRE b | done");
     expect(result?.retire.map((r) => r.slug)).toEqual(["b"]);
     expect(result?.skipped).toEqual([{ line: 1, text: "RETIRE a", reason: 'no reason after "|"' }]);
+  });
+
+  // #3155: the retire reason is a forget reason, so its limit is checked per line, not over the whole plan.
+  test("a RETIRE whose reason is over the forget reason limit is skipped, and its slug stays free", () => {
+    const long = "x".repeat(MEMORY_FORGET_REASON_MAX_CHARS + 1);
+    const result = read(`RETIRE a | ${long}\nRETIRE b | done\nMERGE a, c -> ac | d`);
+    expect(result?.retire.map((r) => r.slug)).toEqual(["b"]);
+    expect(result?.merge.map((m) => m.into.slug)).toEqual(["ac"]);
+    expect(result?.skipped.map((s) => [s.line, s.reason])).toEqual([
+      [1, `retire "a": reason must be at most ${MEMORY_FORGET_REASON_MAX_CHARS} characters`],
+    ]);
+  });
+
+  test("a RETIRE whose reason holds a control character is skipped", () => {
+    const result = read("RETIRE a | done\u0007\nRETIRE b | done");
+    expect(result?.retire.map((r) => r.slug)).toEqual(["b"]);
+    expect(result?.skipped.map((s) => s.reason)).toEqual([
+      'retire "a": reason must not contain a line break or control character',
+    ]);
   });
 
   test("AC-12: a non-candidate slug is skipped", () => {
