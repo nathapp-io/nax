@@ -219,16 +219,21 @@ const begun = await beginMcpOAuthSignIn({
 await savePendingSignIn(accountId, begun.pending); // treat as secret-grade state
 showAuthorizationLink(begun.authorizationUrl);
 
-// In the callback handler, atomically consume this account's pending state.
-// The host validates its expiry and account binding; do not trust a callback's account id.
-const pending = await consumePendingSignIn(accountId);
+// In the callback handler, accountId comes from the authenticated host session,
+// never from callback parameters. Read state before touching the pending record.
 const query = new URL(request.url).searchParams;
+const state = query.get("state");
+if (!state) throw new Error("Invalid OAuth callback");
+// Atomically match account + state + unexpired status, then remove and return it.
+// No match returns undefined and leaves the pending record untouched.
+const pending = await consumePendingSignIn(accountId, state);
+if (!pending) throw new Error("Invalid OAuth callback");
 const entry = await finishMcpOAuthSignIn({
   pending,
   clientName: "my-app",
   callback: {
     code: query.get("code") ?? undefined,
-    state: query.get("state") ?? undefined,
+    state,
     iss: query.get("iss") ?? undefined,
     error: query.get("error") ?? undefined,
   },
@@ -255,7 +260,13 @@ await withOAuthSessionLock(accountId, serverUrl, async () => {
 The host stores both the pending sign-in and the resulting `McpOAuthEntry`; nax-agent never persists
 either. Pending state contains the PKCE verifier and must be handled as secret-grade data. The host is
 responsible for binding pending state to the initiating account, enforcing its expiry and one-time use,
-and persisting it securely. The entry contains OAuth tokens and may include client information, so
+and persisting it securely. `consumePendingSignIn` above is a host-provided atomic conditional take:
+it removes and returns a record only if it belongs to the authenticated account, its state equals the
+callback state, and it has not expired. Missing or empty callback state is rejected before the take;
+a missing, mismatched or expired record is rejected before calling `finishMcpOAuthSignIn`. A mismatch
+must leave the record untouched, so a stale or unrelated callback cannot discard a valid pending flow.
+Do not implement this as an unconditional take followed by validation, or as a separate read and delete
+that can race another callback. The entry contains OAuth tokens and may include client information, so
 store it in the host's protected credential store. When `finishMcpOAuthSignIn` succeeds, save the
 returned entry; when `refreshMcpOAuthSession` succeeds, replace the stored snapshot with its returned
 entry, which may contain a rotated refresh token.
