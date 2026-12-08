@@ -3,7 +3,7 @@
   "feature": "agent-mcp-chat-entry",
   "branchName": "feat/agent-mcp-chat-entry",
   "createdAt": "2026-12-08T03:05:08.815Z",
-  "updatedAt": "2026-12-08T04:18:59.793Z",
+  "updatedAt": "2026-12-08T05:08:33.666Z",
   "userStories": [
     {
       "id": "US-001",
@@ -499,14 +499,17 @@
         "US-005",
         "US-006"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Nine host modules reconnect to a new library seam while preserving authorization, repo containment, symlink/ignore checks, shared budgets and legacy identities; security-sensitive integration requires strict isolation."
+        "reasoning": "Nine host modules reconnect to a new library seam while preserving authorization, repo containment, symlink/ignore checks, shared budgets and legacy identities; security-sensitive integration requires strict isolation.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/chat/index.ts",
@@ -560,7 +563,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "ddfbd1a1566828b1010b76c2cc1f2d943c12e10e"
     },
     {
       "id": "US-008",
