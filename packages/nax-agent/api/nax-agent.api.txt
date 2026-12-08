@@ -1259,6 +1259,7 @@ type McpPoolCallOptions
 type McpPromptAnswer
 type McpPromptArgument
 type McpPromptContent
+type McpPromptEnvelope
 type McpPromptInfo
 type McpPromptMessage
 type McpPromptResult
@@ -1279,20 +1280,27 @@ type McpTransportConfig
 type McpUnauthorizedContext
 type McpWithheldEntry
 type ParsedPromptArgs
+type RenderMcpPromptOptions
+type RenderedMcpPrompt
 type WithheldTool
 applyLock
+buildMcpPromptMessage
 connectMcp
 connectMcpServer
 createMcpPool
 createMcpProviders
+hasPromptContent
+isPromptNameSafe
 lockedReadOnlyTools
 parseMcpConfig
 parseMcpLock
+parseMcpPromptMessage
 parsePromptArgs
 promptUsage
 readMcpLockAt
 redactMcpReason
 redactMcpUrl
+renderMcpPrompt
 resultText
 schemaHash
 wellFormedReadOnly

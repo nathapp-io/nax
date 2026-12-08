@@ -38,6 +38,16 @@ export {
 } from "#src/mcp/pool";
 export type { McpPromptAnswer } from "#src/mcp/pool-prompts";
 export { type ParsedPromptArgs, parsePromptArgs, promptUsage } from "#src/mcp/prompt-args";
+export {
+  buildMcpPromptMessage,
+  hasPromptContent,
+  isPromptNameSafe,
+  type McpPromptEnvelope,
+  parseMcpPromptMessage,
+  type RenderedMcpPrompt,
+  type RenderMcpPromptOptions,
+  renderMcpPrompt,
+} from "#src/mcp/prompt-message";
 export { createMcpProviders, type McpWithheldEntry } from "#src/mcp/provider";
 export { redactMcpReason, redactMcpUrl } from "#src/mcp/redact";
 export { resultText } from "#src/mcp/result-text";
