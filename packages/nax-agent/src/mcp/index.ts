@@ -65,6 +65,7 @@ export {
   McpOAuthProvider,
   type McpOAuthProviderOptions,
 } from "#src/mcp/oauth-provider";
+export { type McpOAuthRefreshInput, refreshMcpOAuthSession } from "#src/mcp/oauth-refresh";
 export {
   type McpOAuthEntry,
   type McpOAuthPendingSignIn,

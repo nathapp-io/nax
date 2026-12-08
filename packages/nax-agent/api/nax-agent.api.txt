@@ -1274,6 +1274,7 @@ type McpOAuthFinishInput
 type McpOAuthPendingSignIn
 McpOAuthProvider
 type McpOAuthProviderOptions
+type McpOAuthRefreshInput
 McpOAuthSignInError
 type McpOAuthStore
 type McpPool
@@ -1346,6 +1347,7 @@ promptUsage
 readMcpLockAt
 redactMcpReason
 redactMcpUrl
+refreshMcpOAuthSession
 renderMcpPrompt
 resourceMentionOf
 resourceRecord
