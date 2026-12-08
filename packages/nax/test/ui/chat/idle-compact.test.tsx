@@ -11,7 +11,7 @@
  * this file covers the hook that feeds it and the screen that uses it. Every case drives the
  * real `ChatApp` or the real hook and advances a fake clock, so nothing waits on wall time.
  */
-import { afterEach, beforeEach, describe, expect, jest, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, mock, spyOn, test } from "bun:test";
 import type { CompactResult, SessionEvent, TurnEndStatus } from "@nathapp/nax-agent";
 import { assertDefined } from "@test/helpers";
 import { Box, Text } from "ink";
@@ -28,6 +28,7 @@ import {
 import { ChatApp } from "@/tui/chat/ChatApp";
 import { resolveChatTheme } from "@/tui/chat/theme";
 import { useIdleCompact } from "@/tui/chat/use-idle-compact";
+import { _imageAttachDeps } from "@/tui/chat/use-image-attach";
 import { _jobPanelsDeps } from "@/tui/chat/use-job-panels";
 
 const THEME = resolveChatTheme({ env: {}, colorLevel: 0 });
@@ -41,6 +42,12 @@ const JOB_ID = "run-12345678";
 const REASON = `idle compact: 55m idle while job ${JOB_ID} runs`;
 /** The context the finished turn leaves behind in the screen's status. */
 const CONTEXT_TOKENS = 50_000;
+
+/** A 2x3 PNG: signature, then an IHDR chunk. */
+const PNG_2X3 = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 3, 8, 6,
+  0, 0, 0,
+]);
 
 const COMPACTED: CompactResult = {
   compacted: true,
@@ -140,9 +147,47 @@ function jobsOf(running: readonly ChatJob[]): ChatJobs {
   };
 }
 
+/**
+ * Background jobs with a settable running list and a notice queue served the way the runner
+ * serves it (`peekNotice` leaves the head, `takeNotice` removes it). `queue` wakes the screen
+ * through the captured `onChange` listener, as a finished job does.
+ */
+function fakeJobs(initial: readonly ChatJob[] = []) {
+  const listeners = new Set<() => void>();
+  const notices: string[] = [];
+  let running = initial;
+  const jobs: ChatJobs = {
+    ...jobsOf([]),
+    running: () => running,
+    list: () => running,
+    owned: () => running,
+    get: (id) => running.find((job) => job.id === id),
+    peekNotice: () => notices[0],
+    takeNotice: () => notices.shift(),
+    onChange: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+  return {
+    jobs,
+    setRunning: (next: readonly ChatJob[]): void => {
+      running = next;
+    },
+    queue: (text: string): void => {
+      notices.push(text);
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
 /** The screen's calls, in the order they reached the host, and the compaction's outcome. */
 function hostOf(input: {
   readonly model?: string;
+  readonly jobs?: ChatJobs;
+  readonly acceptsImages?: () => Promise<boolean>;
   readonly compact: () => Promise<CompactResult>;
   readonly onSend?: (message: string, onEvent: (event: SessionEvent) => void) => Promise<void>;
 }) {
@@ -162,7 +207,8 @@ function hostOf(input: {
     repoRoot: REPO_ROOT,
     models: [state.model],
     asks: createChatAskController({ mode: "guarded", answer: () => {} }),
-    jobs: jobsOf([JOB]),
+    jobs: input.jobs ?? jobsOf([JOB]),
+    ...(input.acceptsImages === undefined ? {} : { acceptsImages: input.acceptsImages }),
     current: () => state,
     notice: () => undefined,
     send,
@@ -218,6 +264,8 @@ function IdleHarness({ host, delayMs, turnRunning, contextTokens, order }: Harne
     host,
     delayMs,
     turnRunning,
+    sessionId: "s1",
+    userTurns: 1,
     ...(contextTokens === undefined ? {} : { contextTokens }),
     compact: async () => {
       order.push("compact");
@@ -287,12 +335,16 @@ interface Turn {
 function mountScreen(options: {
   readonly idleCompactAfterMs?: number;
   readonly compact: () => Promise<CompactResult>;
+  readonly jobs?: ChatJobs;
+  readonly acceptsImages?: () => Promise<boolean>;
 }) {
   const turns: Turn[] = [];
   const gates: Array<ReturnType<typeof Promise.withResolvers<void>>> = [];
   const state = stateOf(MODEL);
   const fake = hostOf({
     compact: options.compact,
+    ...(options.jobs === undefined ? {} : { jobs: options.jobs }),
+    ...(options.acceptsImages === undefined ? {} : { acceptsImages: options.acceptsImages }),
     onSend: async (_message, onEvent) => {
       const gate = Promise.withResolvers<void>();
       gates.push(gate);
@@ -361,7 +413,24 @@ function mountScreen(options: {
     await turn.finish();
     await flush();
   };
-  return { ...fake, ui, frame, runTurn };
+  /** Finish the turn a host-generated send started, as `runTurn` finishes a typed one. */
+  const finishAutomaticTurn = async (): Promise<void> => {
+    const turn = turns.at(-1);
+    assertDefined(turn, "the automatic turn the screen is running");
+    act(() => turn.end("completed"));
+    await turn.finish();
+    await flush();
+  };
+  /** Submit a line with the clipboard's picture attached; `press` and `flush` drive the real paste. */
+  const sendWithImage = async (): Promise<void> => {
+    await Promise.resolve(act(async () => ui.stdin.write("\x16")));
+    await flush();
+    type("look");
+    await flush();
+    press(RETURN);
+    await flush();
+  };
+  return { ...fake, ui, frame, runTurn, finishAutomaticTurn, sendWithImage, turns };
 }
 
 describe("ChatApp idle compaction", () => {
@@ -375,7 +444,7 @@ describe("ChatApp idle compaction", () => {
     expect(ui.order).toEqual(["send:hello", "compact"]);
   });
 
-  test("AC-17: a failed compaction shows its error row and is not retried for that job", async () => {
+  test("AC-17: a failed compaction shows its error row and is not retried before the next user turn", async () => {
     const ui = mountScreen({
       idleCompactAfterMs: DELAY_MS,
       compact: async () => {
@@ -385,7 +454,7 @@ describe("ChatApp idle compaction", () => {
     await ui.runTurn();
     await advance(DELAY_MS);
     expect(ui.frame()).toContain("boom");
-    // A later idle period for the same job: the compactor already fired for it.
+    // A later idle period before the next user turn: the compactor already fired for this key.
     await advance(DELAY_MS * 2);
     expect(ui.compact).toHaveBeenCalledTimes(1);
   });
@@ -396,5 +465,79 @@ describe("ChatApp idle compaction", () => {
     await advance(DELAY_MS * 2);
     expect(ui.compact).not.toHaveBeenCalled();
     expect(ui.frame()).not.toContain("idle compact:");
+  });
+
+  const FLOOR_SAFE: () => Promise<CompactResult> = async () => ({ ...COMPACTED, tokensAfter: 30_000 });
+  const PLAIN_REASON = "idle compact: 55m idle";
+  const noJobs = (): ReturnType<typeof fakeJobs> => fakeJobs();
+
+  test("AC-10: compacts once with no running job and shows the plain reason", async () => {
+    const ui = mountScreen({ idleCompactAfterMs: DELAY_MS, compact: FLOOR_SAFE, jobs: noJobs().jobs });
+    await ui.runTurn();
+    expect(ui.compact).not.toHaveBeenCalled();
+    await advance(DELAY_MS);
+    expect(ui.compact).toHaveBeenCalledTimes(1);
+    expect(ui.frame()).toContain(PLAIN_REASON);
+    expect(ui.frame()).not.toContain("while job");
+  });
+
+  test("AC-11: does not compact again with no new user message", async () => {
+    const ui = mountScreen({ idleCompactAfterMs: DELAY_MS, compact: FLOOR_SAFE, jobs: noJobs().jobs });
+    await ui.runTurn();
+    await advance(DELAY_MS);
+    await advance(DELAY_MS * 2);
+    expect(ui.compact).toHaveBeenCalledTimes(1);
+  });
+
+  test("AC-12: a second user message earns a second idle compaction", async () => {
+    const ui = mountScreen({ idleCompactAfterMs: DELAY_MS, compact: FLOOR_SAFE, jobs: noJobs().jobs });
+    await ui.runTurn();
+    await advance(DELAY_MS);
+    await ui.runTurn();
+    await advance(DELAY_MS);
+    expect(ui.compact).toHaveBeenCalledTimes(2);
+  });
+
+  test("AC-13: a delivered background notice is automatic and does not re-arm compaction", async () => {
+    const fake = noJobs();
+    const ui = mountScreen({ idleCompactAfterMs: DELAY_MS, compact: FLOOR_SAFE, jobs: fake.jobs });
+    await ui.runTurn();
+    await advance(DELAY_MS);
+    expect(ui.compact).toHaveBeenCalledTimes(1);
+    await Promise.resolve(act(async () => fake.queue("[nax-jobs] job run-1 ended")));
+    await flush();
+    const call = ui.send.mock.calls.at(-1);
+    assertDefined(call, "the notice's host.send call");
+    expect(call[0]).toBe("[nax-jobs] job run-1 ended");
+    expect(call[2]).toEqual({ automatic: true });
+    await ui.finishAutomaticTurn();
+    await advance(DELAY_MS * 2);
+    expect(ui.compact).toHaveBeenCalledTimes(1);
+  });
+
+  test("AC-14: with a running job the reason names the job", async () => {
+    const ui = mountScreen({ idleCompactAfterMs: DELAY_MS, compact: FLOOR_SAFE, jobs: fakeJobs([JOB]).jobs });
+    await ui.runTurn();
+    await advance(DELAY_MS);
+    expect(ui.compact).toHaveBeenCalledTimes(1);
+    expect(ui.frame()).toContain(`${PLAIN_REASON} while job ${JOB_ID} runs`);
+  });
+
+  test("AC-16: a refused image send does not count as a user turn", async () => {
+    spyOn(_imageAttachDeps, "readClipboard").mockResolvedValue({ kind: "image", bytes: PNG_2X3 });
+    const ui = mountScreen({
+      idleCompactAfterMs: DELAY_MS,
+      compact: FLOOR_SAFE,
+      jobs: noJobs().jobs,
+      acceptsImages: async () => false,
+    });
+    await ui.runTurn();
+    await advance(DELAY_MS);
+    expect(ui.compact).toHaveBeenCalledTimes(1);
+    await ui.sendWithImage();
+    expect(ui.frame()).toContain("cannot read images");
+    expect(ui.send).toHaveBeenCalledTimes(1);
+    await advance(DELAY_MS * 2);
+    expect(ui.compact).toHaveBeenCalledTimes(1);
   });
 });

@@ -29,13 +29,15 @@ export function idleCompactAfterMs(config: NaxConfig): number {
   return (config.chat?.compaction?.idleCompactAfterMinutes ?? DEFAULT_IDLE_COMPACT_AFTER_MINUTES) * MS_PER_MINUTE;
 }
 
-/** A chat below this much context has nothing worth condensing while a job runs (US-007). */
+/** A chat below this much context has nothing worth condensing while idle (US-007). */
 export const IDLE_COMPACT_MIN_TOKENS = 20_000;
 
 /** What the screen tells the compactor about the chat as it stands now. */
 export interface IdleCompactState {
   /** True while no turn is running: nothing else may take the turn slot. */
   readonly idle: boolean;
+  /** Identifies the person-turn stretch (`<sessionId>#<userTurns>`); the compactor fires once per value. */
+  readonly turnKey: string;
   /** The first job `host.jobs.running()` reports; absent when no job is running. */
   readonly runningJobId?: string;
   /** The footer's context reading; absent when no usage event has reported one yet. */
@@ -71,20 +73,21 @@ export interface IdleCompactor {
 }
 
 /** The reason the compactor reports, in whole minutes, so the notice reads as the delay. */
-function idleReason(delayMs: number, jobId: string): string {
-  return `${Math.round(delayMs / MS_PER_MINUTE)}m idle while job ${jobId} runs`;
+function idleReason(delayMs: number, jobId: string | undefined): string {
+  const minutes = `${Math.round(delayMs / MS_PER_MINUTE)}m idle`;
+  return jobId === undefined ? minutes : `${minutes} while job ${jobId} runs`;
 }
 
 /**
- * Compact the native chat's history once per job, after the chat has been idle for `delayMs`
- * while that job runs (US-007).
+ * Compact the native chat once per person-turn key, after the chat has been idle for `delayMs`
+ * (US-007, widened by chat-compaction-sync US-003): a running job is no longer required.
  *
- * One timer, armed by the first qualifying `update` for a job and left alone by later ones,
- * so its origin is the later of the turn ending and the job starting. A qualifying update
- * that names a different job re-arms for that job; anything else clears it. The fired job ids
- * are kept for the compactor's whole life, so a job that was already compacted for — whatever
- * that compaction's outcome — is never compacted for again. The timer is a `setTimeout`, never
- * an interval, because it must be cancellable mid-flight (`clearTimeout`, `dispose`).
+ * One timer, armed by the first qualifying `update` for a (`turnKey`, `runningJobId`) pair and
+ * left alone by later identical ones. A qualifying update whose pair differs re-arms from that
+ * update; anything else clears it. The fired `turnKey` values are kept for the compactor's whole
+ * life and never armed for again, whatever the compaction's outcome, so an idle compaction that
+ * itself takes the turn slot cannot trigger another. The timer is a `setTimeout`, never an
+ * interval, because it must be cancellable mid-flight (`clearTimeout`, `dispose`).
  */
 export function createIdleCompactor(options: {
   readonly delayMs: number;
@@ -97,36 +100,35 @@ export function createIdleCompactor(options: {
     clearTimeout: (handle) => clearTimeout(handle),
   };
   const fired = new Set<string>();
-  /** The job the armed timer was set for; absent when no timer is armed. */
-  let armedJobId: string | undefined;
+  /** The pair the armed timer was set for; absent when no timer is armed. */
+  let armed: { readonly turnKey: string; readonly jobId: string | undefined } | undefined;
   let handle: TimerHandle | undefined;
 
   function clears(): void {
     if (handle !== undefined) timers.clearTimeout(handle);
     handle = undefined;
-    armedJobId = undefined;
+    armed = undefined;
   }
 
   function qualifies(state: IdleCompactState): boolean {
     return (
       state.idle &&
-      state.runningJobId !== undefined &&
       !state.acp &&
       state.contextTokens !== undefined &&
       state.contextTokens >= IDLE_COMPACT_MIN_TOKENS &&
       delayMs > 0 &&
-      !fired.has(state.runningJobId)
+      !fired.has(state.turnKey)
     );
   }
 
-  function arm(jobId: string): void {
-    armedJobId = jobId;
+  function arm(turnKey: string, jobId: string | undefined): void {
+    armed = { turnKey, jobId };
     const reason = idleReason(delayMs, jobId);
     // setTimeout, not setInterval: the timer is cancelled mid-flight by `clearTimeout`.
     handle = timers.setTimeout(() => {
       handle = undefined;
-      armedJobId = undefined;
-      fired.add(jobId);
+      armed = undefined;
+      fired.add(turnKey);
       onDue(reason);
     }, delayMs);
   }
@@ -139,9 +141,9 @@ export function createIdleCompactor(options: {
       }
       const jobId = state.runningJobId;
       // The timer of a re-render's identical state is already counting from the right origin.
-      if (jobId === undefined || jobId === armedJobId) return;
+      if (armed?.turnKey === state.turnKey && armed.jobId === jobId) return;
       clears();
-      arm(jobId);
+      arm(state.turnKey, jobId);
     },
     dispose(): void {
       clears();
