@@ -733,7 +733,7 @@ Build/static gate note (US-004): `bun run typecheck` and `bun run check:all` in 
 - `[unit]` with that global server `s` and a package override `.nax/mono/<pkg>/config.json` setting `mcp.servers.s.url` to another url, `loadConfigForWorkdir` for that package rejects with code `MCP_OAUTH_SERVER_OVERRIDDEN`.
 - `[unit]` with that global server `s` and a project `.nax/config.json` setting `mcp.servers.s.enabled` to `false` and `stages` to `["run"]`, `loadConfig` resolves with `enabled` false and `stages` `["run"]`.
 - `[unit]` `FIELD_DESCRIPTIONS` has a non-empty entry for each of `mcp.servers.<id>.oauth`, `.oauth.grant`, `.oauth.clientId`, `.oauth.clientSecretEnv`, `.oauth.issuer`, `.oauth.scope` and `.oauth.callbackPort`.
-- `[unit]` the `FIELD_DESCRIPTIONS` entry for `mcp.servers.<id>.oauth.clientSecretEnv` says it is honoured only in `~/.nax/config.json`.
+- `[unit]` the `FIELD_DESCRIPTIONS` entry for `mcp.servers.<id>.oauth.clientSecretEnv` says it is honoured only in global configuration: `~/.nax/config.json` or `~/.nax/config.local.json`.
 
 Build/static gate note (US-005): `bun run typecheck` and `bun run check:all` in `packages/nax`.
 
@@ -863,7 +863,7 @@ Build/static gate note (US-012): `bun run typecheck` and `bun run check:all` in 
 **No-test:** documentation only; no code loads these files.
 
 - `[review]` `docs/guides/mcp-and-interception.md`, the server config key table: an `oauth` row lists `grant`, `clientId`, `clientSecretEnv`, `issuer`, `scope` and `callbackPort`, and says `oauth` is valid only with `url`.
-- `[review]` `docs/guides/mcp-and-interception.md`, a "Signing in to an MCP server" section: describes `nax mcp login <id>` and `nax mcp logout <id>`, the reason `needs sign-in: run nax mcp login <id>`, that `client_credentials` and `clientSecretEnv` are honoured only in `~/.nax/config.json`, and that sessions are stored in `~/.nax/credentials-mcp.json`.
+- `[review]` `docs/guides/mcp-and-interception.md`, a "Signing in to an MCP server" section: describes `nax mcp login <id>` and `nax mcp logout <id>`, the reason `needs sign-in: run nax mcp login <id>`, that `client_credentials` and `clientSecretEnv` are honoured only in global configuration (`~/.nax/config.json` or `~/.nax/config.local.json`), and that sessions are stored in `~/.nax/credentials-mcp.json`.
 - `[review]` `docs/guides/mcp-and-interception.md`, the same section: says to run `nax mcp login` before `nax mcp lock` for a server that needs sign-in, and that `lock` keeps a signed-out server's previous entry.
 - `[review]` `packages/nax-agent/README.md`, the MCP section: describes `McpAuthHook` (`token`, `onUnauthorized`), the `createMcpPool` `auth` resolver, the `authRequired` event field and `McpAuthRequiredError`.
 - `[review]` `packages/nax-agent/CHANGELOG.md`, `## [Unreleased]`, `### Added`: the `oauth` server config block, `McpAuthHook` and `McpUnauthorizedContext`, the pool's `auth` resolver, and `McpAuthRequiredError`.
