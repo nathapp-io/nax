@@ -3,7 +3,7 @@
   "feature": "agent-mcp-chat-entry",
   "branchName": "feat/agent-mcp-chat-entry",
   "createdAt": "2026-12-08T03:05:08.815Z",
-  "updatedAt": "2026-12-08T04:07:57.740Z",
+  "updatedAt": "2026-12-08T04:18:59.793Z",
   "userStories": [
     {
       "id": "US-001",
@@ -420,14 +420,17 @@
         "US-003",
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd-lite",
-        "reasoning": "Introduces a shared-budget hook seam across resource and host branches while preserving ordering, deduplication, retry and error isolation; authorization remains in the upstream access object."
+        "reasoning": "Introduces a shared-budget hook seam across resource and host branches while preserving ordering, deduplication, retry and error isolation; authorization remains in the upstream access object.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/chat/mentions/mention-expand.ts",
@@ -458,7 +461,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "b6bfcab98defa0c64e5ca72aa76003e23f7ae153"
     },
     {
       "id": "US-007",
