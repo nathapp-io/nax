@@ -18,23 +18,52 @@ export const MIN_COMPACT_AT_TOKENS = 10_000;
 
 export const DEFAULT_COMPACTION: ResolvedCompaction = { enabled: true, compactAtPercent: 90, keepRecentPercent: 30 };
 
+export const COMPACTION_KEEP_GAP_MESSAGE = "keepRecentPercent must be at least 20 points below compactAtPercent";
+
+const enabledField = z.boolean();
+const compactAtPercentField = z.number().int().min(50).max(99);
+const keepRecentPercentField = z.number().int().min(5).max(79);
+const compactAtTokensField = z
+  .number()
+  .int()
+  .refine((tokens) => tokens === 0 || tokens >= MIN_COMPACT_AT_TOKENS, {
+    message: `compactAtTokens must be 0 (off) or at least ${MIN_COMPACT_AT_TOKENS}`,
+  });
+
 export const compactionSettingsSchema = z
   .object({
-    enabled: z.boolean().default(DEFAULT_COMPACTION.enabled),
-    compactAtPercent: z.number().int().min(50).max(99).default(DEFAULT_COMPACTION.compactAtPercent),
-    keepRecentPercent: z.number().int().min(5).max(79).default(DEFAULT_COMPACTION.keepRecentPercent),
-    compactAtTokens: z
-      .number()
-      .int()
-      .refine((tokens) => tokens === 0 || tokens >= MIN_COMPACT_AT_TOKENS, {
-        message: `compactAtTokens must be 0 (off) or at least ${MIN_COMPACT_AT_TOKENS}`,
-      })
-      .optional(),
+    enabled: enabledField.default(DEFAULT_COMPACTION.enabled),
+    compactAtPercent: compactAtPercentField.default(DEFAULT_COMPACTION.compactAtPercent),
+    keepRecentPercent: keepRecentPercentField.default(DEFAULT_COMPACTION.keepRecentPercent),
+    compactAtTokens: compactAtTokensField.optional(),
   })
-  .refine((c) => c.keepRecentPercent <= c.compactAtPercent - 20, {
-    message: "keepRecentPercent must be at least 20 points below compactAtPercent",
-  })
+  .refine((c) => compactionKeepGapError(c) === undefined, { message: COMPACTION_KEEP_GAP_MESSAGE })
   .default({ ...DEFAULT_COMPACTION });
+
+/** The same four validators, every field optional, no defaults and no cross-field rule. */
+export const compactionOverrideSchema = z.object({
+  enabled: enabledField.optional(),
+  compactAtPercent: compactAtPercentField.optional(),
+  keepRecentPercent: keepRecentPercentField.optional(),
+  compactAtTokens: compactAtTokensField.optional(),
+});
+
+export type CompactionOverride = z.infer<typeof compactionOverrideSchema>;
+
+/** The keep-gap message when the resolved settings violate it, else undefined. */
+export function compactionKeepGapError(cfg: ResolvedCompaction): string | undefined {
+  return cfg.keepRecentPercent <= cfg.compactAtPercent - 20 ? undefined : COMPACTION_KEEP_GAP_MESSAGE;
+}
+
+/** New object; never mutates. `compactAtTokens` comes from the override only (never inherited). */
+export function mergeCompaction(base: ResolvedCompaction, override?: CompactionOverride): ResolvedCompaction {
+  return {
+    enabled: override?.enabled ?? base.enabled,
+    compactAtPercent: override?.compactAtPercent ?? base.compactAtPercent,
+    keepRecentPercent: override?.keepRecentPercent ?? base.keepRecentPercent,
+    ...(override?.compactAtTokens !== undefined ? { compactAtTokens: override.compactAtTokens } : {}),
+  };
+}
 
 /** Applies the defaults to a raw settings object. Throws a ZodError on an invalid one. */
 export function resolveCompaction(input?: unknown): ResolvedCompaction {
