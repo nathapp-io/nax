@@ -112,6 +112,26 @@ test("AC-21: exchange errors redact both code and verifier", async () => {
   expect(String(error)).not.toContain(pending.codeVerifier);
 });
 
+test.each(["\u0000", "\u001b", "\u007f", "\u009f"])(
+  "AC-21: exchange errors redact secrets containing control character %j",
+  async (control) => {
+    const code = `secret-${control}code`;
+    const codeVerifier = `secret-${control}verifier`;
+    _mcpOAuthWebDeps.auth = async () => {
+      throw new Error(`refused ${code} and ${codeVerifier}${control}`);
+    };
+    const error = await failure({
+      ...INPUT,
+      callback: { ...INPUT.callback, code },
+      pending: { ...pending, codeVerifier },
+    });
+    expect(String(error)).toContain("refused [redacted] and [redacted]");
+    expect(String(error)).not.toContain("secret-code");
+    expect(String(error)).not.toContain("secret-verifier");
+    expect(String(error)).not.toContain(control);
+  },
+);
+
 test("empty callback error is absent and issuer falls back to discovery URL", async () => {
   _mcpOAuthWebDeps.auth = async (provider) => {
     await provider.saveTokens({ access_token: "access", token_type: "Bearer" });

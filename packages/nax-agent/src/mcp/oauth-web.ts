@@ -49,11 +49,12 @@ const REDACTED = "[redacted]";
 
 /** Shared by web begin and finish: no terminal controls or request secrets in diagnostics. */
 function printableReason(text: string, secrets: readonly (string | undefined)[] = []): string {
-  const stripped = text.replace(CONTROL_CHARS, "");
-  return secrets.reduce<string>(
+  // Match original secrets before removing controls that may be part of those values.
+  const redacted = secrets.reduce<string>(
     (carried, secret) => (secret === undefined || secret === "" ? carried : carried.split(secret).join(REDACTED)),
-    stripped,
+    text,
   );
+  return redacted.replace(CONTROL_CHARS, "");
 }
 
 function loginVerifier(provider: McpOAuthProvider): string | undefined {
