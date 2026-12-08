@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { MEMORY_DESCRIPTION_MAX_CHARS, type MemoryNote } from "@nathapp/nax-agent";
+import { MEMORY_DESCRIPTION_MAX_CHARS, MEMORY_FORGET_REASON_MAX_CHARS, type MemoryNote } from "@nathapp/nax-agent";
 import { buildMemoryCompactPrompt, type MemoryCompactInput } from "@/prompts/builders/memory-compact-builder";
 
 /** A candidate note, every field set so a rendered record is complete. */
@@ -181,6 +181,15 @@ describe("buildMemoryCompactPrompt", () => {
     const prompt = buildMemoryCompactPrompt(input());
     const reply = prompt.slice(prompt.indexOf("## Reply"));
     expect(reply).toContain(`at most ${MEMORY_DESCRIPTION_MAX_CHARS} characters`);
+  });
+
+  // #3155: a longer retire reason is refused, so the reply section states its cap.
+  test("the reply section states the retire reason limit", () => {
+    const prompt = buildMemoryCompactPrompt(input());
+    const reply = prompt.slice(prompt.indexOf("## Reply"));
+    expect(reply).toContain(
+      `The reason after \`|\` on a RETIRE line is at most ${MEMORY_FORGET_REASON_MAX_CHARS} characters`,
+    );
   });
 
   test("US-004 AC-4: the merge line asks for no body, while every candidate body stays in the prompt", () => {

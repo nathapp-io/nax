@@ -7,6 +7,7 @@
  */
 import type { MemoryNote } from "@nathapp/nax-agent";
 import { MEMORY_SLUG_RE } from "@nathapp/nax-agent";
+import { validateMemoryCompactionPlan } from "@nathapp/nax-agent/internal";
 import type { MemoryCompactSelection } from "./memory-compact";
 
 /** A skipped line's `text` is cut to this many characters. */
@@ -32,6 +33,8 @@ const KEYWORD_PUNCTUATION_RE = /^[*`:]+/;
 const SLUG_QUOTES_RE = /^[`"']+|[`"']+$/g;
 const LEADING_EMPHASIS_RE = /^[`*]+/;
 const DIFFERENT_TYPES = "the sources are of different types";
+/** A retire takes no slug, so the target-collision rule has nothing to check against. */
+const NO_SLUGS: ReadonlySet<string> = new Set();
 
 interface ActionLine {
   readonly keyword: "RETIRE" | "MERGE";
@@ -39,6 +42,7 @@ interface ActionLine {
 }
 
 interface ReadState {
+  readonly candidates: readonly MemoryNote[];
   readonly types: ReadonlyMap<string, MemoryNote["type"]>;
   readonly named: Set<string>;
   readonly targets: Set<string>;
@@ -82,6 +86,10 @@ function readRetire(rest: string, state: ReadState): Retire | string {
   const slug = cleanSlug(rest.slice(0, pipe));
   const fault = sourceFault([slug], state);
   if (fault !== null) return fault;
+  // The plan validator's own retire rules, applied to this line alone, so a reason it would
+  // refuse skips this line rather than refusing the whole plan (#3155).
+  const check = validateMemoryCompactionPlan({ retire: [{ slug, reason }], merge: [] }, state.candidates, NO_SLUGS);
+  if (!check.ok) return check.reasons.join("; ");
   state.named.add(slug);
   return { slug, reason };
 }
@@ -114,6 +122,7 @@ export function readMemoryCompactSelectionLines(
   candidates: readonly MemoryNote[],
 ): MemoryCompactSelection | null {
   const state: ReadState = {
+    candidates,
     types: new Map(candidates.map((n) => [n.slug, n.type])),
     named: new Set(),
     targets: new Set(),
