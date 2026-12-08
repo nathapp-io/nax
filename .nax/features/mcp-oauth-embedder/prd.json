@@ -3,7 +3,7 @@
   "feature": "mcp-oauth-embedder",
   "branchName": "feat/mcp-oauth-embedder",
   "createdAt": "2026-12-08T16:11:43.025Z",
-  "updatedAt": "2026-12-08T17:14:04.484Z",
+  "updatedAt": "2026-12-08T17:20:40.362Z",
   "userStories": [
     {
       "id": "US-001",
@@ -409,14 +409,17 @@
       "dependencies": [
         "US-002"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Mirrors the existing refreshStoredSession auth sequence in one helper over an in-memory store with explicit preflight and error rules; rotating credentials mandate strict three-session TDD."
+        "reasoning": "Mirrors the existing refreshStoredSession auth sequence in one helper over an in-memory store with explicit preflight and error rules; rotating credentials mandate strict three-session TDD.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/mcp/oauth-hook.ts",
@@ -448,7 +451,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "075f35a7aa9fde7b9393789549d53bf994f03859"
     },
     {
       "id": "US-007",
