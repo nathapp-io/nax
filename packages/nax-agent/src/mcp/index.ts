@@ -4,6 +4,13 @@
  * the MCP SDK.
  */
 
+export {
+  createMcpPromptAccess,
+  createMcpResourceAccess,
+  type McpAccessInput,
+  type McpPromptAccess,
+  type McpResourceAccess,
+} from "#src/mcp/chat-access";
 export type { McpConfig, McpServerConfig, McpStage } from "#src/mcp/config-public";
 export {
   MCP_DEFAULT_TIMEOUT_MS,
@@ -25,6 +32,32 @@ export {
   type WithheldTool,
   wellFormedReadOnly,
 } from "#src/mcp/lock";
+export { formatMentionMessage, parseMentionMessage } from "#src/mcp/mention-envelope";
+export {
+  expandMcpMentions,
+  type McpMentionExpandOptions,
+  type MentionExpandBudget,
+  type MentionTokenHook,
+} from "#src/mcp/mention-expand";
+export {
+  lineCount,
+  type ResourceMention,
+  resourceMentionOf,
+  resourceRecord,
+  resourceRefusal,
+} from "#src/mcp/mention-resources";
+export { findMentionTokens, formatMentionToken } from "#src/mcp/mention-tokens";
+export {
+  type ExpandedMentions,
+  MENTION_FILE_MAX_CHARS,
+  MENTION_REFUSAL_PREFIX,
+  MENTION_TOTAL_MAX_CHARS,
+  MENTION_TRAILING_PUNCTUATION,
+  type MentionRecord,
+  type MentionStatus,
+  type MentionToken,
+  type ParsedMentionMessage,
+} from "#src/mcp/mention-types";
 export {
   createMcpPool,
   MCP_CONNECT_TIMEOUT_MS,
@@ -37,6 +70,22 @@ export {
   type McpServerEvent,
 } from "#src/mcp/pool";
 export type { McpPromptAnswer } from "#src/mcp/pool-prompts";
+export { type ParsedPromptArgs, parsePromptArgs, promptUsage } from "#src/mcp/prompt-args";
+export {
+  buildMcpPromptMessage,
+  hasPromptContent,
+  isPromptNameSafe,
+  type McpPromptEnvelope,
+  parseMcpPromptMessage,
+  type RenderedMcpPrompt,
+  type RenderMcpPromptOptions,
+  renderMcpPrompt,
+} from "#src/mcp/prompt-message";
+export {
+  type McpPromptPrepared,
+  type McpPromptPrepareInput,
+  prepareMcpPrompt,
+} from "#src/mcp/prompt-prepare";
 export { createMcpProviders, type McpWithheldEntry } from "#src/mcp/provider";
 export { redactMcpReason, redactMcpUrl } from "#src/mcp/redact";
 export { resultText } from "#src/mcp/result-text";

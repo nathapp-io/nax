@@ -196,6 +196,60 @@ await pool.close();
 - `@nathapp/nax-agent/mcp-config` exports only the config schema, for a config loader that must not
   load the MCP SDK.
 
+### MCP prompts and resource mentions for hosts
+
+The MCP entry also exports the host-neutral rules for offering prompts and expanding resource
+mentions. Build the access handles from the same pool and providers used by your session; **the host
+passes its own providers to `createMcpPromptAccess` and `createMcpResourceAccess`**. Each handle asks
+the provider for that server on every operation, so a filtered or read-only provider view governs
+whether that server's prompts or resource tools are available.
+
+```ts
+import {
+  createMcpPromptAccess,
+  createMcpResourceAccess,
+  expandMcpMentions,
+  prepareMcpPrompt,
+} from "@nathapp/nax-agent/mcp";
+
+const prompts = createMcpPromptAccess({ ids, servers, providers, pool });
+const resources = createMcpResourceAccess({ ids, servers, providers, pool });
+
+// Parse the typed command's server, prompt and remaining argument line in your host UI.
+const prepared = await prepareMcpPrompt({
+  serverId: "docs",
+  prompt: "review",
+  rest: 'src/a.ts "be strict"',
+  prompts,
+  cwd: "/repo",
+  model: "my-model",
+  acceptsImages: async () => true,
+});
+if ("notice" in prepared) showNotice(prepared.notice);
+else await sendTurn(prepared.message, { images: prepared.images });
+
+const expanded = await expandMcpMentions("See @docs:mem://guide", {
+  workdir: "/repo",
+  resources,
+});
+await sendTurn(expanded.message, { images: expanded.images ?? [] });
+```
+
+`prepareMcpPrompt` looks up the current prompt listing, parses its declared arguments, fetches the
+answer, and returns either a notice or a prepared user message plus images. Prompt messages are
+flattened in order and framed as an `<mcp-prompt>` envelope, which is the same representation a
+transcript reader can parse; supported images are returned separately for the turn. The host owns
+dispatch, transcript storage and any UI. For example, if `/docs:review` declares required `file` and
+optional `focus`, an empty rest is refused without a server request and returns
+`{ notice: "usage: /docs:review <file> [focus]" }`.
+
+`expandMcpMentions` recognizes resource mentions of the form `@server:uri` for the servers in the
+resource handle. It returns the rewritten message and records, with images when present. A host may
+supply the optional `other` hook to resolve its own non-resource tokens (for example file mentions);
+that hook receives the same budget used for resource records, so its text and images share the
+message limits rather than each branch maintaining a separate cap. Without a hook, non-resource
+tokens remain ordinary text. File lookup and file reads remain the host's responsibility.
+
 ## Web tools (`@nathapp/nax-agent/web`)
 
 Web search and fetch for a native session, with the posture `nax chat` uses: once the session has

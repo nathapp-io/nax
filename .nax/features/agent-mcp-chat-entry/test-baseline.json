@@ -1,0 +1,12 @@
+{
+  "kind": "no-baseline",
+  "reason": "unparseable",
+  "capturedAt": "2026-12-08T03:15:43.898Z",
+  "evidence": {
+    "command": "bun run --cwd ../nax-ai build",
+    "cwd": "packages/nax",
+    "exitCode": 2,
+    "durationMs": 583,
+    "outputTail": "error TS2688: Cannot find type definition file for 'node'.\n  The file is in the program because:\n    Entry point of type library 'node' specified in compilerOptions\n\n$ tsc -p tsconfig.build.json"
+  }
+}

@@ -1,0 +1,638 @@
+{
+  "project": "nax-monorepo",
+  "feature": "agent-mcp-chat-entry",
+  "branchName": "feat/agent-mcp-chat-entry",
+  "createdAt": "2026-12-08T03:05:08.815Z",
+  "updatedAt": "2026-12-08T05:13:15.529Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Move prompt argument grammar into the MCP entry",
+      "description": "**Goal** — Export nax's existing positional prompt argument parser and usage formatter from nax-agent's ./mcp entry.\n\n**Motivation** — Re-implementing them in a host would mean two copies of the same grammar, limits and refusal wording that drift apart.\n\n**Approach** — New modules in `packages/nax-agent/src/mcp/`, exported from `packages/nax-agent/src/mcp/index.ts` (the public `@nathapp/nax-agent/mcp` entry). Their code is the existing nax code moved, with identifiers kept unless this spec renames them; behaviour is unchanged.\n\n`src/mcp/prompt-args.ts` | `src/tui/chat/mcp-prompt-args.ts` | `parsePromptArgs`, `promptUsage`, type `ParsedPromptArgs`. Move the parser without changing positional requiredness, quoted empty tokens, duplicate declaration rejection, own __proto__ properties, quote grammar or overflow slicing. Read the original before moving it. Update the MCP index with those named exports, regenerate api/nax-agent.api.txt using bun run api:update, and extend only test/unit/mcp/public.test.ts's exact runtime-name list with parsePromptArgs and promptUsage, retaining all current exports and the no-underscore assertion. Add direct public-entry unit tests in test/unit/mcp/prompt-args.test.ts; show failures against the prior public surface before implementation.\n\n**Scope** — In: additive agent parser module, its public exports, API snapshot and permitted public-name test update. Out: nax re-exports belong to US-007; rendering belongs to US-002; preparation belongs to US-005. Do not add new agent tests for tokenizer tab/newline handling; the existing nax tests remain unedited.\n\n**Interface** — Preserve these source signatures with internal MCP argument imports:\n```ts\nexport type ParsedPromptArgs = { readonly ok: true; readonly args: Record<string, string> } | { readonly ok: false };\nexport function parsePromptArgs(rest: string, declared: readonly McpPromptArgument[]): ParsedPromptArgs;\nexport function promptUsage(serverId: string, prompt: string, declared: readonly McpPromptArgument[]): string;\n```\n\nVerified by `bun run typecheck`, `bun run check:api` and `bun run check:all` in `packages/nax-agent`.",
+      "acceptanceCriteria": [
+        "[unit] parsePromptArgs(\"a.ts\", review), where review declares required file and optional focus, returns { ok: true, args: { file: \"a.ts\" } } when imported from @nathapp/nax-agent/mcp.",
+        "[unit] parsePromptArgs(\"a.ts be very strict\", review) returns args.focus equal to \"be very strict\".",
+        "[unit] parsePromptArgs('\"my file.ts\" x', review) returns args.file equal to \"my file.ts\".",
+        "[unit] parsePromptArgs(\"\", review) returns { ok: false }.",
+        "[unit] parsePromptArgs('\"\" x', review) returns args.file equal to the empty string.",
+        "[unit] parsePromptArgs(\"extra\", []) returns { ok: false }.",
+        "[unit] parsePromptArgs(\"   \", []) returns { ok: true, args: {} }.",
+        "[unit] parsePromptArgs(\"a b\", [{ name: \"x\", required: true }, { name: \"x\", required: false }]) returns { ok: false }.",
+        "[unit] parsePromptArgs(\"v\", [{ name: \"__proto__\", required: true }]) returns an args object whose own property __proto__ is \"v\".",
+        "[unit] promptUsage(\"docs\", \"review\", review) returns \"usage: /docs:review <file> [focus]\"."
+      ],
+      "tags": [
+        "mcp",
+        "api",
+        "parser",
+        "refactor"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "A bounded pure-parser extraction using existing contracts and patterns; no authorization or session lifecycle changes.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/mcp-prompt-args.ts",
+        "packages/nax/test/unit/tui/chat/mcp-prompt-args.test.ts",
+        "packages/nax-agent/src/mcp/index.ts",
+        "packages/nax-agent/test/unit/mcp/public.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax-agent/src/mcp/prompt-args.ts",
+        "packages/nax-agent/test/unit/mcp/prompt-args.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/src/mcp/index.ts",
+          "reason": "exports `parsePromptArgs`, `promptUsage` and type `ParsedPromptArgs`; existing exports unchanged."
+        },
+        {
+          "path": "packages/nax-agent/api/nax-agent.api.txt",
+          "reason": "regenerated by `bun run api:update` for the new exports."
+        },
+        {
+          "path": "packages/nax-agent/test/unit/mcp/public.test.ts",
+          "reason": "the exact runtime-name list gains `parsePromptArgs` and `promptUsage`; the test title may name prompts; the no-underscore assertion stays."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "aa5804f838fb03271a0891c8c21a39f874db78a6"
+    },
+    {
+      "id": "US-002",
+      "title": "Move prompt rendering, safe names and envelopes into nax-agent",
+      "description": "**Goal** — Export the existing MCP prompt renderer, content check, safe-name rule and envelope codec from ./mcp.\n\n**Motivation** — An embedding host that runs nax-agent sessions (a fleet runner that hosts chat threads for a web composer) needs exactly these rules: parse a typed `/server:prompt a.ts \"be strict\"`, fetch and flatten the prompt, frame it in the envelope nax's transcript reads, and expand `@server:uri` against its own pool.\n\n**Approach** — New modules in `packages/nax-agent/src/mcp/`, exported from `packages/nax-agent/src/mcp/index.ts` (the public `@nathapp/nax-agent/mcp` entry). Their code is the existing nax code moved, with identifiers kept unless this spec renames them; behaviour is unchanged.\n\nMove src/chat/mcp-prompt-message.ts into src/mcp/prompt-message.ts with all its existing render-part logic, image refusal ordering, assistant labeling, content detection, ordinary/measured envelope forms and safe-name regex unchanged. Preserve body and typed-argument round trips, including delimiter-looking args and bodies. The moved code imports nothing from packages/nax. Its imports become nax-agent-internal: `ImageAttachment` from `#src/cost/standard-types`; `validateImageAttachments`, `MAX_IMAGES_PER_MESSAGE`, `MAX_REQUEST_IMAGE_BASE64_CHARS` from `#src/session/image-input`; the MCP types from `#src/mcp/*`. The `./mcp` entry thereby reaches `#src/session/image-input`, which `test/unit/mcp/entry-isolation.test.ts` allows (it only forbids the root entry reaching `mcp/`). No new import cycle: none of the reached modules imports `src/mcp/`.\n\nExport renderMcpPrompt, hasPromptContent, buildMcpPromptMessage, parseMcpPromptMessage, isPromptNameSafe, RenderMcpPromptOptions, RenderedMcpPrompt and McpPromptEnvelope. Regenerate api/nax-agent.api.txt using bun run api:update. Only the runtime-name list/title in existing test/unit/mcp/public.test.ts may change, gaining the five functions while preserving the no-underscore assertion and existing names. Add public-entry tests at test/unit/mcp/prompt-message.test.ts, demonstrated failing before implementation.\n\n**Scope** — In: additive renderer/envelope/safe-name module and public surface. Out: preparation is US-005; nax's re-export migration is US-007; do not edit session/image-input.ts or entry-isolation.test.ts. New nax-agent tests for the image-limit refusal chain remain out of scope; existing nax tests pin them unchanged.\n\n**Interface** — Preserve these source interfaces and signatures:\n```ts\nexport interface RenderMcpPromptOptions {\n  readonly readsImages: boolean;\n  readonly model: string;\n}\nexport interface RenderedMcpPrompt {\n  readonly body: string;\n  readonly images: readonly ImageAttachment[];\n}\nexport interface McpPromptEnvelope {\n  readonly server: string;\n  readonly name: string;\n  readonly args: string;\n  readonly body: string;\n}\nexport function renderMcpPrompt(result: McpPromptResult, opts: RenderMcpPromptOptions): RenderedMcpPrompt;\nexport function hasPromptContent(result: McpPromptResult, opts: RenderMcpPromptOptions): boolean;\nexport function buildMcpPromptMessage(envelope: McpPromptEnvelope): string;\nexport function parseMcpPromptMessage(message: string): McpPromptEnvelope | undefined;\nexport function isPromptNameSafe(name: string): boolean;\n```\n\nVerified by `bun run typecheck`, `bun run check:api` and `bun run check:all` in `packages/nax-agent`.",
+      "acceptanceCriteria": [
+        "[unit] isPromptNameSafe(\"review\") imported from @nathapp/nax-agent/mcp returns true.",
+        "[unit] isPromptNameSafe(\"a b\") returns false.",
+        "[unit] isPromptNameSafe('a\"b') returns false.",
+        "[unit] isPromptNameSafe(\"a\\u0007b\" with U+0007 between a and b) returns false.",
+        "[unit] renderMcpPrompt({ messages: [{ role: \"user\", content: { type: \"text\", text: \"A\" } }, { role: \"user\", content: { type: \"text\", text: \"B\" } }] }, { readsImages: true, model: \"m1\" }) returns body \"A\\n\\nB\".",
+        "[unit] renderMcpPrompt({ messages: [{ role: \"assistant\", content: { type: \"text\", text: \"X\" } }] }, { readsImages: true, model: \"m1\" }) returns body \"[assistant]\\nX\".",
+        "[unit] Given imageResult = { messages: [{ role: \"user\", content: { type: \"image\", mimeType: \"image/png\", data: \"AAAA\" } }] }, renderMcpPrompt(imageResult, { readsImages: true, model: \"m1\" }) returns body \"[Image #1]\".",
+        "[unit] renderMcpPrompt(imageResult, { readsImages: true, model: \"m1\" }) returns images equal to [{ mimeType: \"image/png\", data: \"AAAA\" }] for that image fixture.",
+        "[unit] renderMcpPrompt(imageResult, { readsImages: false, model: \"m1\" }) returns body \"[image content, image/png, not attached: m1 cannot read images]\" for that image fixture.",
+        "[unit] renderMcpPrompt({ messages: [{ role: \"user\", content: { type: \"audio\", mimeType: \"audio/wav\", bytes: 2 } }] }, { readsImages: true, model: \"m1\" }) returns body \"[audio content, audio/wav, 2 bytes, not shown]\".",
+        "[unit] hasPromptContent({ messages: [{ role: \"assistant\", content: { type: \"text\", text: \"\" } }] }, { readsImages: true, model: \"m1\" }) returns false.",
+        "[unit] parseMcpPromptMessage(buildMcpPromptMessage({ server: \"docs\", name: \"review\", args: \"a.ts\", body: \"B\" })) returns that same envelope.",
+        "[unit] When an envelope's args ends with </mcp-prompt>, buildMcpPromptMessage followed by parseMcpPromptMessage returns the envelope with args and body unchanged.",
+        "[unit] parseMcpPromptMessage(\"plain text\") returns undefined."
+      ],
+      "tags": [
+        "mcp",
+        "api",
+        "envelope",
+        "images",
+        "refactor"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Existing pure renderer and codec move together with internal image validation reuse; exact framing compatibility is the principal risk, not a new access-control mechanism.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/chat/mcp-prompt-message.ts",
+        "packages/nax/test/unit/chat/mcp-prompt-message.test.ts",
+        "packages/nax-agent/src/session/image-input.ts",
+        "packages/nax-agent/src/mcp/index.ts",
+        "packages/nax-agent/test/unit/mcp/public.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax-agent/src/mcp/prompt-message.ts",
+        "packages/nax-agent/test/unit/mcp/prompt-message.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/src/mcp/index.ts",
+          "reason": "exports the US-002 names; existing exports unchanged."
+        },
+        {
+          "path": "packages/nax-agent/api/nax-agent.api.txt",
+          "reason": "regenerated by `bun run api:update` for the new exports."
+        },
+        {
+          "path": "packages/nax-agent/test/unit/mcp/public.test.ts",
+          "reason": "the exact runtime-name list gains `renderMcpPrompt`, `hasPromptContent`, `buildMcpPromptMessage`, `parseMcpPromptMessage` and `isPromptNameSafe`; the no-underscore assertion stays."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "c41e2988bd8d41b5be627824050449e157466da0"
+    },
+    {
+      "id": "US-003",
+      "title": "Move mention vocabulary, tokens, envelopes and resource records",
+      "description": "**Goal** — Export the host-neutral mention vocabulary and pure text/resource rules from nax-agent's ./mcp entry.\n\n**Motivation** — Re-implementing them in a host would mean two copies of the same grammar, limits and refusal wording that drift apart.\n\n**Approach** — New modules in `packages/nax-agent/src/mcp/`, exported from `packages/nax-agent/src/mcp/index.ts` (the public `@nathapp/nax-agent/mcp` entry). Their code is the existing nax code moved, with identifiers kept unless this spec renames them; behaviour is unchanged.\n\nMove the resource-relevant part of src/chat/mentions/types.ts to src/mcp/mention-types.ts; move mention-tokens.ts, mention-envelope.ts and mention-resources.ts to matching agent MCP modules. Public names: types MentionStatus, MentionRecord, MentionToken, ParsedMentionMessage, ExpandedMentions; constants MENTION_FILE_MAX_CHARS, MENTION_TOTAL_MAX_CHARS, MENTION_REFUSAL_PREFIX, MENTION_TRAILING_PUNCTUATION; functions findMentionTokens, formatMentionToken, formatMentionMessage, parseMentionMessage, resourceMentionOf, resourceRecord, resourceRefusal, lineCount; type ResourceMention. Preserve all shared statuses, including file-hook statuses. Keep envelope length fields measured in JavaScript string code units, attribute escaping/unescaping order and length-addressed parsing; preserve the empty envelope that protects pasted trailer-like text. Resource grammar splits at the first colon, matches attached ids, strips punctuation only for unquoted tokens, and records UTF-8 byte counts using Buffer.byteLength. Refusals retain first-line/200-character/no-reason behavior without new tests for the excluded cut behavior.\n\nStays in nax (host-specific): file mentions (`locate`, boundary, git-ignore, folder listing, file reads, images from files, `_mentionExpandDeps`), `MENTION_READ_MAX_BYTES`, `MENTION_BINARY_PROBE_BYTES`, `MENTION_FILE_INDEX_MAX_AGE_MS`, the file-row types, the `@` picker index (`mention-resource-index.ts`, `mention-files.ts`), the slash menu and prompt index, transcript rows, and `createChatMcp` itself.\n\nUse #src/cost/standard-types for ImageAttachment and internal MCP type imports; no import from packages/nax. Add all named exports to src/mcp/index.ts, regenerate api/nax-agent.api.txt with bun run api:update, and add the eight functions plus four constants to test/unit/mcp/public.test.ts's cumulative runtime list, preserving the no-underscore assertion. New tests import the public entry and live in the three specified test files; no new test file for the type-only module is required.\n\n**Scope** — In: four additive agent modules and their exports/snapshot/tests. Out: access objects are US-004; token processing, IO and shared charging are US-006; nax delegates are US-007. File-picker vocabulary, filesystem work and new agent tests for the 200-character refusal cut or tokenizer tabs/newlines stay excluded.\n\n**Interface** — Preserve existing MentionStatus/MentionRecord/MentionToken/ParsedMentionMessage/ExpandedMentions and ResourceMention declarations from the source modules. The public pure-function signatures remain:\n```ts\nexport function findMentionTokens(text: string): readonly MentionToken[];\nexport function formatMentionToken(path: string): string;\nexport function formatMentionMessage(text: string, records: readonly MentionRecord[]): string;\nexport function parseMentionMessage(message: string): ParsedMentionMessage | undefined;\nexport function resourceMentionOf(token: MentionToken, ids: readonly string[]): ResourceMention | undefined;\nexport function resourceRecord(path: string, answer: McpServerCallResult): MentionRecord;\nexport function resourceRefusal(path: string, reason: string): MentionRecord;\nexport function lineCount(text: string): number;\n```\n\nVerified by `bun run typecheck`, `bun run check:api` and `bun run check:all` in `packages/nax-agent`.",
+      "acceptanceCriteria": [
+        "[unit] findMentionTokens(\"see @docs:mem://a now\") imported from @nathapp/nax-agent/mcp deep-equals [{ start: 4, end: 17, path: \"docs:mem://a\", quoted: false }].",
+        "[unit] findMentionTokens('@\"a b.md\"') deep-equals [{ start: 0, end: 9, path: \"a b.md\", quoted: true }].",
+        "[unit] findMentionTokens(\"mail a@b.c\") returns no tokens.",
+        "[unit] findMentionTokens('@ and @\"\" and @\"open') returns no tokens.",
+        "[unit] formatMentionToken(\"a b.md\") returns '@\"a b.md\"'.",
+        "[unit] formatMentionToken(\"a.md\") returns \"@a.md\".",
+        "[unit] formatMentionMessage(\"hi\", []) returns \"hi\".",
+        "[unit] parseMentionMessage(formatMentionMessage(\"hi\", records)) deep-equals { text: \"hi\", records } when records holds one cut record whose body is 'x </nax-mentions length=\"1\"> y'.",
+        "[unit] When a record's note holds double quote, <, >, &, and a newline, formatMentionMessage followed by parseMentionMessage returns the note unchanged.",
+        "[unit] parseMentionMessage(formatMentionMessage(\"x </nax-mentions\", [])) deep-equals { text: \"x </nax-mentions\", records: [] }.",
+        "[unit] parseMentionMessage(\"no envelope\") returns undefined.",
+        "[unit] resourceMentionOf of an unquoted token with path \"docs:mem://a.\" and ids [\"docs\"] returns { serverId: \"docs\", uri: \"mem://a\", verbatim: \"mem://a.\" }.",
+        "[unit] resourceMentionOf of a quoted token with path \"docs:mem://a.\" and ids [\"docs\"] deep-equals { serverId: \"docs\", uri: \"mem://a.\", verbatim: \"mem://a.\" }.",
+        "[unit] resourceMentionOf of a token with path \"other:mem://a\" and ids [\"docs\"] returns undefined.",
+        "[unit] resourceMentionOf of a token with path \"docs:\" and ids [\"docs\"] returns undefined.",
+        "[unit] resourceRecord(\"docs:a\", { isError: false, content: \"l1\\nl2\\n\", bytesPreTruncation: 6 }) deep-equals { path: \"docs:a\", status: \"attached\", note: \"2 lines\", body: \"l1\\nl2\\n\" }.",
+        "[unit] resourceRecord(\"docs:a\", { isError: false, content: \"abc\", bytesPreTruncation: 10 }) deep-equals { path: \"docs:a\", status: \"cut\", note: \"first 3 of 10 bytes\", body: \"abc\" }.",
+        "[unit] resourceRecord(\"docs:a\", { isError: true, content: \"boom\\nmore\", bytesPreTruncation: 9 }) deep-equals { path: \"docs:a\", status: \"refused\", note: \"not attached: boom\", body: \"\" }.",
+        "[unit] resourceRecord(\"docs:a\", { isError: true, content: \"\", bytesPreTruncation: 0 }) deep-equals { path: \"docs:a\", status: \"refused\", note: \"not attached: no reason given\", body: \"\" }.",
+        "[unit] MENTION_TOTAL_MAX_CHARS exported from @nathapp/nax-agent/mcp is 400000.",
+        "[unit] MENTION_FILE_MAX_CHARS exported from @nathapp/nax-agent/mcp is 100000.",
+        "[unit] MENTION_REFUSAL_PREFIX exported from @nathapp/nax-agent/mcp is \"not attached: \"."
+      ],
+      "tags": [
+        "mcp",
+        "api",
+        "mentions",
+        "envelope",
+        "refactor"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Four existing pure modules move with unchanged signatures and framing rules; splitting shared vocabulary from file-picker types introduces no new abstraction or authorization logic.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/chat/mentions/types.ts",
+        "packages/nax/src/chat/mentions/mention-tokens.ts",
+        "packages/nax/src/chat/mentions/mention-envelope.ts",
+        "packages/nax/src/chat/mentions/mention-resources.ts",
+        "packages/nax-agent/src/mcp/index.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax-agent/src/mcp/mention-types.ts",
+        "packages/nax-agent/src/mcp/mention-tokens.ts",
+        "packages/nax-agent/src/mcp/mention-envelope.ts",
+        "packages/nax-agent/src/mcp/mention-resources.ts",
+        "packages/nax-agent/test/unit/mcp/mention-tokens.test.ts",
+        "packages/nax-agent/test/unit/mcp/mention-envelope.test.ts",
+        "packages/nax-agent/test/unit/mcp/mention-resources.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/src/mcp/index.ts",
+          "reason": "exports the US-003 names; existing exports unchanged."
+        },
+        {
+          "path": "packages/nax-agent/api/nax-agent.api.txt",
+          "reason": "regenerated by `bun run api:update` for the new exports."
+        },
+        {
+          "path": "packages/nax-agent/test/unit/mcp/public.test.ts",
+          "reason": "the exact runtime-name list gains `findMentionTokens`, `formatMentionToken`, `formatMentionMessage`, `parseMentionMessage`, `resourceMentionOf`, `resourceRecord`, `resourceRefusal`, `lineCount`, `MENTION_FILE_MAX_CHARS`, `MENTION_TOTAL_MAX_CHARS`, `MENTION_REFUSAL_PREFIX` and `MENTION_TRAILING_PUNCTUATION`; the no-underscore assertion stays."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "98bdc6159af14852016ae91d70ba46ae623646bf"
+    },
+    {
+      "id": "US-004",
+      "title": "Export provider-gated prompt and resource access objects",
+      "description": "**Goal** — Move nax chat's live provider gates and prompt/resource access handles to reusable nax-agent factories.\n\n**Motivation** — The web-tools move (`./web`, #3102) set the precedent: host-neutral code moves down into nax-agent's public surface and nax keeps working through it.\n\n**Approach** — `McpResourceAccess` has exactly the members of today's `ChatMcpResources` (`ids`, `entries`, `read`) and `McpPromptAccess` exactly those of `ChatMcpPrompts` (`ids`, `entries`, `get`), with the same contracts: resources are offered when the server's provider offers the built-in tool (`builtin: true`) of that name right now; prompts when the provider offers at least one tool whose `builtin` is not `true` right now; every failure is absence or the same refusal text as today (`MCP server \"<id>\" offers no mentionable resources`, `MCP server \"<id>\" offers no prompts to this chat`); prompt `entries` and `get` never reject (the pool accessor is read inside the guard). The resource side keeps today's exact behaviour, which is looser: it reads `pool.resourceEntries` / `pool.readResource` outside any guard, `entries` swallows a rejecting listing into `undefined`, and `read` passes a rejecting pool read through to its caller (the expander turns it into a `refused` record). The gate reads whatever providers the host passes, so a host that wraps providers (filters tools for a read-only session) gets its filtered view.\n\nCreate src/mcp/chat-access.ts from createChatResources, createChatPrompts, offersBuiltinResource and offersOwnTool in packages/nax/src/chat/chat-mcp.ts, renaming the public factories as specified and attached input to servers. Preserve per-call provider lookup, exact refusal data, .call(pool, ...) receiver binding, caller workdir and server timeout. Do not change the pool or providers themselves. Failure handling: a missing provider or rejected tools() yields no entries or the matching resource/prompt refusal with no pool request; missing/throwing prompt accessors yield no entries/refusal; rejected getPrompt yields the prompt refusal; rejected resource listing yields undefined; rejected resource read propagates. Keep the resource accessor reads unguarded even though the prompt side guards them. Export the two factories and three types through ./mcp, regenerate api/nax-agent.api.txt using bun run api:update, and extend only the permitted public.test.ts exact runtime list with both factories, retaining existing exports/no-underscore assertion. New direct tests use pool/provider spies from the public entry and must fail before implementation.\n\n**Scope** — In: generic provider-gated access factories, types and direct tests. Out: prompt preparation is US-005, expansion is US-006, and createChatMcp's config/catalog/locks/lifetime plus replacement of its local factories is US-007. No new permission resolution or provider filtering policy is introduced.\n\n**Interface** —\n```ts\nexport interface McpAccessInput {\n  /** The attached server ids, in the host's row order. */\n  readonly ids: readonly string[];\n  /** Each attached server's call timeout; a server id absent here is not attached. */\n  readonly servers: Readonly<Record<string, { readonly timeoutMs: number }>>;\n  /** The session's tool providers; the gate asks the provider whose `id` is the server id. */\n  readonly providers: readonly ToolProvider[];\n  readonly pool: McpPool;\n}\n```\nThe renamed access interfaces preserve the original member signatures:\n```ts\nexport interface McpResourceAccess {\n  readonly ids: readonly string[];\n  entries(serverId: string, workdir: string): Promise<McpResourceList[\"resources\"] | undefined>;\n  read(serverId: string, workdir: string, uri: string, maxBytes: number): Promise<McpServerCallResult>;\n}\nexport interface McpPromptAccess {\n  readonly ids: readonly string[];\n  entries(serverId: string, workdir: string): Promise<readonly McpPromptInfo[] | undefined>;\n  get(serverId: string, workdir: string, name: string, args: Readonly<Record<string, string>>): Promise<McpPromptAnswer>;\n}\nexport function createMcpResourceAccess(input: McpAccessInput): McpResourceAccess;\nexport function createMcpPromptAccess(input: McpAccessInput): McpPromptAccess;\n```\n\nVerified by `bun run typecheck`, `bun run check:api` and `bun run check:all` in `packages/nax-agent`.",
+      "acceptanceCriteria": [
+        "[unit] Given ids [\"docs\"], servers { docs: { timeoutMs: 5000 } }, and provider docs offering own search plus builtin list_resources/read_resource, createMcpPromptAccess(input).entries(\"docs\", \"/w\") calls pool.promptEntries with (\"docs\", \"/w\", { timeoutMs: 5000 }).",
+        "[unit] Under that default fixture, createMcpPromptAccess(input).entries(\"docs\", \"/w\") resolves the pool's promptEntries answer.",
+        "[unit] With a provider offering only the two built-in tools, createMcpPromptAccess(input).entries(\"docs\", \"/w\") resolves undefined.",
+        "[unit] With a provider offering only the two built-in tools, createMcpPromptAccess(input).entries(\"docs\", \"/w\") does not call pool.promptEntries.",
+        "[unit] With a pool whose promptEntries getter throws, createMcpPromptAccess(input).entries(\"docs\", \"/w\") resolves undefined.",
+        "[unit] Under the default fixture, createMcpPromptAccess(input).get(\"docs\", \"/w\", \"review\", { file: \"a.ts\" }) calls pool.getPrompt with (\"docs\", \"/w\", \"review\", { file: \"a.ts\" }, { timeoutMs: 5000 }).",
+        "[unit] With a provider offering only built-in tools, createMcpPromptAccess(input).get(\"docs\", \"/w\", \"review\", {}) resolves { ok: false, reason: 'MCP server \"docs\" offers no prompts to this chat' }.",
+        "[unit] createMcpPromptAccess(input).get(\"absent\", \"/w\", \"review\", {}) resolves { ok: false, reason: 'MCP server \"absent\" offers no prompts to this chat' }.",
+        "[unit] createMcpPromptAccess(input).get(\"absent\", \"/w\", \"review\", {}) does not call pool.getPrompt.",
+        "[unit] createMcpPromptAccess(input).get(\"absent\", \"/w\", \"review\", {}) does not call the provider's tools().",
+        "[unit] With a pool whose getPrompt rejects, createMcpPromptAccess(input).get(\"docs\", \"/w\", \"review\", {}) resolves { ok: false, reason: 'MCP server \"docs\" offers no prompts to this chat' }.",
+        "[unit] Under the default fixture, createMcpResourceAccess(input).entries(\"docs\", \"/w\") calls pool.resourceEntries with (\"docs\", \"/w\", { timeoutMs: 5000 }).",
+        "[unit] With pool.resourceEntries answering { resources: [r1] }, createMcpResourceAccess(input).entries(\"docs\", \"/w\") resolves [r1].",
+        "[unit] With a provider whose tools() rejects, createMcpResourceAccess(input).entries(\"docs\", \"/w\") resolves undefined.",
+        "[unit] Under the default fixture, createMcpResourceAccess(input).read(\"docs\", \"/w\", \"mem://a\", 10) calls pool.readResource with (\"docs\", \"/w\", \"mem://a\", { timeoutMs: 5000, maxBytes: 10 }).",
+        "[unit] With a provider whose own tool has localName read_resource without builtin and no built-in read_resource, createMcpResourceAccess(input).read(\"docs\", \"/w\", \"mem://a\", 10) resolves isError true.",
+        "[unit] In that shadow-tool case, createMcpResourceAccess(input).read(\"docs\", \"/w\", \"mem://a\", 10) resolves content 'MCP server \"docs\" offers no mentionable resources'.",
+        "[unit] In that shadow-tool case, createMcpResourceAccess(input).read(\"docs\", \"/w\", \"mem://a\", 10) does not call pool.readResource.",
+        "[unit] With a pool whose readResource rejects with down, createMcpResourceAccess(input).read(\"docs\", \"/w\", \"mem://a\", 10) rejects with down, preserving today's behavior.",
+        "[unit] With no provider whose id is docs: createMcpPromptAccess(input).entries(\"docs\", \"/w\") resolves undefined; createMcpPromptAccess(input).get(\"docs\", \"/w\", \"review\", {}) resolves { ok: false, reason: 'MCP server \"docs\" offers no prompts to this chat' }; createMcpResourceAccess(input).entries(\"docs\", \"/w\") resolves undefined; createMcpResourceAccess(input).read(\"docs\", \"/w\", \"mem://a\", 10) resolves isError true with content 'MCP server \"docs\" offers no mentionable resources'; and none of pool.promptEntries, pool.getPrompt, pool.resourceEntries, pool.readResource is called.",
+        "[unit] With a docs provider whose tools() rejects: createMcpPromptAccess(input).entries(\"docs\", \"/w\") resolves undefined; createMcpPromptAccess(input).get(\"docs\", \"/w\", \"review\", {}) resolves { ok: false, reason: 'MCP server \"docs\" offers no prompts to this chat' }; createMcpResourceAccess(input).entries(\"docs\", \"/w\") resolves undefined; createMcpResourceAccess(input).read(\"docs\", \"/w\", \"mem://a\", 10) resolves isError true with content 'MCP server \"docs\" offers no mentionable resources'; and none of pool.promptEntries, pool.getPrompt, pool.resourceEntries, pool.readResource is called.",
+        "[unit] When pool.promptEntries is absent, createMcpPromptAccess(input).entries(\"docs\", \"/w\") resolves undefined.",
+        "[unit] When pool.getPrompt is absent or its getter throws, createMcpPromptAccess(input).get(\"docs\", \"/w\", \"review\", {}) resolves { ok: false, reason: 'MCP server \"docs\" offers no prompts to this chat' }.",
+        "[unit] When pool.resourceEntries rejects, createMcpResourceAccess(input).entries(\"docs\", \"/w\") resolves undefined."
+      ],
+      "tags": [
+        "mcp",
+        "api",
+        "access-control",
+        "security",
+        "refactor"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "The existing two access factories and provider predicates move into one module without new policy; their authorization gates still require strict test/implementation isolation under the security override.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/chat/chat-mcp.ts",
+        "packages/nax-agent/src/mcp/pool-prompts.ts",
+        "packages/nax-agent/src/mcp/pool-resources.ts",
+        "packages/nax-agent/src/tools/provider-types.ts",
+        "packages/nax/test/unit/chat/chat-mcp-prompts.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax-agent/src/mcp/chat-access.ts",
+        "packages/nax-agent/test/unit/mcp/chat-access.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/src/mcp/index.ts",
+          "reason": "exports `createMcpResourceAccess`, `createMcpPromptAccess` and their types; existing exports unchanged."
+        },
+        {
+          "path": "packages/nax-agent/api/nax-agent.api.txt",
+          "reason": "regenerated by `bun run api:update` for the new exports."
+        },
+        {
+          "path": "packages/nax-agent/test/unit/mcp/public.test.ts",
+          "reason": "the exact runtime-name list gains `createMcpResourceAccess` and `createMcpPromptAccess`; the no-underscore assertion stays."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "abff71485223ecb98975d714056f9d8c7c0352d0"
+    },
+    {
+      "id": "US-005",
+      "title": "Export host-neutral MCP prompt preparation",
+      "description": "**Goal** — Move prepareMcpPromptSend into nax-agent as prepareMcpPrompt using the upstream parser, renderer and gated access contract.\n\n**Motivation** — An embedding host that runs nax-agent sessions (a fleet runner that hosts chat threads for a web composer) needs exactly these rules: parse a typed `/server:prompt a.ts \"be strict\"`, fetch and flatten the prompt, frame it in the envelope nax's transcript reads, and expand `@server:uri` against its own pool.\n\n**Approach** — `prepareMcpPrompt(input: McpPromptPrepareInput): Promise<McpPromptPrepared>` is `prepareMcpPromptSend` moved. Same order (fresh listing, listed + safe name, argument parse → usage notice, `get`, render under `MENTION_TOTAL_MAX_CHARS`, envelope), same notices, never rejects.\n\nUS-005 consumes US-001's `parsePromptArgs`/`promptUsage`, US-002's `renderMcpPrompt`/`buildMcpPromptMessage`/`isPromptNameSafe` and US-004's `McpPromptAccess`: its ACs call `prepareMcpPrompt` with a stub access and assert the produced message bytes, notices and the stub's calls.\n\nMove the source implementation to src/mcp/prompt-prepare.ts with #src/ internal imports, including hasPromptContent and errorMessage. Preserve 200-character first-line notice reasons, no-content refusal, body cap refusal without truncation, trimmed envelope args, and image probing only when a result has image content. A host-supplied access whose entries or get rejects resolves the notice `prompt /<server>:<name> not sent: <first line of the message>`. Add the function and input/result types to ./mcp, regenerate api/nax-agent.api.txt using bun run api:update, and add prepareMcpPrompt to the cumulative runtime-name list in existing public.test.ts without changing its no-underscore assertion. New tests at test/unit/mcp/prompt-prepare.test.ts must enter via @nathapp/nax-agent/mcp and fail before implementation.\n\n**Scope** — In: agent-side preparation and composition through the upstream public contracts. Out: source modules from US-001 through US-004 are reused, not rewritten; actual sending, slash dispatch and the nax alias wrapper belong to US-007. New agent tests for the image-limit refusal chain and 200-character reason cut remain excluded.\n\n**Interface** —\n```ts\nexport interface McpPromptPrepareInput {\n  /** The server the command names, before the first `:`. */\n  readonly serverId: string;\n  /** The prompt the command names, after the first `:`. */\n  readonly prompt: string;\n  /** The typed argument line, exactly as typed. */\n  readonly rest: string;\n  readonly prompts: McpPromptAccess;\n  /** The session's workdir, which every prompt call is made against. */\n  readonly cwd: string;\n  /** The model a refused image's note names. */\n  readonly model: string;\n  /** Whether the model reads images; a rejection counts as `false`. Asked only when an image part exists. */\n  readonly acceptsImages: () => Promise<boolean>;\n}\nexport type McpPromptPrepared =\n  | { readonly message: string; readonly images: readonly ImageAttachment[] }\n  | { readonly notice: string };\n```\n```ts\nexport function prepareMcpPrompt(input: McpPromptPrepareInput): Promise<McpPromptPrepared>;\n```\n\nVerified by `bun run typecheck`, `bun run check:api` and `bun run check:all` in `packages/nax-agent`.",
+      "acceptanceCriteria": [
+        "[unit] Given an McpPromptAccess stub whose entries lists review with required file and optional focus, whose get resolves { ok: true, result: { messages: [{ role: \"user\", content: { type: \"text\", text: \"R\" } }] } }, and acceptsImages a spy resolving true, prepareMcpPrompt({ serverId: \"docs\", prompt: \"review\", rest: \"a.ts\", prompts, cwd, model: \"m1\", acceptsImages }) imported from @nathapp/nax-agent/mcp resolves message equal to buildMcpPromptMessage({ server: \"docs\", name: \"review\", args: \"a.ts\", body: \"R\" }).",
+        "[unit] Under that text-only default fixture, prepareMcpPrompt(input) resolves images equal to [].",
+        "[unit] Under that text-only default fixture, prepareMcpPrompt(input) does not call acceptsImages.",
+        "[unit] Under the default fixture, prepareMcpPrompt(input) calls prompts.get with (\"docs\", cwd, \"review\", { file: \"a.ts\" }).",
+        "[unit] With rest \"\", prepareMcpPrompt(input) resolves { notice: \"usage: /docs:review <file> [focus]\" }.",
+        "[unit] With rest \"\", prepareMcpPrompt(input) does not call prompts.get.",
+        "[unit] With prompt \"nope\", prepareMcpPrompt(input) resolves { notice: 'prompt /docs:nope not sent: no prompt \"nope\" on MCP server \"docs\"' }.",
+        "[unit] With entries answering undefined, prepareMcpPrompt(input) resolves { notice: 'prompt /docs:review not sent: MCP server \"docs\" listed no prompts' }.",
+        "[unit] With get answering { ok: false, reason: \"boom\\nmore\" }, prepareMcpPrompt(input) resolves { notice: \"prompt /docs:review not sent: boom\" }.",
+        "[unit] With get answering a text message of 400001 characters, prepareMcpPrompt(input) resolves { notice: \"prompt /docs:review not sent: the prompt is longer than 400000 characters\" }.",
+        "[unit] With get answering one user message of empty text, prepareMcpPrompt(input) resolves { notice: \"prompt /docs:review not sent: the prompt returned no content\" }.",
+        "[unit] With entries rejecting with gone, prepareMcpPrompt(input) resolves { notice: \"prompt /docs:review not sent: gone\" }.",
+        "[unit] With prompts.get answering { ok: true, result: { messages: [{ role: \"user\", content: { type: \"image\", mimeType: \"image/png\", data: \"AAAA\" } }] } } and acceptsImages rejecting, prepareMcpPrompt(input) resolves a message whose body holds \"[image content, image/png, not attached: m1 cannot read images]\".",
+        "[unit] With that image answer and acceptsImages rejecting, prepareMcpPrompt(input) resolves images equal to [].",
+        "[unit] With a host-supplied prompts.get rejecting with \"gone\\nmore\", prepareMcpPrompt(input) resolves { notice: \"prompt /docs:review not sent: gone\" }.",
+        "[unit] With a host-supplied prompts.entries rejecting with \"gone\\nmore\", prepareMcpPrompt(input) resolves { notice: \"prompt /docs:review not sent: gone\" }."
+      ],
+      "tags": [
+        "mcp",
+        "api",
+        "prompts",
+        "refactor"
+      ],
+      "dependencies": [
+        "US-001",
+        "US-002",
+        "US-003",
+        "US-004"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "One existing preparation module is renamed and rewired to upstream parser, renderer, constants and access types; it consumes the access gate rather than implementing authorization or session lifecycle.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/mcp-prompt-send.ts",
+        "packages/nax/test/unit/tui/chat/mcp-prompt-send.test.ts",
+        "packages/nax-agent/src/mcp/chat-access.ts",
+        "packages/nax-agent/src/mcp/prompt-message.ts",
+        "packages/nax-agent/src/mcp/prompt-args.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax-agent/src/mcp/prompt-prepare.ts",
+        "packages/nax-agent/test/unit/mcp/prompt-prepare.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/src/mcp/index.ts",
+          "reason": "exports `prepareMcpPrompt` and its types; existing exports unchanged."
+        },
+        {
+          "path": "packages/nax-agent/api/nax-agent.api.txt",
+          "reason": "regenerated by `bun run api:update` for the new exports."
+        },
+        {
+          "path": "packages/nax-agent/test/unit/mcp/public.test.ts",
+          "reason": "the exact runtime-name list gains `prepareMcpPrompt`; the no-underscore assertion stays."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "0c19d8a8f7c0d2d683ca5b968bba24a16d6afb52"
+    },
+    {
+      "id": "US-006",
+      "title": "Export resource mention expansion with a shared host-hook budget",
+      "description": "**Goal** — Move mention token processing, resource resolution and total charging into expandMcpMentions, allowing hosts to resolve nonresource tokens through a hook.\n\n**Motivation** — Re-implementing them in a host would mean two copies of the same grammar, limits and refusal wording that drift apart.\n\n**Approach** — Per token in typed order: the resource branch runs first and wins a tie (today's rule); a resource token is deduplicated by `<server>:<uri>`, read with `maxBytes` `MENTION_FILE_MAX_CHARS`, retried verbatim only when the stripped read failed and characters were stripped, and its non-refused record goes through the total cap; any other token goes to `other`. One budget is shared by both branches, so the total cap counts resource and hook records together. A record over the cap becomes `{ status: \"path-only\", note: \"path only: message too large\", body: \"\" }` (today's text). A hook that rejects yields a `refused` record for the token's path with note `not attached: <message>`, and the remaining tokens are still processed; a resource read that rejects yields a `refused` record the same way; the expander never rejects. The result is today's: `message` = `formatMentionMessage(text, records)`, `records`, and `images` only when at least one was added.\n\nnax's `expandChatMentions(text, where)` becomes `expandMcpMentions(text, { workdir: where.cwd, resources: where.resources, other: <nax's file branch> })`, where the file branch keeps `locate`, the realpath dedup, the repo boundary, the git-ignore check and `contentRecord` (with its own catch, which records `located.path`), and charges and adds images through the budget.\n\nUS-006 consumes US-003's `findMentionTokens`, `formatMentionMessage`, `resourceMentionOf`, `resourceRecord` and US-004's `McpResourceAccess`: its ACs call `expandMcpMentions` and assert the records, message bytes and the stub's calls.\n\nCreate src/mcp/mention-expand.ts from the existing nax token loop, expandResource, cappedRecord and applyTotalCap. A failed stripped read means an isError answer; a rejecting read is refused immediately without retry. Keep the first refusal/path if both stripped and verbatim reads return isError. Hook implementations explicitly charge through capTotal; do not double-charge hook results or add a new per-resource truncation of stub answers. Sequential awaits preserve token, record and image order. Import errorMessage internally and keep all filesystem code out. Export expandMcpMentions, McpMentionExpandOptions, MentionTokenHook and MentionExpandBudget through ./mcp; regenerate api/nax-agent.api.txt with bun run api:update and add only expandMcpMentions to the cumulative runtime list in existing public.test.ts, retaining no-underscore assertion. Add direct public-entry tests at test/unit/mcp/mention-expand.test.ts and demonstrate old-code failures.\n\n**Scope** — In: resource token resolution, error-to-record conversion, shared total budget and optional nonresource hook. Out: US-003 owns text codecs/grammar and US-004 owns access gates; actual file locating, boundary/ignore policy, images from files and nax's hook wiring belong to US-007 and stay outside nax-agent. Resource templates are not added.\n\n**Interface** —\n```ts\nexport interface MentionExpandBudget {\n  /** Applies the message total cap: the record itself when it fits (and charges it), else a path-only record. */\n  capTotal(record: MentionRecord): MentionRecord;\n  /** Appends an image the record attached; images keep typed order. */\n  addImage(image: ImageAttachment): void;\n}\n/** Resolves a token that is not a resource mention; undefined leaves it plain text. */\nexport type MentionTokenHook = (token: MentionToken, budget: MentionExpandBudget) => Promise<MentionRecord | undefined>;\nexport interface McpMentionExpandOptions {\n  readonly workdir: string;\n  /** Absent: no token is a resource mention. */\n  readonly resources?: McpResourceAccess;\n  /** Absent: a non-resource token stays plain text. */\n  readonly other?: MentionTokenHook;\n}\nexport function expandMcpMentions(text: string, options: McpMentionExpandOptions): Promise<ExpandedMentions>;\n```\n\nVerified by `bun run typecheck`, `bun run check:api` and `bun run check:all` in `packages/nax-agent`.",
+      "acceptanceCriteria": [
+        "[unit] Given workdir \"/w\" and resources with ids [\"docs\"] whose read answers { isError: false, content: \"hello\", bytesPreTruncation: 5 }, expandMcpMentions(\"see @docs:mem://a\", { workdir, resources }) imported from @nathapp/nax-agent/mcp resolves one record with path docs:mem://a and status attached.",
+        "[unit] That same expandMcpMentions call resolves message equal to formatMentionMessage(\"see @docs:mem://a\", records) for its resolved records.",
+        "[unit] That same expandMcpMentions call invokes resources.read with (\"docs\", \"/w\", \"mem://a\", 100000).",
+        "[unit] expandMcpMentions(\"@docs:mem://a @docs:mem://a\", { workdir, resources }) invokes resources.read once.",
+        "[unit] expandMcpMentions(\"@docs:mem://a).\", { workdir, resources }), with read answering isError true for \"mem://a\" and content \"x\" for \"mem://a).\", resolves one record with path \"docs:mem://a).\".",
+        "[unit] expandMcpMentions(\"@notes.md\", { workdir, resources }) with no other hook deep-equals { message: \"@notes.md\", records: [] }.",
+        "[unit] expandMcpMentions(\"@docs:mem://a\", { workdir }) with neither resources nor other deep-equals { message: \"@docs:mem://a\", records: [] }.",
+        "[unit] expandMcpMentions(\"@docs:mem://a @notes.md\", { workdir, resources, other }), with other answering an attached record for notes.md, resolves records for docs:mem://a and notes.md in that order.",
+        "[unit] expandMcpMentions(\"@docs:mem://a @big.md\", { workdir, resources, other }), with read answering 300000 characters and bytesPreTruncation 300000 and other passing a 200000-character attached record through budget.capTotal, resolves the big.md record with status path-only.",
+        "[unit] In that shared-budget case, the big.md record's note is \"path only: message too large\".",
+        "[unit] With other rejecting with nope, expandMcpMentions(\"@x.md\", { workdir, other }) resolves one record with path x.md, status refused and note \"not attached: nope\".",
+        "[unit] With other calling budget.addImage({ mimeType: \"image/png\", data: \"AAAA\" }), expandMcpMentions(\"@x.png\", { workdir, other }) resolves images equal to [{ mimeType: \"image/png\", data: \"AAAA\" }].",
+        "[unit] expandMcpMentions(\"see @docs:mem://a\", { workdir, resources }) resolves an object with no images key.",
+        "[unit] With resources.read rejecting with down, expandMcpMentions(\"@docs:mem://a\", { workdir, resources }) resolves one record with status refused and note \"not attached: down\".",
+        "[unit] Given other rejects with nope for x.md and answers an attached record for y.md, expandMcpMentions(\"@x.md @y.md\", { workdir, other }) resolves the refused x.md record followed by the attached y.md record, continuing expansion after the rejection."
+      ],
+      "tags": [
+        "mcp",
+        "api",
+        "mentions",
+        "host-hook",
+        "refactor"
+      ],
+      "dependencies": [
+        "US-003",
+        "US-004"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "Introduces a shared-budget hook seam across resource and host branches while preserving ordering, deduplication, retry and error isolation; authorization remains in the upstream access object.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/chat/mentions/mention-expand.ts",
+        "packages/nax/test/unit/chat/mentions/mention-expand-resources.test.ts",
+        "packages/nax-agent/src/mcp/mention-resources.ts",
+        "packages/nax-agent/src/mcp/mention-types.ts",
+        "packages/nax-agent/src/mcp/chat-access.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax-agent/src/mcp/mention-expand.ts",
+        "packages/nax-agent/test/unit/mcp/mention-expand.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/src/mcp/index.ts",
+          "reason": "exports `expandMcpMentions` and its types; existing exports unchanged."
+        },
+        {
+          "path": "packages/nax-agent/api/nax-agent.api.txt",
+          "reason": "regenerated by `bun run api:update` for the new exports."
+        },
+        {
+          "path": "packages/nax-agent/test/unit/mcp/public.test.ts",
+          "reason": "the exact runtime-name list gains `expandMcpMentions`; the no-underscore assertion stays."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "b6bfcab98defa0c64e5ca72aa76003e23f7ae153"
+    },
+    {
+      "id": "US-007",
+      "title": "Delegate nax chat to the shared nax-agent rules",
+      "description": "**Goal** — Replace nax's moved implementations with identity-preserving re-exports and delegates while retaining host-only file resolution and MCP lifecycle.\n\n**Motivation** — The web-tools move (`./web`, #3102) set the precedent: host-neutral code moves down into nax-agent's public surface and nax keeps working through it.\n\n**Approach** — The moved nax files become re-exports or delegates; `createChatMcp` and `expandChatMentions` use the nax-agent code.\n\nIntegration targets (paths below are repo-rooted):\n- `packages/nax/src/chat/chat-mcp.ts` — Baseline: defines `ChatMcpResources`, `ChatMcpPrompts`, `createChatResources`, `createChatPrompts`. Target: `ChatMcpResources` is a type alias of `McpResourceAccess`, `ChatMcpPrompts` of `McpPromptAccess`; `createChatMcp` builds `state.resources` with `createMcpResourceAccess` and `state.prompts` with `createMcpPromptAccess`, passing `ids`, `attached` as `servers`, `providers` and `pool`.\n- `packages/nax/src/chat/mcp-prompt-message.ts` — Target: re-exports the US-002 names from the nax-agent mcp entry.\n- `packages/nax/src/tui/chat/mcp-prompt-args.ts` — Target: re-exports `parsePromptArgs`, `promptUsage`, `ParsedPromptArgs`.\n- `packages/nax/src/tui/chat/mcp-prompt-send.ts` — Target: `prepareMcpPromptSend` is `prepareMcpPrompt`; `McpPromptSendInput`/`McpPromptSendResult` alias `McpPromptPrepareInput`/`McpPromptPrepared`.\n- `packages/nax/src/chat/mentions/types.ts`, `mention-tokens.ts`, `mention-envelope.ts`, `mention-resources.ts` — Target: the moved names are re-exported from the nax-agent mcp entry; nax-only constants and types stay here.\n- `packages/nax/src/chat/mentions/mention-expand.ts` — Target: `expandChatMentions` delegates to `expandMcpMentions` with nax's file branch as the `other` hook; `MentionWhere` and `_mentionExpandDeps` unchanged.\n\nnax's `expandChatMentions(text, where)` becomes `expandMcpMentions(text, { workdir: where.cwd, resources: where.resources, other: <nax's file branch> })`, where the file branch keeps `locate`, the realpath dedup, the repo boundary, the git-ignore check and `contentRecord` (with its own catch, which records `located.path`), and charges and adds images through the budget.\n\nStays in nax (host-specific): file mentions (`locate`, boundary, git-ignore, folder listing, file reads, images from files, `_mentionExpandDeps`), `MENTION_READ_MAX_BYTES`, `MENTION_BINARY_PROBE_BYTES`, `MENTION_FILE_INDEX_MAX_AGE_MS`, the file-row types, the `@` picker index (`mention-resource-index.ts`, `mention-files.ts`), the slash menu and prompt index, transcript rows, and `createChatMcp` itself.\n\nDelete the local access factories/gate helpers, token loop, resource branch and total cap rather than retaining duplicate bodies. Preserve catalog/config merging, lock snapshot, reserved ids, lifecycle, row order, absent handles and close semantics. Keep the existing chat barrels' names; direct re-exports, including prepareMcpPrompt as prepareMcpPromptSend, must preserve function object identity. The file hook must pass text/folder records through budget.capTotal and images through budget.addImage, without a parallel nax budget. Preserve realpath dedup and both typed/canonical git-ignore checks. Add only test/unit/chat/chat-mcp-delegation.test.ts to exercise the specified identity and integration seams using _chatMcpDeps and git-repo fixtures. Every existing packages/nax/test file remains unedited.\n\nUS-007 consumes every nax-agent name above: its ACs enter through `createChatMcp`, `expandChatMentions` and the `@/chat` exports, and every existing packages/nax test passes unedited.\n\n**Scope** — In: the nine specified nax source files and the new delegation test. Out: US-001 through US-006 own agent implementations/API snapshots; US-008 owns docs. Picker indexes, menus, transcripts, all existing tests and nax-only file/security behavior are retained, not redesigned.\n\n**Interface** — Preserve all current @/chat and src/tui/chat/* public names. Type alias ChatMcpResources to McpResourceAccess, ChatMcpPrompts to McpPromptAccess, McpPromptSendInput to McpPromptPrepareInput, and McpPromptSendResult to McpPromptPrepared. Preserve export function expandChatMentions(text: string, where: MentionWhere): Promise<ExpandedMentions> and the existing MentionWhere/_mentionExpandDeps contracts; consume expandMcpMentions(text, { workdir: where.cwd, resources: where.resources, other: fileHook }) internally.\n\nRemoval of the moved bodies is verified by `bun run typecheck` and `bun run check:all` in `packages/nax`.",
+      "acceptanceCriteria": [
+        "[unit] renderMcpPrompt exported from @/chat is the same function object as renderMcpPrompt from @nathapp/nax-agent/mcp.",
+        "[unit] buildMcpPromptMessage exported from @/chat is the same function object as buildMcpPromptMessage from @nathapp/nax-agent/mcp.",
+        "[unit] parseMcpPromptMessage exported from @/chat is the same function object as parseMcpPromptMessage from @nathapp/nax-agent/mcp.",
+        "[unit] formatMentionMessage exported from @/chat is the same function object as formatMentionMessage from @nathapp/nax-agent/mcp.",
+        "[unit] parseMentionMessage exported from @/chat is the same function object as parseMentionMessage from @nathapp/nax-agent/mcp.",
+        "[unit] findMentionTokens exported from @/chat is the same function object as findMentionTokens from @nathapp/nax-agent/mcp.",
+        "[unit] parsePromptArgs exported from src/tui/chat/mcp-prompt-args.ts is the same function object as parsePromptArgs from @nathapp/nax-agent/mcp.",
+        "[unit] promptUsage exported from src/tui/chat/mcp-prompt-args.ts is the same function object as promptUsage from @nathapp/nax-agent/mcp.",
+        "[unit] prepareMcpPromptSend exported from src/tui/chat/mcp-prompt-send.ts is the same function object as prepareMcpPrompt from @nathapp/nax-agent/mcp.",
+        "[integration] Given _chatMcpDeps returns a pool stub with a promptEntries spy and providers whose docs provider offers one own tool, createChatMcp returns state.prompts such that state.prompts.entries(\"docs\", repoRoot) calls the spy with (\"docs\", repoRoot, { timeoutMs: the docs server timeoutMs }).",
+        "[integration] With the same stubs but a docs provider offering only built-in tools, createChatMcp returns state.prompts whose get(\"docs\", repoRoot, \"review\", {}) resolves { ok: false, reason: 'MCP server \"docs\" offers no prompts to this chat' }.",
+        "[integration] In a git repo holding README.md, expandChatMentions(\"@docs:mem://a @README.md\", where), with where.resources a stub whose read answers content r, resolves an attached record for docs:mem://a followed by an attached record for README.md.",
+        "[integration] expandChatMentions of four file mentions of 90000 characters each followed by a resource mention whose stub read answers 50000 characters resolves the resource record with status path-only, proving the total cap is shared across nax's file hook and the resource branch."
+      ],
+      "tags": [
+        "mcp",
+        "chat",
+        "integration",
+        "security",
+        "compatibility",
+        "refactor"
+      ],
+      "dependencies": [
+        "US-001",
+        "US-002",
+        "US-003",
+        "US-004",
+        "US-005",
+        "US-006"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Nine host modules reconnect to a new library seam while preserving authorization, repo containment, symlink/ignore checks, shared budgets and legacy identities; security-sensitive integration requires strict isolation.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/chat/index.ts",
+        "packages/nax/src/chat/mentions/index.ts",
+        "packages/nax/test/unit/chat/mentions/mention-expand-limits.test.ts",
+        "packages/nax/test/ui/chat/chat-app-mcp-prompts.test.tsx",
+        "packages/nax/src/chat/mentions/mention-expand.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/chat/chat-mcp-delegation.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/src/chat/chat-mcp.ts",
+          "reason": "`ChatMcpResources`/`ChatMcpPrompts` become aliases of the nax-agent types and `createChatMcp` builds both handles with `createMcpResourceAccess`/`createMcpPromptAccess`; the local factories are deleted."
+        },
+        {
+          "path": "packages/nax/src/chat/mcp-prompt-message.ts",
+          "reason": "the body is replaced by re-exports from the nax-agent mcp entry."
+        },
+        {
+          "path": "packages/nax/src/tui/chat/mcp-prompt-args.ts",
+          "reason": "the body is replaced by re-exports from the nax-agent mcp entry."
+        },
+        {
+          "path": "packages/nax/src/tui/chat/mcp-prompt-send.ts",
+          "reason": "the body is replaced by `prepareMcpPrompt` re-exported as `prepareMcpPromptSend` and the type aliases."
+        },
+        {
+          "path": "packages/nax/src/chat/mentions/types.ts",
+          "reason": "moved types and constants are re-exported from the nax-agent mcp entry; nax-only constants and file-row types stay defined here."
+        },
+        {
+          "path": "packages/nax/src/chat/mentions/mention-tokens.ts",
+          "reason": "the body is replaced by re-exports from the nax-agent mcp entry."
+        },
+        {
+          "path": "packages/nax/src/chat/mentions/mention-envelope.ts",
+          "reason": "the body is replaced by re-exports from the nax-agent mcp entry."
+        },
+        {
+          "path": "packages/nax/src/chat/mentions/mention-resources.ts",
+          "reason": "the body is replaced by re-exports from the nax-agent mcp entry."
+        },
+        {
+          "path": "packages/nax/src/chat/mentions/mention-expand.ts",
+          "reason": "`expandChatMentions` delegates to `expandMcpMentions` with the file branch as the hook; the token loop, resource branch and total cap are deleted here."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "ddfbd1a1566828b1010b76c2cc1f2d943c12e10e"
+    },
+    {
+      "id": "US-008",
+      "title": "Document MCP prompt and resource-mention APIs for hosts",
+      "description": "**Goal** — Document the exported host prompt/resource-mention capability and record it under Unreleased.\n\n**Motivation** — An embedding host that runs nax-agent sessions (a fleet runner that hosts chat threads for a web composer) needs exactly these rules: parse a typed `/server:prompt a.ts \"be strict\"`, fetch and flatten the prompt, frame it in the envelope nax's transcript reads, and expand `@server:uri` against its own pool.\n\n**Approach** — README section and CHANGELOG Unreleased entry. Extend packages/nax-agent/README.md's existing MCP section with prompts and resource mentions for hosts, naming createMcpPromptAccess, createMcpResourceAccess, prepareMcpPrompt and expandMcpMentions. State explicitly that the host passes its own providers to the access objects, so filtered/read-only provider views govern the gate. Explain prepared message/images versus notice and the optional nonresource hook/shared budget using the implemented public contracts. Include a refusal example: /docs:review declares required file and optional focus; empty rest returns { notice: \"usage: /docs:review <file> [focus]\" } instead of a prepared message. Add the prompt and resource-mention rules exported from @nathapp/nax-agent/mcp to packages/nax-agent/CHANGELOG.md under ## [Unreleased] / ### Added.\n\n**Scope** — In: the two specified existing documentation files. Out: runtime modules, tests and nax migration are US-001 through US-007; releasing or versioning packages is excluded and the changelog entry goes under Unreleased only. This is the spec's binding documentation-only story, not a new planning task.\n\n**Interface** — Document createMcpPromptAccess(input: McpAccessInput): McpPromptAccess, createMcpResourceAccess(input: McpAccessInput): McpResourceAccess, prepareMcpPrompt(input: McpPromptPrepareInput): Promise<McpPromptPrepared>, and expandMcpMentions(text: string, options: McpMentionExpandOptions): Promise<ExpandedMentions> from @nathapp/nax-agent/mcp; examples must match the upstream implementations.",
+      "acceptanceCriteria": [
+        "[review] packages/nax-agent/README.md has a section on MCP prompts and resource mentions that names createMcpPromptAccess, createMcpResourceAccess, prepareMcpPrompt and expandMcpMentions and states that a host passes its own providers to the access objects.",
+        "[review] packages/nax-agent/CHANGELOG.md under ## [Unreleased] / ### Added lists the prompt and resource-mention rules exported from @nathapp/nax-agent/mcp."
+      ],
+      "tags": [
+        "mcp",
+        "docs",
+        "changelog"
+      ],
+      "dependencies": [
+        "US-004",
+        "US-005",
+        "US-006"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "simple",
+        "testStrategy": "no-test",
+        "reasoning": "Two existing Markdown files describe APIs already implemented by upstream stories; review verifies documentation fidelity without behavioral tests.",
+        "noTestJustification": "The binding spec explicitly defines US-008 as documentation only: README and Unreleased changelog text change without runtime behavior; its acceptance criteria, including the documented refusal example, are file-content review checks.",
+        "initialComplexity": "simple",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
+      },
+      "contextFiles": [
+        "packages/nax-agent/README.md",
+        "packages/nax-agent/CHANGELOG.md",
+        "packages/nax-agent/src/mcp/chat-access.ts",
+        "packages/nax-agent/src/mcp/prompt-prepare.ts",
+        "packages/nax-agent/src/mcp/mention-expand.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/README.md",
+          "reason": "adds a section on prompts and resource mentions for hosts."
+        },
+        {
+          "path": "packages/nax-agent/CHANGELOG.md",
+          "reason": "adds the Unreleased entry."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "e0f0a992ed2433a7d4c3dffc75c63f5d18c9df57"
+    }
+  ],
+  "analysis": "This is a behavior-preserving extraction, not greenfield work. Navigation used repository reads and text search because codebase-memory MCP tools are unavailable in this session. All paths below are repository-rooted. Implement exactly the eight binding stories; US-008 is the explicitly mandated documentation-only exception to generic story-generation rules.\n\nArchitecture and packaging: packages/nax-agent/package.json:7 already exports ./mcp as ./src/mcp/index.ts, so no manifest or dependency changes are needed. packages/nax-agent/src/mcp/index.ts:1 describes the isolated MCP entry and :7-61 exports existing config, connection, lock, pool, provider and MCP vocabulary. Add named exports there, not at the root or ./internal. packages/nax-agent/test/unit/mcp/public.test.ts:19 pins the exact runtime names and :53 rejects underscore-prefixed exports; US-001 through US-006 may each update only this existing agent test, cumulatively preserving all other names and the no-underscore assertion. Each of those stories must regenerate packages/nax-agent/api/nax-agent.api.txt with bun run api:update; reconcile cumulative exports if independent stories touch the same files. The dependency graph allows nax -> nax-agent, never the reverse. Agent source uses #src/* aliases (package.json:17), Node-compatible APIs, and .ts suffixes for relative source imports. No Bun API may move into nax-agent. The moved code must import ImageAttachment from #src/cost/standard-types; image validation/constants from #src/session/image-input; errorMessage from #src/infra/errors; ToolProvider from #src/tools/provider-types; McpPool from #src/mcp/pool; other MCP modules internally, never via nax aliases or the nax package. packages/nax-agent/test/unit/mcp/entry-isolation.test.ts:38 checks that root/internal never reach mcp or its SDK, while :55 expects ./mcp to reach the current SDK. Its constraints permit ./mcp to reach session/image-input; leave that test untouched. No reached helper needs an import back into mcp, so no new cycle is necessary.\n\nUS-001 source and semantics: packages/nax/src/tui/chat/mcp-prompt-args.ts:7 imports only MCP argument vocabulary; :18 defines the discriminated parse result; :32 tokenAt and :44 tokenize preserve offsets; :70 fillArgs uses Object.fromEntries to preserve an own __proto__ key; :93 rejects repeated declaration names; :107 parsePromptArgs validates positional presence, not truthiness; :117 promptUsage formats required/optional declarations. A quoted empty argument is present. Quotes only open at token starts, an unclosed quoted token runs to end, adjacent text after a closing quote starts another token, and overflow is sliced from the typed line so quotes survive. Existing packages/nax/test/unit/tui/chat/mcp-prompt-args.test.ts:19-130 pins these details, including tabs/newlines and prototype-name safety. Move bodies unchanged before US-007 replaces their original file.\n\nUS-002 renderer/envelope: packages/nax/src/chat/mcp-prompt-message.ts:7 currently imports images and validation through the agent root, and :14 imports MCP types. Move its renderer, content check, safe-name rule and envelope together. The module has RenderMcpPromptOptions, RenderedMcpPrompt and McpPromptEnvelope at :16-37. The safe-name regex excludes whitespace, double quotes and control characters. User messages flatten with blank lines; assistant content gets a label; image numbering counts accepted images only; audio/resource/blob/link parts retain today's textual representations. Empty assistant text is checked at the part level rather than accepting its label as content. Ordinary and measured envelope forms must remain byte-identical: the measured form disambiguates typed args containing closing-tag delimiters, while legacy ordinary frames keep their old interpretation. packages/nax-agent/src/session/image-input.ts:5-10 fixes count/base64 budgets and :36 validates attachments; reuse it without modification. packages/nax/test/unit/chat/mcp-prompt-message.test.ts:20-100 already pins image refusal ordering, aggregate limits and nontext parts, and later cases pin round-trip behavior. The feature expressly excludes new agent tests duplicating the image-limit refusal chain.\n\nUS-003 shared vocabulary/text: packages/nax/src/chat/mentions/types.ts:11-49 contains the shared statuses, records, tokens, parsed message and expanded result; :52-66 contains nax-only file-picker row/list/index types. Move only the shared types and constants at :69, :71, :82 and :87; retain nax-only read ceiling, binary probe and index age at :73-77. packages/nax/src/chat/mentions/mention-tokens.ts:14 scans at start or after whitespace; :32 quotes paths containing whitespace, with no escaping grammar. packages/nax/src/chat/mentions/mention-envelope.ts:40 writes the length-addressed envelope, :53 parses from the trailer, :67 formats escaped attributes and :88 reads length-addressed records. Preserve all statuses including folder/image so the resource-neutral vocabulary can carry host file records. Even an empty envelope is emitted if typed text contains the trailer marker, preventing pasted text from becoming forged records. packages/nax/src/chat/mentions/mention-resources.ts:39 splits on the first colon and recognizes only attached ids with nonempty post-strip URIs; quoted URIs are literal. :56 uses Buffer.byteLength for attached/cut records, :68 creates refusals, :73 counts newline-terminated and unterminated lines, :80 limits a server error reason to its first line and 200 characters with the no-reason fallback. Buffer already exists in agent MCP code (packages/nax-agent/src/mcp/pool-resources.ts:66), so this introduces no runtime dependency. Do not add new agent tests for the excluded tokenizer tab/newline and 200-character reason cases; nax's unchanged tests remain their proof.\n\nUS-004 access gates: packages/nax/src/chat/chat-mcp.ts:72 defines ChatMcpResources and :92 ChatMcpPrompts; those become type aliases only in US-007. :164 offersBuiltinResource checks the provider with the matching server id on every operation and requires both localName and builtin === true. :233 offersOwnTool requires any tool with builtin !== true, not an eligible-looking local name. packages/nax-agent/src/tools/provider-types.ts:18-32 documents why server-owned shadow tools cannot impersonate resource built-ins; :62-72 defines ToolProvider.tools(workdir). The host's supplied provider view is authoritative, including read-only wrappers. :183 createChatResources reads pool.resourceEntries/readResource before its guarded listing call; do not normalize throwing getters into absence. Its entries catches rejecting pool listings, but read deliberately propagates rejecting pool reads. :256 createChatPrompts is stricter: attached-server checks precede provider calls, and both pool member access and invocation are guarded so entries/get never reject. Preserve receiver binding with .call(pool, ...), timeoutMs forwarding and exact refusal strings. Existing packages/nax/test/unit/chat/chat-mcp-prompts.test.ts:27-142 supplies own-tool/builtin-only/rejecting providers, legacy pools, throwing getter pools and _chatMcpDeps seams; later cases prove the gate. New direct agent tests must cover the failure-handling table as well as explicit ACs. Treat this as access-control-sensitive and use strict three-session TDD. Existing McpPool contracts are unchanged: packages/nax-agent/src/mcp/pool-prompts.ts:26 defines McpPromptOperations, :21 McpPromptAnswer, and :118 creates the operations; packages/nax-agent/src/mcp/pool-resources.ts:33-63 defines read/listing contracts. Pool-level retry/deadline/redaction remains there; this extraction adds no connection or replay logic.\n\nUS-005 preparation: packages/nax/src/tui/chat/mcp-prompt-send.ts:28 defines the current input and :46 its message/images-or-notice union; :66 bounds refusal reasons; :76 treats a failed image-capability probe as false; :90 composes the rendered body; :115 lists afresh, looks up and checks the safe name, parses declared arguments, and only then gets the prompt; :140 catches failures from caller-supplied access objects. Rename only the public names specified and replace ChatMcpPrompts with McpPromptAccess. Preserve empty-content rejection, strict >400000 body refusal rather than truncation, trimmed envelope args, exact notice text and lazy image probing. Direct agent tests consume upstream public exports with a stub access and inspect both exact bytes and calls. Existing packages/nax/test/unit/tui/chat/mcp-prompt-send.test.ts:26-120 already pins the seam and must remain untouched.\n\nUS-006 expander: packages/nax/src/chat/mentions/mention-expand.ts:158 currently creates a per-message context, scans tokens in typed order and builds the result. :182 runs resources before files, :210 handles canonical resource dedup and conditional verbatim retry, :239 skips total charging for refused records, and :409 owns the shared body-character cap. Move the token loop/resource path/total cap to agent, exposing a budget to a caller hook rather than importing filesystem code. Do not impose a second local per-resource truncation: reads request 100000 bytes, but the specified shared-cap fixture intentionally returns 300000 characters from a stub. Hooks explicitly call capTotal for their kept body; never cap them a second time after return. addImage preserves call/typed order, and no images key is returned for an empty image list. A rejected hook must become a refusal for token.path and not abort later tokens. A rejected resource read is refused and never triggers punctuation fallback; fallback is only for an isError answer after stripping. When both reads are error answers, retain the first answer/path as today. Preserve today's canonical-key dedup behavior rather than inventing a new alias-dedup policy. Existing packages/nax/test/unit/chat/mentions/mention-expand-resources.test.ts:70-164 already asserts maxBytes, records, envelopes, errors and continuation; :142 is the excluded existing 200-character test.\n\nUS-007 host integration: packages/nax/src/chat/chat-mcp.ts:310 must continue to own config/catalog merging, reserved ids, lock snapshot, enabled/stage selection, providers, pool lifetime/events/withheld rows and idempotent close. At its handle construction near :359 pass { ids, servers: attached, providers, pool } to both new access factories; preserve absent handles when no pool exists. Delete the local gate/factory implementations and use McpResourceAccess/McpPromptAccess aliases. Make the renderer, args, send, mention-token/envelope/resource files pure named re-exports from @nathapp/nax-agent/mcp, with the exact old send/type aliases. Function identity, not wrappers invoking functions, is required. packages/nax/src/chat/index.ts:116-126 and :133-160 and packages/nax/src/chat/mentions/index.ts:1-20 already expose the old names transitively, so those barrels should remain unchanged. packages/nax/src/tui/chat/ChatApp.tsx:65 imports prepareMcpPromptSend, :141 installs expandChatMentions, :502 constructs the combined picker; packages/nax/src/tui/chat/mention-send.ts:160 parses prompt frames on transcript paths. Those consumers, menus, indexes and transcript code must not need edits. For files retain MentionWhere (:41), _mentionExpandDeps (:50), real-root resolution, locate (:245), realpath dedup, boundaryRefusal (:256), git-ignore checks of both typed and canonical target (:282), contentRecord (:290), image handling (:307), folder listing (:317), file read/probe/per-file cut (:376-405). The file hook retains its inner catch using located.path, unlike the agent fallback catch using token.path. Replace ctx.chars/images charging with budget.capTotal/addImage for text, folder and image branches; no second budget may survive in nax. Keep the dependency seam object unchanged because tests mutate its methods. Existing packages/nax/test/unit/chat/mentions/mention-expand-limits.test.ts:34-128 demonstrates this patching contract. This security-sensitive host integration uses strict three-session TDD, adding only packages/nax/test/unit/chat/chat-mcp-delegation.test.ts. Every existing file in packages/nax/test must remain byte-for-byte unedited; regressions are evidence to fix implementation, not update fixtures. The existing UI test packages/nax/test/ui/chat/chat-app-mcp-prompts.test.tsx:1-10 describes dispatch, host.send bytes, images and transcript assertions.\n\nUS-008 documentation: packages/nax-agent/README.md:127 starts MCP guidance, :155 explains host-owned pools/providers, and :199 begins web guidance; extend MCP docs there with the four high-level APIs, hosts passing their own providers, provider filtering, message/images versus notices and the optional nonresource hook/shared budget. packages/nax-agent/CHANGELOG.md:7 already has ## [Unreleased] and :9 ### Added; add the new subpath capability without versioning or touching existing release history.\n\nMigration and verification: First land the four independent additive leaf/access stories, then preparation and expansion using their declared dependencies, then replace nax bodies with delegates/re-exports; docs depend only on US-004/005/006. Public snapshot/list files are intentionally shared edits, not additional stories. No root entry, package manifest, ACP, AI, website, release files or generated agent instructions should change. Baseline compatibility risks are envelope-byte differences (including delimiter-looking input and escaped attributes), name/argument corner cases, subtle provider authorization regressions, accidental accessor guarding changes, lost pool receiver binding, changed timeout/workdir forwarding, duplicated or reset body budgets, changed file-refusal paths and lost image order. Tests in each new agent module must import from @nathapp/nax-agent/mcp. Show regression tests fail against old code before implementation; never run bare bun test. For US-001 through US-006 run targeted ./test/unit/mcp/<module>.test.ts tests with timeout 60000, plus public/entry isolation regressions unchanged except the permitted public-list edits. Package validation is bun run typecheck, bun run check:api and bun run check:all from packages/nax-agent; the package build enforces Node-compatible emitted imports. For US-007 use targeted new delegation and existing chat/mentions, prompt, preparation and UI files, followed by the package pipeline's full existing tests, typecheck and check:all from packages/nax. Validation commands are implementation guidance, not acceptance criteria. Do not run nax coverage inside a sandboxed nax session; coverage remains a separate CI concern. No validation has been executed while drafting this PRD because this session provides file tools but no shell capability.\n\nRefine-pass audit: enumerated all 97 explicit spec AC bullets across US-001..008 (10,14,22,16,12,14,7,2); every assertion remains in its original story, with compound assertions split and regression qualifiers retained, including unchanged args/body round trips and the shared file/resource-cap proof. The final 123 criteria also enumerate failure-table cases and one documentation-only refusal example requested by the refinement. All seven failure-table rows map to observable absence, refusal, rejection, notice or continuation assertions. Replaced the generic no-pool-request criterion with four explicit operation/spies assertions. Clarified that renderMcpPrompt accepts McpPromptResult.messages and that successful prompt access get returns McpPromptAnswer with ok/result, never a bare image part, matching packages/nax/src/chat/mcp-prompt-message.ts:129 and packages/nax/src/tui/chat/mcp-prompt-send.ts:135. US-007 contextFiles now contains all four spec-recommended barrels/regression files plus the file-hook source within the five-file limit; chat-mcp.ts and send.ts remain explicit implementation inputs in its description. Reclassified the unchanged pure-module extraction US-003 and existing preparation coordinator US-005 as medium/tdd-simple; US-004 is medium with strict three-session TDD retained for its access-control predicates. US-006 retains complex/lite for the new shared-budget hook; US-007 retains complex/strict for the host file-security/access integration. US-008's added negative-path criterion checks README content describing the existing missing-required-argument usage notice; it adds no runtime behavior, test file or release work. All eight binding ids, workdirs and dependency arrays and all nine verbatim feature-level exclusions remain unchanged. No description requires changing an existing test beyond the explicitly permitted public-name list, and no description contradicts its criteria.",
+  "outOfScope": [
+    "File mentions (`@path`) in nax-agent: locating, repo boundary, git-ignore, folder listing, file reads and images from files stay in packages/nax.",
+    "nax's `@` picker index (`createMentionResourceIndex`, `createMentionFileIndex`), the `/` menu prompt index, transcript rows and `createChatMcp` stay in packages/nax.",
+    "Renaming or removing any public name nax chat exports from `@/chat` or `src/tui/chat/*`; every existing nax export keeps its name and meaning.",
+    "Any behaviour change in nax chat or in the moved code: grammar, limits, refusal and notice wording, envelope bytes, gate rules and the resource side's unguarded accessor reads are moved as they are.",
+    "Editing any existing test under packages/nax/test; they must pass unedited. Existing tests under packages/nax-agent/test may change only where a story's Modifies names them.",
+    "Any change outside packages/nax-agent and packages/nax (the ACP package, koda, the website).",
+    "Releasing or versioning packages; the changelog entry goes under Unreleased only.",
+    "Resource templates in mentions, and MCP prompts or mentions inside a steer.",
+    "New nax-agent tests for the image-limit refusal chain, the 200-character refusal-reason cut and the tokenizer's tab and newline handling: these moved behaviours stay pinned by the unedited packages/nax tests that now run through the re-exports."
+  ],
+  "routingProfile": "native-codex-ds"
+}

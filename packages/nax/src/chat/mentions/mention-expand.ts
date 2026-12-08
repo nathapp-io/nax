@@ -1,34 +1,34 @@
 /**
- * Resolve the `@path` tokens in a typed chat message to content (or refusal) records.
+ * Resolve the `@path` and `@server:uri` tokens in a typed chat message to content (or refusal)
+ * records.
  *
- * The spec's resolution pipeline: locate, dedup, repo boundary, git-ignored (steps 1-4), then
- * a folder listing or a file body bounded by the read ceiling, the binary probe, the per-file
- * cut and the message total cap (steps 5-9). Any rejection while handling one token becomes a
- * `refused` record, so the expander itself never rejects.
+ * The token pass — the grammar's walk, the resource branch, the dedup of repeated resource reads,
+ * the message total cap the two branches share, and the envelope — belongs to every host that
+ * mentions an MCP resource, so it lives in `@nathapp/nax-agent/mcp` as `expandMcpMentions`. What
+ * stays here is the half that is nax's own: locating a file on disk, the repo boundary, the
+ * git-ignore check, folder listings, file reads, images from files, and the `_mentionExpandDeps`
+ * seams a test drives them through.
+ *
+ * That branch is the expander's `other` hook, and it charges the SAME budget the resource branch
+ * charges: `budget.capTotal` for a body, `budget.addImage` for an image. A host that gave its hook
+ * a private total would let a message carry four large files AND a large resource.
+ *
+ * A token no branch resolves stays plain text, and a branch that fails becomes a `refused` record
+ * while the remaining tokens are still processed: the expander itself never rejects.
  */
 import { readdir, realpath, stat } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
-import type { ImageAttachment } from "@nathapp/nax-agent";
 import { errorMessage, GIT_TIMEOUT_MS, gitWithTimeout } from "@nathapp/nax-agent/internal";
-import type { McpServerCallResult } from "@nathapp/nax-agent/mcp";
+import { expandMcpMentions, type MentionExpandBudget } from "@nathapp/nax-agent/mcp";
 import type { ChatMcpResources } from "../chat-mcp";
 import { imageDescription, imageFromBytes, sniffImage } from "../images";
-import { formatMentionMessage } from "./mention-envelope";
-import {
-  lineCount,
-  type ResourceMention,
-  resourceMentionOf,
-  resourceRecord,
-  resourceRefusal,
-} from "./mention-resources";
-import { findMentionTokens } from "./mention-tokens";
+import { lineCount } from "./mention-resources";
 import {
   type ExpandedMentions,
   MENTION_BINARY_PROBE_BYTES,
   MENTION_FILE_MAX_CHARS,
   MENTION_READ_MAX_BYTES,
   MENTION_REFUSAL_PREFIX,
-  MENTION_TOTAL_MAX_CHARS,
   MENTION_TRAILING_PUNCTUATION,
   type MentionRecord,
   type MentionToken,
@@ -81,21 +81,14 @@ interface Located {
   readonly realPath: string;
 }
 
-/** What every token in one message shares: where to look, the repo boundary, and what is already recorded. */
-interface ExpandContext {
+/** What this host's branch needs for the whole message: where to look and what is already recorded. */
+interface FileContext {
   readonly cwd: string;
   readonly realRoot: string | undefined;
   /** Whether the brain reads images: a mentioned image is the path alone when it does not. */
   readonly readsImages: boolean;
-  /** The attached servers' resources; absent means no token is a resource mention. */
-  readonly resources: ChatMcpResources | undefined;
+  /** The real paths already recorded, so a symlink to a mentioned file is mentioned once. */
   readonly seen: Set<string>;
-  /** The `<server>:<uri>` keys already recorded, in typed order, so a repeat sends no read. */
-  readonly seenResources: Set<string>;
-  /** Characters of record bodies kept so far; the running total step 9 caps. */
-  chars: number;
-  /** The images collected so far, in the order their mentions were typed. */
-  readonly images: ImageAttachment[];
 }
 
 /** One direct entry of a listed folder, before the trailing "/" a subfolder is shown with. */
@@ -135,7 +128,6 @@ const ROOT_PATHSPEC = ".";
 const PATH_ONLY_FILE_TOO_LARGE = "path only: file too large";
 const PATH_ONLY_NOT_REGULAR_FILE = "path only: not a regular file";
 const PATH_ONLY_BINARY = "path only: binary";
-const PATH_ONLY_MESSAGE_TOO_LARGE = "path only: message too large";
 /** A mentioned image on a brain that cannot read one: the path travels, as it did before images. */
 const PATH_ONLY_NO_IMAGES = "path only: model cannot read images";
 /** The prefix of every refusal `imageFromBytes` gives, worded as a path-only record's note. */
@@ -150,41 +142,41 @@ const FOLDER_SUFFIX = "/";
 const NUL = "\0";
 
 /**
- * Expand every resolvable `@path` in `text` into one record, in the order typed.
+ * Expand every resolvable token in `text` into at most one record, in the order typed.
+ *
+ * The pass itself is the shared one; this call supplies nax's file branch as its `other` hook and
+ * points `workdir` at the user's cwd, which is both where a file is looked for and what a resource
+ * read is made against.
  *
  * Never rejects: a token that cannot be resolved stays plain text, and a token whose handling
  * fails becomes a `refused` record while the remaining tokens are still processed.
  */
 export async function expandChatMentions(text: string, where: MentionWhere): Promise<ExpandedMentions> {
-  const ctx: ExpandContext = {
+  const ctx: FileContext = {
     cwd: where.cwd,
     realRoot: await realPathOrUndefined(where.repoRoot),
     readsImages: where.images === true,
-    resources: where.resources,
     seen: new Set(),
-    seenResources: new Set(),
-    chars: 0,
-    images: [],
   };
-  const records: MentionRecord[] = [];
-  for (const token of findMentionTokens(text)) {
-    const record = await expandToken(token, ctx);
-    if (record !== undefined) records.push(record);
-  }
-  const message = formatMentionMessage(text, records);
-  return ctx.images.length === 0 ? { message, records } : { message, records, images: ctx.images };
+  return expandMcpMentions(text, {
+    workdir: where.cwd,
+    ...(where.resources === undefined ? {} : { resources: where.resources }),
+    other: (token, budget) => expandFileMention(token, ctx, budget),
+  });
 }
 
 /**
- * Resolve one token. The resource branch runs first and wins a tie: a file named `<server>:<uri>`
- * loses to the attached server the typed id names, quoting included.
+ * nax's branch: one record per distinct file, charged against the message budget the resource
+ * branch charges too.
+ *
+ * The catch is this branch's own, and it records `located.path` — the path the retry actually
+ * found — rather than the token's, so a refusal names the file the person's mention resolved to.
  */
-async function expandToken(token: MentionToken, ctx: ExpandContext): Promise<MentionRecord | undefined> {
-  const resources = ctx.resources;
-  if (resources !== undefined) {
-    const resource = resourceMentionOf(token, resources.ids);
-    if (resource !== undefined) return expandResource(resources, resource, ctx);
-  }
+async function expandFileMention(
+  token: MentionToken,
+  ctx: FileContext,
+  budget: MentionExpandBudget,
+): Promise<MentionRecord | undefined> {
   const located = await locate(token, ctx.cwd);
   if (located === undefined || ctx.seen.has(located.realPath)) return undefined;
   ctx.seen.add(located.realPath);
@@ -193,52 +185,10 @@ async function expandToken(token: MentionToken, ctx: ExpandContext): Promise<Men
     if (refusal !== undefined) return refused(located.path, refusal);
     const ignored = await targetIgnoredRefusal(located, ctx);
     if (ignored !== undefined) return refused(located.path, ignored);
-    return await contentRecord(located, ctx);
+    return await contentRecord(located, ctx, budget);
   } catch (err) {
     return refused(located.path, errorMessage(err));
   }
-}
-
-/**
- * Resolution: one record per distinct `<server>:<uri>`, the read through the server's own
- * provider, and the refusal every failure becomes.
- *
- * The stripped uri is tried first because that is what sentence punctuation leaves behind. Only a
- * failed stripped read that actually lost characters is retried verbatim, so a listed uri ending
- * in ")" or "?" still resolves; a rejection is never retried, since nothing was learned from it.
- */
-async function expandResource(
-  resources: ChatMcpResources,
-  mention: ResourceMention,
-  ctx: ExpandContext,
-): Promise<MentionRecord | undefined> {
-  const path = resourcePath(mention.serverId, mention.uri);
-  if (ctx.seenResources.has(path)) return undefined;
-  ctx.seenResources.add(path);
-  // The per-mention cap is a byte cap for a resource: a character is at least one byte, so the
-  // body still fits the character cap the file branch applies.
-  const maxBytes = MENTION_FILE_MAX_CHARS;
-  try {
-    const answer = await resources.read(mention.serverId, ctx.cwd, mention.uri, maxBytes);
-    if (!answer.isError || mention.uri === mention.verbatim) return cappedRecord(path, answer, ctx);
-    const verbatim = await resources.read(mention.serverId, ctx.cwd, mention.verbatim, maxBytes);
-    return verbatim.isError
-      ? cappedRecord(path, answer, ctx)
-      : cappedRecord(resourcePath(mention.serverId, mention.verbatim), verbatim, ctx);
-  } catch (err) {
-    return resourceRefusal(path, errorMessage(err));
-  }
-}
-
-/** The path a resource record carries: the server id, then the uri the read that answered used. */
-function resourcePath(serverId: string, uri: string): string {
-  return `${serverId}:${uri}`;
-}
-
-/** A refusal carries no body, so only content the message keeps is charged against its total cap. */
-function cappedRecord(path: string, answer: McpServerCallResult, ctx: ExpandContext): MentionRecord {
-  const record = resourceRecord(path, answer);
-  return record.status === "refused" ? record : applyTotalCap(record, ctx);
 }
 
 /** Step 1: resolve the typed path, retrying once without trailing punctuation when unquoted. */
@@ -279,7 +229,7 @@ async function ignoredRefusal(path: string, cwd: string): Promise<string | undef
  * sits below the real repo root, that canonical path relative to it. Without the second ask, a
  * committed `notes.txt -> ../.env` attaches the ignored `.env` git refuses directly.
  */
-async function targetIgnoredRefusal(located: Located, ctx: ExpandContext): Promise<string | undefined> {
+async function targetIgnoredRefusal(located: Located, ctx: FileContext): Promise<string | undefined> {
   const typed = await ignoredRefusal(located.path, ctx.cwd);
   if (typed !== undefined || ctx.realRoot === undefined) return typed;
   const realRelative = relative(ctx.realRoot, located.realPath).split(sep).join(PATH_SEPARATOR);
@@ -287,16 +237,16 @@ async function targetIgnoredRefusal(located: Located, ctx: ExpandContext): Promi
 }
 
 /** Steps 5-9: a folder listing, or a file body bounded by size, image, binary, cut and the total cap. */
-async function contentRecord(located: Located, ctx: ExpandContext): Promise<MentionRecord> {
+async function contentRecord(located: Located, ctx: FileContext, budget: MentionExpandBudget): Promise<MentionRecord> {
   const info = await _mentionExpandDeps.stat(located.realPath);
   if (info.special) return pathOnly(located.path, PATH_ONLY_NOT_REGULAR_FILE);
-  if (info.isDirectory) return folderRecord(located, ctx);
+  if (info.isDirectory) return folderRecord(located, ctx, budget);
   if (info.size > MENTION_READ_MAX_BYTES) return pathOnly(located.path, PATH_ONLY_FILE_TOO_LARGE);
   const bytes = await _mentionExpandDeps.readBytes(located.realPath);
-  const image = imageRecord(located, bytes, ctx);
+  const image = imageRecord(located, bytes, ctx, budget);
   if (image !== undefined) return image;
   if (isBinary(bytes)) return pathOnly(located.path, PATH_ONLY_BINARY);
-  return applyTotalCap(textRecord(located, new TextDecoder().decode(bytes)), ctx);
+  return budget.capTotal(textRecord(located, new TextDecoder().decode(bytes)));
 }
 
 /**
@@ -304,17 +254,23 @@ async function contentRecord(located: Located, ctx: ExpandContext): Promise<Ment
  * as an attachment when the brain reads images, and as their path alone when it does not. A
  * header that is not an image is not this step's business, so the file carries on as text.
  */
-function imageRecord(located: Located, bytes: Uint8Array, ctx: ExpandContext): MentionRecord | undefined {
+function imageRecord(
+  located: Located,
+  bytes: Uint8Array,
+  ctx: FileContext,
+  budget: MentionExpandBudget,
+): MentionRecord | undefined {
   if (sniffImage(bytes) === undefined) return undefined;
   if (!ctx.readsImages) return pathOnly(located.path, PATH_ONLY_NO_IMAGES);
   const result = imageFromBytes(bytes, located.path);
   if ("refusal" in result) return pathOnly(located.path, `${PATH_ONLY_PREFIX}${result.refusal}`);
-  ctx.images.push(result.image);
+  // The shared budget, so an image and a resource's body are counted by the one pass.
+  budget.addImage(result.image);
   return { path: located.path, status: "image", note: `${IMAGE_NOTE_LEAD}${imageDescription(result.image)}`, body: "" };
 }
 
 /** Step 5: the folder's direct entries, one per line, subfolders suffixed with "/". */
-async function folderRecord(located: Located, ctx: ExpandContext): Promise<MentionRecord> {
+async function folderRecord(located: Located, ctx: FileContext, budget: MentionExpandBudget): Promise<MentionRecord> {
   const entries = await folderEntries(located, ctx.cwd);
   const record: MentionRecord = {
     path: located.path,
@@ -322,7 +278,7 @@ async function folderRecord(located: Located, ctx: ExpandContext): Promise<Menti
     note: `${entries.length} entries`,
     body: entries.map(formatEntry).join(NEWLINE),
   };
-  return applyTotalCap(record, ctx);
+  return budget.capTotal(record);
 }
 
 /** §Folder listing: git's view when it has one, the directory itself when git says no. */
@@ -403,15 +359,6 @@ function cutBody(text: string): { readonly body: string; readonly lines: number 
     lines += 1;
   }
   return lines === 0 ? { body: text.slice(0, MENTION_FILE_MAX_CHARS), lines: 1 } : { body: text.slice(0, end), lines };
-}
-
-/** Step 9: a body that would push the message past its cap becomes a path-only record instead. */
-function applyTotalCap(record: MentionRecord, ctx: ExpandContext): MentionRecord {
-  if (ctx.chars + record.body.length > MENTION_TOTAL_MAX_CHARS) {
-    return pathOnly(record.path, PATH_ONLY_MESSAGE_TOO_LARGE);
-  }
-  ctx.chars += record.body.length;
-  return record;
 }
 
 function pathOnly(path: string, note: string): MentionRecord {

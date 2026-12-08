@@ -8,6 +8,10 @@ release may change the public API.
 
 ### Added
 
+- Host-neutral MCP prompt and resource-mention rules in `@nathapp/nax-agent/mcp`: `createMcpPromptAccess`
+  and `createMcpResourceAccess` gate access through the host's providers, `prepareMcpPrompt` parses,
+  fetches and frames a prompt for a turn, and `expandMcpMentions` resolves resource mentions with an
+  optional host hook and shared budget.
 - OAuth configuration for URL MCP servers (`grant`, `clientId`, `clientSecretEnv`, `issuer`,
   `scope` and `callbackPort`); the MCP entry exports `McpAuthHook` and `McpUnauthorizedContext`,
   and `createMcpPool` accepts an `auth` resolver. `McpAuthRequiredError` marks a connect failure
