@@ -52,4 +52,32 @@ describe("redactMcpReason", () => {
   test("leaves text alone when the server has no secrets", () => {
     expect(redactMcpReason("plain failure", { ...base, command: "x" })).toBe("plain failure");
   });
+
+  test("replaces a client_credentials server's secret, read from the variable the config names", () => {
+    const name = "REDACT_TEST_MCP_SECRET";
+    process.env[name] = "sec-9911";
+    try {
+      const machine: McpServerConfig = {
+        ...base,
+        url: "https://mcp.example.test/mcp",
+        oauth: { grant: "client_credentials", clientId: "c", clientSecretEnv: name, issuer: "https://as.test" },
+      };
+      // The value, never the variable's name: the name is what a failure is allowed to print.
+      expect(redactMcpReason(`invalid_client for sec-9911 (${name})`, machine)).toBe(
+        `invalid_client for *** (${name})`,
+      );
+    } finally {
+      delete process.env[name];
+    }
+  });
+
+  test("a client secret variable that is unset redacts nothing", () => {
+    delete process.env.REDACT_TEST_MCP_SECRET_UNSET;
+    const machine: McpServerConfig = {
+      ...base,
+      url: "https://mcp.example.test/mcp",
+      oauth: { grant: "client_credentials", clientId: "c", clientSecretEnv: "REDACT_TEST_MCP_SECRET_UNSET" },
+    };
+    expect(redactMcpReason("plain failure", machine)).toBe("plain failure");
+  });
 });

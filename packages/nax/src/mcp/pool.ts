@@ -7,6 +7,7 @@
 import { createMcpPool as createSharedPool } from "@nathapp/nax-agent/mcp";
 import { assertTrusted } from "@/trust";
 import { connectMcpServer } from "./client";
+import { createNaxMcpAuth } from "./oauth-hook";
 
 export {
   MCP_CONNECT_TIMEOUT_MS,
@@ -24,12 +25,13 @@ export {
 type SharedPoolOptions = Parameters<typeof createSharedPool>[0];
 
 export function createMcpPool(
-  opts: Omit<SharedPoolOptions, "beforeConnect" | "connectServer" | "clientName">,
+  opts: Omit<SharedPoolOptions, "auth" | "beforeConnect" | "connectServer" | "clientName">,
 ): ReturnType<typeof createSharedPool> {
   return createSharedPool({
     ...opts,
     beforeConnect: (workdir) => assertTrusted(workdir, "mcp"),
     connectServer: connectMcpServer,
     clientName: "nax",
+    auth: createNaxMcpAuth,
   });
 }

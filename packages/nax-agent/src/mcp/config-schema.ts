@@ -32,6 +32,55 @@ export const MCP_DEFAULT_TIMEOUT_MS = 60_000;
  */
 export const McpStageSchema = z.enum(["plan", "run", "setup", "verify", "review", "complete", "*"]);
 
+/**
+ * A url server's OAuth settings. Configuration only: nothing here opens a connection — the
+ * block reaches a transport through the host's auth hook (`McpAuthHook`), so parsing an `mcp`
+ * block never signs anything in.
+ *
+ * `.strict()` like the server itself, and every cross-key rule is refused in `superRefine`
+ * rather than silently ignored: a `clientSecretEnv` under an `authorization_code` grant would
+ * read at runtime as "the secret is not being sent", which is the wrong thing to debug.
+ */
+const McpOAuthSchema = z
+  .object({
+    /** Filled by the schema, so a block's shape never depends on whether the key was typed. */
+    grant: z.enum(["authorization_code", "client_credentials"]).default("authorization_code"),
+    /** A pre-registered client id; absent means dynamic registration at sign-in. */
+    clientId: z.string().min(1).optional(),
+    /** `client_credentials` only: the NAME of an environment variable holding the client secret — never the secret. */
+    clientSecretEnv: z.string().min(1).optional(),
+    /** `client_credentials` only: the authorization server's issuer URL; the secret is sent only to it. */
+    issuer: z.string().url().optional(),
+    /** The scope requested at sign-in and for client credentials. */
+    scope: z.string().min(1).optional(),
+    /** `authorization_code` only: a fixed loopback port (1-65535) for the sign-in redirect. */
+    callbackPort: z.number().int().min(1).max(65535).optional(),
+  })
+  .strict()
+  .superRefine((oauth, ctx) => {
+    if (oauth.grant === "client_credentials") {
+      // Machine sign-in has no browser and no dynamic registration to fall back on, so all
+      // three are needed before it can send anything.
+      if (oauth.clientId === undefined || oauth.clientSecretEnv === undefined || oauth.issuer === undefined) {
+        ctx.addIssue({ code: "custom", message: "client_credentials needs clientId, clientSecretEnv and issuer" });
+      }
+      if (oauth.callbackPort !== undefined) {
+        ctx.addIssue({ code: "custom", message: "callbackPort applies only to authorization_code" });
+      }
+      return;
+    }
+    // A sign-in client is a public client with PKCE: a secret it cannot keep is a secret
+    // that would be written to the store, and an issuer is what the flow discovers.
+    if (oauth.clientSecretEnv !== undefined || oauth.issuer !== undefined) {
+      ctx.addIssue({ code: "custom", message: "clientSecretEnv and issuer apply only to client_credentials" });
+    }
+  });
+
+/** Header names are case-insensitive (RFC 9110), so `authorization` and `Authorization` collide. */
+function hasAuthorizationHeader(headers: Record<string, string>): boolean {
+  return Object.keys(headers).some((name) => name.toLowerCase() === "authorization");
+}
+
 export const McpServerSchema = z
   .object({
     /** stdio form: the executable to spawn. Exactly one of `command` and `url` is set. */
@@ -44,8 +93,13 @@ export const McpServerSchema = z
      * transport choice, so `command` together with it is refused below.
      */
     transport: z.enum(["http", "sse"]).optional(),
-    /** Static request headers for an HTTP server; carried literally (no `${VAR}` expansion, no OAuth). */
+    /** Static request headers for an HTTP server; carried literally (no `${VAR}` expansion, and refused alongside `oauth`). */
     headers: z.record(z.string(), z.string()).default({}),
+    /**
+     * A url server's OAuth settings. Absent carries no key: a url server with no `oauth` block still
+     * signs in interactively (dynamic registration, the server's own default scope, an ephemeral port).
+     */
+    oauth: McpOAuthSchema.optional(),
     instructions: z.string().min(1).optional(),
     args: z.array(z.string()).default([]),
     env: z.record(z.string(), z.string()).default({}),
@@ -65,6 +119,15 @@ export const McpServerSchema = z
   // at load instead of the key being silently meaningless.
   .refine((server) => server.transport === undefined || server.url !== undefined, {
     message: "transport applies only to a url server",
+  })
+  // OAuth rides the HTTP request: a stdio server has no request to attach a bearer token to.
+  .refine((server) => server.oauth === undefined || server.url !== undefined, {
+    message: "oauth applies only to a url server",
+  })
+  // A static Authorization header and the auth hook would both set that header. Refuse at load
+  // rather than let one silently win over the other.
+  .refine((server) => server.oauth === undefined || !hasAuthorizationHeader(server.headers), {
+    message: "oauth and an Authorization header cannot both be set",
   });
 
 const McpServerIdSchema = z

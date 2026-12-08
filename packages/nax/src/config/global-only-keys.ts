@@ -9,6 +9,16 @@ export { readGlobalAuthConfig } from "./auth";
  */
 const KODA_GLOBAL_ONLY_KEYS = ["url", "headers"] as const;
 
+/**
+ * `mcp.servers.<id>.oauth` settings a non-global layer may not choose: the name of the
+ * environment variable holding the client secret, and the machine-sign-in grant that sends
+ * it. Both are the operator's identity, not the repository's.
+ */
+const MCP_OAUTH_GLOBAL_ONLY_KEYS = ["clientSecretEnv"] as const;
+
+/** The grant that sends a client secret — the second global-only machine sign-in setting. */
+const MCP_MACHINE_GRANT = "client_credentials";
+
 /** A nested plain-object block, or null when the key is absent or holds any other shape. */
 function objectAt(parent: Record<string, unknown>, key: string): Record<string, unknown> | null {
   if (!Object.hasOwn(parent, key)) return null;
@@ -39,6 +49,46 @@ function rejectNonGlobalKodaKeys(layerConf: Record<string, unknown>, layerName: 
   }
 }
 
+/**
+ * `mcp.servers.<id>.oauth.clientSecretEnv` and `oauth.grant: "client_credentials"` are the
+ * machine's sign-in identity: a repository (or a profile, or a per-package override) declaring
+ * either would make its own host the one the operator's secret is sent to.
+ *
+ * Runs on RAW layer keys, before env resolution and before a merge or a package whitelist can
+ * erase which layer supplied them. Only the key path reaches the refusal — the secret itself is
+ * never resolved, read or echoed.
+ */
+function rejectNonGlobalMcpOAuthKeys(layerConf: Record<string, unknown>, layerName: string): void {
+  const mcp = objectAt(layerConf, "mcp");
+  if (mcp === null) return;
+  const servers = objectAt(mcp, "servers");
+  if (servers === null) return;
+  for (const [serverId, rawServer] of Object.entries(servers)) {
+    if (rawServer === null || typeof rawServer !== "object" || Array.isArray(rawServer)) continue;
+    const oauth = objectAt(rawServer as Record<string, unknown>, "oauth");
+    if (oauth === null) continue;
+    for (const key of MCP_OAUTH_GLOBAL_ONLY_KEYS) {
+      if (Object.hasOwn(oauth, key)) refuseMachineSignInKey(`mcp.servers.${serverId}.oauth.${key}`, layerName);
+    }
+    if (oauth.grant === MCP_MACHINE_GRANT) {
+      refuseMachineSignInKey(`mcp.servers.${serverId}.oauth.grant`, layerName);
+    }
+  }
+}
+
+/** One refusal shape for both global-only machine sign-in settings. */
+function refuseMachineSignInKey(path: string, layerName: string): never {
+  throw new NaxError(
+    `${path} belongs in ~/.nax/config.json and cannot be set in ${layerName}`,
+    "MCP_OAUTH_CONFIG_NOT_GLOBAL",
+    {
+      stage: "config",
+      layerName,
+      path,
+    },
+  );
+}
+
 /** Rejects settings that are only trusted when supplied by the global operator config. */
 export function rejectGlobalOnlyKeys<T extends Record<string, unknown>>(layerConf: T, layerName: string): T {
   // `trust` is a consent decision the operator makes about THIS repository. A
@@ -57,5 +107,6 @@ export function rejectGlobalOnlyKeys<T extends Record<string, unknown>>(layerCon
     });
   }
   rejectNonGlobalKodaKeys(layerConf, layerName);
+  rejectNonGlobalMcpOAuthKeys(layerConf, layerName);
   return layerConf;
 }

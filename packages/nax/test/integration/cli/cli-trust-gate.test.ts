@@ -167,4 +167,27 @@ describe("CLI trust gate entry points", () => {
 
     expect(exitCode).toBe(0);
   }, 60_000);
+
+  test("US-012 AC-20: rejects mcp login in an untrusted current directory", async () => {
+    const { exitCode } = await runCli(["mcp", "login", "s"], projectDir);
+
+    expect(exitCode).toBe(2);
+  }, 60_000);
+
+  test("US-012 AC-23: a trusted directory answers for a server no config names", async () => {
+    writeTrustStore(projectDir);
+
+    const { exitCode, stdout, stderr } = await runCli(["mcp", "login", "nope"], projectDir);
+
+    expect(`${stdout}${stderr}`).toContain('No MCP server "nope" is configured.');
+    expect(exitCode).toBe(1);
+  }, 60_000);
+
+  test("US-012 AC-21: logout with no stored session says so and exits 0", async () => {
+    // No trust store entry: logout is local, so it runs from an untrusted directory too.
+    const { exitCode, stdout } = await runCli(["mcp", "logout", "s"], projectDir);
+
+    expect(stdout).toContain("No stored sign-in for s.");
+    expect(exitCode).toBe(0);
+  }, 60_000);
 });

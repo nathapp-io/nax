@@ -8,6 +8,10 @@ release may change the public API.
 
 ### Added
 
+- OAuth configuration for URL MCP servers (`grant`, `clientId`, `clientSecretEnv`, `issuer`,
+  `scope` and `callbackPort`); the MCP entry exports `McpAuthHook` and `McpUnauthorizedContext`,
+  and `createMcpPool` accepts an `auth` resolver. `McpAuthRequiredError` marks a connect failure
+  that requires the host's sign-in flow.
 - MCP prompts on the connection and pool: prompt capability discovery, prompt listing and `prompts/get`,
   with exported `McpPromptArgument`, `McpPromptInfo`, `McpPromptContent`, `McpPromptMessage`,
   `McpPromptResult` and `McpPromptAnswer` types.

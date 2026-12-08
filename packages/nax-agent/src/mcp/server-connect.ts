@@ -8,9 +8,9 @@
  * `McpConnectError` wrap for connect failures.
  */
 import { connectMcp } from "#src/mcp/connect";
-import { McpCallError, McpConnectError } from "#src/mcp/errors";
+import { McpAuthRequiredError, McpCallError, McpConnectError } from "#src/mcp/errors";
 import type { McpServerConnection } from "#src/mcp/server-types";
-import type { ConnectMcpOptions, McpTransportConfig } from "#src/mcp/types";
+import type { ConnectMcpOptions, McpAuthHook, McpTransportConfig } from "#src/mcp/types";
 
 /**
  * A `deps.connect` stub written before resources existed has no resource verbs. Production
@@ -46,6 +46,7 @@ function transportConfig(args: {
   transport?: "http" | "sse";
   headers?: Record<string, string>;
   fetch?: typeof fetch;
+  auth?: McpAuthHook;
   args: readonly string[];
   env: Record<string, string>;
 }): McpTransportConfig {
@@ -53,11 +54,13 @@ function transportConfig(args: {
     const url = args.url;
     const headers = args.headers ?? {};
     const guarded = args.fetch === undefined ? {} : { fetch: args.fetch };
+    // The hook is the url transports' credential; stdio has no HTTP request to put a token on.
+    const auth = args.auth === undefined ? {} : { auth: args.auth };
     // Only what `transport` says: an absent value is streamable HTTP, exactly as before the key
     // existed, and nothing here tries one transport and falls back to the other.
     return args.transport === "sse"
-      ? { kind: "sse", url, headers, ...guarded }
-      : { kind: "http", url, headers, ...guarded };
+      ? { kind: "sse", url, headers, ...guarded, ...auth }
+      : { kind: "http", url, headers, ...guarded, ...auth };
   }
   if (args.command === undefined) {
     throw new McpConnectError(`MCP server "${args.serverId}" sets neither command nor url`, undefined, {
@@ -94,6 +97,11 @@ export async function connectMcpServer(
     clientName?: string;
     /** A url server only: every request (stream GET and POSTs) goes through it (see `McpTransportConfig`). */
     fetch?: typeof fetch;
+    /**
+     * A url server only: the host's own per-request credential. Ignored for a stdio server, which
+     * has no HTTP request to carry a token.
+     */
+    auth?: McpAuthHook;
   },
   deps: McpServerConnectDeps = DEFAULT_DEPS,
 ): Promise<McpServerConnection> {
@@ -105,6 +113,9 @@ export async function connectMcpServer(
     clientInfo: { name: args.clientName ?? "nax-agent", version: "1" },
   };
   const shared = await deps.connect(config, opts).catch((error: unknown) => {
+    // "This server needs a sign-in" is the host's decision to make: wrapping it would bury the code
+    // and the message behind MCP_CONNECT_FAILED, which reads as an ordinary outage.
+    if (error instanceof McpAuthRequiredError) throw error;
     // #3122: hosts relay this message to readers on other machines, so the local directory is context, not text.
     throw new McpConnectError(`MCP server "${args.serverId}" failed to connect: ${String(error)}`, undefined, {
       stage: "tools",

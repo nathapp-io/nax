@@ -25,6 +25,7 @@
 import { getSafeLogger } from "#src/infra/agent-logger";
 import type { McpServerConfig } from "#src/mcp/config-types";
 import { cancellableDelay } from "#src/mcp/delay";
+import { McpAuthRequiredError } from "#src/mcp/errors";
 import { createPromptOperations, type McpPromptOperations } from "#src/mcp/pool-prompts";
 import { createResourceOperations, type McpResourceListing, type McpResourceOperations } from "#src/mcp/pool-resources";
 import { redactMcpReason } from "#src/mcp/redact";
@@ -34,6 +35,7 @@ import type {
   McpServerConnection as McpConnection,
   McpToolDescriptor,
 } from "#src/mcp/server-types";
+import type { McpAuthHook } from "#src/mcp/types";
 
 /** Connect (and tools/list) deadline. Shorter than a call: a server that cannot start in 15s will not. */
 export const MCP_CONNECT_TIMEOUT_MS = 15_000;
@@ -51,7 +53,12 @@ export const MCP_MAX_RECONNECTS = 3;
 
 export type McpServerEvent = { readonly serverId: string; readonly workdir: string; readonly at: string } & (
   | { readonly kind: "connected"; readonly pid: number | null; readonly toolCount: number }
-  | { readonly kind: "connect-failed"; readonly reason: string; readonly attempt: number }
+  | {
+      readonly kind: "connect-failed";
+      readonly reason: string;
+      readonly attempt: number;
+      readonly authRequired?: true; // only for an `McpAuthRequiredError`: a person must sign in
+    }
   | { readonly kind: "disconnected"; readonly reason: string; readonly reconnect: boolean }
   | { readonly kind: "closed" }
 );
@@ -180,6 +187,23 @@ async function attemptOf(request: AttemptRequest): Promise<Attempt> {
   }
 }
 
+/** One open's host credential, resolved at most once (a retry re-opens the same server). A resolver
+ * that throws reaches `open()`'s catch, so it is answered like a refused connect. */
+function openAuth(
+  auth: ((serverId: string, server: McpServerConfig) => McpAuthHook | undefined) | undefined,
+  serverId: string,
+  server: McpServerConfig,
+): () => McpAuthHook | undefined {
+  let hook: McpAuthHook | undefined;
+  let resolved = false;
+  return () => {
+    // A stdio server has no HTTP request to carry a token, so its resolver is never asked.
+    if (!resolved) hook = auth === undefined || server.url === undefined ? undefined : auth(serverId, server);
+    resolved = true;
+    return hook;
+  };
+}
+
 /**
  * The cached-undefined entry a failed connect leaves (spec R8), shared by every
  * key pinned by the reconnect budget: `entry()` hands it back, so the next call
@@ -204,12 +228,21 @@ export function createMcpPool(opts: {
   clientName?: string;
   /** Passed to every HTTP server's connection (see `McpTransportConfig`). Not used for stdio. */
   fetch?: typeof fetch;
+  /** A url server's host credential, resolved once per open and passed on as `McpAuthHook`. */
+  auth?: (serverId: string, server: McpServerConfig) => McpAuthHook | undefined;
 }): McpPool {
   const connectServer = opts.connectServer ?? connectMcpServer;
-  /** What the host adds to every connect: its client name, and its `fetch` for an HTTP server. */
-  const hostConnectArgs = (server: McpServerConfig): { clientName?: string; fetch?: typeof fetch } => ({
+  /**
+   * What the host adds to every connect: its client name, its `fetch` and its credential for a url
+   * server. An absent credential contributes no `auth` key at all — never `auth: undefined`.
+   */
+  const hostConnectArgs = (
+    server: McpServerConfig,
+    auth: McpAuthHook | undefined,
+  ): { clientName?: string; fetch?: typeof fetch; auth?: McpAuthHook } => ({
     ...(opts.clientName === undefined ? {} : { clientName: opts.clientName }),
     ...(server.url !== undefined && opts.fetch !== undefined ? { fetch: opts.fetch } : {}),
+    ...(auth === undefined ? {} : { auth }),
   });
   const retry = opts.retry ?? MCP_DEFAULT_RETRY;
   const controller = new AbortController();
@@ -313,11 +346,11 @@ export function createMcpPool(opts: {
   }
 
   /**
-   * A connect attempt failed: reap whatever it started, tell the pid registry
-   * the spawn is gone, and record why. Kept out of `open()` so its retry loop
-   * stays under the complexity ratchet; the order and the fields are unchanged.
+   * A connect attempt failed: reap whatever it started, tell the pid registry the spawn is gone, and
+   * record why. Answers whether the retry loop may go on: a sign-in demand stops it, and evicts the
+   * key, because the next attempt would be refused identically and a backoff would only delay it.
    */
-  async function reportConnectFailure(failed: FailedAttempt): Promise<void> {
+  async function reportConnectFailure(failed: FailedAttempt, key: string): Promise<boolean> {
     // client.ts has already closed a half-open transport; a connection it DID
     // hand back must be reaped here or its subprocess outlives the pool.
     if (failed.connection !== undefined) await failed.connection.close().catch(() => {});
@@ -327,6 +360,8 @@ export function createMcpPool(opts: {
       failed.error instanceof Error ? failed.error.message : String(failed.error),
       failed.server,
     );
+    // The same predicate `open()` stops on, read from the one error both see.
+    const authRequired = failed.error instanceof McpAuthRequiredError;
     record({
       kind: "connect-failed",
       serverId: failed.serverId,
@@ -334,6 +369,7 @@ export function createMcpPool(opts: {
       at: new Date().toISOString(),
       reason,
       attempt: failed.attempt,
+      ...(authRequired ? { authRequired: true as const } : {}),
     });
     getSafeLogger()?.warn("mcp", `[pool] ${failed.serverId} connect failed`, {
       storyId: opts.storyId,
@@ -342,6 +378,9 @@ export function createMcpPool(opts: {
       attempt: failed.attempt,
       error: reason,
     });
+    // A sign-in demand is not an outage: keep NO entry (unlike R8 below), so the next use opens again.
+    if (authRequired) entries.delete(key);
+    return authRequired;
   }
 
   async function open(serverId: string, workdir: string, token: number): Promise<Entry | undefined> {
@@ -355,6 +394,9 @@ export function createMcpPool(opts: {
     // propagates from listTools/call as a rejection instead of degrading into
     // connect-failed error-as-data.
     await opts.beforeConnect?.(workdir);
+
+    // Resolved once for this open, inside the attempt's try: a throwing resolver is a refused connect.
+    const resolveAuth = openAuth(opts.auth, serverId, server);
 
     for (let attempt = 1; attempt <= retry.maxAttempts && !signal.aborted; attempt++) {
       // Declared above the try so the catch can tell "connect failed" — where
@@ -374,7 +416,7 @@ export function createMcpPool(opts: {
           // picks a transport on a server's behalf.
           transport: server.transport,
           headers: server.headers,
-          ...hostConnectArgs(server),
+          ...hostConnectArgs(server, resolveAuth()),
           args: server.args,
           env: server.env,
           connectTimeoutMs: MCP_CONNECT_TIMEOUT_MS,
@@ -414,7 +456,8 @@ export function createMcpPool(opts: {
         // would resurrect the dead connection.
         return { connection: connected, tools, pid };
       } catch (error) {
-        await reportConnectFailure({ serverId, workdir, server, attempt, error, connection, registration, spawnedPid });
+        const failed = { serverId, workdir, server, attempt, error, connection, registration, spawnedPid };
+        if (await reportConnectFailure(failed, key)) return undefined;
         if (attempt < retry.maxAttempts && retry.baseDelayMs > 0 && !signal.aborted) {
           await cancellableDelay(retry.baseDelayMs * attempt, signal).catch(() => {});
         }

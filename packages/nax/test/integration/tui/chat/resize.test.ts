@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { cleanupTempDir, makeTempDir, waitForAsyncCondition as until } from "@test/helpers";
@@ -40,6 +40,60 @@ function capability(): string | undefined {
   }
 }
 
+/** What the teardown net needs: how to kill one server, and how to drop its temp dir. */
+interface OwnershipDeps {
+  readonly killServer: (socket: string) => void;
+  readonly cleanupDir: (dir: string) => void;
+}
+
+/** Every tmux server this file started and a case has not disposed yet. */
+interface Ownership {
+  /** Remember a server, so teardown can take it down if the case cannot. */
+  own(socket: string, dir: string): void;
+  /** The case disposed it itself, with its own assertions; teardown has nothing left to do. */
+  release(socket: string): void;
+  /** Take down every server still owned. Idempotent, and one failure does not stop the rest. */
+  disposeAll(): void;
+}
+
+function makeOwnership(deps: OwnershipDeps): Ownership {
+  const owned = new Map<string, string>();
+  return {
+    own(socket: string, dir: string): void {
+      owned.set(socket, dir);
+    },
+    release(socket: string): void {
+      owned.delete(socket);
+    },
+    disposeAll(): void {
+      // Snapshot first: `killServer` throwing must not skip the entries behind it, and the map is
+      // emptied as we go so a second call (the file's `afterAll`) has nothing left to do.
+      for (const [socket, dir] of [...owned]) {
+        owned.delete(socket);
+        try {
+          deps.killServer(socket);
+        } catch {
+          // A server that is already gone is exactly the state this net exists to reach.
+        }
+        deps.cleanupDir(dir);
+      }
+    },
+  };
+}
+
+const ownership = makeOwnership({
+  killServer: (socket) => {
+    Bun.spawnSync([TMUX ?? "tmux", "-S", socket, "kill-server"], { stdout: "pipe", stderr: "pipe", timeout: 2_000 });
+  },
+  cleanupDir: (dir) => {
+    cleanupTempDir(dir);
+  },
+});
+
+/** Run the net after every case, and once more when the file ends. */
+afterEach(() => ownership.disposeAll());
+afterAll(() => ownership.disposeAll());
+
 function disposeOwnedServer(socket: string, dir: string): void {
   Bun.spawnSync([TMUX ?? "tmux", "-S", socket, "kill-server"], { stdout: "pipe", stderr: "pipe", timeout: 2_000 });
   const probe = Bun.spawnSync([TMUX ?? "tmux", "-S", socket, "has-session"], {
@@ -50,10 +104,58 @@ function disposeOwnedServer(socket: string, dir: string): void {
   expect(probe.exitCode).not.toBe(0);
   cleanupTempDir(dir);
   expect(existsSync(dir)).toBe(false);
+  // Released last, on purpose: an assertion above failing must leave the net with the server to
+  // take down, which is the whole reason it exists.
+  ownership.release(socket);
 }
 
 const skip = capability();
 if (skip) console.info(`SKIP chat layout real PTY: ${skip}`);
+
+/**
+ * The file's own teardown net: what a case could not clean up itself.
+ *
+ * `kill-server` in a case's `finally` covers every exit the case reaches, but not the one this file
+ * cannot reach: a reaped case (its wall-clock budget) never runs that `finally`, so its tmux server
+ * and the fixture panes under it survive the file. Bun kills such a leftover when the runner exits
+ * and reports it as a dangling process instead of the timeout that caused it, which is how this gate
+ * finding read.
+ */
+describe("the file's own teardown net", () => {
+  test("disposes every server that was not released, and each one once", () => {
+    const killed: string[] = [];
+    const cleaned: string[] = [];
+    const ownership = makeOwnership({
+      killServer: (socket) => killed.push(socket),
+      cleanupDir: (dir) => cleaned.push(dir),
+    });
+    ownership.own("a.sock", "a-dir");
+    ownership.own("b.sock", "b-dir");
+    ownership.release("a.sock");
+
+    ownership.disposeAll();
+    ownership.disposeAll();
+
+    expect({ killed, cleaned }).toEqual({ killed: ["b.sock"], cleaned: ["b-dir"] });
+  });
+
+  test("a server that is already gone does not stop the rest being disposed", () => {
+    const killed: string[] = [];
+    const ownership = makeOwnership({
+      killServer: (socket) => {
+        if (socket === "gone.sock") throw new Error("no server running on that socket");
+        killed.push(socket);
+      },
+      cleanupDir: () => {},
+    });
+    ownership.own("gone.sock", "gone-dir");
+    ownership.own("live.sock", "live-dir");
+
+    ownership.disposeAll();
+
+    expect(killed).toEqual(["live.sock"]);
+  });
+});
 
 describe("source renderChat physical resize", () => {
   test.skipIf(Boolean(skip))(
@@ -62,6 +164,7 @@ describe("source renderChat physical resize", () => {
       const dir = makeTempDir("p-");
       const socket = join(dir, "tmux.sock");
       const control = join(dir, "control.sock");
+      ownership.own(socket, dir);
       await expect(
         (async () => {
           try {
@@ -83,6 +186,7 @@ describe("source renderChat physical resize", () => {
       const socket = join(dir, "tmux.sock");
       const control = join(dir, "control.sock");
       const referenceControl = join(dir, "reference.sock");
+      ownership.own(socket, dir);
       const call = async (path = "/state", reference = false) => {
         const response = await fetch(`http://localhost${path}`, {
           unix: reference ? referenceControl : control,

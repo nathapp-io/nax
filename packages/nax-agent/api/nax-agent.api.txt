@@ -1244,6 +1244,8 @@ MCP_DEFAULT_RETRY
 MCP_DEFAULT_TIMEOUT_MS
 MCP_MAX_RECONNECTS
 MCP_SERVER_ID_RE
+type McpAuthHook
+McpAuthRequiredError
 McpCallError
 type McpCallOptions
 type McpCallResult
@@ -1274,6 +1276,7 @@ McpStageSchema
 type McpToolDescriptor
 type McpToolInfo
 type McpTransportConfig
+type McpUnauthorizedContext
 type McpWithheldEntry
 type WithheldTool
 applyLock

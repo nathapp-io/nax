@@ -46,6 +46,17 @@ function headerSecrets(headers: Record<string, string>): string[] {
 }
 
 /**
+ * The client secret a `client_credentials` server signs in with: the config names the environment
+ * variable and never holds the value, so it is read here, at redaction time. A variable that is
+ * unset contributes nothing — there is no secret to hide, and `""` would redact every position.
+ */
+function clientSecret(server: McpServerConfig): string[] {
+  const name = server.oauth?.clientSecretEnv;
+  if (name === undefined) return [];
+  return secretForms(process.env[name] ?? "");
+}
+
+/**
  * A url safe to print: scheme, host and path stay (the operator needs to know
  * which endpoint), while credentials and the fragment are dropped and every
  * query value becomes `***`. An unparseable url is not echoed at all.
@@ -63,13 +74,19 @@ export function redactMcpUrl(rawUrl: string): string {
 
 /**
  * Error text with a server's secret parts replaced by `***`. The secrets are the
- * url's username and password, every non-empty query value, the fragment, and
- * each header value (plus its long whitespace-separated tokens), in raw, decoded
- * and encoded forms. Redacted by part, never by matching the whole configured
- * string: an error usually quotes a fragment of the url, not all of it.
+ * url's username and password, every non-empty query value, the fragment,
+ * each header value (plus its long whitespace-separated tokens), and the value
+ * of the environment variable a `client_credentials` server's
+ * `oauth.clientSecretEnv` names, in raw, decoded and encoded forms. Redacted by
+ * part, never by matching the whole configured string: an error usually quotes a
+ * fragment of the url, not all of it.
  */
 export function redactMcpReason(text: string, server: McpServerConfig): string {
-  const secrets = [...(server.url === undefined ? [] : urlSecrets(server.url)), ...headerSecrets(server.headers ?? {})];
+  const secrets = [
+    ...(server.url === undefined ? [] : urlSecrets(server.url)),
+    ...headerSecrets(server.headers ?? {}),
+    ...clientSecret(server),
+  ];
   // Longest first, so a secret that contains another is replaced whole.
   const ordered = [...new Set(secrets.filter((secret) => secret !== ""))].sort((a, b) => b.length - a.length);
   return ordered.reduce((out, secret) => out.replaceAll(secret, REDACTED), text);

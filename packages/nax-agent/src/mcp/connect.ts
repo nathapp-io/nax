@@ -34,7 +34,7 @@ import { Client, ProtocolError, SdkError, SdkErrorCode } from "@modelcontextprot
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv";
 import { ListToolsResultSchema, ToolSchema } from "@modelcontextprotocol/core";
 import { z } from "zod";
-import { McpCallError, McpConnectError } from "#src/mcp/errors";
+import { McpAuthRequiredError, McpCallError, McpConnectError } from "#src/mcp/errors";
 import { toPromptContent } from "#src/mcp/prompt-content";
 import { resultText } from "#src/mcp/result-text";
 import { waitForStdioExit } from "#src/mcp/stdio-close";
@@ -62,6 +62,8 @@ const METHOD_NOT_FOUND = -32601;
 type Raw = Readonly<Record<string, unknown>>;
 const isRaw = (v: unknown): v is Raw => typeof v === "object" && v !== null && !Array.isArray(v);
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+/** How far a failure's cause chain is walked: a cycle, or a pathologically long chain, stops here. */
+const CAUSE_CHAIN_LIMIT = 10;
 
 /** Waits for `promise` at most `ms`; the timer is cleared, so nothing keeps the process alive. */
 async function within(promise: Promise<unknown>, ms: number): Promise<void> {
@@ -262,11 +264,50 @@ async function listAll(
   return { tools, definitions };
 }
 
-function connectFailure(error: unknown, deadline: AbortSignal, opts: ConnectMcpOptions, handle: TransportHandle) {
+/**
+ * The error behind `error`, as nax chains it: a wrapped original lives in `context.cause` (what
+ * `connectFailure` and `connectMcpServer` set), and anything else in the runtime's own `cause`.
+ */
+function causeOf(error: unknown): unknown {
+  if (typeof error !== "object" || error === null) return undefined;
+  const wrapped = error as { context?: unknown; cause?: unknown };
+  if (isRaw(wrapped.context) && wrapped.context.cause !== undefined) return wrapped.context.cause;
+  return wrapped.cause;
+}
+
+/** `error` and everything its cause chain reaches, the deepest last. A cycle stops the walk. */
+function causeChain(error: unknown): readonly unknown[] {
+  const chain: unknown[] = [error];
+  let current = error;
+  for (let hop = 0; hop < CAUSE_CHAIN_LIMIT; hop++) {
+    current = causeOf(current);
+    if (current === undefined || current === null || chain.includes(current)) break;
+    chain.push(current);
+  }
+  return chain;
+}
+
+/** The auth-required failure `error` carries, if any: the SDK wraps its own transport errors. */
+function authRequiredIn(error: unknown): McpAuthRequiredError | undefined {
+  return causeChain(error).find((link): link is McpAuthRequiredError => link instanceof McpAuthRequiredError);
+}
+
+function connectFailure(
+  error: unknown,
+  deadline: AbortSignal,
+  opts: ConnectMcpOptions,
+  handle: TransportHandle,
+): McpAuthRequiredError | McpConnectError {
+  // "This server needs a sign-in" is a decision the host acts on, not a failed connect: rethrown as
+  // is, so the caller's `instanceof` check and its message reach it unchanged.
+  const authRequired = authRequiredIn(error);
+  if (authRequired !== undefined) return authRequired;
   const timedOut = deadline.aborted || (error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout);
   const reason = timedOut ? `timed out after ${opts.timeoutMs} ms` : messageOf(error);
   const tail = handle.stderrTail().trim();
-  return new McpConnectError(`MCP connect failed: ${reason}`, tail === "" ? undefined : tail);
+  // The original error is kept in the context, as `connectMcpServer` keeps its own: the message is
+  // rendered for a reader, and the wires behind it (a protocol error's code, a stack) stay reachable.
+  return new McpConnectError(`MCP connect failed: ${reason}`, tail === "" ? undefined : tail, { cause: error });
 }
 
 function createHandle(config: McpTransportConfig): TransportHandle {

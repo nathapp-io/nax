@@ -1052,6 +1052,28 @@ mcpCmd
     await runMcpLockCommand(process.cwd(), { global: options.global === true });
   });
 
+mcpCmd
+  .command("login <id>")
+  .description("Sign in to a url MCP server in the browser")
+  .action(async (serverId: string) => {
+    // The server's url comes from repository config and signing in then connects
+    // to it, so the working directory is gated — and the module imported — after.
+    await runTrustGate(process.cwd());
+    const { runMcpLoginCommand } = await import("../src/cli/mcp-login");
+    await runMcpLoginCommand(process.cwd(), serverId);
+  });
+
+mcpCmd
+  .command("logout <id>")
+  .description("Forget the stored sign-in for an MCP server")
+  .action(async (serverId: string) => {
+    // No trust gate and no config: the session is global and deleting it is local,
+    // so this runs from any directory. Revoking it at the authorization server is
+    // out of scope — the local entry is the only thing removed.
+    const { runMcpLogoutCommand } = await import("../src/cli/mcp-login");
+    await runMcpLogoutCommand(serverId);
+  });
+
 // ── routing ──────────────────────────────────────────
 const routingCmd = program.command("routing").description("Routing calibration helpers");
 

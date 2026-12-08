@@ -95,6 +95,7 @@ export {
   USAGE_EXIT,
 } from "./confined";
 export { answeringStdin } from "./confirm-stdin";
+export { withConsoleCapture } from "./console-capture";
 export { makeContextBundle, makeContextManifest } from "./context-bundle";
 export { type MockContextOrchestrator, makeContextOrchestrator } from "./context-orchestrator";
 export { withDepsRestore } from "./deps";
@@ -106,6 +107,15 @@ export type { FakeAgentManagerOptions } from "./fake-agent-manager";
 export { fakeAgentManager } from "./fake-agent-manager";
 export type { FakeClock } from "./fake-clock";
 export { fakeTimers, makeFakeClock } from "./fake-clock";
+export {
+  FAKE_OAUTH_TOOL,
+  type FakeOAuthRegistration,
+  type FakeOAuthRequest,
+  type FakeOAuthServer,
+  type FakeOAuthServerOptions,
+  type FakeOAuthTokenRequest,
+  fakeOAuthServer,
+} from "./fake-oauth-server";
 export type { FakeRunMemory, FakeRunMemoryOptions } from "./fake-run-memory";
 export { FAKE_MEMORY_PROVIDER, makeFakeMemoryHost, makeFakeRunMemory } from "./fake-run-memory";
 export { makeFinalizeAdvisor, wireFinalize } from "./finalize";

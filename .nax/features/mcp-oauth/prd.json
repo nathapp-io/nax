@@ -1,0 +1,899 @@
+{
+  "project": "nax-monorepo",
+  "feature": "mcp-oauth",
+  "branchName": "feat/mcp-oauth",
+  "createdAt": "2026-12-07T11:10:49.056Z",
+  "updatedAt": "2026-12-07T16:12:07.732Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "The `oauth` server config block",
+      "description": "**Goal** — Add the optional strict oauth block to McpServerSchema and McpServerConfig.\n\n**Motivation** — An embedding host whose sign-in runs elsewhere (a server-side web flow with its own secret store, and a headless worker that only needs a current token) has no way to supply a token per request.\n\n**Approach** — A url server may carry an `oauth` block:\n| key | meaning |\n|:--|:--|\n| `grant` | `\"authorization_code\"` (default, filled by the schema) or `\"client_credentials\"` |\n| `clientId` | a pre-registered client id; absent means dynamic registration at `nax mcp login` |\n| `clientSecretEnv` | `client_credentials` only: the NAME of an environment variable holding the client secret |\n| `issuer` | `client_credentials` only: the authorization server's issuer URL; the secret is sent only to it |\n| `scope` | the scope requested at sign-in and for client credentials |\n| `callbackPort` | `authorization_code` only: a fixed loopback port (integer 1-65535) for the sign-in redirect |\n\nSchema rules (`McpServerSchema`, still `.strict()`; the `oauth` object is `.strict()` too):\n- `oauth` on a `command` server: refused, message `oauth applies only to a url server`.\n- `grant: \"client_credentials\"` without `clientId`, `clientSecretEnv` or `issuer`: refused, message `client_credentials needs clientId, clientSecretEnv and issuer`.\n- `clientSecretEnv` or `issuer` with `grant: \"authorization_code\"`: refused, message `clientSecretEnv and issuer apply only to client_credentials` (sign-in clients are public clients with PKCE).\n- `callbackPort` with `grant: \"client_credentials\"`: refused, message `callbackPort applies only to authorization_code`.\n- `oauth` together with an `Authorization` key in `headers`, compared case-insensitively: refused, message `oauth and an Authorization header cannot both be set`.\n- A url server with no `oauth` block keeps interactive sign-in available (dynamic registration, the server's default scope, an ephemeral port); this is how a Claude Code catalog HTTP server signs in.\n\n**Scope** — In: packages/nax-agent/src/mcp/config-schema.ts, config-types.ts and additive parse cases in test/unit/mcp/config-schema.test.ts; the existing cases keep their assertions. Out: transport hooks (US-002), global-layer policy (US-004/005), providers (US-007/008/009), and OAuth for stdio (command) MCP servers.\n\n**Interface** — `McpServerConfig` adds:\n```ts\noauth?: { grant: \"authorization_code\" | \"client_credentials\"; clientId?: string; clientSecretEnv?: string; issuer?: string; scope?: string; callbackPort?: number }\n```\nThe oauth block is configuration only: it reaches the connection solely through nax's createNaxMcpAuth in US-008/009.",
+      "acceptanceCriteria": [
+        "[unit] parseMcpConfig({ servers: { s: { url: \"https://x.test/mcp\", oauth: { clientId: \"abc\", scope: \"read\", callbackPort: 33418 } } } }) returns config.servers.s.oauth equal to { grant: \"authorization_code\", clientId: \"abc\", scope: \"read\", callbackPort: 33418 }.",
+        "[unit] parseMcpConfig with oauth: {} on a url server returns oauth.grant equal to \"authorization_code\".",
+        "[unit] parseMcpConfig with oauth: { grant: \"client_credentials\", clientId: \"c\", clientSecretEnv: \"S\", issuer: \"https://as.test\" } on a url server returns those four values.",
+        "[unit] parseMcpConfig with oauth: { grant: \"client_credentials\", clientId: \"c\", clientSecretEnv: \"S\" } returns an error containing client_credentials needs clientId, clientSecretEnv and issuer.",
+        "[unit] parseMcpConfig with oauth: { grant: \"client_credentials\", clientSecretEnv: \"S\", issuer: \"https://as.test\" } returns an error containing client_credentials needs clientId, clientSecretEnv and issuer.",
+        "[unit] parseMcpConfig with oauth: { clientId: \"c\", clientSecretEnv: \"S\" } (grant defaulting to authorization_code) returns an error containing clientSecretEnv and issuer apply only to client_credentials.",
+        "[unit] parseMcpConfig with oauth: { grant: \"client_credentials\", clientId: \"c\", clientSecretEnv: \"S\", issuer: \"https://as.test\", callbackPort: 33418 } returns an error containing callbackPort applies only to authorization_code.",
+        "[unit] parseMcpConfig with { command: \"x\", oauth: {} } returns an error containing oauth applies only to a url server.",
+        "[unit] parseMcpConfig with a url server setting oauth: {} and headers: { authorization: \"Bearer t\" } returns an error containing oauth and an Authorization header cannot both be set.",
+        "[unit] parseMcpConfig with oauth: { clientId: \"c\", tokenUrl: \"https://x.test\" } returns ok: false.",
+        "[unit] parseMcpConfig with oauth: { callbackPort: 70000 } returns ok: false.",
+        "[unit] Given a url server without oauth or transport, parseMcpConfig returns headers {}, args [], env {}, stages [], timeoutMs 60000 and enabled true, with neither oauth nor transport present, preserving the existing server defaults and absent-key shape."
+      ],
+      "tags": [
+        "mcp",
+        "oauth",
+        "config",
+        "security"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Additive schema/type changes with strict authentication-config validation require security-isolated TDD.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax-agent/src/mcp/config-schema.ts",
+        "packages/nax-agent/src/mcp/config-types.ts",
+        "packages/nax-agent/test/unit/mcp/config-schema.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/test/unit/mcp/config-schema.test.ts",
+          "reason": "gains the `oauth` parse cases of US-001; the existing cases keep their assertions."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "38cdaf1b821eedd74575cc9118d6c2007c764045"
+    },
+    {
+      "id": "US-002",
+      "title": "The token hook in the connection layer",
+      "description": "**Goal** — Expose an SDK-free per-request auth hook for HTTP/SSE connections and preserve authentication error identity through both connection layers.\n\n**Motivation** — An embedding host whose sign-in runs elsewhere (a server-side web flow with its own secret store, and a headless worker that only needs a current token) has no way to supply a token per request.\n\n**Approach** — The MCP SDK v2 client (`@modelcontextprotocol/client` 2.4.0, already a dependency of nax-agent and nax) implements protected-resource and authorization-server discovery, dynamic client registration, PKCE, the code and refresh exchanges, and client credentials (`ClientCredentialsProvider`). Verified behaviour of its transports with a minimal `authProvider` `{ token(), onUnauthorized?(ctx) }`:\n- `token()` is read before every request (streamable HTTP POST/GET/DELETE, SSE stream GET and POSTs) and sent as `Authorization: Bearer <token>`; an `undefined` token sends no `Authorization` header.\n- on a 401 the transport awaits `onUnauthorized(ctx)` and retries the request once; a second 401 throws.\n- an error thrown from `onUnauthorized` comes out of `client.connect` as the same object.\n- the SDK's own `ctx.fetchFn` wraps the transport's `requestInit`, so it carries the server's static headers; nax never hands it on.\n- a 403 `insufficient_scope` makes streamable HTTP throw `InsufficientScopeError`; SSE has no such branch.\n- the SDK refuses a token endpoint that is neither https nor a loopback host, so tests run their fake authorization server on `127.0.0.1`.\n\n`httpHandle` / `sseHandle` (`packages/nax-agent/src/mcp/transport.ts`). Target: when `config.auth` is set, the SDK transport gets `authProvider: { token, onUnauthorized }` adapted from the hook, the adapted `onUnauthorized` handing the hook `{ response, serverUrl, fetch: config.fetch ?? the global fetch }`. No `auth`: no `authProvider`.\n\n`connectFailure` (`packages/nax-agent/src/mcp/connect.ts`). Baseline: `new McpConnectError(\"MCP connect failed: ...\", tail)` with no cause. Target: an `McpAuthRequiredError` found in the failure's cause chain is rethrown as is; every other failure keeps its message and puts the original error in `context.cause`.\n\nThe cause chain: an error's `context.cause` and its `cause`, followed repeatedly. nax-agent's `connectFailure` puts the original error in `context.cause` of the `McpConnectError` it builds, as `connectMcpServer` already does for the error it wraps.\n\n`connectMcpServer` args and `transportConfig` (`packages/nax-agent/src/mcp/server-connect.ts`). Target: args gain `auth?: McpAuthHook`, set on both url kinds and ignored for stdio; an `McpAuthRequiredError` from `deps.connect` is rethrown as is instead of being wrapped.\n\nnax-agent's `httpServer()` and `sseServer()` (`packages/nax-agent/test/helpers/mcp-servers.ts`) gain an option `requireBearer?: string`: a request whose `Authorization` is not `Bearer <value>` gets 401 with `WWW-Authenticate: Bearer resource_metadata=\"<origin>/.well-known/oauth-protected-resource\"`. Without it both behave as today.\n\n**Scope** — In: types.ts, transport.ts, errors.ts, connect.ts, server-connect.ts, mcp/index.ts; new connect-auth tests; additive server-connect tests and fixture option. Out: oauth interpretation/providers (US-007/008/009), pool retry policy (US-003), and Embedding hosts' own sign-in flows and secret stores (they implement `McpAuthHook`). The transport config itself stays oauth-free. The public.test.ts exact runtime export-name list gains only McpAuthRequiredError. Regenerate api/nax-agent.api.txt with bun run api:update: the mcp subpath section gains McpAuthRequiredError, type McpAuthHook and type McpUnauthorizedContext; no other line changes. Existing tests keep their assertions.\n\n**Interface** — Both http and sse variants of McpTransportConfig also carry `readonly auth?: McpAuthHook`. New exported types:\n```ts\nexport interface McpUnauthorizedContext {\n  readonly response: Response;   // the 401\n  readonly serverUrl: URL;\n  readonly fetch: typeof fetch;  // the connection's injected fetch, else the global fetch; never the server's static headers\n}\nexport interface McpAuthHook {\n  token(): Promise<string | undefined>;\n  onUnauthorized?(ctx: McpUnauthorizedContext): Promise<void>;\n}\n```\n`McpAuthRequiredError` (new, `packages/nax-agent/src/mcp/errors.ts`): `extends NaxError`, code `MCP_AUTH_REQUIRED`, constructor `(message: string, context?: Record<string, unknown>)`; exported from `@nathapp/nax-agent/mcp`.",
+      "acceptanceCriteria": [
+        "[unit] connectMcp({ kind: \"http\", url, headers: {}, auth }) against httpServer({ requireBearer: \"tok-1\" }), with auth.token resolving \"tok-1\", connects.",
+        "[unit] Every request recorded for that HTTP connection carries authorization Bearer tok-1.",
+        "[unit] connectMcp({ kind: \"sse\", url, headers: {}, auth }) against sseServer({ requireBearer: \"tok-1\" }), with auth.token resolving \"tok-1\", connects.",
+        "[unit] The SSE stream GET and every POST recorded for that connection carry authorization Bearer tok-1.",
+        "[unit] connectMcp with an http config whose auth.token resolves undefined, against httpServer(), connects.",
+        "[unit] No request recorded for that undefined-token connection carries an authorization header.",
+        "[unit] Against httpServer({ requireBearer: \"good\" }), a hook whose token resolves \"bad\" until its onUnauthorized has run and \"good\" afterwards connects.",
+        "[unit] onUnauthorized is called exactly once for that bad-to-good token connection.",
+        "[unit] The context that onUnauthorized receives on that 401 has response.status 401.",
+        "[unit] The context that onUnauthorized receives on that 401 has serverUrl.href equal to the config's url.",
+        "[unit] When the http config carries a fetch, a request made through the onUnauthorized context's fetch goes through that injected fetch.",
+        "[unit] With config headers: { \"X-Api-Key\": \"k1\" }, a request made through the onUnauthorized context's fetch to a recording endpoint carries no x-api-key header.",
+        "[unit] When onUnauthorized rejects with new McpAuthRequiredError(\"needs sign-in: run nax mcp login s\"), connectMcp rejects with an McpAuthRequiredError whose message is needs sign-in: run nax mcp login s.",
+        "[unit] When auth.token rejects with new Error(\"boom-7\"), connectMcp rejects with an McpConnectError whose message starts MCP connect failed:.",
+        "[unit] That McpConnectError has context.cause equal to the boom-7 error.",
+        "[unit] connectMcpServer with url, transport: \"sse\" and an auth hook calls its deps.connect with a config whose kind is \"sse\" and whose auth is that hook.",
+        "[unit] connectMcpServer with url, no transport, and an auth hook calls its deps.connect with a config whose kind is \"http\" and whose auth is that hook.",
+        "[unit] connectMcpServer with command and an auth hook calls its deps.connect with a stdio config that has no auth key.",
+        "[unit] When deps.connect rejects with an McpAuthRequiredError, connectMcpServer rejects with that same error instance.",
+        "[unit] McpAuthRequiredError imported from @nathapp/nax-agent/mcp is an instance of NaxError with code MCP_AUTH_REQUIRED.",
+        "[unit] Given an unprotected httpServer() or sseServer() connection with headers { \"X-Api-Key\": \"k1\" } and no auth hook, every recorded request retains x-api-key k1, preserving existing static-header transport behavior."
+      ],
+      "tags": [
+        "mcp",
+        "oauth",
+        "transport",
+        "public-api",
+        "security"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Cross-layer HTTP/SSE token adaptation, header isolation and error identity form a security-sensitive public contract.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax-agent/src/mcp/transport.ts",
+        "packages/nax-agent/src/mcp/connect.ts",
+        "packages/nax-agent/src/mcp/server-connect.ts",
+        "packages/nax-agent/test/unit/mcp/transport-fetch.test.ts",
+        "packages/nax-agent/test/unit/mcp/connect-sse.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax-agent/test/unit/mcp/connect-auth.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/test/helpers/mcp-servers.ts",
+          "reason": "`httpServer()` and `sseServer()` gain the `requireBearer` option described in Design; without it both behave as today."
+        },
+        {
+          "path": "packages/nax-agent/test/unit/mcp/server-connect.test.ts",
+          "reason": "gains the `auth` mapping and pass-through cases of US-002; the existing cases keep their assertions."
+        },
+        {
+          "path": "packages/nax-agent/test/unit/mcp/public.test.ts",
+          "reason": "its exact export-name list for the mcp subpath gains `McpAuthRequiredError`; nothing else in the list changes."
+        },
+        {
+          "path": "packages/nax-agent/api/nax-agent.api.txt",
+          "reason": "regenerated with bun run api:update: the mcp subpath section gains `McpAuthRequiredError`, `type McpAuthHook` and `type McpUnauthorizedContext`; no other line changes."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "7993b4c6bf053be49b74b00788634d09d99b5c39"
+    },
+    {
+      "id": "US-003",
+      "title": "The pool's auth resolver and sign-in failures",
+      "description": "**Goal** — Resolve auth per url-server open and make sign-in-required failures immediate, observable and retryable on the next use.\n\n**Motivation** — An embedding host whose sign-in runs elsewhere (a server-side web flow with its own secret store, and a headless worker that only needs a current token) has no way to supply a token per request.\n\n**Approach** — `McpServerEvent` `connect-failed` (`packages/nax-agent/src/mcp/pool.ts`). Target: adds `readonly authRequired?: true`, present only for an `McpAuthRequiredError` failure.\n\n`createMcpPool` options and `open()` (`packages/nax-agent/src/mcp/pool.ts`). Target: option `auth?: (serverId: string, server: McpServerConfig) => McpAuthHook | undefined`, called per open for url servers only, its result passed as `auth` to `connectServer`. A connect that rejects with `McpAuthRequiredError` records `connect-failed` with the error's message (through `redactMcpReason`) and `authRequired: true`, skips the remaining attempts and their backoff, and leaves no cached entry, so the next `listTools`/`call` for that (server, workdir) opens again. Every other failure keeps the \"Spec R8\" caching.\n\nUS-003 consumes `McpAuthHook` and `McpAuthRequiredError` from US-002: its ACs pass a hook through the resolver into a stub `connectServer`, and make the stub reject with `McpAuthRequiredError`. Keep pending-open promise memoization so concurrent callers share one open. Keep PID and transport cleanup, trust-gate propagation and ordinary reconnect semantics unchanged; catch resolver failures as connect failures too.\n\n**Scope** — In: shared pool options, connection args, event typing, auth-failure eviction and new pool-auth tests; pool-retry.test.ts may gain an ordinary-failure caching case, and the existing cases keep their assertions. Out: transport adaptation (US-002), token store/provider behavior (US-006/007/008/009), nax CLI lock preservation (US-012).\n\n**Interface** — `auth?: (serverId: string, server: McpServerConfig) => McpAuthHook | undefined`; connect-failed events add `readonly authRequired?: true`.",
+      "acceptanceCriteria": [
+        "[unit] A pool from createMcpPool with url server s, an auth resolver returning hook h, and a stub connectServer, asked for s's tools, calls the resolver once with \"s\" and the server config.",
+        "[unit] In that pool the stub connectServer receives auth equal to h.",
+        "[unit] With a command server s and an auth resolver, asking for s's tools never calls the resolver.",
+        "[unit] With a command server s and an auth resolver, the stub's arguments have no auth key.",
+        "[unit] With a url server and an auth resolver returning undefined, the stub's arguments have no auth key.",
+        "[unit] With retry: { maxAttempts: 3, baseDelayMs: 2000 } and a stub rejecting new McpAuthRequiredError(\"needs sign-in: run nax mcp login s\"), listTools(\"s\", workdir) settles after exactly one stub call.",
+        "[unit] After that failure the pool's events hold exactly one connect-failed event for s.",
+        "[unit] That event has attempt 1, reason needs sign-in: run nax mcp login s and authRequired true.",
+        "[unit] After that failure a second listTools(\"s\", workdir) calls the stub again (two calls in total).",
+        "[unit] When the stub rejects with McpAuthRequiredError on its first call and resolves a connection listing tool echo on its second, the second listTools(\"s\", workdir) returns a tool named echo.",
+        "[unit] After an McpAuthRequiredError connect failure, call(\"s\", workdir, \"echo\", {}, opts) calls the stub again.",
+        "[unit] With retry: { maxAttempts: 1, baseDelayMs: 0 } and a stub rejecting new Error(\"refused\"), a second listTools(\"s\", workdir) does not call the stub again (one call in total).",
+        "[unit] That connect-failed event for new Error(\"refused\") has no authRequired key.",
+        "[unit] Two concurrent listTools(\"s\", workdir) calls while the stub is pending call the stub once."
+      ],
+      "tags": [
+        "mcp",
+        "oauth",
+        "pool",
+        "security"
+      ],
+      "dependencies": [
+        "US-002"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Authentication-specific cache eviction interacts with concurrent opens, failure events, retry delays and existing lifecycle guarantees.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax-agent/src/mcp/pool.ts",
+        "packages/nax-agent/src/mcp/errors.ts",
+        "packages/nax-agent/test/unit/mcp/pool-retry.test.ts",
+        "packages/nax-agent/test/unit/mcp/pool-call.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax-agent/test/unit/mcp/pool-auth.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/test/unit/mcp/pool-retry.test.ts",
+          "reason": "may gain a case that a non-auth failure is still cached; the existing cases keep their assertions."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "c6b8e20f33493c402eae168ea3a2d2112cad0a52"
+    },
+    {
+      "id": "US-004",
+      "title": "Machine sign-in settings stay in the user's config",
+      "description": "**Goal** — Reject machine OAuth settings from every non-global configuration layer.\n\n**Motivation** — An embedding host whose sign-in runs elsewhere (a server-side web flow with its own secret store, and a headless worker that only needs a current token) has no way to supply a token per request.\n\n**Approach** — Global-only rule (user ruling 2026-12-07): `oauth.clientSecretEnv` and `oauth.grant: \"client_credentials\"` are honoured only from the global layer (`~/.nax/config.json`, `~/.nax/config.local.json`). Any other layer (project `.nax/config.json`, project `.nax/config.local.json`, a profile, a package override, CLI overrides) that sets either fails the load. And because `mcp.servers` deep-merges across layers, a non-global layer may not change `url`, `transport`, `headers` or `oauth` of a server whose global entry sets `oauth.clientSecretEnv`: that would send the global secret to a host the repository chose. `enabled`, `stages` and the other keys stay overridable. The server-override part of this rule is implemented by US-005, not this story.\n\n`rejectGlobalOnlyKeys` (`packages/nax/src/config/global-only-keys.ts`). Target: also refuses, per layer, `mcp.servers.<id>.oauth.clientSecretEnv` and `mcp.servers.<id>.oauth.grant` equal to `\"client_credentials\"`, NaxError code `MCP_OAUTH_CONFIG_NOT_GLOBAL`, message `mcp.servers.<id>.oauth.<key> belongs in ~/.nax/config.json and cannot be set in <layerName>`.\n\n`rejectGlobalOnlyKeys(layerConf, layerName)`: called for the project, project local, profile, package and CLI layers; `rejectNonGlobalKodaKeys` is the pattern for a nested global-only key. Apply this to raw layer keys before a merge or whitelist can erase provenance. Do not resolve/read a client secret to construct a config error.\n\n**Scope** — In: nested global-only guard, any necessary loader/profile call-site adjustments, new per-layer config tests; existing global-only-keys tests keep their assertions. Out: immutable global secret server endpoints (US-005), resolving environment secrets during connects (US-009), schema work (US-001).\n\n**Interface** — `rejectGlobalOnlyKeys(layerConf, layerName)` retains its existing return/throw contract; new failure code `MCP_OAUTH_CONFIG_NOT_GLOBAL` and exact per-key/per-layer message above.",
+      "acceptanceCriteria": [
+        "[unit] loadConfig with a project .nax/config.json whose mcp.servers.s.oauth.clientSecretEnv is set rejects with a NaxError of code MCP_OAUTH_CONFIG_NOT_GLOBAL.",
+        "[unit] That rejection's message is mcp.servers.s.oauth.clientSecretEnv belongs in ~/.nax/config.json and cannot be set in project.",
+        "[unit] loadConfig with a project .nax/config.json whose mcp.servers.s.oauth.grant is \"client_credentials\" rejects with message mcp.servers.s.oauth.grant belongs in ~/.nax/config.json and cannot be set in project.",
+        "[unit] loadConfig with a project .nax/config.json whose mcp.servers.s.oauth is { grant: \"authorization_code\", clientId: \"c\", scope: \"read\", callbackPort: 33418 } resolves with those values.",
+        "[unit] loadConfig with a project .nax/config.local.json setting mcp.servers.s.oauth.clientSecretEnv rejects with code MCP_OAUTH_CONFIG_NOT_GLOBAL and a message ending cannot be set in project local config.",
+        "[unit] loadConfig with a profile setting mcp.servers.s.oauth.clientSecretEnv rejects with code MCP_OAUTH_CONFIG_NOT_GLOBAL and a message ending cannot be set in profile:<name>.",
+        "[unit] Loading a package override .nax/mono/<pkg>/config.json that sets mcp.servers.s.oauth.clientSecretEnv rejects with code MCP_OAUTH_CONFIG_NOT_GLOBAL and a message ending cannot be set in package:<pkg>.",
+        "[unit] loadConfig with CLI overrides setting mcp.servers.s.oauth.grant to \"client_credentials\" rejects with code MCP_OAUTH_CONFIG_NOT_GLOBAL.",
+        "[unit] loadConfig with a global ~/.nax/config.json whose mcp.servers.s is a client_credentials server with clientSecretEnv: \"S\" resolves with oauth.clientSecretEnv equal to \"S\".",
+        "[unit] With environment variable S set to sec-9911 and a project layer setting clientSecretEnv: \"S\", neither the rejection's message nor its context holds sec-9911.",
+        "[unit] rejectGlobalOnlyKeys({ auth: { source: \"file\" } }, \"project\") still throws NaxError with code AUTH_CONFIG_NOT_GLOBAL, preserving the existing global-only auth guard alongside the new MCP guard."
+      ],
+      "tags": [
+        "mcp",
+        "oauth",
+        "config",
+        "security"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Extends an established nested guard, but protects credential provenance across untrusted configuration layers.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/config/global-only-keys.ts",
+        "packages/nax/src/config/loader.ts",
+        "packages/nax/src/config/profile.ts",
+        "packages/nax/test/unit/config/global-only-keys.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/config/mcp-oauth-global-only.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/config/global-only-keys.test.ts",
+          "reason": "may gain a case for the `mcp.servers.<id>.oauth` keys beside the koda cases; the existing cases keep their assertions."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "ef53b20e23393a4e67f1a30b1107ccfc70a6e6a7"
+    },
+    {
+      "id": "US-005",
+      "title": "A global secret server cannot be redirected",
+      "description": "**Goal** — Pin a global client-secret server's sensitive connection fields across every root/package layer and describe OAuth config keys.\n\n**Motivation** — An embedding host whose sign-in runs elsewhere (a server-side web flow with its own secret store, and a headless worker that only needs a current token) has no way to supply a token per request.\n\n**Approach** — `loadConfig` (`packages/nax/src/config/loader.ts`). Target: after every layer is merged, a server whose global entry sets `oauth.clientSecretEnv` must have the same `url`, `transport`, `headers` and `oauth` in the merged config as in the global layer; otherwise NaxError code `MCP_OAUTH_SERVER_OVERRIDDEN`, message `mcp.servers.<id> uses a client secret from ~/.nax/config.json; another layer cannot change its url, transport, headers or oauth`. The package paths (`loadConfigForWorkdir`, `loadPackageOverrideWithConfig`) never merge a package's `mcp` block (`mergePackageConfig` in `config/merge.ts` merges a fixed key list without `mcp`), but `loadConfigForWorkdir` deep-merges package profile layers; so both paths run the same check on the RAW package override and on each raw package profile layer, against the root config's server entry: any of `url`, `transport`, `headers` or `oauth` set there for such a server fails with `MCP_OAUTH_SERVER_OVERRIDDEN`.\n\nGlobal-only rule (user ruling 2026-12-07): `oauth.clientSecretEnv` and `oauth.grant: \"client_credentials\"` are honoured only from the global layer (`~/.nax/config.json`, `~/.nax/config.local.json`). Any other layer (project `.nax/config.json`, project `.nax/config.local.json`, a profile, a package override, CLI overrides) that sets either fails the load. And because `mcp.servers` deep-merges across layers, a non-global layer may not change `url`, `transport`, `headers` or `oauth` of a server whose global entry sets `oauth.clientSecretEnv`: that would send the global secret to a host the repository chose. `enabled`, `stages` and the other keys stay overridable.\n\n`FIELD_DESCRIPTIONS` (`packages/nax/src/cli/config-descriptions.ts`). Target: entries for `mcp.servers.<id>.oauth` and its six keys. Add grant, clientId, clientSecretEnv, issuer, scope and callbackPort; existing entries keep their text. Use the effective global config (global plus global local) as the root-layer baseline. Do not add mcp to mergePackageConfig's whitelist. Do not let a later layer restoring a value mask an earlier forbidden merge.\n\n**Scope** — In: loader override invariant on every merge and both package paths, config descriptions and new override tests; reuse US-004's config fixture pattern. Out: global-only-key introduction (US-004), machine grant execution (US-009), token/session storage (US-006).\n\n**Interface** — Existing `loadConfig`, `loadConfigForWorkdir` and `loadPackageOverrideWithConfig` entry points retain their interfaces and gain `MCP_OAUTH_SERVER_OVERRIDDEN` with the exact message above.",
+      "acceptanceCriteria": [
+        "[unit] Given global server s setting oauth.clientSecretEnv, loadConfig rejects with code MCP_OAUTH_SERVER_OVERRIDDEN when project .nax/config.json sets mcp.servers.s.url to another url.",
+        "[unit] That rejection's message is mcp.servers.s uses a client secret from ~/.nax/config.json; another layer cannot change its url, transport, headers or oauth.",
+        "[unit] With that global server s and a project .nax/config.json setting mcp.servers.s.headers to { \"X-Other\": \"1\" }, loadConfig rejects with code MCP_OAUTH_SERVER_OVERRIDDEN.",
+        "[unit] With that global server s and a project .nax/config.local.json setting mcp.servers.s.url to another url, loadConfig rejects with code MCP_OAUTH_SERVER_OVERRIDDEN.",
+        "[unit] With that global server s and a profile setting mcp.servers.s.url to another url, loadConfig rejects with code MCP_OAUTH_SERVER_OVERRIDDEN.",
+        "[unit] With that global server s and CLI overrides setting mcp.servers.s.url to another url, loadConfig rejects with code MCP_OAUTH_SERVER_OVERRIDDEN.",
+        "[unit] With that global server s and a package override .nax/mono/<pkg>/config.json setting mcp.servers.s.url to another url, loadConfigForWorkdir for that package rejects with code MCP_OAUTH_SERVER_OVERRIDDEN.",
+        "[unit] With that global server s and a project .nax/config.json setting mcp.servers.s.enabled to false and stages to [\"run\"], loadConfig resolves with enabled false and stages [\"run\"].",
+        "[unit] FIELD_DESCRIPTIONS has a non-empty entry for each of mcp.servers.<id>.oauth, .oauth.grant, .oauth.clientId, .oauth.clientSecretEnv, .oauth.issuer, .oauth.scope and .oauth.callbackPort.",
+        "[unit] The FIELD_DESCRIPTIONS entry for mcp.servers.<id>.oauth.clientSecretEnv says it is honoured only in global configuration: ~/.nax/config.json or ~/.nax/config.local.json."
+      ],
+      "tags": [
+        "mcp",
+        "oauth",
+        "config",
+        "security"
+      ],
+      "dependencies": [
+        "US-004"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Security invariant crosses root merges, raw package overrides and package profiles, with subtle whitelist/provenance interactions.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/config/loader.ts",
+        "packages/nax/src/config/merge.ts",
+        "packages/nax/src/cli/config-descriptions.ts",
+        "packages/nax/test/unit/config/mcp-oauth-global-only.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/config/mcp-oauth-override.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/src/cli/config-descriptions.ts",
+          "reason": "gains entries for `mcp.servers.<id>.oauth` and its keys `grant`, `clientId`, `clientSecretEnv`, `issuer`, `scope` and `callbackPort`; existing entries keep their text."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "b2b10319d2c375fe43e533318934e95105fa1e02"
+    },
+    {
+      "id": "US-006",
+      "title": "The MCP session store",
+      "description": "**Goal** — Persist one secure, URL-bound OAuth session per MCP server id in the global config directory.\n\n**Motivation** — An embedding host whose sign-in runs elsewhere (a server-side web flow with its own secret store, and a headless worker that only needs a current token) has no way to supply a token per request.\n\n**Approach** — Token store\n- File: `join(globalConfigDir(), \"credentials-mcp.json\")`. The `credentials` prefix is deliberate: nax sets `ProtectedPathsPolicy.credentialDir` to `globalConfigDir()` (`packages/nax/src/agents/nax-protected-paths.ts`), so the native read tools refuse the file (`credentialPathTest` refuses everything under `credentialDir`) and the native shell sandbox denies it (`listCredentialFiles` lists `credentials*` files in `credentialDir` when a session's sandbox is built). The ACP shell sandbox treats it exactly as it treats nax's own `~/.nax/credentials`.\n- Written with `writeFileAtomic` (`@nathapp/nax-agent/internal`) at mode 0600 into the realpath of the global config directory (created 0700 when missing), so a symlinked `~/.nax` never makes the rename cross a filesystem.\n- Shape (version 1): `{ \"version\": 1, \"servers\": { \"<id>\": McpOAuthEntry } }`. One entry per server id; an entry whose `url` differs from the server's configured url is treated as absent (a changed url means sign in again).\n- A file that does not parse, or whose `version` is not 1, reads as empty; nothing throws during a connect, and the next write replaces it.\n- Every read goes to disk, so a login or refresh written by another nax process is picked up.\n\n**Scope** — In: oauth-store.ts, oauth-store tests and nax mcp/index.ts barrel export. Out: provider state (US-007), grant/refresh logic (US-008/009), login/logout CLI (US-010/012), and A cross-process lock around token refresh or around the store file; two nax processes refreshing one rotating session at once may leave one reporting `needs sign-in`, and two concurrent writes may keep only the later one. Any change to the ACP shell sandbox floors, the native sandbox or the credential-read deny is outside this story; retain the existing credentials-prefix protection, including its next-session limitation. One sign-in per (server id, url) pair: the store keeps one entry per server id, so the same id pointing at different urls in two projects shares one entry and a login for one replaces the other.\n\n**Interface** — Target API (`packages/nax/src/mcp/oauth-store.ts`):\n```ts\nexport interface McpOAuthEntry {\n  readonly url: string;\n  readonly issuer?: string;\n  readonly clientInformation?: Record<string, unknown>; // the SDK's StoredOAuthClientInformation, as JSON\n  readonly redirectUri?: string;                         // the redirect URI the stored client registered\n  readonly tokens?: Record<string, unknown>;             // the SDK's StoredOAuthTokens, as JSON\n  readonly savedAt: string;\n}\nexport function mcpCredentialsPath(): string;\nexport function readMcpOAuthEntry(serverId: string, url: string): Promise<McpOAuthEntry | undefined>;\nexport function writeMcpOAuthEntry(serverId: string, entry: McpOAuthEntry): Promise<void>;\nexport function deleteMcpOAuthEntry(serverId: string): Promise<boolean>; // false when there was none\n```\nUse established injectable external-call seams and do not log stored values.",
+      "acceptanceCriteria": [
+        "[unit] With globalConfigDir() pointed at a temp directory, mcpCredentialsPath() returns <that dir>/credentials-mcp.json.",
+        "[unit] writeMcpOAuthEntry(\"s\", entry) with entry.url https://x.test/mcp, then readMcpOAuthEntry(\"s\", \"https://x.test/mcp\"), returns an entry with the same tokens and clientInformation.",
+        "[unit] After that write the file's mode is 0600.",
+        "[unit] After that write, readMcpOAuthEntry(\"s\", \"https://y.test/mcp\") returns undefined.",
+        "[unit] With a credentials-mcp.json holding not json, readMcpOAuthEntry(\"s\", url) resolves undefined.",
+        "[unit] With a credentials-mcp.json holding { \"version\": 2, \"servers\": {} }, readMcpOAuthEntry(\"s\", url) resolves undefined.",
+        "[unit] With a credentials-mcp.json holding not json, writeMcpOAuthEntry(\"s\", entry) succeeds and a subsequent readMcpOAuthEntry returns the entry.",
+        "[unit] With entries for s and t stored, deleteMcpOAuthEntry(\"s\") resolves true.",
+        "[unit] After deleting s from a store holding s and t, t still reads back.",
+        "[unit] After deleting s from a store holding s and t, s reads undefined.",
+        "[unit] deleteMcpOAuthEntry(\"s\") with no entry for s resolves false.",
+        "[unit] When the global config directory is a symlink to another directory, writeMcpOAuthEntry leaves credentials-mcp.json in the symlink's target directory.",
+        "[unit] When the global config directory does not exist, writeMcpOAuthEntry creates it with mode 0700."
+      ],
+      "tags": [
+        "mcp",
+        "oauth",
+        "credentials",
+        "security"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Small store module uses existing atomic-write primitives but persists credentials and enforces filesystem permissions and URL binding.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/config/paths/index.ts",
+        "packages/nax-agent/src/internal/atomic-write.ts",
+        "packages/nax/src/mcp/index.ts",
+        "packages/nax/src/agents/nax-protected-paths.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/mcp/oauth-store.ts",
+        "packages/nax/test/unit/mcp/oauth-store.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/src/mcp/index.ts",
+          "reason": "the barrel exports `oauth-store` beside the existing modules."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "d3b77d7bfeb16b6f8dcc59faa8fd4068e7493e85"
+    },
+    {
+      "id": "US-007",
+      "title": "nax's store-backed OAuth provider",
+      "description": "**Goal** — Implement the SDK OAuthClientProvider with isolated connect-mode and login-mode persistence behavior.\n\n**Motivation** — An embedding host whose sign-in runs elsewhere (a server-side web flow with its own secret store, and a headless worker that only needs a current token) has no way to supply a token per request.\n\n**Approach** — `createStoreOAuthProvider(opts)` (`packages/nax/src/mcp/oauth-provider.ts`) implements the SDK `OAuthClientProvider` for one server in one of two modes, `\"connect\"` (used inside a connection's `onUnauthorized`) and `\"login\"` (used by `nax mcp login`):\n\n| member | `connect` | `login` |\n|:--|:--|:--|\n| `redirectUrl` | the stored `redirectUri`, else `http://127.0.0.1/callback` (never navigated to) | this login's redirect URI |\n| `clientMetadata` | `client_name` `nax`, `redirect_uris` `[redirectUrl]`, `grant_types` `authorization_code`+`refresh_token`, `response_types` `code`, `token_endpoint_auth_method` `none`, `scope` when configured | same |\n| `state()` | a random value | a random value (32 bytes, base64url) kept for the callback check |\n| `clientInformation(ctx?)` | `{ client_id: oauth.clientId }` when configured, else the stored `clientInformation`; stamped with `issuer: ctx.issuer` when the SDK passes a `ctx` and the value has no `issuer` | the client `saveClientInformation` kept in memory during this login, else the configured id, else the stored `clientInformation` only when the stored `redirectUri` equals this redirect URI, else `undefined` |\n| `saveClientInformation(info)` | when `info.client_id` is the client `clientInformation()` returned (the SDK stamping an `issuer` on it): accepted, and for a stored client the stamped value is written to the store; any other client (a registration): throws `McpAuthRequiredError(needs sign-in)` | kept in memory until the login succeeds |\n| `tokens()` | the stored tokens, re-read from disk, until `invalidateCredentials` drops them for this provider's life | in memory only; starts empty, so a login always runs the browser flow |\n| `saveTokens(tokens, ctx)` | writes the entry: new tokens, `issuer` from `ctx` | kept in memory until the login succeeds |\n| `redirectToAuthorization(url)` | throws `McpAuthRequiredError(\"needs sign-in: run nax mcp login <id>\")` | calls the login's `onRedirect(url)` |\n| `saveCodeVerifier` / `codeVerifier` | in memory | in memory |\n| `saveDiscoveryState` / `discoveryState` | in memory | in memory, carried across the two `auth()` calls of one login |\n| `invalidateCredentials(scope)` | `\"tokens\"`, `\"client\"` or `\"all\"`: `tokens()` (and, for `\"client\"`/`\"all\"`, `clientInformation()`) return `undefined` for the rest of this provider's life; the store entry is not deleted | drops the in-memory value |\n\nWith these, the SDK's `auth()` on an `invalid_grant` refresh calls `invalidateCredentials(\"tokens\")`, re-runs, finds no tokens, and reaches `redirectToAuthorization`, which in `connect` mode throws the `needs sign-in` error. A refresh that fails for a transient reason (network, 5xx) also ends in `needs sign-in`; because that failure is not cached, the next use tries again.\n\nThe saveClientInformation refusal AC concerns registration of a different client, not issuer-stamping of the same returned client, which the later stamping AC explicitly accepts. Login must never use stored tokens or write partial state.\n\n**Scope** — In: oauth-provider.ts, provider-member tests, and mcp/index.ts barrel export. Out: hook wiring and discovery decisions (US-008), client-credentials grant (US-009), callback listener and success commit (US-010/011). Confidential `authorization_code` clients: a sign-in client is public (PKCE, `token_endpoint_auth_method` none); `clientSecretEnv` is refused outside `client_credentials`.\n\n**Interface** — `createStoreOAuthProvider(opts)` implements SDK `OAuthClientProvider`; its modes are `\"connect\"` and `\"login\"`, with members and algorithms specified in the table above. Consume McpOAuthEntry/readMcpOAuthEntry/writeMcpOAuthEntry from US-006 and export the provider through nax's MCP barrel; SDK types stay within nax, not the agent hook API.",
+      "acceptanceCriteria": [
+        "[unit] A connect-mode provider for s with a stored entry returns the stored tokens from tokens().",
+        "[unit] After invalidateCredentials(\"tokens\") on that provider, tokens() returns undefined.",
+        "[unit] After that tokens invalidation, readMcpOAuthEntry still returns the entry.",
+        "[unit] A connect-mode provider's redirectToAuthorization(url) throws an McpAuthRequiredError with message needs sign-in: run nax mcp login s.",
+        "[unit] Given a connect-mode provider with no configured or stored client, saveClientInformation(info) throws an McpAuthRequiredError when info would register a new client.",
+        "[unit] That rejected saveClientInformation(info) leaves the store unchanged.",
+        "[unit] A connect-mode provider's saveTokens(tokens, { issuer: \"https://as.test\" }) writes an entry for s holding those tokens and issuer https://as.test.",
+        "[unit] A connect-mode provider with no stored redirectUri has redirectUrl http://127.0.0.1/callback.",
+        "[unit] A connect-mode provider for a server with oauth.clientId: \"pre-1\" returns { client_id: \"pre-1\" } from clientInformation().",
+        "[unit] A login-mode provider returns undefined from tokens() even when the store holds tokens for s.",
+        "[unit] A login-mode provider whose redirect URI differs from the stored redirectUri returns undefined from clientInformation().",
+        "[unit] A login-mode provider's saveTokens and saveClientInformation leave the store unchanged.",
+        "[unit] A login-mode provider returns the value passed to saveDiscoveryState from a later discoveryState() call.",
+        "[unit] A login-mode provider's redirectToAuthorization(url) calls its onRedirect with that URL.",
+        "[unit] A connect-mode provider for a server with oauth.clientId: \"pre-1\" returns { client_id: \"pre-1\", issuer: \"https://as.test\" } from clientInformation({ issuer: \"https://as.test\" }).",
+        "[unit] A connect-mode provider whose stored entry holds client c-1 accepts saveClientInformation({ client_id: \"c-1\", issuer: \"https://as.test\" }) and the store's clientInformation for s then carries issuer https://as.test.",
+        "[unit] After invalidateCredentials(\"client\") on a connect-mode provider, clientInformation() returns undefined.",
+        "[unit] After invalidateCredentials(\"client\") on a connect-mode provider, tokens() returns undefined.",
+        "[unit] A login-mode provider returns from clientInformation() the client passed to its own saveClientInformation earlier in the same login."
+      ],
+      "tags": [
+        "mcp",
+        "oauth",
+        "provider",
+        "security"
+      ],
+      "dependencies": [
+        "US-006"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "New stateful OAuth provider must coordinate persistent credentials, issuer stamping, invalidation and login-only in-memory state.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/mcp/oauth-store.ts",
+        "packages/nax/src/mcp/client.ts",
+        "packages/nax/src/mcp/index.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/mcp/oauth-provider.ts",
+        "packages/nax/test/unit/mcp/oauth-provider.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/src/mcp/index.ts",
+          "reason": "the barrel also exports `oauth-provider`."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "3cae185ddf82fc13a3172b7c0ee943b0ef929213"
+    },
+    {
+      "id": "US-008",
+      "title": "Signing connections in with a stored session",
+      "description": "**Goal** — Authenticate nax's shared pool connections with disk-backed sessions, safe discovery and single-flight refresh.\n\n**Motivation** — An embedding host whose sign-in runs elsewhere (a server-side web flow with its own secret store, and a headless worker that only needs a current token) has no way to supply a token per request.\n\n**Approach** — `createNaxMcpAuth(serverId, server)` (`packages/nax/src/mcp/oauth-hook.ts`) returns the hook nax passes for each url server, through the pool's `auth` resolver in nax's `createMcpPool` wrapper (`packages/nax/src/mcp/pool.ts`), which chat, `nax run`, `nax mcp lock` and the memory provider all use:\n- `undefined` for a `command` server, and for a url server whose `headers` carry `Authorization` (any case).\n- otherwise the interactive hook: `token()` returns the stored access token for (id, url), read from the store on every call. `onUnauthorized(ctx)`:\n  1. with a stored entry holding tokens: runs the SDK `auth()` with a `connect`-mode provider and `fetchFn: ctx.fetch` (and the `resource_metadata` URL from the 401's `WWW-Authenticate` when present), which refreshes and saves. Any failure of that `auth()` call (a rejected refresh, a rejected client, a network error) is rethrown as `McpAuthRequiredError(needs sign-in)`; that failure is not cached, so a transient one recovers on the next use. Concurrent `onUnauthorized` calls on one hook share one in-flight `auth()` call, so a rotating refresh token is spent once per process.\n  2. with no stored entry: decides whether the server signs in with OAuth, through `ctx.fetch` only: its protected-resource metadata (the `resource_metadata` URL, else the RFC 9728 well-known paths) naming an authorization server, else an authorization-server metadata document at the server origin's `/.well-known/oauth-authorization-server` (servers that are their own authorization server). Either found: throws `McpAuthRequiredError(\"needs sign-in: run nax mcp login <id>\")`, with no registration, authorization or token request. Neither found (404, a network error, a 5xx, a body that is not the metadata): throws a `NaxError` with code `MCP_OAUTH_UNSUPPORTED` whose message contains `answered 401 Unauthorized and advertises no OAuth sign-in`, retried and cached like any connect failure.\n\nnax never opens a browser or listens on a port during a connect.\n\nnax `createMcpPool` wrapper (`packages/nax/src/mcp/pool.ts`). Baseline: sets `beforeConnect`, `connectServer`, `clientName` and omits them from its options type. Target: also sets `auth: createNaxMcpAuth` and omits `auth`.\n\nUS-008 consumes the `connect` mode of `createStoreOAuthProvider` (US-007) and the store (US-006). The binding dependency list is US-003, US-005; preserve that list but coordinate the provider/store branch's completion before integration rather than duplicate their implementation. The existing pool wrapper is the shared seam: ACs build it for a url server on the fake OAuth server and assert the bearer token on MCP requests. Pool listTools returns [] on a connect failure and exposes the reason through events(); it does not throw the sign-in error to that caller. For request-count assertions, count connect attempts/initialization requests rather than all HTTP requests, since discovery, SDK 401 retries and listing create additional requests. Use the pool's injected fetch or existing connector seam to exercise transient metadata/refresh failures and a second 401 after successful auth without inventing unsupported fake-server options. Export oauth-hook from mcp/index.ts. In test/unit/mcp/pool.test.ts, AC-16 pins an exact `{ kind: \"http\", url, headers }`; now compare those three fields without the auth key (for example with toMatchObject); other cases keep their assertions.\n\n**Scope** — In: interactive oauth-hook, pool auth wiring, integration tests and the complete fake OAuth fixture below. Out: ClientCredentialsProvider and scope mapping (US-009), browser/callback commands (US-010/011/012), A cross-process lock around token refresh or around the store file; two nax processes refreshing one rotating session at once may leave one reporting `needs sign-in`, and two concurrent writes may keep only the later one. Refreshing tokens before they expire on a timer; refresh happens when the server rejects the access token. Opening a browser or listening on a port from `nax run`, chat, `nax mcp lock` or the memory provider is excluded.\n\n**Interface** — `createNaxMcpAuth(serverId, server)` returns McpAuthHook or undefined. nax gets a fake authorization server plus protected MCP server on one `Bun.serve` origin (`packages/nax/test/helpers/fake-oauth-server.ts`). Skeleton:\n```ts\nexport interface FakeOAuthServer {\n  readonly mcpUrl: string;                  // http://127.0.0.1:<port>/mcp\n  readonly issuer: string;                  // http://127.0.0.1:<port>\n  /** Every request, `path` INCLUDING the query string, headers lowercased. */\n  readonly requests: readonly { method: string; path: string; headers: Record<string, string>; body?: string }[];\n  readonly registrations: readonly { redirect_uris: string[]; client_id: string }[];\n  readonly tokenRequests: readonly { grant_type: string; client_id?: string; client_secret?: string }[];\n  /** A complete store entry for `mcpUrl`: a registered client whose clientInformation carries `issuer`, the entry's\n   *  `issuer`, and a valid token pair with token_type \"Bearer\". */\n  seedEntry(): McpOAuthEntry;\n  expireAccessTokens(): void;               // every access token issued so far is rejected from now on\n  close(): Promise<void>;\n}\nexport async function fakeOAuthServer(opts: {\n  dynamicRegistration?: boolean;            // default true: POST /register answers a client_id\n  preRegistered?: { clientId: string; clientSecret?: string };\n  rejectRefresh?: boolean;                  // refresh_token grant answers 400 invalid_grant\n  authorizeError?: string;                  // GET /authorize redirects with error=<value>\n  advertiseOAuth?: boolean;                 // default true; false: 401 and every /.well-known/ path answers 404\n  protectedResourceMetadata?: boolean;      // default true; false: only the protected-resource paths answer 404\n  rejectCodeExchange?: boolean;             // authorization_code grant answers 400 invalid_grant\n  insufficientScope?: string;               // /mcp answers 403 WWW-Authenticate error=\"insufficient_scope\", scope=\"<value>\"\n} = {}): Promise<FakeOAuthServer> {\n  // Bun.serve on 127.0.0.1 port 0. Routes:\n  //   GET  /.well-known/oauth-protected-resource[/mcp] -> { resource: mcpUrl, authorization_servers: [issuer] }\n  //   GET  /.well-known/oauth-authorization-server     -> issuer, authorization_endpoint, token_endpoint,\n  //        registration_endpoint (when dynamicRegistration), response_types_supported [\"code\"],\n  //        code_challenge_methods_supported [\"S256\"],\n  //        grant_types_supported [\"authorization_code\",\"refresh_token\",\"client_credentials\"]\n  //   POST /register  -> 201 { client_id, redirect_uris }\n  //   GET  /authorize -> 302 to redirect_uri with code + the given state (auto-approve), or error=<authorizeError>\n  //   POST /token     -> { access_token, token_type: \"Bearer\", expires_in, refresh_token }:\n  //        authorization_code (checks the PKCE verifier against the challenge), refresh_token (rotates the\n  //        refresh token), client_credentials (checks client_secret, read from HTTP Basic auth or the body;\n  //        no refresh_token). tokenRequests records client_id from either place too.\n  //   POST/GET/DELETE /mcp -> 401 (with resource_metadata) unless a current Bearer access token; else a\n  //        WebStandardStreamableHTTPServerTransport whose low-level Server lists one tool, `echo`.\n}\n```\nA test \"browser\" is an `openUrl` stub that `fetch`es the authorization URL with `redirect: \"manual\"` and then requests the `Location` it got (the loopback callback). Implement every fixture option now for subsequent stories, without logging its credentials.",
+      "acceptanceCriteria": [
+        "[unit] createNaxMcpAuth(\"s\", server) returns undefined for a command server.",
+        "[unit] createNaxMcpAuth(\"s\", server) returns undefined for a url server whose headers hold AUTHORIZATION.",
+        "[integration] With the fake server's seedEntry() written to the store for s, a pool from nax's createMcpPool for s at the fake server's mcpUrl returns tool echo from listTools.",
+        "[integration] In that connect every /mcp request the fake server records carries the seeded access token as Bearer.",
+        "[integration] With no stored session, listTools on that pool returns no tools.",
+        "[integration] In that signed-out connect the pool's events hold connect-failed for s with reason needs sign-in: run nax mcp login s.",
+        "[integration] In that signed-out connect the fake server records no /register, no /authorize and no /token request.",
+        "[integration] With fakeOAuthServer({ advertiseOAuth: false }) and no stored session, the connect-failed reason contains answered 401 Unauthorized and advertises no OAuth sign-in.",
+        "[integration] With fakeOAuthServer({ protectedResourceMetadata: false }) (the authorization-server metadata still served at the origin) and no stored session, the connect-failed reason is needs sign-in: run nax mcp login s.",
+        "[integration] With the seeded session after expireAccessTokens(), listTools returns tool echo.",
+        "[integration] In that expired-session connect the fake server records exactly one refresh_token grant.",
+        "[integration] After that refresh the store's entry for s holds a different access token from the seeded one.",
+        "[integration] With the seeded session, expireAccessTokens() and fakeOAuthServer({ rejectRefresh: true }), the connect-failed reason is needs sign-in: run nax mcp login s.",
+        "[integration] Given no stored session and a first listTools that returns no tools with a connect-failed reason needs sign-in: run nax mcp login s, after seedEntry() is written to the store for s, a second listTools on the same pool returns tool echo.",
+        "[integration] With server s setting headers: { \"X-Api-Key\": \"k1\" }, the seeded session and expireAccessTokens(), no request the fake server records on a /.well-known/ or /token path carries x-api-key.",
+        "[integration] With server s setting oauth: { clientId: \"pre-1\" }, the fake server pre-registering pre-1, a seeded session for client pre-1, and expireAccessTokens(), listTools returns tool echo.",
+        "[integration] In that pre-registered expired-session connect the fake server records exactly one refresh_token grant.",
+        "[integration] When two requests of one connection get a 401 at the same time with an expired seeded session, the fake server records exactly one refresh_token grant.",
+        "[integration] Given stored tokens and a refresh that is rejected or fails transiently (network or 5xx), the pool's latest event for s matches { kind: \"connect-failed\", reason: \"needs sign-in: run nax mcp login s\", attempt: 1, authRequired: true }.",
+        "[integration] When a server answers 401 and neither protected-resource nor origin authorization-server discovery yields OAuth metadata (404, network error, 5xx or malformed body), the interactive hook's onUnauthorized(ctx) rejects with NaxError code MCP_OAUTH_UNSUPPORTED.",
+        "[integration] Given an OAuth-unsupported metadata failure and retry { maxAttempts: 3, baseDelayMs: 0 }, the recorded connect-attempt count remains exactly 3 after two sequential listTools calls on the same pool key, proving ordinary retry and failure caching.",
+        "[integration] Given a server that answers 401 again immediately after onUnauthorized succeeds, producing the SDK's SdkHttpError, and retry { maxAttempts: 3, baseDelayMs: 0 }, the recorded connect-attempt count remains exactly 3 after two sequential listTools calls on the same pool key, preserving ordinary retry and failure caching.",
+        "[integration] When credentials-mcp.json is corrupt or has a version other than 1 and the server advertises OAuth, connecting records a connect-failed reason needs sign-in: run nax mcp login s.",
+        "[integration] After a rejected or transiently failed refresh, the next listTools on the same pool key starts a new connect attempt rather than reusing the failed entry."
+      ],
+      "tags": [
+        "mcp",
+        "oauth",
+        "integration",
+        "security"
+      ],
+      "dependencies": [
+        "US-003",
+        "US-005",
+        "US-007"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "SDK auth handles exchanges, while new hook/fixture modules integrate discovery, disk credentials and single-flight refresh with the existing pool; token handling requires security-isolated TDD.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/mcp/pool.ts",
+        "packages/nax/src/mcp/oauth-provider.ts",
+        "packages/nax/src/mcp/oauth-store.ts",
+        "packages/nax/test/unit/mcp/pool.test.ts",
+        "packages/nax/test/helpers/mcp-pool-harness.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/mcp/oauth-hook.ts",
+        "packages/nax/test/helpers/fake-oauth-server.ts",
+        "packages/nax/test/integration/mcp/oauth-connect.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/src/mcp/index.ts",
+          "reason": "the barrel also exports `oauth-hook`."
+        },
+        {
+          "path": "packages/nax/test/unit/mcp/pool.test.ts",
+          "reason": "AC-16 pins the url server's connect config with an exact `toEqual` of `{ kind: \"http\", url, headers }`; the wrapper now adds an `auth` hook, so AC-16 compares those three fields without the `auth` key (for example with `toMatchObject`); other cases keep their assertions."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "81da7516145d3ec87e5b30644e202d30f7b8783c"
+    },
+    {
+      "id": "US-009",
+      "title": "Machine sign-in and the scope reason",
+      "description": "**Goal** — Add issuer-pinned client-credentials hooks and actionable streamable-HTTP connect scope errors.\n\n**Motivation** — An embedding host whose sign-in runs elsewhere (a server-side web flow with its own secret store, and a headless worker that only needs a current token) has no way to supply a token per request.\n\n**Approach** — `grant: \"client_credentials\"`: a hook over the SDK `ClientCredentialsProvider` constructed with `clientId`, the secret read from `process.env[clientSecretEnv]`, `scope`, and `expectedIssuer: oauth.issuer`. `token()` returns the provider's in-memory access token; `onUnauthorized(ctx)` runs the SDK `auth(provider, { serverUrl, fetchFn: ctx.fetch })`. Tokens stay in memory for the process; the store is never written. An unset or empty variable throws `McpAuthRequiredError(\"mcp server <id>: oauth.clientSecretEnv <NAME> is not set\")` (the name, never a value), so it costs one attempt and is not cached.\n\n- a 403 `insufficient_scope` at connect over streamable HTTP: nax's `connectMcpServer` wrapper (`packages/nax/src/mcp/client.ts`) finds the SDK `InsufficientScopeError` in the failure's cause chain and rethrows `McpAuthRequiredError` with message `needs sign-in with more scope (<scope>): set mcp.servers.<id>.oauth.scope and run nax mcp login <id>`, where `<scope>` is the error's required scope (the clause is omitted when it has none). For a `client_credentials` server the message is `needs more scope (<scope>): set mcp.servers.<id>.oauth.scope` (there is no login).\n\nThe cause chain: an error's `context.cause` and its `cause`, followed repeatedly. nax-agent's `connectFailure` puts the original error in `context.cause` of the `McpConnectError` it builds, as `connectMcpServer` already does for the error it wraps.\n\nNo token, refresh token, client secret, authorization code or PKCE verifier appears in any error message, event reason, log line or CLI output.\n\nThe shared connector args contain `auth`, not the server's `oauth` block. Preserve the grant classification with nax-local metadata associated with each hook so client.ts can distinguish machine scope errors from interactive scope errors using args.auth. Do not assume args.oauth exists, reload configuration during connect, or add OAuth configuration/SDK types to the agent's transport hook. This is internal wiring within oauth-hook.ts and client.ts, not a new public helper contract.\n\n**Scope** — In: extend oauth-hook.ts, carry its nax-local grant metadata into scope mapping in nax client.ts, preserve ordinary non-scope failure wrapping, and add oauth-machine integration tests using the existing fake server plus the ordinary-error regression in existing test/unit/mcp/client.test.ts. Existing client tests keep their assertions. Out: global config guards (US-004/005), browser sign-in (US-010/011), and Scope step-up during a tool call, and over the SSE transport: a 403 `insufficient_scope` on a call, or on an SSE connect, keeps the existing failure text. No machine session is persisted.\n\n**Interface** — Retain `createNaxMcpAuth(serverId, server)` and the existing nax `connectMcpServer` args; use SDK `ClientCredentialsProvider`, `auth(provider, { serverUrl, fetchFn: ctx.fetch })`, and `expectedIssuer: oauth.issuer`. Neither public hook nor agent connection vocabulary gains SDK types.",
+      "acceptanceCriteria": [
+        "[integration] With fakeOAuthServer({ insufficientScope: \"admin\" }) and the seeded session, the connect-failed reason is needs sign-in with more scope (admin): set mcp.servers.s.oauth.scope and run nax mcp login s.",
+        "[integration] With server s set to oauth: { grant: \"client_credentials\", clientId: \"pre-1\", clientSecretEnv: \"FAKE_MCP_SECRET\", issuer: <fake issuer> }, the fake server pre-registering pre-1 with secret sec-4242, and FAKE_MCP_SECRET set to sec-4242, listTools returns tool echo.",
+        "[integration] In that connect the fake server records exactly one client_credentials grant, with client_id pre-1.",
+        "[integration] After that client-credentials connect, no credentials-mcp.json exists in the global config directory.",
+        "[integration] With that client-credentials server and FAKE_MCP_SECRET unset, the connect-failed reason is mcp server s: oauth.clientSecretEnv FAKE_MCP_SECRET is not set.",
+        "[integration] That missing-variable connect-failed event has authRequired true.",
+        "[integration] Across the client-credentials connect above and a refresh of a seeded session after expireAccessTokens(), no pool event reason and no logger call carries sec-4242, any access token, or any refresh token the fake server issued.",
+        "[integration] With that client-credentials server but oauth.issuer set to https://other.test, the fake server records no client_credentials grant.",
+        "[integration] For that issuer mismatch the pool records a connect-failed event for s.",
+        "[integration] When FAKE_MCP_SECRET is unset or empty, the client-credentials failure takes one attempt and is not cached, so a subsequent pool use opens again.",
+        "[integration] When a client_credentials streamable-HTTP connect receives 403 insufficient_scope requiring admin, the pool's authRequired connect-failed reason is needs more scope (admin): set mcp.servers.s.oauth.scope.",
+        "[unit] When _mcpClientDeps.connect rejects with an ordinary Error(\"refused\"), nax's connectMcpServer rejects with McpConnectError code MCP_CONNECT_FAILED and context.cause equal to the original error, preserving existing non-scope connect-failure wrapping."
+      ],
+      "tags": [
+        "mcp",
+        "oauth",
+        "machine-auth",
+        "security"
+      ],
+      "dependencies": [
+        "US-008"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Existing hook and connector modules need SDK ClientCredentialsProvider wiring, grant metadata and cause-chain scope translation; issuer-pinned secret handling requires security-isolated TDD.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/mcp/client.ts",
+        "packages/nax/src/mcp/oauth-hook.ts",
+        "packages/nax/test/helpers/fake-oauth-server.ts",
+        "packages/nax/test/unit/mcp/client.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/integration/mcp/oauth-machine.test.ts"
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "26029a8023ee1fc1a744c83deb64f0c4e48fb25e"
+    },
+    {
+      "id": "US-010",
+      "title": "nax mcp login",
+      "description": "**Goal** — Implement successful interactive MCP sign-in with a loopback callback, browser fallback and one atomic session commit.\n\n**Motivation** — An embedding host whose sign-in runs elsewhere (a server-side web flow with its own secret store, and a headless worker that only needs a current token) has no way to supply a token per request.\n\n**Approach** — `runMcpLoginCommand(workdir, serverId, opts?: { signal?: AbortSignal })` and `runMcpLogoutCommand(serverId)` live in `packages/nax/src/cli/mcp-login.ts`; `bin/nax.ts` registers both under `mcpCmd`. `login` runs `runTrustGate` first, as `lock` does (the server url comes from repository config). It resolves servers the way `runMcpLockCommand` does (configured plus catalog, via `resolveCatalogMcpConfig`). Seams: `_mcpLoginDeps = { loadConfig, loadResourceCatalog, openUrl, timeoutMs, env }`; `openUrl` defaults to `openUrl` from `@nathapp/nax-agent/internal`, `timeoutMs` to 300000. Exit status is set through `process.exitCode`. Logout and CLI/trust wiring are delivered in US-012, not this story.\n\nLogin flow:\n1. Start a listener on `127.0.0.1` at `oauth.callbackPort`, else port 0; redirect URI `http://127.0.0.1:<port>/callback`. A port already in use fails the login.\n2. Print `Redirect URI: <redirect URI>` (what a pre-registered client must allow).\n3. SDK `auth(provider, { serverUrl, scope })` with a `login`-mode provider; its `onRedirect(url)` prints `Open this URL to sign in to <id>:` and the URL on stdout, then calls `openUrl(url)`; a throwing `openUrl` is ignored.\n4. The listener accepts one request to `/callback`: a `state` other than the provider's fails the login; an `error` parameter fails it with that error; otherwise it answers a short HTML page saying the tab can be closed, and `auth(provider, { serverUrl, authorizationCode, iss })` (the callback's `code` and `iss`) finishes the exchange. Any further request to the listener is refused.\n5. Tokens, client information, issuer and redirect URI are written to the store in one write, only on success. The listener is closed and the timeout cleared on every exit path (success, failure, timeout, abort).\n\nSuccessful output is stdout `Signed in to <id>.`, exit code 0. No token, refresh token, client secret, authorization code or PKCE verifier appears in any error message, event reason, log line or CLI output. Use the login-mode provider from US-007 and store from US-006; they are required shared modules despite the binding graph's missing US-007 edge noted in analysis. One AC verifies that nax's createMcpPool connects with the session login saved.\n\nA test \"browser\" is an `openUrl` stub that `fetch`es the authorization URL with `redirect: \"manual\"` and then requests the `Location` it got (the loopback callback).\n\n**Scope** — In: mcp-login.ts login implementation/seams and successful-flow integration tests using US-008's fixture. Out: expanded failure/reuse verification (US-011), refusal/logout/CLI registration/lock behavior (US-012), and A `--global` option on `nax mcp login`; sessions are always stored in the global config directory. Reading OAuth settings from Claude Code `.mcp.json` catalog entries; catalog HTTP servers sign in interactively with dynamic registration only. Do not move browser/listener behavior into connect hooks.\n\n**Interface** — `runMcpLoginCommand(workdir, serverId, opts?: { signal?: AbortSignal })`; `_mcpLoginDeps = { loadConfig, loadResourceCatalog, openUrl, timeoutMs, env }`. SDK calls and callback arguments are exactly those in the flow above.",
+      "acceptanceCriteria": [
+        "[integration] runMcpLoginCommand(workdir, \"s\") for url server s on fakeOAuthServer(), with the test-browser openUrl stub, prints `Signed in to s.`.",
+        "[integration] That successful login leaves process.exitCode 0.",
+        "[integration] After that login readMcpOAuthEntry(\"s\", mcpUrl) returns an entry with an access token the fake server issued.",
+        "[integration] In that login the fake server records one registration whose redirect_uris is [\"http://127.0.0.1:<port>/callback\"].",
+        "[integration] The stored redirectUri after that login equals that redirect URI.",
+        "[integration] In that login the authorization request's query carries code_challenge_method S256.",
+        "[integration] In that login the authorization request's query carries a non-empty state.",
+        "[integration] Before calling openUrl, login prints Redirect URI: http://127.0.0.1:<port>/callback, then Open this URL to sign in to s: followed by the authorization URL.",
+        "[integration] After that login, a pool from nax's createMcpPool for s returns tool echo from listTools.",
+        "[integration] With tokens already stored for s, login still requests the authorization URL through openUrl.",
+        "[integration] That repeated login replaces the stored access token.",
+        "[integration] When openUrl throws and the test then requests the printed authorization URL itself, login completes with `Signed in to s.`.",
+        "[integration] Across a successful login, neither stdout nor stderr carries the authorization code, the PKCE verifier, the access token or the refresh token."
+      ],
+      "tags": [
+        "mcp",
+        "oauth",
+        "cli",
+        "security"
+      ],
+      "dependencies": [
+        "US-009"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "SDK auth and the existing store/provider own the protocol and persistence primitives; new CLI orchestration coordinates loopback callbacks, cancellation and success-only commits under security-isolated TDD.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/cli/mcp.ts",
+        "packages/nax/src/mcp/oauth-provider.ts",
+        "packages/nax/test/helpers/fake-oauth-server.ts",
+        "packages/nax-agent/src/terminal-auth/open-url.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/cli/mcp-login.ts",
+        "packages/nax/test/integration/cli/mcp-login.test.ts"
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "3eb0f9e43971d14aa48113784d8b15078fdb48d8"
+    },
+    {
+      "id": "US-011",
+      "title": "Login failures and client registration reuse",
+      "description": "**Goal** — Complete failure-safe login cleanup and redirect-bound client registration reuse.\n\n**Motivation** — An embedding host whose sign-in runs elsewhere (a server-side web flow with its own secret store, and a headless worker that only needs a current token) has no way to supply a token per request.\n\n**Approach** — Login flow:\n1. Start a listener on `127.0.0.1` at `oauth.callbackPort`, else port 0; redirect URI `http://127.0.0.1:<port>/callback`. A port already in use fails the login.\n2. Print `Redirect URI: <redirect URI>` (what a pre-registered client must allow).\n3. SDK `auth(provider, { serverUrl, scope })` with a `login`-mode provider; its `onRedirect(url)` prints `Open this URL to sign in to <id>:` and the URL on stdout, then calls `openUrl(url)`; a throwing `openUrl` is ignored.\n4. The listener accepts one request to `/callback`: a `state` other than the provider's fails the login; an `error` parameter fails it with that error; otherwise it answers a short HTML page saying the tab can be closed, and `auth(provider, { serverUrl, authorizationCode, iss })` (the callback's `code` and `iss`) finishes the exchange. Any further request to the listener is refused.\n5. Tokens, client information, issuer and redirect URI are written to the store in one write, only on success. The listener is closed and the timeout cleared on every exit path (success, failure, timeout, abort).\n\nLogin-mode provider member rules:\n| member | `login` |\n|:--|:--|\n| `redirectUrl` | this login's redirect URI |\n| `state()` | a random value (32 bytes, base64url) kept for the callback check |\n| `clientInformation(ctx?)` | the client `saveClientInformation` kept in memory during this login, else the configured id, else the stored `clientInformation` only when the stored `redirectUri` equals this redirect URI, else `undefined` |\n| `saveClientInformation(info)` | kept in memory until the login succeeds |\n| `tokens()` | in memory only; starts empty, so a login always runs the browser flow |\n| `saveTokens(tokens, ctx)` | kept in memory until the login succeeds |\n| `saveDiscoveryState` / `discoveryState` | in memory, carried across the two `auth()` calls of one login |\n\nFailure handling: Login: port in use / state mismatch / `error` callback / timeout / abort / exchange failure → `Sign-in to <id> failed: <reason>` on stderr, exit 1, store unchanged, listener closed. Never echo authorization codes, verifiers, secrets or tokens in the reason. Preserve the existing stored entry on every failed login, including an existing registered client and refresh token. Reuse only redirect-compatible stored client information, unless an explicitly configured public clientId takes precedence; issuer-stamping is not a new registration. The fake authorization server must enforce PKCE and support fixed-port redirect reuse and dynamic-registration-disabled cases.\n\n**Scope** — In: extend US-010's mcp-login.ts failure/cleanup/reuse behavior and add mcp-login-failures integration tests; consume the shared provider's documented login behavior. Out: refusal/logout/CLI trust and lock changes (US-012), changing connect-mode refresh (US-008), confidential authorization_code clients and server-side token revocation. This remains an implementation story, not a test-only story.\n\n**Interface** — Retain `runMcpLoginCommand(workdir, serverId, opts?: { signal?: AbortSignal })`, `_mcpLoginDeps.timeoutMs` (default 300000), and `_mcpLoginDeps.openUrl`; use process.exitCode rather than process.exit.",
+      "acceptanceCriteria": [
+        "[integration] When the callback carries a state different from the one sent, login writes Sign-in to s failed: and a reason containing state to stderr.",
+        "[integration] That state-mismatch login sets process.exitCode 1.",
+        "[integration] After that state-mismatch failure the store's entry for s is what it was before the login.",
+        "[integration] With fakeOAuthServer({ authorizeError: \"access_denied\" }), login writes Sign-in to s failed: and a reason containing access_denied to stderr.",
+        "[integration] That authorization-error login sets process.exitCode 1.",
+        "[integration] With _mcpLoginDeps.timeoutMs 200 and an openUrl that does nothing, login writes Sign-in to s failed: and a reason containing timed out to stderr.",
+        "[integration] That timed-out login sets process.exitCode 1.",
+        "[integration] After that timeout the callback port accepts no connection.",
+        "[integration] With an AbortSignal aborted while login waits for the callback, login writes Sign-in to s failed: to stderr.",
+        "[integration] That aborted login sets process.exitCode 1.",
+        "[integration] After that abort the callback port accepts no connection.",
+        "[integration] With fakeOAuthServer({ rejectCodeExchange: true }) (the code exchange answers 400 invalid_grant), login writes Sign-in to s failed: to stderr.",
+        "[integration] That rejected-code-exchange login sets process.exitCode 1.",
+        "[integration] After that rejected code exchange, the store's entry for s is unchanged.",
+        "[integration] With oauth.callbackPort set to a port another listener already holds, login writes Sign-in to s failed: to stderr.",
+        "[integration] That port-in-use login sets process.exitCode 1.",
+        "[integration] After a successful callback, a second request to the callback URL is refused.",
+        "[integration] When the stored entry for s has client information and a redirectUri equal to this login's redirect URI (fixed callbackPort), login records no new registration.",
+        "[integration] When the stored entry for s has client information registered for a different redirect URI, login records one new registration.",
+        "[integration] After that redirect-mismatch login, the stored redirectUri becomes this login's redirect URI.",
+        "[integration] With oauth: { clientId: \"pre-1\" } and the fake server pre-registering pre-1 with dynamic registration off, login records no registration.",
+        "[integration] In that pre-registered-client login the authorization request's client_id is pre-1.",
+        "[integration] With oauth: { callbackPort: <free port> }, the authorization request's redirect_uri is http://127.0.0.1:<that port>/callback."
+      ],
+      "tags": [
+        "mcp",
+        "oauth",
+        "cli",
+        "security"
+      ],
+      "dependencies": [
+        "US-010"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Extends authentication code across abort/timeout races, callback single-use, failure-safe persistence and client redirect binding.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/cli/mcp-login.ts",
+        "packages/nax/test/helpers/fake-oauth-server.ts",
+        "packages/nax/src/mcp/oauth-provider.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/integration/cli/mcp-login-failures.test.ts"
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "b3781694fac9db3ecf6c65406256a525ba59cae0"
+    },
+    {
+      "id": "US-012",
+      "title": "Login refusals, logout, lock and the CLI wiring",
+      "description": "**Goal** — Expose trusted login/local logout commands and keep signed-out MCP servers' previous lock entries and read-only grants.\n\n**Motivation** — An embedding host whose sign-in runs elsewhere (a server-side web flow with its own secret store, and a headless worker that only needs a current token) has no way to supply a token per request.\n\n**Approach** — `nax mcp login` / `nax mcp logout` (CLI Behavior)\n```\nnax mcp login <id>     sign in to a url MCP server in the browser\nnax mcp logout <id>    forget the stored sign-in for <id>\n```\n`runMcpLoginCommand(workdir, serverId, opts?: { signal?: AbortSignal })` and `runMcpLogoutCommand(serverId)` live in `packages/nax/src/cli/mcp-login.ts`; `bin/nax.ts` registers both under `mcpCmd`. `login` runs `runTrustGate` first, as `lock` does (the server url comes from repository config). It resolves servers the way `runMcpLockCommand` does (configured plus catalog, via `resolveCatalogMcpConfig`). Seams: `_mcpLoginDeps = { loadConfig, loadResourceCatalog, openUrl, timeoutMs, env }`; `openUrl` defaults to `openUrl` from `@nathapp/nax-agent/internal`, `timeoutMs` to 300000. Exit status is set through `process.exitCode`.\n\nOutput and exit codes:\n| case | stdout / stderr | exit code |\n|:--|:--|:--|\n| signed in | stdout `Signed in to <id>.` | 0 |\n| unknown id | stderr `No MCP server \"<id>\" is configured.` | 1 |\n| command server | stderr `MCP server \"<id>\" is a command server; sign-in applies to url servers.` | 1 |\n| `Authorization` header set | stderr `MCP server \"<id>\" sends its own Authorization header; remove it to use OAuth.` | 1 |\n| `client_credentials` server | stdout `MCP server \"<id>\" uses client_credentials; no sign-in is needed.` | 0 |\n| port in use, state mismatch, `error` callback, timeout, abort, token exchange failure | stderr `Sign-in to <id> failed: <reason>` | 1 |\n| logout with an entry | stdout `Signed out of <id>.` | 0 |\n| logout with no entry | stdout `No stored sign-in for <id>.` | 0 |\n\n`runMcpLockCommand` reads the pool's events after each `listTools`. A server whose latest event is `connect-failed` with `authRequired: true` prints `<id>: not locked: <reason>` and keeps its previous lock entry and its previous `readOnly` grants (absent stays absent); it is never written as an empty entry. The previous lock is read before the servers are listed. Every other server is locked exactly as today.\n\n`packages/nax/bin/nax.ts` — `mcpCmd` gains the `login <id>` and `logout <id>` subcommands beside `lock`; `login` calls `runTrustGate(process.cwd())` before importing the mcp-login CLI module. Logout does not need repository trust or config/server resolution; the session is global and deletion is local. Extend cli-trust-gate.test.ts and mcp-lock.test.ts; existing cases keep their assertions, including the case where a server advertising nothing is locked empty with the \"check runs\" hint.\n\n**Scope** — In: refusal branches in mcp-login.ts, runMcpLogoutCommand, CLI registration/trust gate, lock event handling, refusal/logout unit tests and additive lock/trust CLI tests. Out: successful/browser mechanics (US-010), callback failure/reuse details (US-011), Revoking tokens at the authorization server on `nax mcp logout` (RFC 7009); logout deletes the local entry only. Any change to the MCP lock file format is excluded. A sign-in command inside nax chat (`/mcp login`); chat shows the `needs sign-in` reason and sign-in is `nax mcp login`.\n\n**Interface** — `runMcpLogoutCommand(serverId)` consumes `deleteMcpOAuthEntry(serverId): Promise<boolean>`; the existing lock command consumes `McpServerEvent`'s `authRequired?: true` through pool.events() after each listing. Keep all output and exit values in the table exact.",
+      "acceptanceCriteria": [
+        "[unit] runMcpLoginCommand(workdir, \"nope\") with no such server writes No MCP server \"nope\" is configured. to stderr.",
+        "[unit] That unknown-server login sets process.exitCode 1.",
+        "[unit] Login for a command server s writes MCP server \"s\" is a command server; sign-in applies to url servers. to stderr.",
+        "[unit] That command-server login sets process.exitCode 1.",
+        "[unit] Login for a url server s whose headers hold Authorization writes MCP server \"s\" sends its own Authorization header; remove it to use OAuth. to stderr.",
+        "[unit] That Authorization-header login sets process.exitCode 1.",
+        "[unit] Login for a client_credentials server s writes MCP server \"s\" uses client_credentials; no sign-in is needed. to stdout.",
+        "[unit] That client_credentials login leaves process.exitCode 0.",
+        "[unit] That client_credentials login never calls openUrl.",
+        "[unit] runMcpLogoutCommand(\"s\") with an entry stored for s writes `Signed out of s.`.",
+        "[unit] That logout leaves process.exitCode 0.",
+        "[unit] After that logout readMcpOAuthEntry(\"s\", url) returns undefined.",
+        "[unit] runMcpLogoutCommand(\"s\") with no entry writes `No stored sign-in for s.`.",
+        "[unit] That no-entry logout leaves process.exitCode 0.",
+        "[unit] runMcpLockCommand with a stubbed pool whose listTools(\"s\") returns no tools and whose events end with a connect-failed for s carrying authRequired: true and reason needs sign-in: run nax mcp login s prints s: not locked: needs sign-in: run nax mcp login s.",
+        "[unit] In that lock run, when the existing lock file holds tools for s, the written lock keeps s's previous entry.",
+        "[unit] In that lock run, when the existing lock file has no entry for s, the written lock has no entry for s.",
+        "[unit] runMcpLockCommand with a stubbed pool whose listTools(\"s\") returns no tools and whose connect-failed event has no authRequired writes s as an empty entry.",
+        "[unit] That ordinary zero-tools lock run prints s: 0 tool(s) locked.",
+        "[cli] nax mcp login s in a directory that is not in the trust store exits with status 2.",
+        "[cli] nax mcp logout s with no stored session returns output No stored sign-in for s. and exit status 0.",
+        "[unit] In the signed-out lock run, when the existing lock file holds readOnly grants for s, the written lock keeps them.",
+        "[cli] nax mcp login nope in a directory that is in the trust store, with no server nope configured, returns output No MCP server \"nope\" is configured. and exit status 1.",
+        "[unit] When a server without an authRequired failure advertises no tools, runMcpLockCommand still prints the existing (server advertised nothing - check `<target>` runs) hint after locking its empty entry."
+      ],
+      "tags": [
+        "mcp",
+        "oauth",
+        "cli",
+        "lock",
+        "security"
+      ],
+      "dependencies": [
+        "US-011"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Connects trust-gated CLI commands, credential deletion and auth-aware preservation of locked capabilities/readOnly grants.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/bin/nax.ts",
+        "packages/nax/src/cli/mcp-login.ts",
+        "packages/nax/src/cli/mcp.ts",
+        "packages/nax/test/unit/cli/mcp-lock.test.ts",
+        "packages/nax/test/integration/cli/cli-trust-gate.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/cli/mcp-logout.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/bin/nax.ts",
+          "reason": "`mcpCmd` gains the `login <id>` and `logout <id>` subcommands beside `lock`; `login` calls `runTrustGate(process.cwd())` before importing the mcp-login CLI module."
+        },
+        {
+          "path": "packages/nax/test/integration/cli/cli-trust-gate.test.ts",
+          "reason": "gains the `mcp login` cases of US-012; the existing cases keep their assertions."
+        },
+        {
+          "path": "packages/nax/test/unit/cli/mcp-lock.test.ts",
+          "reason": "gains the signed-out server cases of US-012; the existing cases (a server that advertises nothing is locked empty with the \"check runs\" hint) keep their assertions."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "650c65e2b10e4cf705878a674f48ec244ed6052e"
+    },
+    {
+      "id": "US-013",
+      "title": "OAuth docs and changelogs",
+      "description": "**Goal** — Document user sign-in/machine auth and the embedder hook API in the MCP guide, README and existing unreleased changelog sections.\n\n**Motivation** — An embedding host whose sign-in runs elsewhere (a server-side web flow with its own secret store, and a headless worker that only needs a current token) has no way to supply a token per request.\n\n**Approach** — `docs/guides/mcp-and-interception.md` — the server config table gains `oauth` and its keys, and a \"Signing in to an MCP server\" section describes `nax mcp login`/`logout`, the `needs sign-in` reason, the global-only machine sign-in rule and where sessions are stored.\n- `packages/nax-agent/README.md` — the MCP section gains a paragraph on `McpAuthHook`, the pool's `auth` resolver, `authRequired` events and `McpAuthRequiredError`.\n- `packages/nax-agent/CHANGELOG.md` — the existing `## [Unreleased]` `### Added` gains entries for the `oauth` server config block, `McpAuthHook`/`McpUnauthorizedContext`, the pool `auth` resolver and `McpAuthRequiredError`.\n- `packages/nax/CHANGELOG.md` — under the existing `## Unreleased`, the first `### Added` subsection gains entries for `nax mcp login`/`logout`, OAuth sign-in for url MCP servers, machine sign-in from global config, and the credentials-mcp.json session store in the global config directory.\n\nExplain login before lock, preservation of a signed-out server's previous lock and readOnly grants, and local-only logout. Replace the obsolete guide claim of no OAuth while retaining literal static-header behavior and its incompatibility with an explicit oauth block. Machine configuration is global-only; both ~/.nax/config.json and ~/.nax/config.local.json are global layers. The required concise description names ~/.nax/config.json. Store sessions in ~/.nax/credentials-mcp.json, never a project file, and do not imply browser launches during connects.\n\n**Scope** — In: the four existing documentation/changelog files only. Out: all runtime changes (US-001 through US-012), version bumps/releases, new CLI options or chat commands. This documentation-only story is explicitly required by the binding story structure despite the generic no-documentation-story rule.\n\n**Interface** — Document `McpAuthHook` (`token`, `onUnauthorized`), `McpUnauthorizedContext`, `createMcpPool`'s `auth` resolver, connect-failed `authRequired` and `McpAuthRequiredError`, and `nax mcp login <id>` / `nax mcp logout <id>`. No-test: documentation only; no code loads these files.",
+      "acceptanceCriteria": [
+        "[review] In docs/guides/mcp-and-interception.md's server config key table, an oauth row lists grant, clientId, clientSecretEnv, issuer, scope and callbackPort, and says oauth is valid only with url.",
+        "[review] In docs/guides/mcp-and-interception.md, a Signing in to an MCP server section describes nax mcp login <id> and nax mcp logout <id>, the reason needs sign-in: run nax mcp login <id>, that client_credentials and clientSecretEnv are honoured only in global configuration (~/.nax/config.json or ~/.nax/config.local.json), and that sessions are stored in ~/.nax/credentials-mcp.json.",
+        "[review] That guide section says to run nax mcp login before nax mcp lock for a server that needs sign-in, and that lock keeps a signed-out server's previous entry.",
+        "[review] In packages/nax-agent/README.md, the MCP section describes McpAuthHook (token, onUnauthorized), the createMcpPool auth resolver, the authRequired event field and McpAuthRequiredError.",
+        "[review] In packages/nax-agent/CHANGELOG.md, ## [Unreleased], ### Added records the oauth server config block, McpAuthHook and McpUnauthorizedContext, the pool's auth resolver, and McpAuthRequiredError.",
+        "[review] In packages/nax/CHANGELOG.md, ## Unreleased, the first ### Added records nax mcp login and nax mcp logout, OAuth sign-in for url MCP servers, machine sign-in from global config only, and ~/.nax/credentials-mcp.json.",
+        "[review] Neither package changelog introduces a duplicate Unreleased heading or duplicate Added subsection for this feature; OAuth entries extend the existing sections without deleting existing entries."
+      ],
+      "tags": [
+        "mcp",
+        "oauth",
+        "documentation"
+      ],
+      "dependencies": [
+        "US-001",
+        "US-002",
+        "US-003",
+        "US-004",
+        "US-005",
+        "US-006",
+        "US-007",
+        "US-008",
+        "US-009",
+        "US-010",
+        "US-011",
+        "US-012"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "simple",
+        "testStrategy": "no-test",
+        "reasoning": "Documentation-only synchronization across the guide and two package document sets; explicitly required by the binding spec.",
+        "noTestJustification": "Binding US-013 changes only Markdown documentation and existing unreleased changelog sections; no code loads these files and no runtime behavior changes. Review verifies the specified content.",
+        "initialComplexity": "simple",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
+      },
+      "contextFiles": [
+        "docs/guides/mcp-and-interception.md",
+        "packages/nax-agent/README.md",
+        "packages/nax-agent/CHANGELOG.md",
+        "packages/nax/CHANGELOG.md"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "docs/guides/mcp-and-interception.md",
+          "reason": "the server config table gains `oauth` and its keys, and a \"Signing in to an MCP server\" section describes `nax mcp login`/`logout`, the `needs sign-in` reason, the global-only machine sign-in rule and where sessions are stored."
+        },
+        {
+          "path": "packages/nax-agent/README.md",
+          "reason": "the MCP section gains a paragraph on `McpAuthHook`, the pool's `auth` resolver, `authRequired` events and `McpAuthRequiredError`."
+        },
+        {
+          "path": "packages/nax-agent/CHANGELOG.md",
+          "reason": "the existing `## [Unreleased]` `### Added` gains entries for the `oauth` server config block, `McpAuthHook`/`McpUnauthorizedContext`, the pool `auth` resolver and `McpAuthRequiredError`."
+        },
+        {
+          "path": "packages/nax/CHANGELOG.md",
+          "reason": "under the existing `## Unreleased`, the first `### Added` subsection gains entries for `nax mcp login`/`logout`, OAuth sign-in for url MCP servers, machine sign-in from global config, and the credentials-mcp.json session store in the global config directory."
+        }
+      ],
+      "workdirSource": "defaulted",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "2ba20382d2a68307286c8c7856aaa42077c270fd"
+    }
+  ],
+  "analysis": "This is an enhancement to existing MCP configuration, transport, pool, and CLI code, not a greenfield subsystem. Discovery used direct reads and literal/regex searches because codebase-memory MCP is unavailable in this session. All citations below describe the checked-out baseline, not interfaces to preserve in place of the spec's target.\n\nArchitecture and boundaries: packages/nax-agent/src/mcp/types.ts:1 explicitly keeps the connection vocabulary free of SDK types; HTTP and SSE currently carry url, headers and optional injected fetch at :12-29. packages/nax-agent/src/mcp/transport.ts:39-63 constructs SDK v2 StreamableHTTPClientTransport and SSEClientTransport with requestInit headers and injected fetch but no authProvider. Put only the SDK-free McpAuthHook/McpUnauthorizedContext and adapter here; store, SDK OAuth providers, discovery decisions, machine credentials and browser login belong in packages/nax. packages/nax-agent/package.json:45 already declares @modelcontextprotocol/client ^2.4.0; do not change manifests or bun.lock. packages/nax-agent/src/mcp/index.ts:1-5 makes ./mcp a separate entry that never loads from the root entry. Export the two new hook types and McpAuthRequiredError there, not through the root/light entries. packages/nax-agent/src/mcp/errors.ts:4-20 already defines McpConnectError(message, stderrTail?, context?) and McpCallError. packages/nax-agent/src/infra/nax-error.ts:6-15 confirms NaxError uses context rather than Error.cause. packages/nax-agent/src/mcp/connect.ts:270-280 currently discards original connect causes, and :331-334 closes before wrapping a failure; preserve cleanup and existing message/stderr behavior while retaining context.cause and finding auth errors through both context.cause and cause. packages/nax-agent/src/mcp/server-connect.ts:41-68 maps url transports and :108-115 wraps every failure with context.cause; add auth only for url transports and preserve the same auth error object. This cause preservation is necessary for nax's insufficient-scope mapping.\n\nConfiguration: packages/nax-agent/src/mcp/config-schema.ts:35-69 is the strict server object and command/url/transport refinements; headers at :47 still say no OAuth. Add a strict optional oauth block with default authorization_code and all spec refusals, leaving an absent oauth block absent. packages/nax-agent/src/mcp/config-types.ts:9-33 is the handwritten McpServerConfig surface; update it alongside the schema and leave existing defaults intact. nax consumes the shared schema/types, so no duplicate schema is needed. packages/nax/src/config/global-only-keys.ts:13-39 provides a nested own-property guard for koda that never includes credential values in errors; extend rejectGlobalOnlyKeys at :43-61 for MCP clientSecretEnv and client_credentials. packages/nax/src/config/profile.ts:112 already calls that guard. packages/nax/src/config/loader.ts:77-99 returns globalLayerConf after loading global config/local; :102-218 implements project, project-local, profile-chain and CLI merging, and :309-317 sequences those layers. Validate the global secret server invariant after EVERY merge, not just after final validation, so a later layer cannot hide an earlier malicious override. Compare url, transport, headers and oauth against the effective global layer; allow enabled/stages and unrelated settings. packages/nax/src/config/merge.ts:70-104 documents and implements a package whitelist with no mcp key; do not add mcp to that whitelist. Nonetheless packages/nax/src/config/loader.ts:350-369 and :396-438 expose a separate package-override path, while :455-546 implements loadConfigForWorkdir and deep-merges package profile layers. Both paths must inspect RAW package fields and EACH raw package profile layer against the root secret server, rejecting even fields a whitelist would later drop. Keep global-only guard labels project, project local config, profile:<name>, package:<pkg> and CLI. Config caches require isolated test resets. FIELD_DESCRIPTIONS has the existing MCP entries at packages/nax/src/cli/config-descriptions.ts:375-392; add oauth and six child entries without rewriting existing descriptions. Global config.local.json is allowed for machine auth even though the concise user-facing location is ~/.nax/config.json.\n\nPool and consumers: packages/nax-agent/src/mcp/pool.ts:52-57 defines server events; :196-215 defines host options; :323-350 records and redacts connect failures; :353-425 opens with retries/backoff and :433-447 memoizes in-flight promises. Auth-required failures must record one event, skip backoff, and evict only their own current pending entry; do not disturb single-flight concurrent opens, PID cleanup, trust refusal propagation, reconnect budgets, or cached ordinary failures. The auth resolver must execute per url-server open in the caught failure path, including synchronous missing-env failures. packages/nax/src/mcp/pool.ts:26-35 supplies trust, connector and clientName; add createNaxMcpAuth and omit auth from caller options. This is the common connection entry used at packages/nax/src/chat/chat-mcp.ts:348, packages/nax/src/runtime/index.ts:333, packages/nax/src/cli/mcp.ts:71, and packages/nax/src/memory/host.ts:292, so no independent OAuth wiring is required in those consumers. packages/nax/src/chat/chat-mcp-listing.ts:14-22 already renders the latest connect-failed reason; no /mcp login or listing change is needed. packages/nax/src/mcp/client.ts:7-18 retains the shared connector seam; map InsufficientScopeError from the repeated context.cause/cause chain here only for streamable-HTTP connects, not calls or SSE. packages/nax/src/mcp/index.ts:1-7 is the nax barrel; add exports for the three new OAuth modules to satisfy existing barrel-import conventions.\n\nStore and security: packages/nax/src/config/paths/index.ts:60-64 resolves globalConfigDir with NAX_GLOBAL_CONFIG_DIR support. packages/nax-agent/src/internal/atomic-write.ts:125-160 accepts { mode } and stages beside the destination before rename; use writeFileAtomic from the internal public subpath with mode 0600 in the REALPATH of the global directory, creating it at 0700. Read from disk for every operation, treat corrupt/unknown-version files as empty, match exact configured URL and maintain one entry per server id. Preserve other server entries on read-modify-write; no cross-process locking is promised. packages/nax/src/agents/nax-protected-paths.ts:27 already sets credentialDir to globalConfigDir; packages/nax-agent/src/sandbox/policy-inputs.ts:75-78 lists credentials-prefixed files, so credentials-mcp.json fits existing protection without sandbox edits. A store created after a native shell sandbox is built is covered from the next session; do not claim otherwise. Never leak tokens, refresh tokens, secret values, authorization codes or verifiers through error/context/log/output. The SDK's requestInit-wrapped ctx.fetchFn carries server headers, so the transport hook MUST supply config.fetch or global fetch instead; discovery and token requests must not inherit static MCP headers. Expected issuer pinning and global override guards are complementary protections against secret exfiltration.\n\nProvider/login design: reuse SDK auth(), discovery, DCR, PKCE, refresh and ClientCredentialsProvider; do not reimplement OAuth exchanges. Connect mode rereads disk, never registers a new client, never opens a browser/listener, permits issuer stamping of the same client and invalidates only provider-local state. Login mode starts token-empty, retains discovery/client/token/verifier/state in memory, and commits one complete store entry only after success. Refresh is rejection-driven, not timer-driven, and concurrent onUnauthorized on one hook shares an in-flight refresh. A rejected/transient refresh is auth-required and noncached; OAuth-unsupported metadata failures and a second 401 after successful auth retain ordinary retry/cache behavior. Machine tokens remain process-memory-only and are pinned to oauth.issuer. packages/nax-agent/src/terminal-auth/open-url.ts:35-48 is the reusable best-effort opener exported from internal. packages/nax/src/cli/mcp.ts:45-60 shows config plus resolveCatalogMcpConfig resolution; mirror it for login with the exact _mcpLoginDeps seam. Use Bun.serve on 127.0.0.1 for a single /callback, PKCE state from 32 random bytes, fixed or ephemeral port, a 300000ms default deadline, abort handling and cleanup on every exit. packages/nax/bin/nax.ts:1040-1054 registers lock and runs runTrustGate BEFORE importing the CLI implementation; register login the same way. Logout only deletes local state and must not require repository trust. packages/nax/src/cli/mcp.ts:73-92 currently locks an empty listing and reads the previous lock after listing. Move the previous-lock read before listings; consult the latest per-server event to preserve the old entry/readOnly grants only for authRequired. Preserve ordinary zero-tool locks and their check-runs hint.\n\nTests and compatibility: existing regression anchors include packages/nax-agent/test/unit/mcp/config-schema.test.ts, transport-fetch.test.ts, connect-sse.test.ts, server-connect.test.ts, public.test.ts, pool-retry.test.ts and pool-call.test.ts. packages/nax-agent/test/unit/mcp/pool-retry.test.ts:22-44 already proves ordinary failure caching and redaction. packages/nax-agent/test/helpers/mcp-servers.ts:120-186 provides low-level SDK fixture patterns; extend httpServer/sseServer with optional requireBearer without changing unprotected behavior. packages/nax/test/unit/config/global-only-keys.test.ts:20-31 isolates NAX_GLOBAL_CONFIG_DIR and restores it. packages/nax/test/helpers/mcp-pool-harness.ts:78-113 demonstrates the _mcpClientDeps seam and cleanup. packages/nax/test/unit/cli/mcp-lock.test.ts:26-36 stubs events/listTools and :71-103 isolates config/catalog paths. Extend existing assertions rather than weakening or replacing them; only the exact HTTP transport-config assertion in nax pool.test.ts AC-16 must ignore the new auth property. Update agent public.test.ts's runtime export list only for McpAuthRequiredError, and regenerate api/nax-agent.api.txt with only the three new mcp-subpath names. Unit tests must first demonstrate the old behavior fails. Security-critical stories US-001 through US-012 use three-session-tdd with no source edits in the test-writing session; US-013 is the binding documentation-only exception and uses review/no-test. New integration fixture fake-oauth-server.ts must implement every specified option, record query strings and lowercase headers, validate PKCE, rotate refresh tokens, accept Basic/body client credentials, and serve a real protected SDK MCP echo tool on 127.0.0.1 so the SDK accepts the token endpoint. Stub the browser by following the authorize redirect manually; never require a real browser or public service. Package-local typecheck/check:all and agent check:api remain validation gates, not acceptance criteria. Never run bare bun test, never change dependency versions, and do not run coverage inside a sandboxed nax session.\n\nDocs/migration: docs/guides/mcp-and-interception.md:84-87 currently documents literal headers with no OAuth; update this explanation and add sign-in guidance. packages/nax-agent/README.md:127 and :155 contain the embedder connection/pool examples. Use existing unreleased Added sections at packages/nax-agent/CHANGELOG.md:7-9 and packages/nax/CHANGELOG.md:11,123. No lock format or existing static-header configuration migration is needed; oauth absent and stdio remain backward compatible, and Authorization-bearing url servers bypass the hook. A URL change deliberately invalidates an existing stored entry; logout is local deletion only. Main risks are header/secret leakage to an authorization origin, missing global/package-layer checks, premature registration or partial persistence, refresh-token rotation races, stale cached auth failures, erasing lock grants, and leaked callback listeners/timers.\n\nBinding structure resolution: this PRD preserves exactly the final Binding Story Structure ids, workdirs and dependency arrays. That table conflicts with the earlier story narrative: US-008 does NOT list US-007 even though it consumes oauth-provider/store, and US-013 lists only US-001 through US-006 even though it documents later stories. The refine audit restores the spec-recommended provider/store context paths for US-008 and provider paths for US-010/011. These are outputs of earlier listed stories US-006/007, not files authored by their consumers. They are not on the declared upstream dependency graph because of the binding omission; a dependency-only scheduler/context checker may therefore warn until that earlier branch completes. Do not pre-create or duplicate those modules, silently add graph edges, or assume they already exist. Execution should retain the supplied story order or explicitly coordinate US-007 completion before US-008, and later implementation completion before final documentation review; do not silently edit the binding dependency graph or duplicate US-007's provider work. US-013 omits workdir because its guide and two package documentation sets genuinely span the root. The detailed design and explicit story ACs govern implementation; where provider prose seems to forbid all client saves, the issuer-stamping AC authorizes only the same returned client, never registration of a different one.\n\nRefine self-audit: all 153 explicitly listed spec acceptance criteria were enumerated in source order, compared with the draft, and retained in their original stories, including split assertions. In the following preservation ledger, left numbers are spec AC ordinals and right numbers are revised-story acceptanceCriteria ordinals; a slash means that one source AC was split across those assertions. US-001: 1->1, 2->2, 3->3, 4->4, 5->5, 6->6, 7->7, 8->8, 9->9, 10->10, 11->11. US-002: 1->1/2, 2->3/4, 3->5/6, 4->7/8, 5->9, 6->10, 7->11, 8->12, 9->13, 10->14, 11->15, 12->16, 13->17, 14->18, 15->19, 16->20. US-003: 1->1, 2->2, 3->3, 4->4, 5->5, 6->6, 7->7, 8->8, 9->9, 10->10, 11->11, 12->12, 13->13, 14->14. US-004: 1->1, 2->2, 3->3, 4->4, 5->5, 6->6, 7->7, 8->8, 9->9, 10->10. US-005: 1->1, 2->2, 3->3, 4->4, 5->5, 6->6, 7->7, 8->8, 9->9, 10->10. US-006: 1->1, 2->2, 3->3, 4->4, 5->5, 6->6, 7->7, 8->8/9/10, 9->11, 10->12, 11->13. US-007: 1->1, 2->2/3, 3->4, 4->5/6, 5->7, 6->8, 7->9, 8->10, 9->11, 10->12, 11->13, 12->14, 13->15, 14->16, 15->17/18, 16->19. US-008: 1->1, 2->2, 3->3, 4->4, 5->5/6, 6->7, 7->8, 8->9, 9->10/11, 10->12, 11->13, 12->14, 13->15, 14->16/17, 15->18. US-009: 1->1, 2->2, 3->3, 4->4, 5->5/6, 6->7, 7->8/9. US-010: 1->1/2, 2->3, 3->4/5, 4->6/7, 5->8, 6->9, 7->10/11, 8->12, 9->13. US-011: 1->1/2, 2->3, 3->4/5, 4->6/7, 5->8, 6->9/10/11, 7->12/13/14, 8->15/16, 9->17, 10->18, 11->19/20, 12->21/22, 13->23. US-012: 1->1/2, 2->3/4, 3->5/6, 4->7/8/9, 5->10/11, 6->12, 7->13/14, 8->15, 9->16, 10->17, 11->18/19, 12->20, 13->21, 14->22, 15->23. US-013: 1->1, 2->2, 3->3, 4->4, 5->5, 6->6. No quality-gate notes were promoted to ACs and no deprecated grep/file/verbatim tags occur. Qualifiers retained include the defaulted authorization_code grant; no transport; same error instance; ordinary caching after a second use; other server t surviving deletion; provider/store unchanged after invalidation or rejected saves; stored tokens already present at login; origin AS metadata still served; pre-registered client identity; fixed callbackPort; unchanged store on state/exchange failures; previous or absent lock entries/readOnly grants; trusted and untrusted directories; and the existing/first changelog subsections.\n\nFailure-table audit (all 11 rows): (1) no stored session plus OAuth metadata maps to US-008 AC5/6 and US-003 AC6/8/9; (2) rejected or transient refresh maps to US-008 AC13/19/24; (3) 401 without usable OAuth metadata maps to US-008 AC8/20/21; (4) streamable-HTTP insufficient_scope maps to US-009 AC1/11 and US-003's auth-required policy; (5) a second 401 after successful onUnauthorized maps to US-008 AC22; (6) unset/empty clientSecretEnv maps to US-009 AC5/6/10; (7) corrupt/unknown-version store maps to US-006 AC5/6/7 and US-008 AC23; (8) auth-required lock preservation maps to US-012 AC15/16/17/22; (9) callback/timeout/abort/exchange/port failures map to US-011 AC1-17; (10) non-global machine settings map to US-004 AC1-3/5-8; (11) global secret server overrides map to US-005 AC1-7. Extra draft criteria are direct expansions of these failure rows, not additional product scope. New backward-compatibility checks protect no-oauth parse defaults (US-001 AC12), no-hook static headers (US-002 AC21), the existing global-only auth guard (US-004 AC11), non-scope connect wrapping (US-009 AC12), and the existing empty-lock hint (US-012 AC24). US-013 AC7 supplies a review-observable negative/regression case against duplicate headings or deletion of existing changelog entries. Each story has a refusal, invalid/absent-state, exceptional-input, or documentation-negative criterion; no production failure path is invented for the documentation-only story.\n\nCodebase-fit corrections in this pass: pool listTools degrades to [] and reports sign-in through events, so US-008 no longer implies a thrown sign-in error. Metadata hook failures are Promise rejections; retry/cache assertions now observe exact attempt counts rather than saying behavior follows ordinary policy. FIELD_DESCRIPTIONS is a record, not a function. packages/nax/test/unit/mcp/client.test.ts:15-43 already supplies fakeShared({ rejectConnect }) through _mcpClientDeps.connect, so US-009's ordinary-error regression extends that existing file rather than inventing another test helper or output file. The nax wrapper has only shared connector args (packages/nax/src/mcp/client.ts:12-17), and pool forwarding does not carry oauth (packages/nax-agent/src/mcp/pool.ts:368-385); machine-versus-interactive scope wording therefore needs nax-local grant metadata associated with args.auth, not an invented args.oauth field, transport OAuth config, or configuration reload. This metadata can live in the two already-scoped OAuth hook/client modules without a new public API or file. US-008/009/010 are classified complex rather than expert because SDK auth already implements the protocol and the existing provider/store/pool supply the reusable primitives; all US-001 through US-012 remain three-session-tdd due to the mandatory security override. Dependencies, ids, workdirs and output ownership remain exactly binding. All context lists contain at most five paths; the previously omitted critical provider/store context paths are now restored with the binding-graph caveat above. Revised AC counts in story order are 12, 21, 14, 11, 10, 13, 19, 24, 12, 13, 23, 24, 7.\n\nOut-of-scope audit: all 17 feature exclusions remain verbatim in the top-level array: (1) chat sign-in command; (2) authorization-server revocation; (3) confidential authorization_code clients; (4) unnamed SDK OAuth options; (5) stdio OAuth; (6) cross-process locks; (7) separate sessions per id/url pair; (8) tool-call/SSE scope step-up; (9) catalog OAuth settings; (10) ACP-client-owned server OAuth; (11) sandbox/credential-deny changes and the next-session limitation; (12) login --global; (13) timer refresh; (14) browsers/listeners during connects; (15) lock format; (16) manifests/lockfile; (17) embedding-host sign-in/storage. Nearby story Scope-Out sections echo the relevant exclusions; none was converted into a new feature AC. Validation for this drafting pass is a file-level/manual fidelity audit: no command runner is available, so this analysis does not claim executed tests or a parser-based JSON validation.",
+  "outOfScope": [
+    "A sign-in command inside nax chat (`/mcp login`); chat shows the `needs sign-in` reason and sign-in is `nax mcp login`.",
+    "Revoking tokens at the authorization server on `nax mcp logout` (RFC 7009); logout deletes the local entry only.",
+    "Confidential `authorization_code` clients: a sign-in client is public (PKCE, `token_endpoint_auth_method` none); `clientSecretEnv` is refused outside `client_credentials`.",
+    "DPoP, private-key-JWT, cross-app access, client ID metadata documents (`clientMetadataUrl`) and any SDK OAuth option beyond those named in this spec.",
+    "OAuth for stdio (command) MCP servers.",
+    "A cross-process lock around token refresh or around the store file; two nax processes refreshing one rotating session at once may leave one reporting `needs sign-in`, and two concurrent writes may keep only the later one.",
+    "One sign-in per (server id, url) pair: the store keeps one entry per server id, so the same id pointing at different urls in two projects shares one entry and a login for one replaces the other.",
+    "Scope step-up during a tool call, and over the SSE transport: a 403 `insufficient_scope` on a call, or on an SSE connect, keeps the existing failure text.",
+    "Reading OAuth settings from Claude Code `.mcp.json` catalog entries; catalog HTTP servers sign in interactively with dynamic registration only.",
+    "OAuth for MCP servers an ACP client hands to the nax ACP agent (`packages/nax-agent-acp`); the client owns their credentials.",
+    "Any change to the ACP shell sandbox floors, the native sandbox or the credential-read deny; the store's `credentials` file name puts it under the existing `credentialDir` protection (the native shell sandbox lists `credentials*` files when a session's sandbox is built, so a store first created later in that session is covered from the next session).",
+    "A `--global` option on `nax mcp login`; sessions are always stored in the global config directory.",
+    "Refreshing tokens before they expire on a timer; refresh happens when the server rejects the access token.",
+    "Opening a browser or listening on a port from `nax run`, chat, `nax mcp lock` or the memory provider.",
+    "Any change to the MCP lock file format.",
+    "Any change to `package.json` or `bun.lock`: `@modelcontextprotocol/client` 2.4.0 already ships the OAuth client.",
+    "Embedding hosts' own sign-in flows and secret stores (they implement `McpAuthHook`)."
+  ],
+  "routingProfile": "native-codex-ds"
+}

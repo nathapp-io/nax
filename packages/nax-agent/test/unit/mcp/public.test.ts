@@ -25,6 +25,7 @@ test("the mcp entry exports exactly the connection, config, lock, pool and provi
       "MCP_DEFAULT_REPLAY_SAFETY",
       "MCP_DEFAULT_RETRY",
       "MCP_MAX_RECONNECTS",
+      "McpAuthRequiredError",
       "McpCallError",
       "McpConnectError",
       "applyLock",

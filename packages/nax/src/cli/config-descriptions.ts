@@ -383,6 +383,20 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
     'Wire protocol of a url server: "http" (streamable HTTP, the default) or "sse" (the 2024-11-05 HTTP+SSE transport). Absent means "http"; never set it on a command server',
   "mcp.servers.<id>.headers":
     "Static request headers sent to an HTTP or SSE MCP server, carried literally with no environment-variable expansion (default: {})",
+  "mcp.servers.<id>.oauth":
+    'OAuth settings for a url server. Nothing here opens a connection at load: the block reaches the transport through the host\'s auth hook. grant picks interactive sign-in ("authorization_code") or machine sign-in ("client_credentials")',
+  "mcp.servers.<id>.oauth.grant":
+    '"authorization_code" signs a person in through the browser (a public client with PKCE); "client_credentials" is machine sign-in that spends a client secret (default: authorization_code). client_credentials is global-only',
+  "mcp.servers.<id>.oauth.clientId":
+    "Pre-registered OAuth client id. Omitted means the client registers dynamically at sign-in (default: dynamic registration)",
+  "mcp.servers.<id>.oauth.clientSecretEnv":
+    "Name of the environment variable holding this server's client secret: client_credentials only, and global-only — honoured only in the global configuration, ~/.nax/config.json or ~/.nax/config.local.json, and never in a project, profile, per-package or CLI layer. The variable's value is never read at config load",
+  "mcp.servers.<id>.oauth.issuer":
+    "Authorization server issuer URL, e.g. https://as.example; the client secret is sent only to it. client_credentials only, and global-only: belongs in ~/.nax/config.json",
+  "mcp.servers.<id>.oauth.scope":
+    "Scope requested at sign-in and for client credentials. Omitted means the server's own default scope",
+  "mcp.servers.<id>.oauth.callbackPort":
+    "Fixed loopback port (1-65535) for the authorization_code sign-in redirect. Omitted means an ephemeral port; callbackPort applies only to authorization_code",
   "mcp.servers.<id>.args": "Arguments passed to the command (default: [])",
   "mcp.servers.<id>.env": "Environment overlaid on the inherited environment for this server (default: {})",
   "mcp.servers.<id>.stages":
