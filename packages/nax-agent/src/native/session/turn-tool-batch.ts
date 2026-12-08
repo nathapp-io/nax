@@ -77,6 +77,22 @@ export interface ToolBatchArgs {
   readonly turnEvents: TurnEventEmitter;
 }
 
+/** The per-call `onWaiting` hook: beats activity first, then notifies; absent when neither is in scope. */
+function waitingCallback(deps: TurnDeps): { onWaiting?: () => void } {
+  if (deps.onWaiting === undefined && deps.onActivity === undefined) return {};
+  return {
+    onWaiting: () => {
+      deps.onActivity?.({ kind: "awaiting_human" });
+      try {
+        deps.onWaiting?.();
+      } catch {
+        // notification only — onWaiting throwing must not
+        // surface to the tool, the run, or the cancel logic
+      }
+    },
+  };
+}
+
 export async function runToolBatch(args: ToolBatchArgs): Promise<ToolBatchResult> {
   const {
     toolCalls,
@@ -255,19 +271,7 @@ export async function runToolBatch(args: ToolBatchArgs): Promise<ToolBatchResult
               // suppress the watchdog beat. The onWaiting call is wrapped in
               // try/catch because it is a notification, not a gate — the
               // request proceeds either way.
-              ...(deps.onWaiting !== undefined || deps.onActivity !== undefined
-                ? {
-                    onWaiting: () => {
-                      deps.onActivity?.({ kind: "awaiting_human" });
-                      try {
-                        deps.onWaiting?.();
-                      } catch {
-                        // notification only — onWaiting throwing must not
-                        // surface to the tool, the run, or the cancel logic
-                      }
-                    },
-                  }
-                : {}),
+              ...waitingCallback(deps),
             }
           : { kind, name: call.name, input },
       );
