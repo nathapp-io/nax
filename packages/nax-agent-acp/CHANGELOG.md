@@ -3,7 +3,7 @@
 All notable changes to `@nathapp/nax-agent-acp` are recorded here. Versions move in
 step with `@nathapp/nax-agent`.
 
-## [Unreleased]
+## [0.96.2] - 2026-12-08
 
 ### Added
 
