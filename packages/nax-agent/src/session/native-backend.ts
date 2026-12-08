@@ -16,6 +16,7 @@ import type { TurnRetryConfig } from "#src/native/session/turn-retry";
 import { NativeSessionAdapter } from "#src/native/session-adapter";
 import { type ResolvedProviderTools, resolveProviderTools } from "#src/tools/provider-advertise";
 import { createTodoProvider } from "#src/tools/todo-provider";
+import { createTodoStalenessTracker, type TodoStalenessTracker } from "#src/tools/todo-staleness";
 import { AgentSessionError } from "./agent-session-errors.ts";
 import type { TurnTimeoutSeconds } from "./agent-session-types.ts";
 import {
@@ -35,6 +36,7 @@ import {
   resolveSessionLauncher,
   SESSION_STAGE,
 } from "./session-tool-support.ts";
+import { todoListFromHistory } from "./todo-list.ts";
 
 export const NATIVE_BACKEND_KIND = "native";
 
@@ -95,10 +97,18 @@ function checkResumeModel(doc: TranscriptDoc, sessionId: string, model: string):
 async function resolveSessionProviders(
   raw: NativeBackendOptions,
   ctx: BackendOpenContext,
+  tracker: TodoStalenessTracker | undefined,
 ): Promise<ResolvedProviderTools | undefined> {
   if (ctx.profile === "none" || (raw.toolProviders === undefined && raw.todo !== true)) return undefined;
+  const emit: BackendOpenContext["emit"] =
+    tracker === undefined
+      ? ctx.emit
+      : (body) => {
+          tracker.observe(body);
+          ctx.emit?.(body);
+        };
   return resolveProviderTools(
-    [...(raw.todo === true ? [createTodoProvider(ctx.emit)] : []), ...(raw.toolProviders ?? [])],
+    [...(raw.todo === true ? [createTodoProvider(emit)] : []), ...(raw.toolProviders ?? [])],
     SESSION_STAGE,
     ctx.workdir,
     raw.allowedTools !== undefined ? { admits: providerAdmits(raw.allowedTools) } : undefined,
@@ -129,7 +139,13 @@ async function openNative(resolved: ResolvedNativeOptions, ctx: BackendOpenConte
     webExposure: raw.hostPorts?.webExposure,
   });
   const bashApproval = effectiveBashApproval(profileMode, posture.askWhenSandboxDown, sandbox.kind);
-  const providerTools = await resolveSessionProviders(raw, ctx);
+  const tentative = raw.todo === true && ctx.profile !== "none";
+  const seeded = tentative
+    ? createTodoStalenessTracker(todoListFromHistory(ctx.resume?.doc.messages ?? []))
+    : undefined;
+  const providerTools = await resolveSessionProviders(raw, ctx, seeded);
+  // The notice would point at a tool the model cannot call when allowedTools filtered it out.
+  const tracker = providerTools?.tools.some((tool) => tool.name === "nax-todo__todo") ? seeded : undefined;
   for (const failure of providerTools?.failures ?? []) {
     getLogger().warn("session", "Tool provider skipped", { sessionId: ctx.sessionId, ...failure });
   }
@@ -240,7 +256,11 @@ async function openNative(resolved: ResolvedNativeOptions, ctx: BackendOpenConte
       interactionHandler,
       codingTools,
       loopHandlerContext,
-      ...(raw.loopHandlers !== undefined ? { loopHandlers: raw.loopHandlers } : {}),
+      ...(tracker !== undefined
+        ? { loopHandlers: [...(raw.loopHandlers ?? []), tracker.entry] }
+        : raw.loopHandlers !== undefined
+          ? { loopHandlers: raw.loopHandlers }
+          : {}),
     }),
     // Native owns no per-session resource beyond the adapter, which
     // closeSession (the facade's step before this) already releases. US-001:

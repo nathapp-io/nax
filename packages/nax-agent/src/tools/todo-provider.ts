@@ -6,7 +6,7 @@
  * sink the backend was given.
  */
 import type { SessionEventBody } from "#src/session/agent-session-types";
-import { normalizeTodoList } from "#src/session/todo-list";
+import { normalizeTodoList, todoProgressText } from "#src/session/todo-list";
 import type { ToolProvider } from "./provider-types.ts";
 
 export const TODO_PROVIDER_ID = "nax-todo";
@@ -16,6 +16,7 @@ const INSTRUCTIONS = [
   "Use the todo tool for work with three or more steps, or when the user gives you a list of things to do.",
   "Keep exactly one item in_progress while you are working.",
   "Mark an item completed as soon as it is done.",
+  "The user sees this list update live as you work.",
   "Send the whole list on every call; it replaces the previous list.",
   "Do not use it for one-step answers.",
 ].join("\n");
@@ -53,9 +54,9 @@ export function createTodoProvider(emit: ((body: SessionEventBody) => void) | un
           const result = normalizeTodoList(input.items, "strict");
           if (!result.ok) return { content: result.error, isError: true };
           emit?.({ type: "todo_list", source: "tool", items: result.items });
-          const done = result.items.filter((item) => item.status === "completed").length;
-          const total = result.items.length;
-          return { content: total === 0 ? "Todo cleared." : `Todo updated: ${done}/${total} completed.` };
+          return {
+            content: result.items.length === 0 ? "Todo cleared." : `Todo updated: ${todoProgressText(result.items)}`,
+          };
         },
       },
     ],

@@ -14,6 +14,7 @@ import {
   type TranscriptDoc,
 } from "@nathapp/nax-agent";
 import { createMemoryTranscriptStore } from "#src/native/session/memory-transcript-store";
+import { buildToolResult } from "#src/native/session/tool-result";
 import { collect } from "#test/helpers/agent-session";
 
 const TWO: readonly TodoItem[] = [
@@ -122,6 +123,64 @@ describe("session.todos(): resume", () => {
       ok("2"),
     ]);
     expect(s.todos?.()).toEqual(NEW);
+    await s.close();
+  });
+
+  test("US-001 AC-8: a richer stored success result still seeds the list", async () => {
+    const items: readonly TodoItem[] = [
+      { text: "a", status: "completed" },
+      { text: "b", status: "in_progress" },
+    ];
+    const rich = {
+      role: "tool-result" as const,
+      toolCallId: "1",
+      content: 'Todo updated: 1/2 completed. In progress: "b".',
+    };
+    const s = await resumeWith([asst(call("1", items)), rich]);
+    expect(s.todos?.()).toEqual(items);
+    await s.close();
+  });
+
+  test("B1: a host-nudged success result still seeds the list; a nudged clear clears it", async () => {
+    const nudged = (id: string, text: string) =>
+      buildToolResult({ toolCallId: id, content: text, nudgeText: "host-note" });
+    const s = await resumeWith([asst(call("1", NEW)), nudged("1", "Todo updated: 1 item.")]);
+    expect(s.todos?.()).toEqual(NEW);
+    const c = await resumeWith([asst(call("1", OLD)), ok("1"), asst(call("2", [])), nudged("2", "Todo cleared.")]);
+    expect(c.todos?.()).toBeUndefined();
+  });
+
+  test("B1: a refusal whose nudge quotes a success marker leaves the prior list", async () => {
+    const refusal = buildToolResult({
+      toolCallId: "2",
+      content: "Refused by host.",
+      nudgeText: "host-note\n\nTodo updated: example",
+    });
+    const s = await resumeWith([asst(call("1", OLD)), ok("1"), asst(call("2", NEW)), refusal]);
+    expect(s.todos?.()).toEqual(OLD);
+  });
+
+  test.each(["Todo updated: example", "Todo cleared."])(
+    "D-2: an unnudged refusal containing a separator and %s cannot replace the list",
+    async (suffix) => {
+      const refusal = {
+        role: "tool-result" as const,
+        toolCallId: "2",
+        content: `Refused by host.\n\n---\n\n${suffix}`,
+      };
+      const s = await resumeWith([asst(call("1", OLD)), ok("1"), asst(call("2", NEW)), refusal]);
+      expect(s.todos?.()).toEqual(OLD);
+      await s.close();
+      const fresh = await resumeWith([asst(call("2", NEW)), refusal]);
+      expect(fresh.todos?.()).toBeUndefined();
+      await fresh.close();
+    },
+  );
+
+  test.each([-1, 1.5, 1000, Number.NaN])("invalid nudge boundary %s cannot restore a list", async (length) => {
+    const result = { ...ok("2"), nudgePrefixLength: length };
+    const s = await resumeWith([asst(call("1", OLD)), ok("1"), asst(call("2", NEW)), result]);
+    expect(s.todos?.()).toEqual(OLD);
     await s.close();
   });
 

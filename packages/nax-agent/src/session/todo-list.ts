@@ -86,9 +86,28 @@ export function applyTodoEvent(
   return body.items.length === 0 ? undefined : body.items;
 }
 
+/** `<done>/<total> completed.` plus the in-progress and next-pending items when present. */
+export function todoProgressText(items: readonly TodoItem[]): string {
+  const done = items.filter((i) => i.status === "completed").length;
+  let text = `${done}/${items.length} completed.`;
+  const current = items.find((i) => i.status === "in_progress");
+  if (current) text += ` In progress: "${current.text}".`;
+  const next = items.find((i) => i.status === "pending");
+  if (next) text += ` Next: "${next.text}".`;
+  return text;
+}
+
 const TODO_TOOL = "nax-todo__todo";
 
-function isSuccessText(content: string): boolean {
+function isSuccessResult(message: Extract<TranscriptDoc["messages"][number], { role: "tool-result" }>): boolean {
+  let content = message.content;
+  // Only the result builder can establish a nudge boundary. A separator in
+  // arbitrary tool output is not evidence of a nudge (including old history).
+  if ("nudgePrefixLength" in message) {
+    const length = message.nudgePrefixLength;
+    if (typeof length !== "number" || !Number.isInteger(length) || length < 0 || length > content.length) return false;
+    content = content.slice(length);
+  }
   return content.startsWith("Todo updated:") || content === "Todo cleared.";
 }
 
@@ -112,7 +131,7 @@ function successfulTodoCalls(messages: TranscriptDoc["messages"]): readonly { re
       round = new Map();
       ok = new Set();
       for (const c of m.toolCalls ?? []) if (c.name === TODO_TOOL) round.set(c.id, c.input);
-    } else if (m.role === "tool-result" && m.isError !== true && isSuccessText(m.content) && round.has(m.toolCallId)) {
+    } else if (m.role === "tool-result" && m.isError !== true && isSuccessResult(m) && round.has(m.toolCallId)) {
       ok.add(m.toolCallId);
     }
   }

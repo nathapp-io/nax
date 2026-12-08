@@ -25,7 +25,6 @@ import { ASK_HUMAN_TOOL_NAME } from "./ask-human.ts";
 import type { TranscriptMessage as NativeTranscriptMessage } from "./compaction.ts";
 import { type InvalidCallBudget, rewriteToolCallInput } from "./handle-invalid-tool-call.ts";
 import type { LoopEventRegistry } from "./loop-events/index.ts";
-import { withNudge } from "./nudge.ts";
 import { buildToolResult } from "./tool-result.ts";
 import { runAskHumanCall } from "./turn-ask-human.ts";
 import type { TurnEventEmitter } from "./turn-event-emitter.ts";
@@ -75,6 +74,22 @@ export interface ToolBatchArgs {
   readonly interactionsSoFar: number;
   /** S3-3: the turn's event emitter; reports each answered call (no-op without a sink). */
   readonly turnEvents: TurnEventEmitter;
+}
+
+/** The per-call `onWaiting` hook: beats activity first, then notifies; absent when neither is in scope. */
+function waitingCallback(deps: TurnDeps): { onWaiting?: () => void } {
+  if (deps.onWaiting === undefined && deps.onActivity === undefined) return {};
+  return {
+    onWaiting: () => {
+      deps.onActivity?.({ kind: "awaiting_human" });
+      try {
+        deps.onWaiting?.();
+      } catch {
+        // notification only — onWaiting throwing must not
+        // surface to the tool, the run, or the cancel logic
+      }
+    },
+  };
 }
 
 export async function runToolBatch(args: ToolBatchArgs): Promise<ToolBatchResult> {
@@ -143,6 +158,7 @@ export async function runToolBatch(args: ToolBatchArgs): Promise<ToolBatchResult
       break;
     }
     deps.onActivity?.({ kind: "tool", toolName: call.name });
+    let pendingNudge: string | undefined;
     try {
       if (call.name === ASK_HUMAN_TOOL_NAME) {
         // These push sites — and the spin notice below — are answers to a call no
@@ -210,6 +226,7 @@ export async function runToolBatch(args: ToolBatchArgs): Promise<ToolBatchResult
       const input = rewritten ?? call.input;
       if (rewritten !== undefined) messages = rewriteToolCallInput(messages, call.id, rewritten);
       const nudgeText = outcome.kind === "nudge" ? outcome.text : undefined;
+      pendingNudge = nudgeText;
       const kind = codingToolNames.has(call.name) ? "coding-tool" : "context-tool";
       if (kind === "coding-tool") codingToolsCalled.push(call.name);
       turnEvents.toolCall(call, rewritten);
@@ -253,19 +270,7 @@ export async function runToolBatch(args: ToolBatchArgs): Promise<ToolBatchResult
               // suppress the watchdog beat. The onWaiting call is wrapped in
               // try/catch because it is a notification, not a gate — the
               // request proceeds either way.
-              ...(deps.onWaiting !== undefined || deps.onActivity !== undefined
-                ? {
-                    onWaiting: () => {
-                      deps.onActivity?.({ kind: "awaiting_human" });
-                      try {
-                        deps.onWaiting?.();
-                      } catch {
-                        // notification only — onWaiting throwing must not
-                        // surface to the tool, the run, or the cancel logic
-                      }
-                    },
-                  }
-                : {}),
+              ...waitingCallback(deps),
             }
           : { kind, name: call.name, input },
       );
@@ -286,11 +291,10 @@ export async function runToolBatch(args: ToolBatchArgs): Promise<ToolBatchResult
         callId: call.id,
         ...(nudgeText !== undefined ? { nudgeText } : {}),
       });
-      const finalContent = withNudge(nudgeText, patch.content ?? answerText);
-      answer?.finalizeAudit?.(finalContent);
       const result = buildToolResult({
         toolCallId: call.id,
-        content: finalContent,
+        content: patch.content ?? answerText,
+        nudgeText,
         isError: patch.isError,
         denied: answer?.denied,
         // The images come from the handler's answer, beside the patch rather
@@ -299,6 +303,7 @@ export async function runToolBatch(args: ToolBatchArgs): Promise<ToolBatchResult
         // an absent or empty list off the message, as it does for `isError`.
         images: answer?.images,
       });
+      answer?.finalizeAudit?.(result.content);
       messages.push(result);
       turnEvents.toolResult(result, answer?.sandbox);
       // The breaker observed the call through the seam, i.e. with whatever
@@ -321,10 +326,12 @@ export async function runToolBatch(args: ToolBatchArgs): Promise<ToolBatchResult
         isError: true,
         toolName: call.name,
         callId: call.id,
+        ...(pendingNudge !== undefined ? { nudgeText: pendingNudge } : {}),
       });
       const failed = buildToolResult({
         toolCallId: call.id,
         content: patch.content ?? errorText,
+        nudgeText: pendingNudge,
         isError: patch.isError ?? true,
       });
       messages.push(failed);
