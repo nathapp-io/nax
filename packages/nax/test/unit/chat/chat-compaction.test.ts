@@ -161,6 +161,22 @@ describe("createIdleCompactor", () => {
     expect(clock.pending()).toBe(0);
   });
 
+  test("AC-7 (no job): arms no timer below the token floor", async () => {
+    const { clock, reasons, compactor } = harness();
+    compactor.update({ ...NO_JOB, contextTokens: 19_999 });
+    expect(clock.pending()).toBe(0);
+    await clock.advance(DELAY_MS * 2);
+    expect(reasons).toEqual([]);
+  });
+
+  test("AC-8 (no job): arms no timer for an ACP model", async () => {
+    const { clock, reasons, compactor } = harness();
+    compactor.update({ ...NO_JOB, acp: true });
+    expect(clock.pending()).toBe(0);
+    await clock.advance(DELAY_MS * 2);
+    expect(reasons).toEqual([]);
+  });
+
   test("AC-8: never fires below the token floor", async () => {
     const { clock, reasons, compactor } = harness();
     compactor.update({ ...RUN_1, contextTokens: 19_999 });
