@@ -88,7 +88,6 @@
     "@anthropic-ai/sandbox-runtime": "0.0.77",
     "@modelcontextprotocol/client": "^2.4.0",
     "@modelcontextprotocol/core": "^2.4.0",
-    "@modelcontextprotocol/sdk": "^1.32.1",
     "@modelcontextprotocol/server": "^2.4.0",
     "@nathapp/nax-ai": "0.96.1",
     "chalk": "^5.6.2",
