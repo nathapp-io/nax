@@ -3,7 +3,7 @@
   "feature": "chat-compaction-sync",
   "branchName": "feat/chat-compaction-sync",
   "createdAt": "2026-12-08T02:47:03.716Z",
-  "updatedAt": "2026-12-08T03:18:33.064Z",
+  "updatedAt": "2026-12-08T03:22:23.289Z",
   "userStories": [
     {
       "id": "US-001",
@@ -235,15 +235,18 @@
         "US-002",
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "no-test",
         "reasoning": "A bounded multi-file deletion and barrel cleanup with no new abstraction or runtime path. The spec explicitly assigns no-test and static absence verification.",
-        "noTestJustification": "Deletion-only cleanup after US-002 and US-003 replaced the live paths. It removes unused symbols/exports and obsolete tests without adding runtime behavior; typecheck/check:all and review establish absence, and upstream chatSessionCompaction tests cover cap behavior."
+        "noTestJustification": "Deletion-only cleanup after US-002 and US-003 replaced the live paths. It removes unused symbols/exports and obsolete tests without adding runtime behavior; typecheck/check:all and review establish absence, and upstream chatSessionCompaction tests cover cap behavior.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/chat/chat-compaction.ts",
@@ -262,7 +265,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "3707bae7d720895ea9ef1edf0e4a8a6aeaf4f977"
     },
     {
       "id": "US-005",
