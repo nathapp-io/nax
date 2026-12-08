@@ -3,7 +3,7 @@
   "feature": "chat-compaction-sync",
   "branchName": "feat/chat-compaction-sync",
   "createdAt": "2026-12-08T02:47:03.716Z",
-  "updatedAt": "2026-12-08T03:08:49.787Z",
+  "updatedAt": "2026-12-08T03:18:33.064Z",
   "userStories": [
     {
       "id": "US-001",
@@ -176,14 +176,17 @@
       "dependencies": [
         "US-002"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd-lite",
-        "reasoning": "Complex timer/render coordination couples lifetime turn-key history, busy-slot transitions and asynchronous send preparation; three-session-tdd-lite fits fake-clock and real-screen integration tests, while sessionId is only a compaction identity input and no security or session lifecycle API changes."
+        "reasoning": "Complex timer/render coordination couples lifetime turn-key history, busy-slot transitions and asynchronous send preparation; three-session-tdd-lite fits fake-clock and real-screen integration tests, while sessionId is only a compaction identity input and no security or session lifecycle API changes.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/chat/chat-compaction.ts",
@@ -212,7 +215,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "351169e9c2c6a2a32fa484b9a32d5aa678fc7d81"
     },
     {
       "id": "US-004",
