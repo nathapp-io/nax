@@ -59,6 +59,7 @@ interface EntryPatch {
 export class McpOAuthProvider implements OAuthClientProvider {
   readonly #opts: McpOAuthProviderOptions;
   readonly #primed: Promise<void>;
+  #writeTail: Promise<void> = Promise.resolve();
   #snapshot: McpOAuthEntry | undefined;
   #tokensDropped = false;
   #clientDropped = false;
@@ -176,8 +177,16 @@ export class McpOAuthProvider implements OAuthClientProvider {
     return entry;
   }
 
+  /** Serialize the entire read/merge/write so this provider cannot overwrite its own updates. */
+  #write(patch: EntryPatch): Promise<void> {
+    const write = this.#writeTail.then(() => this.#mergeWrite(patch));
+    // The caller receives the original rejection; a failed save must not block later queued saves.
+    this.#writeTail = write.catch(() => undefined);
+    return write;
+  }
+
   /** Merge only the supplied fields against a fresh entry, retaining all other host fields. */
-  async #write(patch: EntryPatch): Promise<void> {
+  async #mergeWrite(patch: EntryPatch): Promise<void> {
     const current = await this.#opts.store.read();
     const written: McpOAuthEntry = {
       ...(current ?? {}),

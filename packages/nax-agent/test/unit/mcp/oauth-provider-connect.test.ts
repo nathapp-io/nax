@@ -183,6 +183,47 @@ describe("createMcpOAuthProvider connect mode", () => {
       tokens: TOKENS,
     });
   });
+  test("serializes concurrent client and token saves before reading each merge base", async () => {
+    const firstWriteStarted = Promise.withResolvers<void>();
+    const releaseFirstWrite = Promise.withResolvers<void>();
+    const { provider, read, write, setEntry } = setup();
+    await provider.ready();
+    write.mockImplementationOnce(async (entry) => {
+      firstWriteStarted.resolve();
+      await releaseFirstWrite.promise;
+      // Commit only after the gate, modelling an asynchronous host-store write.
+      setEntry(entry);
+    });
+    const client = { ...CLIENT, issuer: ISSUER };
+    const tokens = { access_token: "rotated", token_type: "Bearer" };
+    const clientSave = provider.saveClientInformation(client);
+    await firstWriteStarted.promise;
+    const readsBeforeSecondSave = read.mock.calls.length;
+    const tokenSave = provider.saveTokens(tokens);
+    const readsBeforeFirstWriteCompletes = read.mock.calls.length;
+    releaseFirstWrite.resolve();
+    await Promise.all([clientSave, tokenSave]);
+
+    expect(readsBeforeFirstWriteCompletes).toBe(readsBeforeSecondSave);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write.mock.calls[1]?.[0]).toMatchObject({ clientInformation: client, tokens });
+  });
+  test.each(["read", "write"] as const)(
+    "a failed merge %s rejects its save without poisoning queued saves",
+    async (failure) => {
+      const { provider, read, write } = setup();
+      await provider.ready();
+      const error = new NaxError("host store failed", "HOST_STORE_FAILED", { stage: "mcp" });
+      if (failure === "read") read.mockRejectedValueOnce(error);
+      else write.mockRejectedValueOnce(error);
+      const tokens = { access_token: "after-failure", token_type: "Bearer" };
+      const failedSave = provider.saveTokens(TOKENS);
+      const successfulSave = provider.saveTokens(tokens);
+      await expect(failedSave).rejects.toBe(error);
+      await successfulSave;
+      expect(await provider.tokens()).toEqual(tokens);
+    },
+  );
   test("stamps missing client issuers without replacing existing issuers", async () => {
     const { provider, setEntry } = setup();
     expect(await provider.clientInformation({ issuer: ISSUER })).toEqual({ ...CLIENT, issuer: ISSUER });
