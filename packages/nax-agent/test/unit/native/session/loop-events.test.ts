@@ -219,6 +219,14 @@ describe("loop events — before_tool dispatcher", () => {
     expect(outcome.text).toBe("you already asked this");
   });
 
+  test("AC8 (US-002): several nudges are joined in handler order with a blank line", async () => {
+    const registry = createLoopEventRegistry();
+    registry.register("before_tool", () => ({ kind: "nudge", text: "first" }));
+    registry.register("before_tool", () => ({ kind: "nudge", text: "second" }));
+    const outcome = await registry.dispatch("before_tool", { call: CALL, tools: [] });
+    expect(outcome).toEqual({ kind: "nudge", text: "first\n\nsecond" });
+  });
+
   test("AC8 (nax#2200): a nudge keeps the input rewrite an earlier allow accumulated", async () => {
     const registry = createLoopEventRegistry();
     registry.register("before_tool", () => ({ kind: "allow", input: { stripped: true } }));

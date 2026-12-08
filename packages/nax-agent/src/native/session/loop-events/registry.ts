@@ -197,7 +197,7 @@ async function dispatchBeforeTool(
 ): Promise<BeforeToolOutcome> {
   const { call, tools } = payload;
   let input: Record<string, unknown> | undefined;
-  let nudgeText: string | undefined;
+  const nudgeTexts: string[] = [];
   for (const [index, handler] of handlers.entries()) {
     let returned: unknown;
     const snapshot = snapshotArrays({ tools });
@@ -229,14 +229,17 @@ async function dispatchBeforeTool(
     }
     const outcome = asOutcome(returned, call.name);
     if (outcome.kind === "block" || outcome.kind === "terminate") return outcome;
-    if (outcome.kind === "nudge") nudgeText = outcome.text;
+    if (outcome.kind === "nudge") nudgeTexts.push(outcome.text);
     if (outcome.input !== undefined) input = outcome.input;
   }
   // The nudge carries the accumulated rewrite: a nudged call still runs, so
   // dropping the rewrite would run the model's uncorrected input. The
   // built-in chain produces this pair — the invalid-call repair strips a
   // `null` optional, then the spin breaker nudges a repeat of it (nax#2200).
-  if (nudgeText !== undefined) {
+  // Every nudge is kept, in handler order, so a later handler's note never
+  // erases an earlier one.
+  if (nudgeTexts.length > 0) {
+    const nudgeText = nudgeTexts.join("\n\n");
     return input === undefined ? { kind: "nudge", text: nudgeText } : { kind: "nudge", text: nudgeText, input };
   }
   return input === undefined ? { kind: "allow" } : { kind: "allow", input };

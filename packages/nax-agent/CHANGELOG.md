@@ -10,6 +10,14 @@ release may change the public API.
 
 - The native todo tool's result now names the in-progress and next pending items (for example `Todo updated: 1/3 completed. In progress: "b". Next: "c".`), and its instructions tell the model the user sees the list update live.
 
+### Added
+
+- Native sessions opened with `todo: true` now nudge a stale todo list: every 10 tool calls without a todo update while an item is still open, the next tool result is prefixed with a `[todo]` progress notice. The count spans turns and a resumed session seeds its list from the transcript.
+
+### Fixed
+
+- Several `before_tool` nudges on one call are now joined (in handler order, separated by a blank line) instead of the last one winning.
+
 ## [0.96.2] - 2026-12-08
 
 ### Added
