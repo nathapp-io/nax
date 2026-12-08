@@ -10,8 +10,10 @@
  * 3. `auth(provider, { serverUrl, scope })` with a `login`-mode provider (`./oauth-provider`), which
  *    registers the client if the store has none for this redirect URI and builds the PKCE
  *    authorization URL. Its `onRedirect` prints the URL and hands it to the browser.
- * 4. The listener accepts one request to `/callback`: a `state` this sign-in did not send, or an
- *    `error` parameter, fails the login; otherwise it answers a short page and
+ * 4. The listener accepts one request to `/callback` carrying this sign-in's `state`. A callback with
+ *    any other `state` is answered 400 and ignored (with a notice on stderr), so a stray or composed
+ *    request cannot end the sign-in; the login keeps waiting until its deadline. An `error`
+ *    parameter on the matching callback fails the login; otherwise it answers a short page and
  *    `auth(provider, { serverUrl, authorizationCode, iss })` redeems the code.
  * 5. Only then are the tokens, the client, the issuer and the redirect URI written to the
  *    `credentials-mcp.json` store (`./oauth-store`) — in one write, so a failed sign-in leaves the
@@ -73,6 +75,9 @@ const REDIRECT_PREFIX = "Redirect URI: ";
 
 /** How long a person has to finish signing in before the command gives up. */
 const DEFAULT_LOGIN_TIMEOUT_MS = 300_000;
+
+/** Why a callback without this sign-in's `state` is ignored; it never ends the sign-in. */
+const FOREIGN_CALLBACK = "the callback's state does not match this sign-in";
 
 /** What a reason prints in place of a value that must never reach the terminal. */
 const REDACTED = "[redacted]";
@@ -426,8 +431,17 @@ function listenForCallback(serverId: string, server: McpServerConfig, expectedSt
     const url = new URL(request.url);
     // One request is this sign-in's. Anything else — a second callback, another path — is refused.
     if (url.pathname !== CALLBACK_PATH || answered) return new Response("not found", { status: 404 });
+    // A callback without this sign-in's `state` is not this sign-in's: another flow's redirect, or a
+    // request any local page can compose. It is refused and ignored rather than allowed to end the
+    // sign-in, so a stray request to the loopback port cannot cancel a person's login. Until the
+    // provider has issued a state (`""`), no callback can be this sign-in's.
+    const expected = expectedState();
+    if (expected === "" || url.searchParams.get("state") !== expected) {
+      console.error(`mcp server ${serverId}: ignored a callback whose state does not match this sign-in`);
+      return callbackPage({ failed: FOREIGN_CALLBACK });
+    }
     answered = true;
-    const result = readCallback(url.searchParams, expectedState());
+    const result = readCallback(url.searchParams);
     settle(result);
     return callbackPage(result);
   });
@@ -464,11 +478,11 @@ function bindCallbackPort(
   }
 }
 
-/** Read one callback's query: the code to redeem, or the reason it cannot be used. */
-function readCallback(params: URLSearchParams, expectedState: string): CallbackOutcome {
-  // A callback this sign-in did not ask for cannot be trusted: another flow's redirect, or one an
-  // attacker composed.
-  if (params.get("state") !== expectedState) return { failed: "the callback's state does not match this sign-in" };
+/**
+ * Read one callback's query: the code to redeem, or the reason it cannot be used. Its `state` has
+ * already been matched by the listener; only a matching callback reaches here.
+ */
+function readCallback(params: URLSearchParams): CallbackOutcome {
   const error = params.get("error");
   // The `error` parameter arrives in a URL anyone can compose, so it is printed as plain text.
   if (error !== null) return { failed: `the authorization server answered ${printableReason(error)}` };
