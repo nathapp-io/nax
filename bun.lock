@@ -10,7 +10,7 @@
     },
     "packages/nax": {
       "name": "@nathapp/nax",
-      "version": "0.96.3",
+      "version": "0.96.4",
       "bin": {
         "nax": "./dist/nax.js",
       },
@@ -20,7 +20,7 @@
         "@modelcontextprotocol/client": "^2.4.0",
         "@modelcontextprotocol/core": "^2.4.0",
         "@modelcontextprotocol/server": "^2.4.0",
-        "@nathapp/nax-ai": "0.96.3",
+        "@nathapp/nax-ai": "0.96.4",
         "chalk": "^5.6.2",
         "commander": "^13.1.0",
         "highlight.js": "^11.12.0",
@@ -46,12 +46,12 @@
     },
     "packages/nax-agent": {
       "name": "@nathapp/nax-agent",
-      "version": "0.96.3",
+      "version": "0.96.4",
       "dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.77",
         "@modelcontextprotocol/client": "^2.4.0",
         "@modelcontextprotocol/core": "^2.4.0",
-        "@nathapp/nax-ai": "0.96.3",
+        "@nathapp/nax-ai": "0.96.4",
         "zod": "^4.6.6",
       },
       "devDependencies": {
@@ -67,7 +67,7 @@
     },
     "packages/nax-agent-acp": {
       "name": "@nathapp/nax-agent-acp",
-      "version": "0.96.3",
+      "version": "0.96.4",
       "dependencies": {
         "@agentclientprotocol/sdk": "~1.7.0",
         "@modelcontextprotocol/server": "^2.4.0",
@@ -90,7 +90,7 @@
     },
     "packages/nax-ai": {
       "name": "@nathapp/nax-ai",
-      "version": "0.96.3",
+      "version": "0.96.4",
       "dependencies": {
         "@earendil-works/pi-ai": "1.7.0",
         "proper-lockfile": "4.1.2",
