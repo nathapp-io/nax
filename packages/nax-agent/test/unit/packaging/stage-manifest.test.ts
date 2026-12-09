@@ -43,21 +43,64 @@ describe("buildStagedManifest", () => {
       keywords: ["agent", "coding-agent", "llm", "sandbox", "tools"],
       repository: { type: "git", url: "git+https://github.com/nathapp-io/nax.git", directory: "packages/nax-agent" },
       type: "module",
+      main: "./dist/index.js",
+      types: "./dist/index.d.ts",
       exports: {
-        ".": { types: "./dist/index.d.ts", import: "./dist/index.js" },
-        "./internal": { types: "./dist/internal.d.ts", import: "./dist/internal.js" },
-        "./mcp": { types: "./dist/mcp/index.d.ts", import: "./dist/mcp/index.js" },
-        "./mcp-config": { types: "./dist/mcp/config-public.d.ts", import: "./dist/mcp/config-public.js" },
-        "./web": { types: "./dist/web/public.d.ts", import: "./dist/web/public.js" },
-        "./credentials": { types: "./dist/light/credentials.d.ts", import: "./dist/light/credentials.js" },
-        "./runtime": { types: "./dist/light/runtime.d.ts", import: "./dist/light/runtime.js" },
-        "./redact": { types: "./dist/light/redact.d.ts", import: "./dist/light/redact.js" },
+        ".": { types: "./dist/index.d.ts", import: "./dist/index.js", default: "./dist/index.js" },
+        "./internal": { types: "./dist/internal.d.ts", import: "./dist/internal.js", default: "./dist/internal.js" },
+        "./mcp": { types: "./dist/mcp/index.d.ts", import: "./dist/mcp/index.js", default: "./dist/mcp/index.js" },
+        "./mcp-config": {
+          types: "./dist/mcp/config-public.d.ts",
+          import: "./dist/mcp/config-public.js",
+          default: "./dist/mcp/config-public.js",
+        },
+        "./web": { types: "./dist/web/public.d.ts", import: "./dist/web/public.js", default: "./dist/web/public.js" },
+        "./credentials": {
+          types: "./dist/light/credentials.d.ts",
+          import: "./dist/light/credentials.js",
+          default: "./dist/light/credentials.js",
+        },
+        "./runtime": {
+          types: "./dist/light/runtime.d.ts",
+          import: "./dist/light/runtime.js",
+          default: "./dist/light/runtime.js",
+        },
+        "./redact": {
+          types: "./dist/light/redact.d.ts",
+          import: "./dist/light/redact.js",
+          default: "./dist/light/redact.js",
+        },
+      },
+      typesVersions: {
+        "*": {
+          internal: ["./dist/internal.d.ts"],
+          mcp: ["./dist/mcp/index.d.ts"],
+          "mcp-config": ["./dist/mcp/config-public.d.ts"],
+          web: ["./dist/web/public.d.ts"],
+          credentials: ["./dist/light/credentials.d.ts"],
+          runtime: ["./dist/light/runtime.d.ts"],
+          redact: ["./dist/light/redact.d.ts"],
+        },
       },
       imports: { "#src/*": { types: "./dist/*.d.ts", default: "./dist/*.js" } },
       engines: { node: ">=22.19.0" },
       dependencies: source.dependencies,
       publishConfig: { access: "public", registry: "https://registry.npmjs.org/", provenance: true, tag: "latest" },
     });
+  });
+
+  test("a CommonJS consumer resolves every subpath: default equals import, and typesVersions maps it", () => {
+    const manifest = buildStagedManifest(source, OPTS);
+    const exportsMap: Record<string, { types: string; import: string; default: string }> = JSON.parse(
+      JSON.stringify(manifest.exports),
+    );
+    const typesVersions: Record<string, string[]> = JSON.parse(JSON.stringify(manifest.typesVersions))["*"];
+    for (const [subpath, target] of Object.entries(exportsMap)) {
+      expect(target.default).toBe(target.import);
+      if (subpath === ".") continue;
+      expect(typesVersions[subpath.slice(2)]).toEqual([target.types]);
+    }
+    expect(Object.keys(typesVersions).length).toBe(Object.keys(exportsMap).length - 1);
   });
 
   test("drops private, scripts, devDependencies and source-pointing exports", () => {
@@ -88,14 +131,30 @@ describe("buildStagedManifest", () => {
   test("maps the ./mcp and ./web subpaths and the light subpaths to dist", () => {
     const staged = buildStagedManifest(source, OPTS);
     expect(staged.exports).toEqual({
-      ".": { types: "./dist/index.d.ts", import: "./dist/index.js" },
-      "./internal": { types: "./dist/internal.d.ts", import: "./dist/internal.js" },
-      "./mcp": { types: "./dist/mcp/index.d.ts", import: "./dist/mcp/index.js" },
-      "./mcp-config": { types: "./dist/mcp/config-public.d.ts", import: "./dist/mcp/config-public.js" },
-      "./web": { types: "./dist/web/public.d.ts", import: "./dist/web/public.js" },
-      "./credentials": { types: "./dist/light/credentials.d.ts", import: "./dist/light/credentials.js" },
-      "./runtime": { types: "./dist/light/runtime.d.ts", import: "./dist/light/runtime.js" },
-      "./redact": { types: "./dist/light/redact.d.ts", import: "./dist/light/redact.js" },
+      ".": { types: "./dist/index.d.ts", import: "./dist/index.js", default: "./dist/index.js" },
+      "./internal": { types: "./dist/internal.d.ts", import: "./dist/internal.js", default: "./dist/internal.js" },
+      "./mcp": { types: "./dist/mcp/index.d.ts", import: "./dist/mcp/index.js", default: "./dist/mcp/index.js" },
+      "./mcp-config": {
+        types: "./dist/mcp/config-public.d.ts",
+        import: "./dist/mcp/config-public.js",
+        default: "./dist/mcp/config-public.js",
+      },
+      "./web": { types: "./dist/web/public.d.ts", import: "./dist/web/public.js", default: "./dist/web/public.js" },
+      "./credentials": {
+        types: "./dist/light/credentials.d.ts",
+        import: "./dist/light/credentials.js",
+        default: "./dist/light/credentials.js",
+      },
+      "./runtime": {
+        types: "./dist/light/runtime.d.ts",
+        import: "./dist/light/runtime.js",
+        default: "./dist/light/runtime.js",
+      },
+      "./redact": {
+        types: "./dist/light/redact.d.ts",
+        import: "./dist/light/redact.js",
+        default: "./dist/light/redact.js",
+      },
     });
   });
 });

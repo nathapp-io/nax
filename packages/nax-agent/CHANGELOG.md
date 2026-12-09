@@ -4,6 +4,16 @@ All notable changes to `@nathapp/nax-agent` are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While the version is `0.x`, a minor
 release may change the public API.
 
+## [Unreleased]
+
+### Fixed
+
+- CommonJS consumers can load every subpath. Each published `exports` entry now carries a
+  `default` condition beside `import`, so `require("@nathapp/nax-agent/mcp")` loads the ESM build
+  on Node 22.12+ and Bun instead of failing with `ERR_PACKAGE_PATH_NOT_EXPORTED`. The published
+  manifest also adds `main`, `types` and `typesVersions`, so TypeScript with
+  `moduleResolution: "node"` resolves the root and every subpath's declarations.
+
 ## [0.96.4] - 2026-12-09
 
 ### Added
