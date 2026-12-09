@@ -196,6 +196,97 @@ await pool.close();
 - `@nathapp/nax-agent/mcp-config` exports only the config schema, for a config loader that must not
   load the MCP SDK.
 
+### MCP OAuth for hosts
+
+A host that runs MCP servers for people in a web app can keep the browser flow and credentials in its
+own service. The host starts the sign-in, sends the authorization URL to the person's browser, and
+forwards the callback values to the service; no nax-agent loopback listener or terminal login is
+involved. These APIs are all on the existing `@nathapp/nax-agent/mcp` entry:
+
+```ts
+import {
+  beginMcpOAuthSignIn,
+  finishMcpOAuthSignIn,
+  refreshMcpOAuthSession,
+} from "@nathapp/nax-agent/mcp";
+
+const begun = await beginMcpOAuthSignIn({
+  serverUrl,
+  redirectUri: "https://app.example/oauth/callback",
+  clientName: "my-app",
+  fetch: addressGuardedFetch,
+});
+await savePendingSignIn(accountId, begun.pending); // treat as secret-grade state
+showAuthorizationLink(begun.authorizationUrl);
+
+// In the callback handler, accountId comes from the authenticated host session,
+// never from callback parameters. Read state before touching the pending record.
+const query = new URL(request.url).searchParams;
+const state = query.get("state");
+if (!state) throw new Error("Invalid OAuth callback");
+// Atomically match account + state + unexpired status, then remove and return it.
+// No match returns undefined and leaves the pending record untouched.
+const pending = await consumePendingSignIn(accountId, state);
+if (!pending) throw new Error("Invalid OAuth callback");
+const entry = await finishMcpOAuthSignIn({
+  pending,
+  clientName: "my-app",
+  callback: {
+    code: query.get("code") ?? undefined,
+    state,
+    iss: query.get("iss") ?? undefined,
+    error: query.get("error") ?? undefined,
+  },
+  fetch: addressGuardedFetch,
+});
+// Use the pending flow's server identity, not an untrusted callback parameter.
+await withOAuthSessionLock(accountId, pending.serverUrl, async () => {
+  await saveOAuthEntry(accountId, pending.serverUrl, entry);
+});
+
+// Later, hold the same account-and-server lock across the entire load–refresh–save.
+await withOAuthSessionLock(accountId, serverUrl, async () => {
+  const current = await loadOAuthEntry(accountId, serverUrl);
+  const refreshed = await refreshMcpOAuthSession({
+    serverUrl,
+    entry: current,
+    clientName: "my-app",
+    fetch: addressGuardedFetch,
+  });
+  await saveOAuthEntry(accountId, serverUrl, refreshed);
+});
+```
+
+The host stores both the pending sign-in and the resulting `McpOAuthEntry`; nax-agent never persists
+either. Pending state contains the PKCE verifier and must be handled as secret-grade data. The host is
+responsible for binding pending state to the initiating account, enforcing its expiry and one-time use,
+and persisting it securely. `consumePendingSignIn` above is a host-provided atomic conditional take:
+it removes and returns a record only if it belongs to the authenticated account, its state equals the
+callback state, and it has not expired. Missing or empty callback state is rejected before the take;
+a missing, mismatched or expired record is rejected before calling `finishMcpOAuthSignIn`. A mismatch
+must leave the record untouched, so a stale or unrelated callback cannot discard a valid pending flow.
+Do not implement this as an unconditional take followed by validation, or as a separate read and delete
+that can race another callback. The entry contains OAuth tokens and may include client information, so
+store it in the host's protected credential store. When `finishMcpOAuthSignIn` succeeds, save the
+returned entry; when `refreshMcpOAuthSession` succeeds, replace the stored snapshot with its returned
+entry, which may contain a rotated refresh token.
+
+Credential reads, writes and lock keys must include both the account and server identity: two accounts
+using the same MCP URL must never share an entry. `withOAuthSessionLock` above is a host-provided lock
+shared by all writers, including callback commits, and must coordinate across every worker/process that
+can update that session. Refreshes consume rotating refresh tokens: hold the lock before loading the
+snapshot until after saving its replacement, not just around the network call. nax-agent provides no
+refresh lock or cross-process coordination. Its SDK provider queues its own writes and checks a stored
+client's identity against the actual merge base, but cannot make an external read–write pair atomic.
+Hosts using `createMcpOAuthProvider` must likewise serialize the provider's operations with other
+writers, or implement conditional store updates that reject stale writes. Supply the host's own
+address-guarded `fetch` to these APIs.
+`safeOAuthFetch` wraps a fetch to sanitize OAuth error responses, but it does not enforce an address
+policy. The other host-facing helpers are `createMcpOAuthProvider` for the MCP SDK provider and
+`mintMcpClientCredentialsToken` for an issuer-pinned client-credentials exchange; protect client
+secrets in host storage and pass the same guarded fetch. These helpers return values to the host and do
+not persist credentials.
+
 ### MCP prompts and resource mentions for hosts
 
 The MCP entry also exports the host-neutral rules for offering prompts and expanding resource

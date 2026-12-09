@@ -1260,12 +1260,25 @@ McpAuthRequiredError
 McpCallError
 type McpCallOptions
 type McpCallResult
+type McpClientCredentialsOptions
 type McpConfig
 McpConfigSchema
 McpConnectError
 type McpConnection
 type McpLockFile
 type McpMentionExpandOptions
+type McpMintedToken
+type McpOAuthBeginInput
+type McpOAuthBegun
+type McpOAuthConfig
+type McpOAuthEntry
+type McpOAuthFinishInput
+type McpOAuthPendingSignIn
+McpOAuthProvider
+type McpOAuthProviderOptions
+type McpOAuthRefreshInput
+McpOAuthSignInError
+type McpOAuthStore
 type McpPool
 type McpPoolCallOptions
 type McpPromptAccess
@@ -1305,23 +1318,29 @@ type ParsedPromptArgs
 type RenderMcpPromptOptions
 type RenderedMcpPrompt
 type ResourceMention
+type SafeOAuthFetchOptions
 type WithheldTool
 applyLock
+beginMcpOAuthSignIn
 buildMcpPromptMessage
 connectMcp
 connectMcpServer
+createMcpClientCredentialsProvider
+createMcpOAuthProvider
 createMcpPool
 createMcpPromptAccess
 createMcpProviders
 createMcpResourceAccess
 expandMcpMentions
 findMentionTokens
+finishMcpOAuthSignIn
 formatMentionMessage
 formatMentionToken
 hasPromptContent
 isPromptNameSafe
 lineCount
 lockedReadOnlyTools
+mintMcpClientCredentialsToken
 parseMcpConfig
 parseMcpLock
 parseMcpPromptMessage
@@ -1332,11 +1351,13 @@ promptUsage
 readMcpLockAt
 redactMcpReason
 redactMcpUrl
+refreshMcpOAuthSession
 renderMcpPrompt
 resourceMentionOf
 resourceRecord
 resourceRefusal
 resultText
+safeOAuthFetch
 schemaHash
 wellFormedReadOnly
 

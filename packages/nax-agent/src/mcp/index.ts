@@ -20,6 +20,7 @@ export {
   McpStageSchema,
   parseMcpConfig,
 } from "#src/mcp/config-public";
+export type { McpOAuthConfig } from "#src/mcp/config-types";
 export { connectMcp, DEFAULT_CLOSE_GRACE_MS } from "#src/mcp/connect";
 export { McpAuthRequiredError, McpCallError, McpConnectError } from "#src/mcp/errors";
 export {
@@ -58,6 +59,32 @@ export {
   type MentionToken,
   type ParsedMentionMessage,
 } from "#src/mcp/mention-types";
+export { type SafeOAuthFetchOptions, safeOAuthFetch } from "#src/mcp/oauth-guard";
+export {
+  createMcpClientCredentialsProvider,
+  type McpClientCredentialsOptions,
+  type McpMintedToken,
+  mintMcpClientCredentialsToken,
+} from "#src/mcp/oauth-machine";
+export {
+  createMcpOAuthProvider,
+  McpOAuthProvider,
+  type McpOAuthProviderOptions,
+} from "#src/mcp/oauth-provider";
+export { type McpOAuthRefreshInput, refreshMcpOAuthSession } from "#src/mcp/oauth-refresh";
+export {
+  type McpOAuthEntry,
+  type McpOAuthPendingSignIn,
+  McpOAuthSignInError,
+  type McpOAuthStore,
+} from "#src/mcp/oauth-types";
+export {
+  beginMcpOAuthSignIn,
+  finishMcpOAuthSignIn,
+  type McpOAuthBeginInput,
+  type McpOAuthBegun,
+  type McpOAuthFinishInput,
+} from "#src/mcp/oauth-web";
 export {
   createMcpPool,
   MCP_CONNECT_TIMEOUT_MS,

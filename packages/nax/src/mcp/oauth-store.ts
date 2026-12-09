@@ -23,7 +23,10 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { realOrRaw, writeFileAtomic } from "@nathapp/nax-agent/internal";
+import type { McpOAuthEntry } from "@nathapp/nax-agent/mcp";
 import { globalConfigDir } from "@/config/paths";
+
+export type { McpOAuthEntry } from "@nathapp/nax-agent/mcp";
 
 /** The store's file name inside the global config directory. */
 export const MCP_CREDENTIALS_FILENAME = "credentials-mcp.json";
@@ -36,21 +39,6 @@ const GLOBAL_DIR_MODE = 0o700;
 
 /** The store holds credentials: only the user may read it. */
 const STORE_FILE_MODE = 0o600;
-
-/**
- * One server's stored sign-in.
- *
- * `clientInformation` and `tokens` are the MCP SDK's `StoredOAuthClientInformation` and
- * `StoredOAuthTokens` as JSON: this module stores them, it does not interpret them.
- */
-export interface McpOAuthEntry {
-  readonly url: string;
-  readonly issuer?: string;
-  readonly clientInformation?: Record<string, unknown>;
-  readonly redirectUri?: string;
-  readonly tokens?: Record<string, unknown>;
-  readonly savedAt: string;
-}
 
 /**
  * Injectable external calls, so a test can drive the failure paths without a real
