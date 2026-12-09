@@ -48,6 +48,39 @@ export function assertPublishRepo(githubRepository: string | undefined): void {
 
 type Json = Record<string, unknown>;
 
+/**
+ * Every published subpath and its built entry. One table feeds `exports`, `typesVersions`, `main` and
+ * `types`, so a new subpath cannot be reachable from one kind of consumer and not another.
+ */
+const SUBPATHS: readonly (readonly [subpath: string, types: string, js: string])[] = [
+  [".", "./dist/index.d.ts", "./dist/index.js"],
+  ["./internal", "./dist/internal.d.ts", "./dist/internal.js"],
+  ["./mcp", "./dist/mcp/index.d.ts", "./dist/mcp/index.js"],
+  ["./mcp-config", "./dist/mcp/config-public.d.ts", "./dist/mcp/config-public.js"],
+  ["./web", "./dist/web/public.d.ts", "./dist/web/public.js"],
+  ["./credentials", "./dist/light/credentials.d.ts", "./dist/light/credentials.js"],
+  ["./runtime", "./dist/light/runtime.d.ts", "./dist/light/runtime.js"],
+  ["./redact", "./dist/light/redact.d.ts", "./dist/light/redact.js"],
+];
+
+/**
+ * `default` beside `import` lets a CommonJS consumer `require()` a subpath: Node (>=22.12, unflagged
+ * require of ESM) and Bun load the ESM build synchronously, which an `import`-only condition refuses
+ * with ERR_PACKAGE_PATH_NOT_EXPORTED.
+ */
+function publishedExports(): Json {
+  return Object.fromEntries(SUBPATHS.map(([subpath, types, js]) => [subpath, { types, import: js, default: js }]));
+}
+
+/** `moduleResolution: "node"` TypeScript ignores `exports`; `typesVersions` gives it each subpath's types. */
+function publishedTypesVersions(): Json {
+  return {
+    "*": Object.fromEntries(
+      SUBPATHS.filter(([subpath]) => subpath !== ".").map(([subpath, types]) => [subpath.slice(2), [types]]),
+    ),
+  };
+}
+
 export interface StageManifestOptions {
   readonly repository: string;
   readonly directory: string;
@@ -65,16 +98,10 @@ export function buildStagedManifest(source: Json, opts: StageManifestOptions): J
     keywords: source.keywords,
     repository: { type: "git", url: opts.repository, directory: opts.directory },
     type: "module",
-    exports: {
-      ".": { types: "./dist/index.d.ts", import: "./dist/index.js" },
-      "./internal": { types: "./dist/internal.d.ts", import: "./dist/internal.js" },
-      "./mcp": { types: "./dist/mcp/index.d.ts", import: "./dist/mcp/index.js" },
-      "./mcp-config": { types: "./dist/mcp/config-public.d.ts", import: "./dist/mcp/config-public.js" },
-      "./web": { types: "./dist/web/public.d.ts", import: "./dist/web/public.js" },
-      "./credentials": { types: "./dist/light/credentials.d.ts", import: "./dist/light/credentials.js" },
-      "./runtime": { types: "./dist/light/runtime.d.ts", import: "./dist/light/runtime.js" },
-      "./redact": { types: "./dist/light/redact.d.ts", import: "./dist/light/redact.js" },
-    },
+    main: "./dist/index.js",
+    types: "./dist/index.d.ts",
+    exports: publishedExports(),
+    typesVersions: publishedTypesVersions(),
     imports: { "#src/*": { types: "./dist/*.d.ts", default: "./dist/*.js" } },
     engines: { node: ">=22.19.0" },
     dependencies: source.dependencies,
