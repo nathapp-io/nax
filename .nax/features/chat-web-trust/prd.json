@@ -3,7 +3,7 @@
   "feature": "chat-web-trust",
   "branchName": "feat/chat-web-trust",
   "createdAt": "2026-12-10T07:08:24.874Z",
-  "updatedAt": "2026-12-10T08:24:42.908Z",
+  "updatedAt": "2026-12-10T08:43:42.043Z",
   "userStories": [
     {
       "id": "US-001",
@@ -180,14 +180,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Security-critical grant enforcement crosses guard classification, two runtime ask paths and session approval contracts; optional row compatibility and fail-closed behavior require strict isolated TDD."
+        "reasoning": "Security-critical grant enforcement crosses guard classification, two runtime ask paths and session approval contracts; optional row compatibility and fail-closed behavior require strict isolated TDD.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax-agent/src/web/guard.ts",
@@ -206,7 +209,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "f99ac487db426e8600a171ef1dfab7c5d85b5b03"
     },
     {
       "id": "US-004",
