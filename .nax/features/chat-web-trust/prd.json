@@ -3,7 +3,7 @@
   "feature": "chat-web-trust",
   "branchName": "feat/chat-web-trust",
   "createdAt": "2026-12-10T07:08:24.874Z",
-  "updatedAt": "2026-12-10T07:59:09.329Z",
+  "updatedAt": "2026-12-10T08:24:42.908Z",
   "userStories": [
     {
       "id": "US-001",
@@ -114,14 +114,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Adds two provider bookkeeping calls and extends the existing Zod preprocess/fail-closed schema in two source files without a new persistence layer; strict isolated TDD remains required because malformed session trust must fail closed."
+        "reasoning": "Adds two provider bookkeeping calls and extends the existing Zod preprocess/fail-closed schema in two source files without a new persistence layer; strict isolated TDD remains required because malformed session trust must fail closed.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax-agent/src/web/provider.ts",
@@ -140,7 +143,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "52a9120b07b9589d411d846786f3f494685b8686"
     },
     {
       "id": "US-003",
