@@ -34,6 +34,12 @@ bun install -g @nathapp/nax
 
 Requires the Bun runtime (nax runs on Bun even when installed through npm; CI pins Bun 1.4.4). Git must be initialized.
 
+If `nax` fails with `env: bun: No such file or directory` (macOS) or `/usr/bin/env: 'bun': No such file or directory` (Linux), Bun is not on your `PATH`. Install it and run `nax` again; there is no need to reinstall nax:
+
+```bash
+curl -fsSL https://bun.sh/install | bash
+```
+
 The default `native` agent needs provider credentials — run `nax auth login <provider>` or, for CI, set the provider's environment variable (a stored credential takes precedence).
 
 ## Quick Start
