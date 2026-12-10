@@ -27,7 +27,8 @@ function modelNotices(to: string): TranscriptEntry[] {
 
 /** Whether the exposure has read the web: the marker the footer and the guard both read. */
 function isExposed(web: WebMeta | undefined): boolean {
-  return web?.exposedAt !== undefined && web?.exposedAt !== null;
+  const exposedAt = web?.exposedAt;
+  return exposedAt !== undefined && exposedAt !== null;
 }
 
 /** How many read events the session has counted; absent count is zero, so nothing was vouched for. */
