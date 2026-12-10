@@ -157,6 +157,35 @@ describe("footerSegments left", () => {
   });
 });
 
+describe("footerSegments web marker", () => {
+  /** The web a session that has read the web carries: exposed, three successful searches. */
+  const EXPOSED_WEB: NonNullable<ChatHostState["meta"]["web"]> = {
+    exposedAt: "2026-11-26T10:00:00.000Z",
+    seenUrls: [],
+    searches: 3,
+  };
+
+  /** The story's fixture state, its meta carrying `EXPOSED_WEB`. */
+  function exposedState(): Partial<ChatHostState> {
+    return { meta: { ...chatState().meta, web: EXPOSED_WEB } };
+  }
+
+  test("AC-4 places the web marker directly after the mode, with its search count", () => {
+    const { left } = segmentsOf({ state: exposedState() });
+    expect(left[0]?.role).toBe("mode");
+    expect(left[1]?.role).toBe("web");
+    expect(left[1]?.span).toEqual({ text: "web 3 searches", color: "muted" });
+  });
+
+  test("AC-5 leaves the web role out of a state with no meta.web", () => {
+    expect(rolesOf(segmentsOf({ state: {} }).left)).not.toContain("web");
+  });
+
+  test("AC-6 leaves the web role out of a pending quit's left side", () => {
+    expect(rolesOf(segmentsOf({ hint: "quit", state: exposedState() }).left)).not.toContain("web");
+  });
+});
+
 describe("footerSegments right", () => {
   test("AC-2 tags the model and the cost for a footer with no strip and no context", () => {
     expect(rolesOf(segmentsOf({ hint: "busy" }).right)).toEqual(["model", "cost"]);

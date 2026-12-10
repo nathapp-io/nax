@@ -21,6 +21,7 @@ import type { ChatHostState } from "./chat-host-types";
 import type { HostMemory } from "./host-memory";
 import type { ChatSessionHandle } from "./open-chat-session";
 import { closeChatResources } from "./session-hygiene";
+import { sessionWebSnapshot } from "./session-web";
 
 export interface ChatLoopHandlerInput {
   /** The handlers the resources' plugins contributed; they run before every built-in. */
@@ -89,6 +90,19 @@ export async function closeChatHost(input: CloseChatHostInput): Promise<void> {
   }
 }
 
+/**
+ * The stored meta with the session's *live* web exposure over it (US-004).
+ *
+ * `handle.meta` is the snapshot the session opened with, and a read writes the new exposure to
+ * storage without touching it — so an ask raised mid-turn, right after the read that exposed the
+ * session, would show the pre-turn web. The state therefore carries the exposure as it stands
+ * now; the handle keeps what it opened with, and nothing here decides exposure itself.
+ */
+function liveMeta(handle: ChatSessionHandle): ChatHostState["meta"] {
+  const { meta } = handle;
+  return { ...meta, web: sessionWebSnapshot(handle.web, meta.web) };
+}
+
 /** Materialize the mounted screen's state, including the live native session's web guard. */
 export function chatHostState(handle: ChatSessionHandle, contextWindow: number | undefined): ChatHostState {
   const { session, meta } = handle;
@@ -96,7 +110,7 @@ export function chatHostState(handle: ChatSessionHandle, contextWindow: number |
     sessionId: meta.sessionId,
     mode: meta.mode === "full" ? "full" : "guarded",
     model: meta.model,
-    meta,
+    meta: liveMeta(handle),
     ...(handle.web ? { webGuard: handle.web.guard } : {}),
     ...(session.backend.sandbox === undefined ? {} : { sandbox: session.backend.sandbox }),
     ...(contextWindow === undefined ? {} : { contextWindow }),

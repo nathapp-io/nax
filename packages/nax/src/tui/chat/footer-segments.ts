@@ -20,6 +20,7 @@ import {
   sandboxSpan,
   shortModel,
   stripSpan,
+  webSpan,
 } from "./chat-status";
 import { contextSpan } from "./context-span";
 import { singleRow } from "./layout-lines";
@@ -27,7 +28,16 @@ import type { Span } from "./styled-line";
 import type { ChatGlyphs } from "./theme";
 
 /** What a segment is, for a fitter that drops one kind at a time. */
-export type FooterRole = "mode" | "gesture" | "gestureExtra" | "sandbox" | "strip" | "model" | "context" | "cost";
+export type FooterRole =
+  | "mode"
+  | "web"
+  | "gesture"
+  | "gestureExtra"
+  | "sandbox"
+  | "strip"
+  | "model"
+  | "context"
+  | "cost";
 
 /** One piece of one footer side, tagged with why it is there. */
 export interface FooterSegment {
@@ -63,9 +73,12 @@ function hintSegments(hint: FooterHint, copiedChars: number, layerHint: string):
 
 function leftSegments(input: FooterInput, glyphs: ChatGlyphs): readonly FooterSegment[] {
   const hint = hintSegments(input.hint, input.copiedChars ?? 0, input.layerHint ?? "");
+  // A pending quit is the whole left side, the exposure marker included: it is the one thing
+  // the row has to say, and the mode does not compete with it either.
   if (input.hint === "quit") return hint;
   return [
     { role: "mode", span: modeSpan(input.state, glyphs, input.queuedMode) },
+    ...segmentOf("web", webSpan(input.state)),
     ...hint,
     ...segmentOf("sandbox", sandboxSpan(input.state.sandbox)),
   ];
