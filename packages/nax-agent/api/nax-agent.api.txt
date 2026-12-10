@@ -894,6 +894,7 @@ type WebExposureGuard
 type WebExposureRestore
 type WebExposureSnapshot
 type WebGuardDecision
+type WebGuardRow
 type WebRead
 type WebSearchBackendId
 type WebSearchResult
@@ -1409,6 +1410,7 @@ type WebExposureGuard
 type WebExposureRestore
 type WebExposureSnapshot
 type WebGuardDecision
+type WebGuardRow
 type WebRead
 type WebSearchBackendId
 type WebSearchResult

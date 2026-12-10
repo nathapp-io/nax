@@ -16,7 +16,7 @@ import { createAgentSession, type SessionEvent } from "@nathapp/nax-agent";
 import { _sessionSandboxDeps } from "#src/coding-tools/coding-tool-sandbox";
 import { _agentSessionDeps } from "#src/session/agent-session-deps";
 import type { WebExposurePort } from "#src/session/agent-session-types";
-import { createWebExposure } from "#src/web/exposure";
+import { createWebExposure, type WebExposure } from "#src/web/exposure";
 import { createWebExposureGuard } from "#src/web/guard";
 import {
   collect,
@@ -162,6 +162,161 @@ describe("a native session's web-exposure port", () => {
     const [request] = eventsOf(await events.until("approval_requested"), "approval_requested");
 
     expect(request?.reason).toBe("git push after this session read web content");
+    session.answer(request?.requestId ?? "", { decision: "deny" });
+    await events.rest();
+  });
+});
+
+/** An exposure that has read the web with no read recorded: exposed, and untrusted. */
+function exposedOnce(): WebExposure {
+  const exposure = createWebExposure();
+  exposure.markExposed(new Date("2026-11-26T10:00:00.000Z"));
+  return exposure;
+}
+
+/** An exposure that has read the web once, with whatever grant `grant` applies afterwards. */
+function exposureWithOneRead(grant?: (exposure: WebExposure) => void): WebExposure {
+  const exposure = createWebExposure();
+  exposure.markExposed(new Date("2026-11-26T10:00:00.000Z"));
+  exposure.recordRead(
+    "web__search",
+    [{ title: "docs", url: "https://a.example/doc" }],
+    new Date("2026-11-26T10:00:01.000Z"),
+  );
+  grant?.(exposure);
+  return exposure;
+}
+
+/** The real guard over `exposure`, handed to the session as its web-exposure port. */
+function guardOver(exposure: WebExposure): WebExposurePort {
+  return createWebExposureGuard({ exposure, exposedAllowedDomains: [], configuredAllowedDomains: undefined });
+}
+
+/**
+ * The session every row AC shares: full profile, `escalate` (so a granted command is
+ * ALLOWED and only an ask rule or the web guard can raise an ask), the unsandboxed
+ * argument opted in, and `port` as the web-exposure guard.
+ */
+async function rowSession(p: {
+  readonly prefix: string;
+  readonly port: WebExposurePort;
+  readonly askRules?: readonly string[];
+}) {
+  installManualTimers();
+  stubSessionSandboxDeps(_sessionSandboxDeps);
+  const session = await createAgentSession(
+    sessionOptions({
+      profile: "full",
+      workdir: makeTestDir(p.prefix),
+      bashApproval: "escalate",
+      allowUnsandboxedCommands: true,
+      hostPorts: { webExposure: p.port },
+      ...(p.askRules !== undefined ? { askRules: p.askRules } : {}),
+    }),
+  );
+  sessionCleanups.push(() => session.close());
+  return session;
+}
+
+/** The first approval the turn raises, with the events read up to it. */
+async function firstApproval(session: { send(text: string): AsyncIterable<SessionEvent> }, text: string) {
+  const events = reader(session.send(text));
+  const [request] = eventsOf(await events.until("approval_requested"), "approval_requested");
+  return { request, events };
+}
+
+/**
+ * US-003: the row the guard decided reaches the person on the ask. The ROW is what a
+ * host offers its grant options from, so it has to arrive on the event the host reads,
+ * not only inside the guard.
+ */
+describe("a native session's web-exposure ask names its row", () => {
+  withDepsRestore(_agentSessionDeps);
+  withDepsRestore(_sessionSandboxDeps);
+  withSessionSandboxSeam(_sessionSandboxDeps);
+
+  test("AC-14: an unsandboxed Bash call asks with webExposureRow unsandboxed", async () => {
+    const provider = installScriptedProvider();
+    provider.push(
+      toolRound([{ id: "u1", name: "Bash", input: { command: "ls", unsandboxed: true } }]),
+      textRound("done"),
+    );
+    const session = await rowSession({ prefix: "nax-native-web-row-unsandboxed-", port: guardOver(exposedOnce()) });
+
+    const { request, events } = await firstApproval(session, "run ls outside the sandbox");
+
+    expect(request?.webExposure).toBe(true);
+    expect(request?.webExposureRow).toBe("unsandboxed");
+    session.answer(request?.requestId ?? "", { decision: "deny" });
+    await events.rest();
+  });
+
+  test("AC-15: a guard that throws fails closed with no row", async () => {
+    const provider = installScriptedProvider();
+    provider.push(
+      toolRound([{ id: "u1", name: "Bash", input: { command: "ls", unsandboxed: true } }]),
+      textRound("done"),
+    );
+    const throwing: WebExposurePort = {
+      assess() {
+        throw new Error("boom");
+      },
+    };
+    const session = await rowSession({ prefix: "nax-native-web-row-throws-", port: throwing });
+
+    const { request, events } = await firstApproval(session, "run ls outside the sandbox");
+
+    // The fail-closed ask is still a web-exposure ask — the guard could not answer, so
+    // the call may not run unasked — but it names no row, because none was assessed.
+    expect(request?.webExposure).toBe(true);
+    expect(request?.reason).toContain("web exposure guard failed: boom");
+    expect(request?.webExposureRow).toBeUndefined();
+    session.answer(request?.requestId ?? "", { decision: "deny" });
+    await events.rest();
+  });
+
+  test("AC-16: a policy ask upgraded by the guard carries row git-push", async () => {
+    const provider = installScriptedProvider();
+    provider.push(
+      toolRound([{ id: "p1", name: "Bash", input: { command: "git push origin main" } }]),
+      textRound("done"),
+    );
+    const session = await rowSession({
+      prefix: "nax-native-web-row-policy-",
+      port: guardOver(exposedOnce()),
+      askRules: ["Bash(git push *)"],
+    });
+
+    const { request, events } = await firstApproval(session, "push it");
+
+    expect(request?.tool).toBe("Bash");
+    expect(request?.webExposure).toBe(true);
+    expect(request?.webExposureRow).toBe("git-push");
+    session.answer(request?.requestId ?? "", { decision: "deny" });
+    await events.rest();
+  });
+
+  test("AC-17: a trusted session's policy ask stays an ordinary ask", async () => {
+    const provider = installScriptedProvider();
+    provider.push(
+      toolRound([{ id: "p1", name: "Bash", input: { command: "git push origin main" } }]),
+      textRound("done"),
+    );
+    const trusted = exposureWithOneRead((exposure) => exposure.grant("until-next-read"));
+    const session = await rowSession({
+      prefix: "nax-native-web-row-trusted-",
+      port: guardOver(trusted),
+      askRules: ["Bash(git push *)"],
+    });
+
+    const { request, events } = await firstApproval(session, "push it");
+
+    // The policy's own ask still arrives; the guard answered nothing, so the host's
+    // full-mode auto-approve is the only thing left to decide it. The control in AC-16
+    // is the same setup untrusted, where the row and webExposure ARE set.
+    expect(request?.tool).toBe("Bash");
+    expect(request?.webExposure).toBeUndefined();
+    expect(request?.webExposureRow).toBeUndefined();
     session.answer(request?.requestId ?? "", { decision: "deny" });
     await events.rest();
   });

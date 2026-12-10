@@ -24,6 +24,7 @@ import type { ImageAttachment } from "#src/cost/standard-types";
 import { errorMessage } from "#src/infra/errors";
 import { getSafeLogger } from "#src/infra/index";
 import { ASK_CANCELLED_REASON, type AskControl, type AskResolver, type AskVerdict } from "#src/permissions/index";
+import type { WebGuardRow } from "#src/web/guard";
 import { type SandboxRecord, sandboxStatusField } from "../sandbox/index.ts";
 import { askDenyReason, askSummary, unsandboxedReasonSuffix } from "./ask-request.ts";
 import { redirectForArgv, redirectForCommand, redirectForVerb } from "./denial-redirect.ts";
@@ -443,6 +444,12 @@ export async function resolveAskOutcome(p: {
    * what a host keys on.
    */
   unsandboxed?: { readonly suffix: string };
+  /**
+   * US-003: the row of the web-exposure stop table this ask names, when the guard
+   * raised it or upgraded a policy ask into it. Copied onto the `AskRequest` so the
+   * host can offer the grants that row admits; absent on every other ask.
+   */
+  webExposureRow?: WebGuardRow;
 }): Promise<CodingToolOutcome> {
   const { context, input, tool, verdict } = p;
   const callSignal = context?.signal ?? p.runtimeSignal;
@@ -470,6 +477,7 @@ export async function resolveAskOutcome(p: {
         reason: askReason,
         ...(p.storyId !== undefined ? { storyId: p.storyId } : {}),
         ...(p.unsandboxed !== undefined ? { unsandboxed: true as const } : {}),
+        ...(p.webExposureRow !== undefined ? { webExposureRow: p.webExposureRow } : {}),
       },
       askControl,
     );

@@ -9,7 +9,7 @@ import type { TokenUsage } from "#src/cost/standard-types";
 import type { TranscriptStore } from "#src/native/session/transcript-types";
 import type { BackgroundCommandPort } from "#src/tools/bash-background";
 import type { ProtectedPathsPolicy } from "#src/tools/protected-paths";
-import type { WebCallAssessment, WebGuardDecision } from "#src/web/guard";
+import type { WebCallAssessment, WebGuardDecision, WebGuardRow } from "#src/web/guard";
 import type { ChoiceAnswer, ChoiceQuestion } from "./choice-questions.ts";
 import type { SendInput } from "./image-input.ts";
 import type { BackendInfo, SessionBackend } from "./session-backend.ts";
@@ -185,6 +185,11 @@ export type SessionEventBody =
       readonly expiresAt: string;
       /** US-004: the call wants to run outside the OS sandbox. Absent on every ordinary ask. */
       readonly unsandboxed?: true;
+      /**
+       * US-003: the web-exposure row the guard decided, when it raised or upgraded this
+       * ask. A host offers its grant options from it; absent when no row was assessed.
+       */
+      readonly webExposureRow?: WebGuardRow;
       /** Must be answered by the person, even when the host normally auto-approves. */
       readonly webExposure?: true;
       /** `false`: decided already (by the profile); informational. Absent: a person's answer is awaited. */

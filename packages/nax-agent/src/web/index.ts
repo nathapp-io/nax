@@ -15,6 +15,7 @@ export {
   type WebCallAssessment,
   type WebExposureGuard,
   type WebGuardDecision,
+  type WebGuardRow,
 } from "./guard.ts";
 export { _webProviderDeps, createWebToolProvider, type WebToolProviderOptions } from "./provider.ts";
 export { gitRemoteHostsOf, remoteUrlHost } from "./remote-hosts.ts";

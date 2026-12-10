@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { createWebExposureGuard as createWebExposureGuardFromInternal } from "@nathapp/nax-agent/internal";
+import {
+  createWebExposureGuard as createWebExposureGuardFromInternal,
+  type WebGuardRow,
+} from "@nathapp/nax-agent/internal";
 import { createWebExposure, type WebExposure } from "#src/web/exposure";
 import { createWebExposureGuard, type WebCallAssessment } from "#src/web/guard";
 
@@ -43,6 +46,26 @@ function guardKnowing(urls: readonly string[]) {
   const exposure = createWebExposure();
   exposure.recordUrls(urls);
   exposure.markExposed(EXPOSED_AT);
+  return guardOver(exposure);
+}
+
+/** An exposure exposed with `count` one-result searches recorded, so the read count is `count`. */
+function exposedWithReads(count: number): WebExposure {
+  const exposure = createWebExposure();
+  exposure.markExposed(EXPOSED_AT);
+  for (let index = 1; index <= count; index += 1) {
+    exposure.recordRead("web__search", [{ title: `title ${index}`, url: `https://a.example/${index}` }], EXPOSED_AT);
+  }
+  return exposure;
+}
+
+/** A guard over an exposure exposed with `count` reads, holding whatever grants `grant` applies. */
+function guardAfterGrant(
+  count: number,
+  grant: (exposure: WebExposure) => void,
+): ReturnType<typeof createWebExposureGuard> {
+  const exposure = exposedWithReads(count);
+  grant(exposure);
   return guardOver(exposure);
 }
 
@@ -176,7 +199,92 @@ describe("createWebExposureGuard", () => {
     });
   });
 
+  /**
+   * The row a decision names, and the two grants that suppress one. A row is what a
+   * host offers its grant options from, so each one is pinned against the shape it
+   * describes rather than against the reason text the row happens to share.
+   */
+  describe("the row a decision names", () => {
+    const PUSH = call({ tool: "Bash", input: { command: "git push origin main" } });
+    const FULL_NETWORK_CALL = call({ tool: "Bash", input: { command: "curl https://a.example", network: "full" } });
+    const UNSANDBOXED_CALL = call({ tool: "Bash", input: { command: "ls", unsandboxed: true } });
+    const SANDBOX_OFF_CALL = call({ tool: "Bash", input: { command: "ls" }, sandboxed: false });
+    const UNSEEN_URL_CALL = call({ tool: "web__fetch", input: { url: "https://a.example/unseen" } });
+
+    test("AC-1: a Bash git push is row git-push", () => {
+      expect(exposedGuard().assess(PUSH)?.row).toBe("git-push");
+    });
+
+    test("AC-2: a full-network Bash call is row full-network", () => {
+      expect(exposedGuard().assess(FULL_NETWORK_CALL)?.row).toBe("full-network");
+    });
+
+    test("AC-3: an unsandboxed Bash call is row unsandboxed", () => {
+      expect(exposedGuard().assess(UNSANDBOXED_CALL)?.row).toBe("unsandboxed");
+    });
+
+    test("AC-4: a Bash call with the sandbox off is row sandbox-off", () => {
+      expect(exposedGuard().assess(SANDBOX_OFF_CALL)?.row).toBe("sandbox-off");
+    });
+
+    test("AC-5: an unseen web__fetch is row unseen-url", () => {
+      expect(exposedGuard().assess(UNSEEN_URL_CALL)?.row).toBe("unseen-url");
+    });
+
+    describe("after an until-next-read grant", () => {
+      const trusted = () => guardAfterGrant(1, (exposure) => exposure.grant("until-next-read"));
+
+      test("AC-6: a git push draws no decision", () => {
+        expect(trusted().assess(PUSH)).toBeUndefined();
+      });
+
+      test("AC-7: a read after the grant puts row git-push back", () => {
+        const exposure = exposedWithReads(1);
+        exposure.grant("until-next-read");
+        exposure.recordRead("web__search", [{ title: "later", url: "https://a.example/later" }], EXPOSED_AT);
+        expect(guardOver(exposure).assess(PUSH)?.row).toBe("git-push");
+      });
+    });
+
+    describe("after a sandbox-escape grant", () => {
+      const escaped = () => guardAfterGrant(1, (exposure) => exposure.grant("sandbox-escape"));
+
+      test("AC-8: an unsandboxed Bash call draws no decision", () => {
+        expect(escaped().assess(UNSANDBOXED_CALL)).toBeUndefined();
+      });
+
+      test("AC-9: a full-network Bash call draws no decision", () => {
+        expect(escaped().assess(FULL_NETWORK_CALL)).toBeUndefined();
+      });
+
+      test("AC-10: a Bash call with the sandbox off draws no decision", () => {
+        expect(escaped().assess(SANDBOX_OFF_CALL)).toBeUndefined();
+      });
+
+      // The escape grant answers the sandbox, not the push: precedence inside the
+      // stop table keeps the narrower row, so the person is still asked about it.
+      test("AC-11: a git push that also sets unsandboxed is still row git-push", () => {
+        const pushUnsandboxed = call({ tool: "Bash", input: { command: "git push origin main", unsandboxed: true } });
+        expect(escaped().assess(pushUnsandboxed)?.row).toBe("git-push");
+      });
+
+      test("AC-12: an unseen web__fetch is still row unseen-url", () => {
+        expect(escaped().assess(UNSEEN_URL_CALL)?.row).toBe("unseen-url");
+      });
+    });
+
+    test("AC-13: a trusted session's unseen web__fetch is still row unseen-url", () => {
+      const trusted = guardAfterGrant(1, (exposure) => exposure.grant("until-next-read"));
+      expect(trusted.assess(UNSEEN_URL_CALL)?.row).toBe("unseen-url");
+    });
+  });
+
   describe("internal entry", () => {
+    test("AC-18: WebGuardRow names a row through @nathapp/nax-agent/internal", () => {
+      const row: WebGuardRow = "git-push";
+      expect(row).toBe("git-push");
+    });
+
     test("leaves a Read alone through @nathapp/nax-agent/internal", () => {
       const guard = createWebExposureGuardFromInternal({
         exposure: createWebExposure(),
