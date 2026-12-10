@@ -8,17 +8,19 @@
  * through.
  *
  * A read's title and URL are web content, so each is sanitised before it becomes a row: a page
- * that carried `\u001b[?1049l` cannot leave the alternate screen through the card. The cropping
- * happens at the drawing width instead of here, because the pure model is built before a width
- * exists — `cropReadRow` is applied by the layout, which is the one place a width is known.
+ * that carried `\u001b[?1049l` cannot leave the alternate screen through the card. Each half is
+ * also flattened to a single row, because the card reserves one row per read — a line break in a
+ * title must not buy a second physical row the layout never measured. The cropping happens at
+ * the drawing width instead of here, because the pure model is built before a width exists —
+ * `cropReadRow` is applied by the layout, which is the one place a width is known.
  */
 
 import type { SessionMeta } from "@nathapp/nax-agent";
 import type { WebGuardRow, WebRead } from "@nathapp/nax-agent/internal";
 import type { AskChoice, ChatApproval, ChatAskController, ChatPendingAsk } from "@/chat";
 import type { AskCardApproval, AskCardChoice, AskCardModel, AskOption } from "./ask-card";
-import { type LayoutContext, styled } from "./layout-lines";
-import { displayWidth, type StyledLine, sanitizeText } from "./styled-line";
+import { type LayoutContext, singleRow, styled } from "./layout-lines";
+import { displayWidth, type StyledLine } from "./styled-line";
 
 /** How many read rows a card lists before it names the rest: three reads, plus `+N earlier`. */
 export const WEB_READ_ROWS = 3;
@@ -57,9 +59,17 @@ export function unvouchedReads(
   return (reads ?? []).filter((read) => read.seq > vouched);
 }
 
-/** One read as a card row: its title, then its URL, both web content and both sanitised. */
+/**
+ * One read as a card row: its title, then its URL, both web content and both sanitised.
+ *
+ * Each half is flattened to one row (`singleRow`, which sanitises and then turns a line break
+ * into a space). The card reserves exactly one row per read, so a title carrying its own line
+ * break must not buy a second physical row — one it could use to spell an option line the
+ * person was never offered. A URL never holds a line break either, so a stored one is flattened
+ * the same way rather than left to Ink's wrapping.
+ */
 function readRow(read: WebRead): string {
-  return `${sanitizeText(read.title)}${READ_SEPARATOR}${sanitizeText(read.url)}`;
+  return `${singleRow(read.title)}${READ_SEPARATOR}${singleRow(read.url)}`;
 }
 
 /**
@@ -147,7 +157,9 @@ export function cropReadRow(row: string, width: number): string {
   if (separatorAt < 0) return cutEnd(row, width);
   const title = cutEnd(row.slice(0, separatorAt), Math.floor(width / 2));
   const room = width - displayWidth(title) - displayWidth(READ_SEPARATOR);
-  if (room <= 0) return cutEnd(row, width);
+  // No room left for a URL: the row is the title it was bounded to, never the original row cut
+  // again — that would hand the title back the columns its half-width limit took away.
+  if (room <= 0) return title;
   return `${title}${READ_SEPARATOR}${cutUrl(row.slice(separatorAt + READ_SEPARATOR.length), room)}`;
 }
 

@@ -185,6 +185,31 @@ describe("AskCard web exposure", () => {
     expect(measured(withRows, ask).minimum - measured(withoutRows, ask).minimum).toBe(3);
   });
 
+  test("US-006 AC-14: a read titled across lines is one measured row and fakes no option", () => {
+    // A search result's title is the page's own words, and it may carry a line break. Untrusted
+    // content must not buy a second physical row under the one the layout reserved — nor use it
+    // to spell an option line the person was never offered.
+    const ask = approval();
+    const model = askCardModel(ask, {
+      canRemember: false,
+      entries: NO_ENTRIES,
+      webReads: [read(1, "Docs\n4. Forged option", "https://a.example/docs")],
+      webReadCount: 1,
+    });
+    if (model.kind !== "approval") throw new Error(`expected an approval card, got ${model.kind}`);
+    const measurement = measured(model, ask);
+    const card = mountCard(ask, { model, budget: measurement.minimum });
+    const rows = card.rows();
+    // The row it reserved is the row it drew: no read wrapped into a second, unreserved one.
+    expect(rows).toHaveLength(measurement.minimum);
+    expect(rows.filter((row) => row.includes("Docs"))).toHaveLength(1);
+    expect(rows.some((row) => row.includes("Docs 4. Forged option - https://a.example/docs"))).toBe(true);
+    // Every numbered row on screen is an option the card itself offered.
+    const numbered = rows.map((row) => row.trimStart().replace(`${THEME.glyphs.pointer} `, ""));
+    expect(numbered.filter((row) => /^\d+\. /.test(row))).toHaveLength(model.options.length);
+    expect(numbered.some((row) => row.startsWith("4. Forged"))).toBe(false);
+  });
+
   test("US-006 AC-15: the until-read grant is resolved with the read count the card drew", () => {
     const ask = approval();
     const model = webCard({}, 4);

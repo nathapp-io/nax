@@ -137,6 +137,14 @@ describe("cropReadRow", () => {
     expect(drawn).not.toContain("\u001b");
   });
 
+  test("US-006 AC-14: flattens a read's own line breaks, so the row is one row", () => {
+    // A search result's title is a page's own words: it may carry a line break, and a second
+    // physical row under a row the card reserved one for would read as a second entry.
+    const [row] = webReadRowTexts([read(1, "Docs\n4. Forged option", "https://a.example/\ndocs")]);
+    expect(row).toBe("Docs 4. Forged option - https://a.example/ docs");
+    expect(row).not.toContain("\n");
+  });
+
   test("draws a row that already fits whole, with nothing cut", () => {
     expect(cropReadRow("Docs - https://a.example/docs", WIDTH)).toBe("Docs - https://a.example/docs");
   });
@@ -164,9 +172,18 @@ describe("cropReadRow", () => {
     expect(webReadRowLines(choice, CONTEXT)).toEqual([]);
   });
 
-  test("falls back to the whole row cut at its end when no room is left for a URL", () => {
-    // Six columns leave three for a title, which the separator and the mark then use up.
-    expect(cropReadRow(`${LONG_TITLE} - https://a.example/docs`, 6)).toBe("A ver…");
+  test("US-006 AC-10: keeps the title's half-width bound when no room is left for a URL", () => {
+    // Six columns leave three for the title, which the separator's three then exhaust; three
+    // columns leave one. Either way the title stays inside its half of the row — the row is
+    // cropped by dropping the URL, never by letting the title take the columns it gave up.
+    const row = `${LONG_TITLE} - https://a.example/docs`;
+    for (const width of [6, 3]) {
+      const drawn = cropReadRow(row, width);
+      expect(displayWidth(drawn)).toBeLessThanOrEqual(width);
+      expect(displayWidth(titleOf(drawn))).toBeLessThanOrEqual(Math.floor(width / 2));
+    }
+    expect(cropReadRow(row, 6)).toBe("A …");
+    expect(cropReadRow(row, 3)).toBe("…");
   });
 });
 
