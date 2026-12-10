@@ -13,7 +13,7 @@
  * (`permissions/approvals-taint.ts`), and the two mean different things.
  */
 
-import { normalizeWebUrl } from "./content.ts";
+import { codePointLength, normalizeWebUrl } from "./content.ts";
 import {
   WEB_READ_CAP,
   WEB_READ_TITLE_MAX,
@@ -70,8 +70,8 @@ type ExposureListener = (s: WebExposureSnapshot) => void;
  * left with half a surrogate pair.
  */
 function cutToCodePoints(text: string, max: number): string {
-  const chars = Array.from(text);
-  return chars.length <= max ? text : chars.slice(0, max).join("");
+  if (codePointLength(text) <= max) return text;
+  return Array.from(text).slice(0, max).join("");
 }
 
 /**

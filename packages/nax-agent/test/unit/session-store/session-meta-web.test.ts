@@ -198,6 +198,32 @@ describe("the web field's trust metadata", () => {
     expect(meta.web?.sandboxEscapeAllowed).toBe(false);
   });
 
+  test("AC-7: a read title of WEB_READ_TITLE_MAX emoji reads back unchanged", async () => {
+    // The exposure cuts a title by Unicode code points, so this is a title AT the cap. Its
+    // UTF-16 length is twice the cap, which a `String.length` bound would refuse -- taking the
+    // whole web value, reads and grant included, down the fail-closed path.
+    const title = "🙂".repeat(WEB_READ_TITLE_MAX);
+    const meta = await readStored({ web: { ...trustedWeb, reads: [read({ title })] } });
+    expect(meta.web?.reads?.map((entry) => entry.title)).toEqual([title]);
+    expect(meta.web?.trustedThrough).toBe(trustedWeb.trustedThrough);
+  });
+
+  test("AC-7: a read URL of WEB_READ_URL_MAX code points reads back unchanged", async () => {
+    const prefix = "https://a.example/";
+    const url = `${prefix}${"🙂".repeat(WEB_READ_URL_MAX - prefix.length)}`;
+    const meta = await readStored({ web: { ...trustedWeb, reads: [read({ url })] } });
+    expect(meta.web?.reads?.map((entry) => entry.url)).toEqual([url]);
+    expect(meta.web?.trustedThrough).toBe(trustedWeb.trustedThrough);
+  });
+
+  test("AC-13: a read title of WEB_READ_TITLE_MAX + 1 emoji falls back to the fail-closed web", async () => {
+    // The other side of the same unit: one code point over the cap is over it, however the
+    // text is encoded.
+    const title = "🙂".repeat(WEB_READ_TITLE_MAX + 1);
+    const meta = await readStored({ web: { ...trustedWeb, reads: [read({ title })] } });
+    expect(meta.web).toEqual(closed(UPDATED_AT));
+  });
+
   test("AC-15: an earlier-build web restored through createWebExposure grants nothing", async () => {
     const stored = (await readStored({ web })).web;
     assertDefined(stored, "the stored web");

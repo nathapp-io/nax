@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { z } from "zod";
 import { BashApprovalModeSchema } from "#src/config/bash-approval";
+import { codePointLength } from "#src/web/content";
 import { WEB_READ_CAP, WEB_READ_TITLE_MAX, WEB_READ_URL_MAX, WEB_SEEN_URL_CAP } from "#src/web/types";
 
 export const SESSION_META_MODES = ["none", "read", "ask", "full"] as const;
@@ -12,15 +13,29 @@ export function defaultSessionsDir(configDir: string): string {
 }
 
 /**
- * One stored read row. The title and URL are bounded by the caps the live exposure cuts to, so
- * a row past them was not written by the tool that records reads; `failClosedWeb` is the answer
- * rather than a truncated row nobody vouched for.
+ * A string of at most `max` Unicode code points, the unit the exposure cuts a stored title and
+ * URL by (`cutToCodePoints`). `z.string().max()` happens to measure the same way in this zod
+ * version, but the bound is the contract, not the library's detail: measuring here keeps the
+ * writer and the reader on one unit, so a title at the cap that is entirely emoji -- twice the
+ * cap in UTF-16 units -- cannot fail the whole `web` value closed on resume.
+ */
+function maxCodePoints(max: number, field: string): (text: string, ctx: z.RefinementCtx) => void {
+  return (text, ctx) => {
+    const length = codePointLength(text);
+    if (length > max) ctx.addIssue({ code: "custom", message: `${field} is ${length} code points; the cap is ${max}` });
+  };
+}
+
+/**
+ * One stored read row. The title and URL are bounded by the caps the live exposure cuts to, in
+ * the same code-point measure, so a row past them was not written by the tool that records
+ * reads; `failClosedWeb` is the answer rather than a truncated row nobody vouched for.
  */
 const WebReadSchema = z.object({
   seq: z.number().int().min(0),
   tool: z.enum(["web__search", "web__fetch"]),
-  title: z.string().max(WEB_READ_TITLE_MAX),
-  url: z.string().max(WEB_READ_URL_MAX),
+  title: z.string().superRefine(maxCodePoints(WEB_READ_TITLE_MAX, "title")),
+  url: z.string().superRefine(maxCodePoints(WEB_READ_URL_MAX, "url")),
   at: z.string(),
 });
 

@@ -10,7 +10,19 @@
 
 const ALLOWED_PROTOCOLS: ReadonlySet<string> = new Set(["http:", "https:"]);
 
-/** An http(s) URL in free text: runs to the next whitespace, then is trimmed. */
+/**
+ * How many Unicode code points `text` holds. `text.length` counts UTF-16 units and reports a
+ * character outside the BMP as two, so it disagrees with the measure the exposure cuts a stored
+ * title or URL by (`cutToCodePoints`) and with the one the stored-meta schema bounds them by.
+ * Both sides call this, so "at the cap" means one thing.
+ */
+export function codePointLength(text: string): number {
+  return Array.from(text).length;
+}
+
+/**
+ * An http(s) URL in free text: runs to the next whitespace, then is trimmed.
+ */
 const URL_IN_TEXT = /\bhttps?:\/\/\S+/gi;
 
 /** Punctuation a URL picks up from the sentence around it, never part of the URL. */
