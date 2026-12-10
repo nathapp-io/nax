@@ -100,6 +100,24 @@ describe("cropReadRow", () => {
     expect(LONG_TITLE.startsWith(title.slice(0, -1))).toBe(true);
   });
 
+  test("US-006 AC-10: cuts a title wider than half the row even when the whole row fits", () => {
+    // A wide card: the row fits it as it stands, so nothing but the title's own half-width
+    // limit asks for a cut — a page title must never take more than half the row it is listed on.
+    const wide = 80;
+    const halfTitle = "Documentation for the entire platform team";
+    const row = `${halfTitle} - https://a.example/docs`;
+    expect(displayWidth(halfTitle)).toBeGreaterThan(Math.floor(wide / 2));
+    expect(displayWidth(row)).toBeLessThanOrEqual(wide);
+    const drawn = cropReadRow(row, wide);
+    const title = titleOf(drawn);
+    expect(title.endsWith("…")).toBe(true);
+    expect(displayWidth(title)).toBeLessThanOrEqual(Math.floor(wide / 2));
+    expect(halfTitle.startsWith(title.slice(0, -1))).toBe(true);
+    // The columns the title gave up go to the URL, which the row had room to keep whole.
+    expect(drawn.slice(title.length + " - ".length)).toBe("https://a.example/docs");
+    expect(displayWidth(drawn)).toBeLessThanOrEqual(wide);
+  });
+
   test("US-006 AC-11: cuts an over-long URL keeping its host and its last path segment", () => {
     const url = "https://docs.example.com/guides/getting-started/installation";
     const row = `Docs - ${url}`;

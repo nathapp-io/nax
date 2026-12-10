@@ -137,12 +137,11 @@ export function cutUrl(url: string, limit: number): string {
 
 /**
  * One read row cropped to the columns a card of `width` draws in: the title at most half of
- * them, the URL the rest. A row that already fits is drawn whole, and the title is always the
- * left half — a title says what the page was, and the URL keeps its host and page name so the
- * link is still recognisable.
+ * them, the URL the rest. The title's half-width limit holds whatever the rest of the row does
+ * — a page title is a page's own words and must not take the row over, however short its URL —
+ * and the columns it gives up are the URL's to use.
  */
 export function cropReadRow(row: string, width: number): string {
-  if (displayWidth(row) <= width) return row;
   const separatorAt = row.lastIndexOf(READ_SEPARATOR);
   // The `+N earlier` row names no read, so it has no title/URL split to respect.
   if (separatorAt < 0) return cutEnd(row, width);
