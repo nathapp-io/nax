@@ -54,9 +54,9 @@ export interface WebExposure {
   grant(grant: WebTrustGrant, throughReadCount?: number): void;
   /** True when exposed, with reads, and the person vouched for every one of them. */
   isTrusted(): boolean;
-  /** The entries read after the person's grant, newest last. */
+  /** The entries read after the person's grant, newest last; each entry is a copy. */
   unvouchedReads(): readonly WebRead[];
-  /** A copy of the current state, safe to persist or hand to a listener. */
+  /** A copy of the current state -- arrays and read entries alike -- safe to persist or hand to a listener. */
   snapshot(): WebExposureSnapshot;
   /** Call `listener` with the new snapshot after every change; returns the unsubscribe. */
   onChange(listener: (s: WebExposureSnapshot) => void): () => void;
@@ -87,13 +87,22 @@ function trustedThroughFor(throughReadCount: number | undefined, readCount: numb
 }
 
 /**
+ * Every read entry as a fresh object. The reads are the state a host persists, so a
+ * caller handed an entry must not be able to rewrite it: `[...reads]` alone copies the
+ * array and leaves every entry shared.
+ */
+function copyReads(source: readonly WebRead[]): WebRead[] {
+  return source.map((read) => ({ ...read }));
+}
+
+/**
  * The exposure state, optionally restored from a stored snapshot (`initial`), so
  * a resumed or compacted session keeps its marker, its seen URLs, its count and
  * the trust the person gave it.
  *
  * Every view of the state is a copy: `snapshot()` and every listener get their own
- * array, so a caller that mutates what it was handed cannot corrupt the state or
- * another listener's view of it.
+ * arrays and their own read entries, so a caller that mutates what it was handed
+ * cannot corrupt the state or another listener's view of it.
  */
 export function createWebExposure(initial?: WebExposureRestore): WebExposure {
   let exposedAt: string | null = initial?.exposedAt ?? null;
@@ -111,7 +120,7 @@ export function createWebExposure(initial?: WebExposureRestore): WebExposure {
   // so a caller holding the array it restored from cannot mutate the state through one,
   // and an over-cap list is cut by the same rule `recordRead` applies -- so every
   // snapshot this instance hands out is inside the bound the cap exists to guarantee.
-  const reads: WebRead[] = (initial?.reads ?? []).map((read) => ({ ...read }));
+  const reads: WebRead[] = copyReads(initial?.reads ?? []);
   const listeners = new Set<ExposureListener>();
 
   /**
@@ -151,7 +160,7 @@ export function createWebExposure(initial?: WebExposureRestore): WebExposure {
       exposedAt,
       seenUrls: [...seenOrder],
       searches,
-      reads: [...reads],
+      reads: copyReads(reads),
       readCount,
       trustedThrough,
       sandboxEscapeAllowed,
@@ -237,7 +246,7 @@ export function createWebExposure(initial?: WebExposureRestore): WebExposure {
     },
     unvouchedReads(): readonly WebRead[] {
       const vouchedThrough = trustedThrough ?? 0;
-      return reads.filter((read) => read.seq > vouchedThrough);
+      return copyReads(reads.filter((read) => read.seq > vouchedThrough));
     },
     snapshot,
     onChange(listener: ExposureListener): () => void {

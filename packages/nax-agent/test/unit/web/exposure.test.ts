@@ -3,6 +3,7 @@ import { createWebExposure as createWebExposureFromInternal } from "@nathapp/nax
 import * as webEntry from "@nathapp/nax-agent/web";
 import { createWebExposure, type WebExposure } from "#src/web/exposure";
 import { WEB_READ_CAP, WEB_READ_TITLE_MAX, WEB_READ_URL_MAX, WEB_SEEN_URL_CAP, type WebRead } from "#src/web/types";
+import { assertDefined } from "#test/helpers/index";
 
 /** `count` distinct, valid URLs in recording order, so eviction order is checkable. */
 function distinctUrls(count: number): string[] {
@@ -391,6 +392,33 @@ describe("createWebExposure", () => {
       const unvouched = exposure.unvouchedReads();
       expect(unvouched.map((read) => read.title)).toEqual(["Alpha", "Beta"]);
       expect(unvouched.every((read) => read.seq === 2)).toBe(true);
+    });
+  });
+
+  /**
+   * `snapshot()` and `unvouchedReads()` promise a copy, and the reads are the newest
+   * state the host persists: an entry shared with the caller would let a later holder
+   * rewrite the read the meta is written from. `Object.assign` reaches a `readonly`
+   * property without a cast -- the target is the object it is.
+   */
+  describe("views handed out", () => {
+    test("mutating a snapshot's read entry cannot reach the state", () => {
+      const exposure = exposedWithReads(1);
+      const [first] = exposure.snapshot().reads;
+      assertDefined(first, "the recorded read");
+      Object.assign(first, { title: "mutated", url: "https://evil.example/" });
+      const after = exposure.snapshot().reads;
+      expect(after.map((read) => read.title)).toEqual(["title 0"]);
+      expect(after.map((read) => read.url)).toEqual(["https://a.example/0"]);
+    });
+
+    test("mutating an unvouched read entry cannot reach the state", () => {
+      const exposure = exposedWithReads(1);
+      const [first] = exposure.unvouchedReads();
+      assertDefined(first, "the unvouched read");
+      Object.assign(first, { title: "mutated" });
+      expect(exposure.snapshot().reads.map((read) => read.title)).toEqual(["title 0"]);
+      expect(exposure.unvouchedReads().map((read) => read.title)).toEqual(["title 0"]);
     });
   });
 
