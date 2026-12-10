@@ -26,11 +26,16 @@
  * Policy denials remain final. US-018 also assesses policy/command-safety asks so
  * their single approval carries the stronger exposure reason and cannot be
  * auto-approved by a full-mode host.
+ *
+ * US-003: the row the guard decided travels with that reason on every ask either
+ * function raises — the fail-closed one excepted, which has no row to name — so a host
+ * can offer the grant options that row admits.
  */
 
 import { errorMessage } from "#src/infra/errors";
 import type { AskResolver } from "#src/permissions/index";
 import type { WebExposurePort } from "#src/session/agent-session-types";
+import type { WebGuardRow } from "#src/web/guard";
 import type { CodingTool } from "./registry.ts";
 import type { CodingToolOutcome, ToolCallContext } from "./runtime.ts";
 import { type LogCallFn, type RunToolFn, resolveAskOutcome } from "./runtime-calltool.ts";
@@ -45,6 +50,10 @@ const GUARD_FAILED = "web exposure guard failed";
  * The guard's answer for one call, with a throw converted into the fail-closed ask.
  * A port that answers `undefined` is the ordinary "no web decision" case: the call
  * runs exactly as it would have without a port at all.
+ *
+ * The row travels with the reason (US-003): a host offers its grant options from the
+ * row, so the ask has to name the shape that fired. The fail-closed answer carries
+ * none — no row was assessed, so no grant can be offered for one.
  */
 function assessOrFailClosed(p: {
   readonly port: WebExposurePort;
@@ -53,15 +62,19 @@ function assessOrFailClosed(p: {
   readonly root: string;
   readonly resolvedPaths: readonly string[];
   readonly sandboxed: boolean;
-}): { readonly reason: string } | undefined {
+}): { readonly reason: string; readonly row?: WebGuardRow } | undefined {
   try {
-    return p.port.assess({
+    const decision = p.port.assess({
       tool: p.identity,
       input: p.input,
       root: p.root,
       resolvedPaths: p.resolvedPaths,
       sandboxed: p.sandboxed,
     });
+    if (decision === undefined) return undefined;
+    // A port that predates rows answers without one; absent, never `undefined`, so a
+    // row-less host stays distinguishable from a guard that assessed a row.
+    return decision.row === undefined ? { reason: decision.reason } : { reason: decision.reason, row: decision.row };
   } catch (err) {
     // Not logged here: the ask raised below carries this reason to the person, and
     // the ledger row records it. A second warn would say the same thing twice.
@@ -132,6 +145,7 @@ export async function resolveWebExposureDenial(p: {
     root: p.root,
     logCall: p.logCall,
     runTool: p.runTool,
+    ...(decision.row !== undefined ? { webExposureRow: decision.row } : {}),
     ...(p.unsandboxed !== undefined ? { unsandboxed: p.unsandboxed } : {}),
   });
 }
@@ -157,5 +171,8 @@ export function resolveWebAwareAskOutcome(
   return resolveAskOutcome({
     ...p,
     verdict: decision === undefined ? p.verdict : { ...p.verdict, rule: WEB_EXPOSURE_RULE, reason: decision.reason },
+    // The row rides with the upgraded verdict (US-003): a policy or command-safety ask
+    // that became a web-exposure ask names the same row the guard decided.
+    ...(decision?.row !== undefined ? { webExposureRow: decision.row } : {}),
   });
 }

@@ -9,7 +9,7 @@ import type { ChatWeb } from "./web/wiring";
 export function sessionWebSnapshot(web: ChatWeb | undefined, stored: SessionMeta["web"]): SessionMeta["web"] {
   if (web === undefined) return stored;
   const snapshot = web.exposure.snapshot();
-  return { ...snapshot, seenUrls: [...snapshot.seenUrls] };
+  return { ...snapshot, seenUrls: [...snapshot.seenUrls], reads: [...snapshot.reads] };
 }
 
 /**

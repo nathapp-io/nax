@@ -41,6 +41,7 @@ import type {
   AskOption,
 } from "./ask-card";
 import { type AskCardTitle, askCardTitle } from "./ask-card-title";
+import { resolveAsk, webReadRowLines } from "./ask-card-web";
 import { ChatInput, INPUT_RULE_ROWS, type InputDraft, inputRows } from "./ChatInput";
 import { ChoiceQuestionCard } from "./ChoiceQuestionCard";
 import { initialChoiceState } from "./choice-question";
@@ -220,9 +221,8 @@ function titleSpans(model: AskCardApproval | AskCardChoice): readonly Span[] {
 
 /** The pointer and the blank that keeps an unselected option's number in the same column. */
 function optionPrefix(theme: ChatTheme, chosen: boolean): StyledLine {
-  const pointer = theme.glyphs.pointer;
-  if (!chosen) return [styled(SPACE.repeat(displayWidth(pointer) + SPACE.length))];
-  return [styled(`${pointer}${SPACE}`, { color: "accent" })];
+  if (!chosen) return [styled(SPACE.repeat(displayWidth(theme.glyphs.pointer) + SPACE.length))];
+  return [styled(`${theme.glyphs.pointer}${SPACE}`, { color: "accent" })];
 }
 
 /** One row per option, the number the card gives it and the pointer on the selected one. */
@@ -248,8 +248,7 @@ function diffStyle(sign: DiffLine["sign"], theme: ChatTheme): SpanStyle {
   if (sign === " ") return {};
   const background: ChatColorToken = sign === "-" ? "diffRemove" : "diffAdd";
   if (theme.colors[background] !== undefined) return { background };
-  const color: ChatColorToken = sign === "-" ? "danger" : "success";
-  return { color };
+  return { color: sign === "-" ? "danger" : "success" };
 }
 
 /** An Edit's diff, indented as far as the tool card indents its own. */
@@ -284,6 +283,7 @@ function approvalParts(
       ...diffRows(approval.kind === "choice" ? [] : approval.diff, context),
     ],
     tail: [
+      ...webReadRowLines(approval, context),
       ...optionRows(approval, options.selected ?? 0, context),
       ...title.countdown,
       ruleRow(context.theme, context.width, border),
@@ -598,7 +598,7 @@ function FramedAskCard({
   }, [ask.expiresAt]);
 
   const choose = (choice: AskChoice): void => {
-    controller.resolve(ask.requestId, choice);
+    resolveAsk({ controller, ask, model, choice });
     if (choice === "deny") onDeclined?.();
   };
 

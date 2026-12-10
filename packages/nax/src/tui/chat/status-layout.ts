@@ -107,14 +107,16 @@ function sandboxKindOf(sandbox: FooterInput["state"]["sandbox"]): SandboxKind {
 
 /**
  * The left side's steps and then the cost, each state differing from the one before it by that
- * one step: a sandbox that is off goes first (the header still states it), then the mode, then
- * the warning's short form — never the warning itself — and the cost last.
+ * one step: a sandbox that is off goes first (the header still states it), then the exposure
+ * marker (the notices stated why it is there), then the mode, then the warning's short form —
+ * never the warning itself — and the cost last.
  */
 function leftStates(state: FooterState, kind: SandboxKind): readonly FooterState[] {
   const noOffSandbox = { left: kind === "off" ? without(state.left, "sandbox") : state.left, right: state.right };
-  const noMode = { left: without(noOffSandbox.left, "mode"), right: noOffSandbox.right };
+  const noWeb = { left: without(noOffSandbox.left, "web"), right: noOffSandbox.right };
+  const noMode = { left: without(noWeb.left, "mode"), right: noWeb.right };
   const warning = { left: kind === "unavailable" ? shortened(noMode.left) : noMode.left, right: noMode.right };
-  return [noOffSandbox, noMode, warning, { left: warning.left, right: without(warning.right, "cost") }];
+  return [noOffSandbox, noWeb, noMode, warning, { left: warning.left, right: without(warning.right, "cost") }];
 }
 
 /** Every state the pipeline tries, in order: the right side's steps, then the left side's. */

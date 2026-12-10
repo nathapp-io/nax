@@ -15,6 +15,7 @@ export {
   type WebCallAssessment,
   type WebExposureGuard,
   type WebGuardDecision,
+  type WebGuardRow,
 } from "./guard.ts";
 export { createWebToolProvider, type WebToolProviderOptions } from "./provider.ts";
 export { gitRemoteHostsOf, remoteUrlHost } from "./remote-hosts.ts";
@@ -26,8 +27,14 @@ export {
   type SessionWebOptions,
 } from "./session-web.ts";
 export {
+  WEB_READ_CAP,
+  WEB_READ_TITLE_MAX,
+  WEB_READ_URL_MAX,
   WEB_SEEN_URL_CAP,
+  type WebExposureRestore,
   type WebExposureSnapshot,
+  type WebRead,
   type WebSearchBackendId,
   type WebSearchResult,
+  type WebTrustGrant,
 } from "./types.ts";

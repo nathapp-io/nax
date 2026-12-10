@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ChoiceQuestion, SessionEvent } from "@nathapp/nax-agent";
+import type { WebRead } from "@nathapp/nax-agent/internal";
 import type { ChatApproval, ChatPendingAsk } from "@/chat";
 import {
   ASK_NO,
@@ -9,6 +10,7 @@ import {
   type AskCardApproval,
   type AskCardOptions,
   type AskCardQuestion,
+  askCardFor,
   askCardModel,
 } from "@/tui/chat/ask-card";
 import { reduceTranscript, type TranscriptEntry } from "@/tui/chat/transcript-model";
@@ -18,6 +20,18 @@ const AT = "2026-10-01T00:00:00.000Z";
 const EXPIRES_AT = "2026-10-01T00:10:00.000Z";
 /** A transcript with nothing in it: the shape an ask raised outside a tool call has. */
 const NO_ENTRIES: readonly TranscriptEntry[] = [];
+
+/** One web read as the session recorded it: `seq` is the read event it belongs to. */
+function read(seq: number, title: string, url: string): WebRead {
+  return { seq, tool: "web__fetch", title, url, at: AT };
+}
+
+/** The three reads a web-exposure card lists: one per read event, oldest first. */
+const THREE_READS: readonly WebRead[] = [
+  read(1, "Docs", "https://a.example/docs"),
+  read(2, "Guide", "https://b.example/guide"),
+  read(3, "Spec", "https://c.example/spec"),
+];
 
 type ChatQuestion = Extract<ChatPendingAsk, { type: "question" }>;
 
@@ -365,4 +379,114 @@ test("US-012 AC-9: host choice model carries numbered labels and opaque ids", ()
       { index: 2, label: "Stay in chat", id: "stay" },
     ],
   });
+});
+
+/** What a web-exposure approval adds to the base ask: the cause, and the row the guard decided. */
+function webApproval(overrides: Partial<ChatApproval> = {}): Partial<ChatApproval> {
+  return { webExposure: true, webExposureRow: "unsandboxed", ...overrides };
+}
+
+/** The choices a card offers, in the order it draws them. */
+function choices(card: AskCardApproval): string[] {
+  return card.options.map((option) => option.choice);
+}
+
+/** Five reads, oldest first, as a session that made five read events records them. */
+const FIVE_READS: readonly WebRead[] = [
+  read(1, "One", "https://a.example/1"),
+  read(2, "Two", "https://b.example/2"),
+  read(3, "Three", "https://c.example/3"),
+  read(4, "Four", "https://d.example/4"),
+  read(5, "Five", "https://e.example/5"),
+];
+
+describe("askCardModel web exposure", () => {
+  test("US-006 AC-1: names the web read as the cause beside the sandbox note", () => {
+    expect(approvalCard(webApproval({ unsandboxed: true })).title).toBe(
+      "Bash command · outside the sandbox · web content read",
+    );
+  });
+
+  test("US-006 AC-2: an unsandboxed ask with no web exposure keeps its own title", () => {
+    expect(approvalCard({ unsandboxed: true }).title).toBe("Bash command · outside the sandbox");
+  });
+
+  test("US-006 AC-3: an escape row with a read row offers both grants, in the order the card draws", () => {
+    const card = approvalCard(webApproval(), { webReads: THREE_READS, webReadCount: 3 });
+    expect(choices(card)).toEqual(["allow_once", "allow_web_escape", "allow_web_until_read", "deny"]);
+    expect(card.options.map((option) => option.index)).toEqual([1, 2, 3, 4]);
+    expect(card.webReadCount).toBe(3);
+  });
+
+  test("US-006 AC-4: an escape row with no read row offers the escape grant alone", () => {
+    const card = approvalCard(webApproval(), { webReads: [] });
+    expect(choices(card)).toEqual(["allow_once", "allow_web_escape", "deny"]);
+  });
+
+  test("US-006 AC-5: a row outside the sandbox offers only the until-read grant", () => {
+    const card = approvalCard(webApproval({ webExposureRow: "git-push" }), { webReads: THREE_READS });
+    expect(choices(card)).toEqual(["allow_once", "allow_web_until_read", "deny"]);
+    expect(card.options.map((option) => option.index)).toEqual([1, 2, 3]);
+  });
+
+  test("US-006 AC-6: an unseen URL offers no grant, however many reads were made", () => {
+    const card = approvalCard(webApproval({ webExposureRow: "unseen-url" }), { webReads: THREE_READS });
+    expect(choices(card)).toEqual(["allow_once", "deny"]);
+  });
+
+  test("US-006 AC-7: a web-exposure ask with no row keeps Yes and No", () => {
+    const card = approvalCard(webApproval({ webExposureRow: undefined }), { webReads: THREE_READS });
+    expect(choices(card)).toEqual(["allow_once", "deny"]);
+  });
+
+  test("US-006 AC-8: a non-web ask keeps today's options and lists no read", () => {
+    const remembered = approvalCard({}, { canRemember: true });
+    expect(remembered.webReadRows).toEqual([]);
+    expect(remembered.webReadCount).toBeUndefined();
+    expect(remembered.options.map((option) => option.label)).toEqual([ASK_YES, ASK_YES_SESSION, ASK_NO]);
+    expect(choices(remembered)).toEqual(["allow_once", "allow_session", "deny"]);
+    const once = approvalCard({}, { canRemember: false });
+    expect(once.webReadRows).toEqual([]);
+    expect(once.options.map((option) => option.label)).toEqual([ASK_YES, ASK_NO]);
+    expect(choices(once)).toEqual(["allow_once", "deny"]);
+  });
+
+  test("US-006 AC-9: lists the newest three reads under a +N earlier row, newest last", () => {
+    const card = approvalCard(webApproval(), { webReads: FIVE_READS, webReadCount: 5 });
+    expect(card.webReadRows).toEqual([
+      "+2 earlier",
+      "Three - https://c.example/3",
+      "Four - https://d.example/4",
+      "Five - https://e.example/5",
+    ]);
+  });
+
+  test("a web-exposure ask is never remembered, whatever policy the controller passed", () => {
+    const card = approvalCard(webApproval({ webExposureRow: "full-network" }), {
+      canRemember: true,
+      webReads: THREE_READS,
+    });
+    expect(choices(card)).not.toContain("allow_session");
+    expect(choices(card)).toEqual(["allow_once", "allow_web_escape", "allow_web_until_read", "deny"]);
+  });
+});
+
+test("US-006 AC-16: askCardFor lists the session's unvouched reads, not the ones already trusted", () => {
+  const web = {
+    exposedAt: AT,
+    seenUrls: [],
+    searches: 1,
+    reads: [...THREE_READS],
+    readCount: 3,
+    trustedThrough: 1,
+    sandboxEscapeAllowed: false,
+  };
+  const card = askCardFor(approval(webApproval()), { canRemember: () => false, entries: NO_ENTRIES, web });
+  if (card === undefined || card.kind !== "approval") throw new Error("expected an approval card");
+  expect(card.webReadRows).toEqual(["Guide - https://b.example/guide", "Spec - https://c.example/spec"]);
+  expect(card.webReadCount).toBe(3);
+});
+
+test("askCardFor draws no card while no ask is open", () => {
+  expect(askCardFor(undefined, { canRemember: () => false, entries: NO_ENTRIES })).toBeUndefined();
 });

@@ -11,6 +11,7 @@ import {
   chainAskLinks,
   maskForPrompt,
 } from "#src/permissions/index";
+import type { WebGuardRow } from "#src/web/guard";
 import type { SessionEventBody } from "./agent-session-types.ts";
 import type { PendingAskTable } from "./pending-asks.ts";
 import type { SessionAskPort } from "./session-backend.ts";
@@ -33,6 +34,12 @@ export interface ApprovalAsk {
    * recognise it shows the same prompt it always did.
    */
   readonly unsandboxed?: true;
+  /**
+   * US-003: the web-exposure row this ask names, forwarded verbatim from `AskRequest`
+   * onto the `approval_requested` event. A host that ignores it shows the same prompt
+   * it always did, with no grant options.
+   */
+  readonly webExposureRow?: WebGuardRow;
   /** Must be answered by the person, even when the host normally auto-approves. */
   readonly webExposure?: true;
 }
@@ -52,6 +59,7 @@ export async function askPerson(
     ...(ask.command !== undefined ? { command: ask.command } : {}),
     reason: ask.reason,
     ...(ask.webExposure ? { webExposure: ask.webExposure } : {}),
+    ...(ask.webExposureRow !== undefined ? { webExposureRow: ask.webExposureRow } : {}),
     ...(ask.unsandboxed !== undefined ? { unsandboxed: ask.unsandboxed } : {}),
     expiresAt,
   });
@@ -86,6 +94,7 @@ export function createSessionAskLink(deps: SessionAskLinkDeps): AskLink {
         ...(masked !== undefined ? { command: masked.masked } : {}),
         reason: req.reason ?? `matched ${req.rule}`,
         ...(req.rule === "web-exposure" ? { webExposure: true } : {}),
+        ...(req.webExposureRow !== undefined ? { webExposureRow: req.webExposureRow } : {}),
         ...(callId !== undefined ? { callId } : {}),
         // US-004: carried through untouched, so a host that offers a distinct
         // unsandboxed decision sees it on the port; a host that ignores it

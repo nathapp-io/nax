@@ -5,9 +5,15 @@ import {
   type ChoiceAnswer,
   type SessionEvent,
 } from "@nathapp/nax-agent";
+import type { WebGuardRow, WebTrustGrant } from "@nathapp/nax-agent/internal";
 import type { ChatMode } from "./chat-mode";
 
-export type AskChoice = "allow_once" | "allow_session" | "deny";
+/**
+ * The answer a person can give an ask. The two `allow_web_*` choices are what an exposed
+ * session's card offers beside allow/deny (US-005): each applies a web trust grant to the
+ * session before the ask is answered, and neither is remembered as an approval.
+ */
+export type AskChoice = "allow_once" | "allow_session" | "deny" | "allow_web_escape" | "allow_web_until_read";
 export type ChatApproval = Extract<SessionEvent, { type: "approval_requested" }>;
 export type ChatPendingAsk = Extract<SessionEvent, { type: "approval_requested" | "question" }> | HostChoiceAsk;
 
@@ -68,6 +74,13 @@ export interface ChatAskControllerOptions {
   readonly answer: (requestId: string, reply: AnswerReply) => void;
   /** A string rejects an answerable approval before it becomes a card, in every mode; the answer is a plain deny. */
   readonly refuse?: (event: ChatApproval) => string | undefined;
+  /**
+   * Apply a person's web trust grant to the very session the ask came from (US-005), before
+   * the ask is answered. `throughReadCount` is the read count the card drew for an
+   * `until-next-read` grant, never a fresh read of the exposure. Absent on a host with no web:
+   * the grant choice then answers the ask and creates no trust.
+   */
+  readonly trustWeb?: (grant: WebTrustGrant, throughReadCount?: number) => void;
 }
 
 export interface ChatAskController {
@@ -77,7 +90,12 @@ export interface ChatAskController {
   requestHostQuestion(card: { text: string; signal?: AbortSignal }): Promise<string | null>;
   resolveChoice(requestId: string, id: string): void;
   pending(): readonly ChatPendingAsk[];
-  resolve(requestId: string, choice: AskChoice): void;
+  /**
+   * Answer an open ask. A web-exposure approval whose row admits `choice` first applies that
+   * grant through `trustWeb` (US-005), so the session the person is looking at is trusted
+   * before the tool runs; every other choice answers exactly as `allow_once` or `deny` does.
+   */
+  resolve(requestId: string, choice: AskChoice, throughReadCount?: number): void;
   canRemember(event: ChatApproval): boolean;
   answerQuestion(requestId: string, text: string): void;
   /**
@@ -90,6 +108,38 @@ export interface ChatAskController {
   setMode(mode: ChatMode): void;
   reset(): void;
   onChange(listener: () => void): () => void;
+}
+
+/** The two choices that apply a web trust grant before their ask is answered (US-005). */
+const WEB_ESCAPE: AskChoice = "allow_web_escape";
+const WEB_UNTIL_READ: AskChoice = "allow_web_until_read";
+
+/**
+ * The rows a sandbox-escape grant answers: the three that leave the sandbox. `git-push` and
+ * `unseen-url` are deliberately absent — neither is the sandbox's business, so an escape
+ * grant must not silence them.
+ */
+const ESCAPE_ROWS: ReadonlySet<WebGuardRow> = new Set<WebGuardRow>(["full-network", "unsandboxed", "sandbox-off"]);
+
+/** The one row no grant covers: a read cannot vouch for a URL the session was never shown. */
+const UNSEEN_URL: WebGuardRow = "unseen-url";
+
+/**
+ * The grant a web-exposure ask admits for `choice`, or undefined when it admits none.
+ *
+ * Admission needs both halves: the ask must be a web-exposure ask AND carry the row that
+ * speaks to the choice. The escape choice is admitted by the three escape rows, the
+ * until-read choice by every row but an unseen URL. Anything else — no web exposure, no row
+ * (a host ask, a fail-closed ask), or a row that does not speak to the choice — answers allow
+ * with no grant, exactly as `allow_once` does: trust is never created by a choice nobody
+ * offered.
+ */
+function webGrantOf(event: ChatApproval, choice: AskChoice): WebTrustGrant | undefined {
+  const row = event.webExposureRow;
+  if (event.webExposure !== true || row === undefined) return undefined;
+  if (choice === WEB_ESCAPE) return ESCAPE_ROWS.has(row) ? "sandbox-escape" : undefined;
+  if (choice === WEB_UNTIL_READ) return row === UNSEEN_URL ? undefined : "until-next-read";
+  return undefined;
 }
 
 class AskController implements ChatAskController {
@@ -281,7 +331,7 @@ class AskController implements ChatAskController {
     );
   }
 
-  resolve(requestId: string, choice: AskChoice): void {
+  resolve(requestId: string, choice: AskChoice, throughReadCount?: number): void {
     const host = this.hosts.get(requestId);
     if (host) {
       this.hosts.delete(requestId);
@@ -294,6 +344,10 @@ class AskController implements ChatAskController {
     if (event?.type !== "approval_requested") return;
     const key = approvalMemoryKey(event);
     if (choice === "allow_session" && this.canRemember(event) && key !== undefined) this.memory.add(key);
+    // The grant lands first: the tool this ask is holding runs the moment `answer` is taken, so a
+    // grant applied after it would be recorded against a command that already escaped (US-005).
+    const grant = webGrantOf(event, choice);
+    if (grant !== undefined) this.options.trustWeb?.(grant, throughReadCount);
     this.options.answer(requestId, { decision: choice === "deny" ? "deny" : "allow" });
     this.remove(requestId);
   }

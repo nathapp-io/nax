@@ -15,8 +15,11 @@
  * one non-error result that also records nothing: the model is told the type was not read, and
  * nothing of that page reached it.
  *
- * Bookkeeping order on success is the exposure's own vocabulary -- count, record, mark -- and
- * one `now()` stamps every block of one call, so the results of one search read as one event.
+ * Bookkeeping order on success is the exposure's own vocabulary -- count, record the URLs,
+ * record the read, mark -- and one `now()` stamps every block of one call, so the results of
+ * one search read as one event. The read is recorded before the mark on purpose: the snapshot
+ * a persistence listener receives on the exposure already names what was read, and a row's
+ * title falls back to the host of its URL when the source gave none.
  */
 
 import { errorMessage } from "#src/infra/errors";
@@ -94,6 +97,23 @@ function searchOptions(limit: number, ctx: ToolRunContext) {
 }
 
 /**
+ * The title a read entry carries: what the source called itself, trimmed, or the host of its
+ * URL when that text is blank. A page with no `<title>` and a search result that named none
+ * still leave a row a person can recognise, and both tools take the one rule.
+ */
+function readTitleOf(title: string | undefined, url: string): string {
+  const named = (title ?? "").trim();
+  if (named !== "") return named;
+  try {
+    return new URL(url).hostname;
+  } catch {
+    // A URL that will not parse has no host to name, so the row keeps the text it was
+    // recorded with -- the only identity the source gave it.
+    return url;
+  }
+}
+
+/**
  * The results as the model reads them: one fenced block per result, a blank line between
  * blocks, or the single no-results block naming the backend that answered.
  */
@@ -133,6 +153,14 @@ async function runSearch(
   const fetchedAt = p.now();
   p.exposure.countSearch();
   p.exposure.recordUrls(results.map((result) => result.url));
+  // Recorded before the mark, so the snapshot a persistence listener receives on the exposure
+  // already names what was read. A search that found nothing still counts one read event and
+  // records no entry.
+  p.exposure.recordRead(
+    "web__search",
+    results.map((result) => ({ title: readTitleOf(result.title, result.url), url: result.url })),
+    fetchedAt,
+  );
   p.exposure.markExposed(fetchedAt);
   return { content: fencedResults(results, fetchedAt, p.backend) };
 }
@@ -220,6 +248,9 @@ async function runFetch(p: FetchToolOptions, input: Record<string, unknown>, ctx
   const fenced = fenceWebContent({ source: page.url, fetchedAt, text: page.text });
   if (page.unsupported) return { content: fenced };
   p.exposure.recordUrls([page.url, ...page.links]);
+  // Recorded before the mark, the same order the search tool uses: the page a person is told
+  // about is in the snapshot the exposure's own change carries.
+  p.exposure.recordRead("web__fetch", [{ title: readTitleOf(page.title, page.url), url: page.url }], fetchedAt);
   p.exposure.markExposed(fetchedAt);
   return { content: page.truncated ? `${fenced}\n${truncationLine(p.fetch.maxBytes)}` : fenced };
 }

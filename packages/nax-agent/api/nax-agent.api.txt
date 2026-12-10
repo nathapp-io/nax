@@ -883,16 +883,23 @@ type TurnRetryDeps
 type TurnTokenTotals
 UNIVERSAL_CODING_TOOLS
 type UnknownPathResult
+WEB_READ_CAP
+WEB_READ_TITLE_MAX
+WEB_READ_URL_MAX
 WEB_SEARCH_KEY_ENV
 WEB_SEEN_URL_CAP
 type WebCallAssessment
 type WebExposure
 type WebExposureGuard
+type WebExposureRestore
 type WebExposureSnapshot
 type WebGuardDecision
+type WebGuardRow
+type WebRead
 type WebSearchBackendId
 type WebSearchResult
 type WebToolProviderOptions
+type WebTrustGrant
 _adapterDeps
 _agentOutputEnvDeps
 _agentSessionDeps
@@ -1392,16 +1399,23 @@ type SearchBackend
 type SearchKey
 type SessionWeb
 type SessionWebOptions
+WEB_READ_CAP
+WEB_READ_TITLE_MAX
+WEB_READ_URL_MAX
 WEB_SEARCH_KEY_ENV
 WEB_SEEN_URL_CAP
 type WebCallAssessment
 type WebExposure
 type WebExposureGuard
+type WebExposureRestore
 type WebExposureSnapshot
 type WebGuardDecision
+type WebGuardRow
+type WebRead
 type WebSearchBackendId
 type WebSearchResult
 type WebToolProviderOptions
+type WebTrustGrant
 createSearchBackend
 createSessionWeb
 createWebExposure

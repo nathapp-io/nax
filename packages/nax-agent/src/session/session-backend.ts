@@ -7,6 +7,7 @@
  */
 import type { TranscriptDoc, TranscriptStore } from "#src/native/session/transcript-types";
 import type { SandboxState } from "#src/sandbox/types";
+import type { WebGuardRow } from "#src/web/guard";
 import type {
   AgentSessionProfile,
   ApprovalDecidedBy,
@@ -46,6 +47,11 @@ export interface ApprovalRequest {
    * `approval_requested` event by `askPerson`; absent on every ordinary ask.
    */
   readonly unsandboxed?: true;
+  /**
+   * US-003: the web-exposure row this ask names, copied from the `AskRequest`. A host
+   * offers its grant options from it; absent on every ask no guard touched.
+   */
+  readonly webExposureRow?: WebGuardRow;
   /** Must be answered by the person, even when the host normally auto-approves. */
   readonly webExposure?: true;
   /** Extra abort source, combined with the turn signal (for example a tool-level abort). */

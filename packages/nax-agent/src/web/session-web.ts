@@ -24,7 +24,7 @@ import { createWebExposure, type WebExposure } from "./exposure.ts";
 import { createWebExposureGuard, type WebExposureGuard } from "./guard.ts";
 import { createWebToolProvider } from "./provider.ts";
 import type { SearchBackend } from "./search-backend.ts";
-import type { WebExposureSnapshot } from "./types.ts";
+import type { WebExposureRestore } from "./types.ts";
 
 /**
  * The hosts a sandboxed command may reach once the session is exposed, when the host configured
@@ -67,8 +67,8 @@ export interface SessionWebOptions {
   readonly remoteHosts: readonly string[];
   /** The host's configured sandbox; absent = `DEFAULT_SANDBOX_CONFIG`. */
   readonly sandbox?: SandboxConfig;
-  /** A stored exposure snapshot, so a resumed session keeps its exposure. */
-  readonly snapshot?: WebExposureSnapshot;
+  /** A stored exposure snapshot, so a resumed session keeps its exposure; absent trust fields restore at their defaults. */
+  readonly snapshot?: WebExposureRestore;
 }
 
 /** The pieces one session owns once the web is on. */

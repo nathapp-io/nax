@@ -37,7 +37,18 @@ test("AC-7 turn-end metadata uses live exposure instead of stale opener metadata
   await fetchChatPage(web);
   const result = await run({ ...handle, web });
   expect(result.web).toEqual(expect.objectContaining(web.exposure.snapshot()));
-  expect((await h.storage.readMeta(handle.meta.sessionId))?.web).toEqual(result.web);
+  const persisted = web.exposure.snapshot();
+  // Every field the snapshot carries is persisted: the schema keeps the trust half too, so a
+  // resumed session restores the reads and the grants it was written with.
+  expect((await h.storage.readMeta(handle.meta.sessionId))?.web).toEqual({
+    exposedAt: persisted.exposedAt,
+    seenUrls: [...persisted.seenUrls],
+    searches: persisted.searches,
+    reads: [...persisted.reads],
+    readCount: persisted.readCount,
+    trustedThrough: persisted.trustedThrough,
+    sandboxEscapeAllowed: persisted.sandboxEscapeAllowed,
+  });
 });
 test("AC-8 abort immediately after fetch cannot overwrite exposed storage with handle.meta", async () => {
   const handle = await h.open();
@@ -103,7 +114,19 @@ test("exposure changes serialize with turn and compaction metadata read-modify-w
   await Promise.all([turning, compacting]);
   await handle.release();
   const stored = await readMeta(handle.meta.sessionId);
-  expect(handle.web?.exposure.snapshot()).toEqual(stored?.web);
+  assertDefined(handle.web, "web");
+  const live = handle.web.exposure.snapshot();
+  // The stored meta carries every field the live snapshot has: the schema keeps the trust half
+  // alongside the three fields it has always known.
+  expect(stored?.web).toEqual({
+    exposedAt: live.exposedAt,
+    seenUrls: [...live.seenUrls],
+    searches: live.searches,
+    reads: [...live.reads],
+    readCount: live.readCount,
+    trustedThrough: live.trustedThrough,
+    sandboxEscapeAllowed: live.sandboxEscapeAllowed,
+  });
   expect(stored?.web?.exposedAt).toBeString();
   expect(stored?.costUsd).toBe(2);
 });

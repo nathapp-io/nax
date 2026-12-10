@@ -8,6 +8,7 @@
  */
 import type { BashApprovalMode } from "#src/config/bash-approval";
 import type { ToolGrant } from "#src/tools/index";
+import type { WebGuardRow } from "#src/web/guard";
 
 /** What a matched `ask` rule needs answered before the call may run. */
 export interface AskRequest {
@@ -43,6 +44,12 @@ export interface AskRequest {
    * distinct decision; one that ignores it shows the ordinary approval prompt.
    */
   readonly unsandboxed?: true;
+  /**
+   * US-003: the web-exposure row this ask names, copied from the guard's decision so a
+   * host can offer the grants that row admits. Absent on every ask no guard touched, and
+   * on the fail-closed ask a guard that threw produces.
+   */
+  readonly webExposureRow?: WebGuardRow;
   /** The permitted root -- where the shell actually starts (src/tools/bash.ts:165). */
   readonly root?: string;
   /** The verdict's original reason, NOT rewritten as `matched ask rule "..."`. */

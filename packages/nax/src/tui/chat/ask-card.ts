@@ -14,8 +14,10 @@
  * alternate screen.
  */
 
-import type { ChoiceQuestion } from "@nathapp/nax-agent";
+import type { ChoiceQuestion, SessionMeta } from "@nathapp/nax-agent";
+import type { WebRead } from "@nathapp/nax-agent/internal";
 import type { AskChoice, ChatApproval, ChatPendingAsk } from "@/chat";
+import { webAskOptions, webCardFields, webCardOptions } from "./ask-card-web";
 import { sanitizeText } from "./styled-line";
 import { type DiffLine, diffLines } from "./tool-card";
 import { JOB_TOOL_PREFIX, jobLaunchTitle } from "./tool-titles";
@@ -44,6 +46,8 @@ export const ASK_NO = "No, tell nax what to do instead (esc)";
 export const ASK_QUESTION_TITLE = "nax asks";
 /** What the card calls an ask that wants to run outside the OS sandbox. */
 const UNSANDBOXED_NOTE = "outside the sandbox";
+/** What the card calls an ask raised because this session has read the web (US-006). */
+const WEB_NOTE = "web content read";
 /** The card's own words for what each tool's approval is about. */
 const TITLES: ReadonlyMap<string, string> = new Map([
   ["Bash", "Bash command"],
@@ -87,6 +91,14 @@ export interface AskCardOptions {
   readonly canRemember: boolean;
   /** The transcript, where an Edit approval's diff is looked up by `callId`. */
   readonly entries: readonly TranscriptEntry[];
+  /**
+   * The reads the session recorded after its newest grant, oldest first (US-006). A
+   * web-exposure ask lists them and offers the until-read grant only while it lists one; an
+   * ask built without them lists nothing and offers no grant.
+   */
+  readonly webReads?: readonly WebRead[];
+  /** How many read events the session has counted — the number a grant is applied through. */
+  readonly webReadCount?: number;
 }
 
 export interface AskCardApproval {
@@ -99,6 +111,10 @@ export interface AskCardApproval {
   readonly border: AskBorder;
   readonly options: readonly AskOption[];
   readonly diff: readonly DiffLine[];
+  /** The reads the card lists above its options, oldest last; empty for an ordinary ask (US-006). */
+  readonly webReadRows: readonly string[];
+  /** The read count the card drew, passed to `resolve` when a grant is chosen (US-006). */
+  readonly webReadCount?: number;
 }
 
 export interface AskCardQuestion {
@@ -133,11 +149,17 @@ export interface AskCardChoiceQuestion {
 
 export type AskCardModel = AskCardApproval | AskCardQuestion | AskCardChoice | AskCardChoiceQuestion;
 
-/** The card's title: what the tool does, plus the sandbox note when it wants out. */
+/**
+ * The card's title: what the tool does, plus why it is asking — outside the sandbox when it
+ * wants out of it, and that this session has read the web when that is the cause. The title is
+ * in the frame, which a short card never withholds, so the cause is named even when every body
+ * row has been elided.
+ */
 function askTitle(ask: ChatApproval, tool: string): string {
   const named = TITLES.get(tool);
   const base = named ?? jobTitle(tool) ?? (tool.startsWith(AGENT_TOOL_PREFIX) ? AGENT_TITLE : mcpTitle(tool));
-  return ask.unsandboxed === true ? `${base}${TITLE_SEPARATOR}${UNSANDBOXED_NOTE}` : base;
+  const outside = ask.unsandboxed === true ? `${base}${TITLE_SEPARATOR}${UNSANDBOXED_NOTE}` : base;
+  return ask.webExposure === true ? `${outside}${TITLE_SEPARATOR}${WEB_NOTE}` : outside;
 }
 
 /** The kind a `nax-jobs` tool names, or undefined when the tool belongs to another provider. */
@@ -235,7 +257,7 @@ function askSummaryText(tool: string, command: string | undefined, summary: stri
 }
 
 /** The options in the order they are offered; the session option only while it is allowed. */
-function askOptions(canRemember: boolean): readonly AskOption[] {
+function baseOptions(canRemember: boolean): readonly AskOption[] {
   const yes: AskOption = { index: 1, label: ASK_YES, choice: "allow_once" };
   if (!canRemember) return [yes, { index: 2, label: ASK_NO, choice: "deny" }];
   return [
@@ -243,6 +265,18 @@ function askOptions(canRemember: boolean): readonly AskOption[] {
     { index: 2, label: ASK_YES_SESSION, choice: "allow_session" },
     { index: 3, label: ASK_NO, choice: "deny" },
   ];
+}
+
+/**
+ * The options an ask offers. A web-exposure ask gets the two base options and the grants its
+ * guard row admits — the controller never remembers one (`canRemember` is false for it, US-005),
+ * so its card does not carry the session option whatever policy was passed for the others.
+ */
+function askOptions(ask: ChatApproval, options: AskCardOptions): readonly AskOption[] {
+  if (ask.webExposure === true) {
+    return webAskOptions(baseOptions(false), ask.webExposureRow, (options.webReads ?? []).length);
+  }
+  return baseOptions(options.canRemember);
 }
 
 /** One question set, every string sanitised: the only place a choice ask's text is cleaned. */
@@ -302,7 +336,32 @@ export function askCardModel(ask: ChatPendingAsk, options: AskCardOptions): AskC
     summary: askSummaryText(tool, command, sanitizeText(ask.summary)),
     reason: said.reason,
     border: ask.unsandboxed === true ? "danger" : "warning",
-    options: askOptions(options.canRemember),
+    options: askOptions(ask, options),
     diff: askDiff(tool, ask, options.entries),
+    ...webCardFields(ask, options),
   };
+}
+
+/** Everything the screen knows that the card's options and read rows depend on, beside the ask. */
+export interface AskCardInput {
+  /** The controller's remembering policy, asked only for an approval — never re-derived here. */
+  readonly canRemember: (ask: ChatApproval) => boolean;
+  readonly entries: readonly TranscriptEntry[];
+  /** The session's live web exposure: the card lists the reads the person has not vouched for. */
+  readonly web?: SessionMeta["web"];
+}
+
+/**
+ * The card for the ask a screen is showing, or none while no ask is open: the screen's state
+ * turned into the one model the card draws. The remembering policy stays the controller's, and
+ * the reads the card lists are the session's unvouched ones — filtered here, so the screen
+ * passes the exposure it already has rather than re-deriving a list of its own (US-006).
+ */
+export function askCardFor(ask: ChatPendingAsk | undefined, input: AskCardInput): AskCardModel | undefined {
+  if (ask === undefined) return undefined;
+  return askCardModel(ask, {
+    canRemember: ask.type === "approval_requested" && input.canRemember(ask),
+    entries: input.entries,
+    ...webCardOptions(input.web),
+  });
 }

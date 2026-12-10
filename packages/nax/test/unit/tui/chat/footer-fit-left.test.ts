@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { SandboxState } from "@nathapp/nax-agent";
 import type { ChatHostState } from "@/chat";
-import { type FooterHint, IDLE_STATUS } from "@/tui/chat/chat-status";
+import { type FooterHint, IDLE_STATUS, type TurnStatus } from "@/tui/chat/chat-status";
 import { fittedFooterModel } from "@/tui/chat/status-layout";
 import { plainText, type StyledLine } from "@/tui/chat/styled-line";
 import { type ChatGlyphs, resolveChatTheme } from "@/tui/chat/theme";
@@ -78,6 +78,7 @@ interface FitOptions {
   readonly width: number;
   readonly hint?: FooterHint;
   readonly state?: Partial<ChatHostState>;
+  readonly status?: TurnStatus;
   readonly layerHint?: string;
   readonly glyphs?: ChatGlyphs;
 }
@@ -87,7 +88,7 @@ function fitted(options: FitOptions) {
   const footer = fittedFooterModel({
     width: options.width,
     state: chatState(options.state),
-    status: IDLE_STATUS,
+    status: options.status ?? IDLE_STATUS,
     hint: options.hint ?? "busy",
     ...(options.layerHint === undefined ? {} : { layerHint: options.layerHint }),
     ...(options.glyphs === undefined ? {} : { glyphs: options.glyphs }),
@@ -104,6 +105,40 @@ function fittedWithSandbox(options: FitOptions & { readonly sandbox: SandboxName
 function rowWidth(footer: { readonly left: StyledLine; readonly right: StyledLine }): number {
   return spansWidth(footer.left) + spansWidth(footer.right) + (footer.right.length === 0 ? 0 : GAP);
 }
+
+describe("fittedFooterModel keeps the web marker over the left side's other parts", () => {
+  /** The web a session that has read the web carries: exposed, three successful searches. */
+  const EXPOSED_WEB: NonNullable<ChatHostState["meta"]["web"]> = {
+    exposedAt: "2026-11-26T10:00:00.000Z",
+    seenUrls: [],
+    searches: 3,
+  };
+  /** What the drawn marker reads at three searches. */
+  const MARKER = "web 3 searches";
+  /** The context meter `fitted` has to drop for the row to fit: 36.0k of a 200k window. */
+  const CONTEXT_STATUS: TurnStatus = { ...IDLE_STATUS, contextTokens: 36_000 };
+
+  /** The story's fixture state, its meta carrying `EXPOSED_WEB`. */
+  function exposed(options: FitOptions): FitOptions {
+    return { ...options, state: { ...options.state, meta: { ...chatState().meta, web: EXPOSED_WEB } } };
+  }
+
+  test("AC-7 at 60 columns the model and the context meter are gone and web is still drawn", () => {
+    const footer = fitted(exposed({ width: 60, state: { contextWindow: 200_000 }, status: CONTEXT_STATUS }));
+    expect({ left: footer.left, right: footer.right }).toEqual({
+      left: `⏵ guarded · ${MARKER} · esc to interrupt`,
+      right: "$0.42",
+    });
+  });
+
+  test("AC-8 at 40 columns the web marker has gone and the mode is still drawn", () => {
+    const footer = fitted(exposed({ width: 40, state: { contextWindow: 200_000 }, status: CONTEXT_STATUS }));
+    expect({ left: footer.left, right: footer.right }).toEqual({
+      left: "⏵ guarded · esc to interrupt",
+      right: "$0.42",
+    });
+  });
+});
 
 describe("fittedFooterModel keeps the cost beside an unavailable sandbox warning", () => {
   test("AC-1 at 40 columns the short warning replaces the mode and the long warning", () => {

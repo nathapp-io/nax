@@ -1,0 +1,422 @@
+{
+  "project": "nax-monorepo",
+  "feature": "chat-web-trust",
+  "branchName": "feat/chat-web-trust",
+  "createdAt": "2026-12-10T07:08:24.874Z",
+  "updatedAt": "2026-12-10T10:00:49.573Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Add bounded web reads and session trust grants to exposure state",
+      "description": "**Goal** — Extend the shared exposure state with bounded, attributable reads and race-safe session trust grants, preserving old snapshot restoration.\n\n**Motivation** — Some web reads are known-safe to the person (their own site or docs).\n\n**Approach** — Trust model:\nTwo grants, both chosen by the person on a web-exposure ask card, both scoped to the session:\n\n| Grant | Effect on `assess()` | Ends |\n|:---|:---|:---|\n| **sandbox escape** (D) | rows `full-network`, `unsandboxed`, `sandbox-off` no longer ask | never (session end) |\n| **until next read** (F) | every row except `unseen-url` stops asking | at the next read |\n\nA **read** is exactly a call that reaches `markExposed` today: a successful search (any result count), or a fetch whose page is not `unsupported`. `git-push` and `unseen-url` are never covered by D. F never covers `unseen-url`: trust covers acting on content the person vouched for, not fetching new hosts. A fetch of an unseen URL still asks while trusted, and F is not offered on that ask, because approving the fetch is itself a read and would end the trust at once.\n\nF needs something to vouch for. The card offers it only when it shows at least one read row, and `isTrusted()` is false while `readCount` is 0. A session restored from an earlier build, a fail-closed meta, and a session whose only read was a zero-result search therefore cannot be trusted until a read is recorded and shown.\n\nF vouches only for what the person saw. The card carries the `readCount` it displayed. The grant sets `trustedThrough` to that count, never higher than the current one. If a read landed between drawing and answering, the session is not trusted.\n\nExposure state (`packages/nax-agent/src/web/exposure.ts`, `web/types.ts`):\n`WebExposureSnapshot` gains four required fields:\n\n- `reads: readonly WebRead[]`: newest last, at most `WEB_READ_CAP`;\n- `readCount: number`: the monotonic count of read events;\n- `trustedThrough: number | null`: the read count the person vouched for; `null` before any F grant;\n- `sandboxEscapeAllowed: boolean`.\n\n`createWebExposure(initial?: WebExposureRestore)` defaults absent fields to `[]`, `0`, `null` and `false`. It keeps only the newest `WEB_READ_CAP` entries of an over-cap restored `reads`. `SessionWebOptions.snapshot` takes `WebExposureRestore`.\n\nExport the new names from `src/web/index.ts` and `src/web/public.ts` and regenerate `api/nax-agent.api.txt`. The web names are exported from `@nathapp/nax-agent/internal` (`src/web/index.ts`) and `@nathapp/nax-agent/web` (`src/web/public.ts`), not the root entry. nax imports them from `/internal`. Update the closed-world default snapshots, the old-shape/full round-trip expectation and the onChange expectation in test/unit/web/exposure.test.ts to include or default all four fields.\n\n**Scope** — In: exposure state, restore type, SessionWebOptions.snapshot compatibility, bounded code-point storage, grant normalization, both web barrels and API snapshot. Out: provider calls and stored-meta schema (US-002), guard/event rows (US-003), live host/footer/notices (US-004), controller choices (US-005), card UI (US-006). A command or key that resets a session's web exposure is not offered: compaction does not remove fetched text from what the model has seen, so only a new session clears it. URLs the person typed (`recordTypedUrls`) are not reads: they do not end trust and do not appear in the read rows.\n\n**Interface** — New in `web/types.ts`:\n```ts\n/** One web result the session read, as the person is shown it. */\nexport interface WebRead {\n  /** The read event this entry belongs to; one search's results share one seq. */\n  readonly seq: number;\n  readonly tool: \"web__search\" | \"web__fetch\";\n  readonly title: string;\n  readonly url: string;\n  /** ISO time of the read. */\n  readonly at: string;\n}\n\n/** How many read entries a session keeps; past it the oldest entry is dropped. */\nexport const WEB_READ_CAP = 50;\n/** The longest title and URL a read entry stores; longer text is cut at its end. */\nexport const WEB_READ_TITLE_MAX = 200;\nexport const WEB_READ_URL_MAX = 2000;\n\n/** The two grants a person can give an exposed session. */\nexport type WebTrustGrant = \"sandbox-escape\" | \"until-next-read\";\n\n/** What `createWebExposure` restores from: a snapshot written by any build, so the trust fields may be absent. */\nexport type WebExposureRestore = Omit<WebExposureSnapshot, \"reads\" | \"readCount\" | \"trustedThrough\" | \"sandboxEscapeAllowed\"> &\n  Partial<Pick<WebExposureSnapshot, \"reads\" | \"readCount\" | \"trustedThrough\" | \"sandboxEscapeAllowed\">>;\n```\n`WebExposure` gains:\n```ts\n/** One read event: readCount += 1; one entry per item (all with the new seq, title/url cut to the max lengths counted in code points); emit once. */\nrecordRead(tool: WebRead[\"tool\"], items: readonly { readonly title: string; readonly url: string }[], now: Date): void;\n/**\n * Apply a person's grant and emit. \"until-next-read\" sets trustedThrough = min(t, readCount), where t is\n * throughReadCount floored to an integer and clamped to at least 0 (readCount when absent or not finite).\n * No-op (no emit) while not exposed.\n */\ngrant(grant: WebTrustGrant, throughReadCount?: number): void;\n/** True when exposed, readCount > 0, trustedThrough !== null and trustedThrough === readCount. */\nisTrusted(): boolean;\n/** Entries with seq > (trustedThrough ?? 0), newest last. */\nunvouchedReads(): readonly WebRead[];\n```",
+      "acceptanceCriteria": [
+        "[unit] createWebExposure().snapshot() returns reads as an empty list and readCount 0.",
+        "[unit] createWebExposure().snapshot() returns trustedThrough null and sandboxEscapeAllowed false.",
+        "[unit] createWebExposure restored from an input with only exposedAt, seenUrls and searches returns trustedThrough null from snapshot().",
+        "[unit] createWebExposure restored from an input with WEB_READ_CAP + 1 read entries keeps only the newest WEB_READ_CAP in snapshot().reads.",
+        "[unit] recordRead(\"web__search\", [two items], now) increments readCount by 1.",
+        "[unit] recordRead(\"web__search\", [two items], now) appends two entries whose seq both equal the new readCount.",
+        "[unit] recordRead stores each entry with at equal to now as an ISO string.",
+        "[unit] recordRead(\"web__search\", [], now) increments readCount by 1 and appends no entry.",
+        "[unit] recordRead with a title of WEB_READ_TITLE_MAX + 1 emoji (each a surrogate pair) stores a title of exactly WEB_READ_TITLE_MAX whole emoji.",
+        "[unit] recordRead notifies each onChange listener exactly once per call.",
+        "[unit] After entries past WEB_READ_CAP are recorded, snapshot().reads holds exactly WEB_READ_CAP entries with the oldest dropped.",
+        "[unit] grant(\"until-next-read\") on an exposure exposed with one read recorded makes isTrusted() return true.",
+        "[unit] On an exposure exposed with one read recorded, after grant(\"until-next-read\") one further recordRead makes isTrusted() return false.",
+        "[unit] grant(\"until-next-read\", 1) on an exposure exposed with two reads recorded (readCount 2) leaves isTrusted() false.",
+        "[unit] grant(\"sandbox-escape\") on an exposed exposure sets snapshot().sandboxEscapeAllowed true.",
+        "[unit] grant on an exposure that is not exposed leaves snapshot() unchanged.",
+        "[unit] grant(\"until-next-read\") on an exposed exposure whose readCount is 0 leaves isTrusted() false.",
+        "[unit] grant(\"until-next-read\", -3) on an exposure exposed with readCount 2 sets snapshot().trustedThrough to 0.",
+        "[unit] grant(\"until-next-read\", Number.NaN) on an exposure exposed with readCount 2 sets snapshot().trustedThrough to 2.",
+        "[unit] recordRead with a URL longer than WEB_READ_URL_MAX code points stores the URL cut to WEB_READ_URL_MAX code points.",
+        "[unit] unvouchedReads() returns every entry when trustedThrough is null.",
+        "[unit] unvouchedReads() after grant(\"until-next-read\") and one more recordRead returns only the entries of that last read.",
+        "[unit] WEB_READ_CAP imported from @nathapp/nax-agent/web equals 50.",
+        "[unit] When grant() is called while not exposed, onChange emits no snapshot.",
+        "[unit] grant(\"until-next-read\", 1.9) on an exposed exposure with readCount 2 stores trustedThrough 1.",
+        "[unit] grant(\"until-next-read\", 99) on an exposed exposure with readCount 2 stores trustedThrough 2.",
+        "[unit] grant(\"until-next-read\", t) on an exposed exposure with readCount 2 stores trustedThrough 2 when t is positive or negative infinity.",
+        "[unit] Given a card displayed readCount 1 and another read arrives before its answer, grant(\"until-next-read\", 1) with current readCount 2 stores trustedThrough 1."
+      ],
+      "tags": [
+        "feature",
+        "web",
+        "security",
+        "session",
+        "api"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Extends the existing exposure object and four type/barrel consumers with specified counters, capped arrays and synchronous grant methods; these are established patterns, but session trust requires strict isolated security TDD.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax-agent/src/web/exposure.ts",
+        "packages/nax-agent/src/web/types.ts",
+        "packages/nax-agent/src/web/session-web.ts",
+        "packages/nax-agent/src/web/index.ts",
+        "packages/nax-agent/src/web/public.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/test/unit/web/exposure.test.ts",
+          "reason": ": the closed-world `toEqual({ exposedAt: null, seenUrls: [], searches: 0 })` at lines 20 and 81 pins the pre-change snapshot shape; it gains `reads: []`, `readCount: 0`, `trustedThrough: null`, `sandboxEscapeAllowed: false`. Also: \"restores the stored snapshot unchanged\" (`toEqual(RESTORED)`, line 100) pins a three-field round trip; either `RESTORED` gains the four new fields with non-default values (a full round trip) or the expectation gains the four defaults (an old-shape restore) — the invariant is that every stored field comes back unchanged. Also: the `onChange` test at line 135 asserts `seen` `toEqual` a three-field snapshot; that snapshot gains `reads: []`, `readCount: 0`, `trustedThrough: null`, `sandboxEscapeAllowed: false`."
+        },
+        {
+          "path": "packages/nax-agent/api/nax-agent.api.txt",
+          "reason": ": the internal and web entry sections gain `WebRead`, `WebTrustGrant`, `WebExposureRestore`, `WEB_READ_CAP`, `WEB_READ_TITLE_MAX`, `WEB_READ_URL_MAX`; regenerated by `bun run api:update`."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "4021fd5240b1e83e3eb9bc9d8ce25c1b29bdd0c0"
+    },
+    {
+      "id": "US-002",
+      "title": "Record web reads and persist bounded backward-compatible trust metadata",
+      "description": "**Goal** — Record every successful web read before exposure and validate persisted read/grant state with backward-compatible, fail-closed metadata.\n\n**Motivation** — The session had no search key, but `web__fetch` needs none, and one fetch exposes the session for its whole life.\n\n**Approach** — Recording reads (`web/provider.ts`):\n`recordRead` is called **before** `markExposed` at both sites, so a persist triggered by `markExposed`'s emit already carries the read:\n\n- **Search** (`provider.ts:133-136`, today `countSearch`, `recordUrls`, `markExposed`): add `recordRead(\"web__search\", items, fetchedAt)` before `markExposed`, one item per result: its `url`, and its `title` when non-blank after trimming, otherwise the host of its `url` (the same fallback as a fetch). A zero-result search increments `readCount` and records no entry.\n- **Fetch** (`provider.ts:221-223`): add `recordRead(\"web__fetch\", [{ title, url: page.url }], fetchedAt)` before `markExposed`. `title` is `page.title` when it is non-blank after trimming, otherwise the host of `page.url`. An `unsupported` page records nothing (it returns before these calls today).\n\nPersistence (`session-store/session-meta.ts`):\n`WebMetaSchema` gains the four fields as **optional**, so metadata from earlier builds stays readable. The new fields are bounded:\n\n- `reads`: `.max(WEB_READ_CAP)`, each `title` `.max(WEB_READ_TITLE_MAX)` and each `url` `.max(WEB_READ_URL_MAX)`;\n- `readCount`: a non-negative integer, optional;\n- `trustedThrough`: a non-negative integer or `null`, optional (`nullable().optional()`), so the `null` an untrusted session persists parses on resume;\n- `sandboxEscapeAllowed`: a boolean, optional.\n\nIt also gets one cross-field rule: `trustedThrough` must be `null` or at most `readCount`, and every `reads[].seq` must be at most `readCount`. A `web` value that breaks any of these takes the existing fail-closed path. `failClosedWeb` returns the exposed shape with `reads: []`, `readCount: 0`, `trustedThrough: null` and `sandboxEscapeAllowed: false`.\n\n`persistSessionWeb` (`packages/nax/src/chat/session-web.ts`) writes `web.exposure.snapshot()` into the stored meta on every exposure change; unchanged. Extend the fail-closed `closed(UPDATED_AT)` expectation in test/unit/session-store/session-meta-web.test.ts with the four defaults; the old-shape round trip stays unchanged.\n\n**Scope** — In: provider read bookkeeping and title fallback, optional bounded metadata, cross-field validation and extended fail-closed value. Out: exposure state implementation/API (US-001), guard and ask-row propagation (US-003), nax sessionWebSnapshot array copying/live host and notices (US-004), controller/card grants (US-005/006). URLs the person typed (`recordTypedUrls`) are not reads: they do not end trust and do not appear in the read rows.\n\n**Interface** — Consume the upstream method verbatim:\n```ts\nrecordRead(tool: WebRead[\"tool\"], items: readonly { readonly title: string; readonly url: string }[], now: Date): void;\n```\nPersist the four snapshot fields `reads: readonly WebRead[]; readCount: number; trustedThrough: number | null; sandboxEscapeAllowed: boolean` as optional schema fields, retaining the existing exposedAt, seenUrls and searches fields and schemaVersion. Malformed stored web values (over-cap reads, over-long title or URL, trustedThrough or a reads[].seq above readCount) must remain exposed, untrusted, with no reads and no escape grant; older-build metadata parses and restores with no grants.",
+      "acceptanceCriteria": [
+        "[integration] Running the web provider's search tool with a stub backend returning two results leaves exposure.snapshot().reads holding two entries with the results' title and url and tool \"web__search\".",
+        "[integration] During the search tool's run, the first onChange snapshot in which exposedAt is set already holds the read entries.",
+        "[integration] Running the fetch tool with a stubbed fetchWebPage returning a page titled Docs records one entry with title Docs, the page URL and tool \"web__fetch\".",
+        "[integration] Running the fetch tool with a stubbed page whose title is blank records one entry whose title is the host of the page URL.",
+        "[integration] Running the search tool with a stub result whose title is blank records an entry whose title is the host of the result URL.",
+        "[integration] Running the fetch tool with a stubbed page marked unsupported leaves readCount unchanged.",
+        "[unit] MetaSchema parses a meta whose web carries the four new fields with valid values and returns them unchanged.",
+        "[unit] MetaSchema parses a meta whose web lacks the four new fields without error.",
+        "[unit] MetaSchema given a web whose trustedThrough exceeds its readCount returns a web with exposedAt set and readCount 0.",
+        "[unit] The fail-closed web returned by MetaSchema has reads empty, trustedThrough null and sandboxEscapeAllowed false.",
+        "[unit] MetaSchema given a web with a reads entry whose seq exceeds readCount returns the fail-closed web.",
+        "[unit] MetaSchema given a web with more than WEB_READ_CAP read entries returns the fail-closed web.",
+        "[unit] MetaSchema given a web with a read title longer than WEB_READ_TITLE_MAX returns the fail-closed web.",
+        "[unit] MetaSchema given a web with a read URL longer than WEB_READ_URL_MAX returns the exposed fail-closed web with no reads, readCount 0, trustedThrough null and sandboxEscapeAllowed false.",
+        "[unit] Given earlier-build web metadata without the four new fields, restoring the parsed web via createWebExposure returns reads [], readCount 0, trustedThrough null and sandboxEscapeAllowed false."
+      ],
+      "tags": [
+        "feature",
+        "web",
+        "security",
+        "persistence",
+        "session"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Adds two provider bookkeeping calls and extends the existing Zod preprocess/fail-closed schema in two source files without a new persistence layer; strict isolated TDD remains required because malformed session trust must fail closed.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax-agent/src/web/provider.ts",
+        "packages/nax-agent/src/web/fetch-page.ts",
+        "packages/nax-agent/src/session-store/session-meta.ts",
+        "packages/nax-agent/src/web/exposure.ts",
+        "packages/nax-agent/test/unit/session-store/session-meta-web.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/test/unit/session-store/session-meta-web.test.ts",
+          "reason": ": the fail-closed expectation `closed(UPDATED_AT)` pins the three-field fail-closed value; it gains `reads: []`, `readCount: 0`, `trustedThrough: null`, `sandboxEscapeAllowed: false`. The old-shape round trip stays unchanged."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "52a9120b07b9589d411d846786f3f494685b8686"
+    },
+    {
+      "id": "US-003",
+      "title": "Enforce trust grants and propagate guard rows through approval events",
+      "description": "**Goal** — Honor shared exposure grants without exempting unseen URLs, and carry the assessed row through every runtime approval path.\n\n**Motivation** — The only ask full mode does not auto-approve is a web-exposure ask (`packages/nax/src/chat/ask-controller.ts:260`, `!event.webExposure && (this.mode === \"full\" || ...)`).\n\n**Approach** — Guard (`web/guard.ts`):\n`WebGuardDecision` gains `readonly row?: WebGuardRow`. It is optional so a host-supplied port that predates rows still type-checks; such an ask offers no grants. `createWebExposureGuard`'s `assess()` always sets it and composes in this order:\n\n1. not exposed: `undefined` (unchanged);\n2. compute the row exactly as today (`commandReason`, then `fetchReason`, same order); no row: `undefined` (unchanged);\n3. `exposure.isTrusted()` and the row is not `unseen-url`: `undefined`;\n4. row is `full-network`, `unsandboxed` or `sandbox-off` and `sandboxEscapeAllowed`: `undefined`;\n5. otherwise `{ rule: \"web-exposure\", row, reason }`, with today's reason text.\n\n`resolveWebAwareAskOutcome` (`tools/runtime-web-guard.ts`) also consults `assess()`. A trusted session's policy asks therefore revert to ordinary asks, which a full-mode host auto-approves. That is intended.\n\nThe row on the ask:\n- `assessOrFailClosed` (`tools/runtime-web-guard.ts:44-62`) returns `{ reason; row? }`, carrying the port's `row`; the fail-closed answer (the guard threw) has no row.\n- `resolveAskOutcome` (`tools/runtime-calltool.ts`) gains `webExposureRow?: WebGuardRow` and copies it onto the `AskRequest`. Both `resolveWebExposureDenial` and `resolveWebAwareAskOutcome` pass the assessed row, so a policy or command-safety ask upgraded to a web-exposure ask carries it too.\n- `AskRequest` (`permissions/types.ts`), `ApprovalRequest` (`session/session-backend.ts`) and the `approval_requested` event (`session/agent-session-types.ts`) gain `webExposureRow?: WebGuardRow`.\n- `createSessionAskLink` and `askPerson` (`session/session-ask-link.ts`) copy it through, as they do `unsandboxed`.\n\nExport `WebGuardRow` from both web barrels. `api/nax-agent.api.txt` (its internal and web entry sections) is regenerated with `bun run api:update`. Trust is enforced in the shared guard, not special-cased by a chat-only host. D never covers `git-push` or `unseen-url`. F never covers `unseen-url`, and expires when another recordRead increments readCount. Preserve row precedence so an unsandboxed git push still has row git-push after a sandbox-escape grant. A thrown guard assessment stays a fail-closed ask with no row.\n\n**Scope** — In: guard row classification and grant composition; runtime allowed-call and upgraded-policy ask paths; AskRequest, ApprovalRequest, ApprovalAsk and approval_requested row forwarding; both web barrels/API snapshot. Out: provider/persistence changes (US-002), host live snapshot/notices/footer (US-004), controller grant admission (US-005), card grant options/read presentation (US-006). Per-row trust (granting a single row at a time) is out of scope; D covers exactly the `full-network`, `unsandboxed` and `sandbox-off` rows. A config switch that turns web-exposure asks off in full mode (#3165 option E) is deferred to a follow-up issue.\n\n**Interface** —\n```ts\nexport type WebGuardRow = \"git-push\" | \"full-network\" | \"unsandboxed\" | \"sandbox-off\" | \"unseen-url\";\n```\n`WebGuardDecision`: `{ rule: \"web-exposure\"; row?: WebGuardRow; reason: string }`. `assessOrFailClosed` returns `{ reason; row?: WebGuardRow } | undefined`; `resolveAskOutcome` gains `webExposureRow?: WebGuardRow`, and the same optional property is copied to `AskRequest`, `ApprovalRequest`, `ApprovalAsk` and the session event. Existing row-less embedder ports remain compatible. The library emits ordinary policy asks when trusted; the chat host's existing full-mode logic, not this guard, decides whether to auto-approve them.",
+      "acceptanceCriteria": [
+        "[unit] assess() on an exposed session for a Bash call with command git push origin main returns row \"git-push\".",
+        "[unit] assess() on an exposed session for a Bash call with network \"full\" returns row \"full-network\".",
+        "[unit] assess() on an exposed session for a Bash call with unsandboxed true returns row \"unsandboxed\".",
+        "[unit] assess() on an exposed session for a Bash WebCallAssessment with sandboxed false returns row \"sandbox-off\".",
+        "[unit] assess() on an exposed session for a web__fetch of an unseen URL returns row \"unseen-url\".",
+        "[unit] On an exposure exposed with one read recorded, after exposure.grant(\"until-next-read\"), assess() returns undefined for a git push Bash call.",
+        "[unit] On an exposure exposed with one read recorded, after exposure.grant(\"until-next-read\") and one more exposure.recordRead, assess() returns row \"git-push\" for a git push Bash call.",
+        "[unit] After exposure.grant(\"sandbox-escape\"), assess() returns undefined for a Bash call with unsandboxed true.",
+        "[unit] After exposure.grant(\"sandbox-escape\"), assess() returns undefined for a Bash call with network \"full\".",
+        "[unit] After exposure.grant(\"sandbox-escape\"), assess() returns undefined for a Bash WebCallAssessment with sandboxed false.",
+        "[unit] After exposure.grant(\"sandbox-escape\"), assess() returns row \"git-push\" for a git push Bash call that also sets unsandboxed true.",
+        "[unit] After exposure.grant(\"sandbox-escape\"), assess() returns row \"unseen-url\" for a web__fetch of an unseen URL.",
+        "[unit] On a trusted exposure (one read recorded, then grant(\"until-next-read\")), assess() returns row \"unseen-url\" for a web__fetch of an unseen URL.",
+        "[integration] A native session opened with profile: \"full\", bashApproval: \"escalate\", allowUnsandboxedCommands: true and hostPorts.webExposure set to a guard over an exposed WebExposure raises, for a Bash call with unsandboxed true, an approval_requested event with webExposure true and webExposureRow \"unsandboxed\".",
+        "[integration] A native session with the same profile: \"full\", bashApproval: \"escalate\" and allowUnsandboxedCommands: true setup, given hostPorts.webExposure whose assess throws, raises for Bash with unsandboxed true an approval_requested event with webExposure true and no webExposureRow.",
+        "[integration] A native session with the same profile: \"full\", bashApproval: \"escalate\" and allowUnsandboxedCommands: true setup, an askRules entry matching git push origin main and hostPorts.webExposure set to an untrusted exposed guard raises, for Bash git push origin main (a policy ask upgraded through resolveWebAwareAskOutcome), an approval_requested event with webExposure true and webExposureRow \"git-push\".",
+        "[integration] A native session with the same profile: \"full\", bashApproval: \"escalate\" and allowUnsandboxedCommands: true setup and an askRules entry matching git push origin main, with hostPorts.webExposure set to a guard over an exposure that has one recorded read and has called markExposed followed by grant(\"until-next-read\"), raises for Bash git push origin main an approval_requested event whose webExposure is absent.",
+        "[unit] Given WebGuardRow imported as a type from @nathapp/nax-agent/internal, a fixture declaring const row: WebGuardRow = \"git-push\" returns row equal to \"git-push\"."
+      ],
+      "tags": [
+        "feature",
+        "web",
+        "security",
+        "permissions",
+        "api"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Security-critical grant enforcement crosses guard classification, two runtime ask paths and session approval contracts; optional row compatibility and fail-closed behavior require strict isolated TDD.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax-agent/src/web/guard.ts",
+        "packages/nax-agent/src/tools/runtime-web-guard.ts",
+        "packages/nax-agent/src/tools/runtime-calltool.ts",
+        "packages/nax-agent/src/session/session-ask-link.ts",
+        "packages/nax-agent/test/integration/session/native-unsandboxed-commands.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/api/nax-agent.api.txt",
+          "reason": ": the internal and web entry sections gain `WebGuardRow`; regenerated by `bun run api:update`."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "f99ac487db426e8600a171ef1dfab7c5d85b5b03"
+    },
+    {
+      "id": "US-004",
+      "title": "Expose live web state and draw exposure markers and trust notices",
+      "description": "**Goal** — Make the mounted host state, footer and transcript immediately reflect web exposure and trust expiration during a turn.\n\n**Motivation** — Becoming exposed is silent.\n\n**Approach** — Persistence host adaptation: `sessionWebSnapshot` (nax) copies `reads` into a fresh array, as it does `seenUrls`.\n\nLive web state in the host (`packages/nax/src/chat/host-wiring.ts`):\nThe handle's `meta.web` is refreshed only at turn end (`chat-host.ts:486-494`, `turn-runner.ts:55`) and after compaction (`host-steer-compact.ts:148`). An ask card is raised mid-turn, right after the read that exposed the session. `chatHostState` therefore builds the state's `meta` as `{ ...meta, web: sessionWebSnapshot(handle.web, meta.web) }`, the live exposure when the session has web. Every consumer of `ChatHostState.meta.web` (card, footer, notices) sees the read as soon as the host re-renders: on the ask's arrival (`host.asks.onChange`) and on each session event.\n\nChat: notices and footer (`tui/chat/use-switch-notices.ts`, `chat-status.ts`):\n- **Footer (C).** `FooterRole` (`footer-segments.ts:30`) gains `\"web\"`. `leftSegments` emits it directly after the `mode` segment, from `webSpan(state)` with its leading separator removed (`unseparated`), so the drawn left side reads `full · web` or `full · web 3 searches`. `status-layout.ts`'s `leftStates` drops the web segment in its own step, after the off-sandbox step and before the mode step, so a narrowing footer loses the model, context, strip, gesture extra and an off sandbox before it loses the marker. A pending quit hint replaces the whole left side, marker included, as it does today. The legacy `chat-status.ts` `rightLine`/`webSpan` stay as they are.\n- **Exposure notice (B).** `useSwitchNotices` already compares host state within one `sessionId` and announces nothing on mount or session switch. It now also compares `meta.web`. When `exposedAt` goes from null or absent to set, it appends one notice:\n\n  > This session read web content (<title - url of the newest read>). From now on commands outside the sandbox, git push and full-network Bash ask, even in full mode. Start a new session to clear this.\n\n  With no read entry (a zero-result search) the parenthetical is omitted.\n- **Trust-ended notice (F).** When the previous `meta.web` was trusted (`trustedThrough !== null && trustedThrough === readCount`) and the new one has `readCount > trustedThrough`, it appends `web trust ended: <tool> returned new content (<title - url of the newest read>)`.\n- Every title and URL from a read passes through `sanitizeText` (`tui/chat/styled-line.tsx`) before it is drawn, in notices and on the card. They are web content and untrusted.\n\nUpdate the old restored snapshot expectation in test/unit/chat/web/wiring.test.ts (AC-10) with `reads: []`, `readCount: 0`, `trustedThrough: null`, `sandboxEscapeAllowed: false`. `persistSessionWeb` remains unchanged. Read symbols from @nathapp/nax-agent/internal, not its root. Handle absent optional fields on legacy metadata without manufacturing a trusted state. Fixture setup for the live-state criterion must recordRead and then markExposed while leaving handle.meta.web stale: recordRead increments the read counter but does not itself mark exposure. The host overlays state; it does not redefine either exposure method.\n\n**Scope** — In: live host meta.web overlay, fresh read-array snapshot, mounted footer role/drop policy, within-session exposure/trust-ended notices and sanitization. Out: provider/schema changes (US-002), guard rows (US-003), controller grants and host callback wiring (US-005), ask card/read-tail changes (US-006). While a pending quit hint replaces the footer's left side, the web marker is not drawn, as the mode is not today. ACP-backed chat sessions have no web tools and are unchanged.\n\n**Interface** — `FooterRole` is widened from `\"mode\" | \"gesture\" | \"gestureExtra\" | \"sandbox\" | \"strip\" | \"model\" | \"context\" | \"cost\"` to include `\"web\"`; `chatHostState` returns meta.web from the live exposure when the handle has web. Keep existing function signatures for chatHostState, sessionWebSnapshot, footerSegments, fittedFooterModel and useSwitchNotices. The card's consumption of this state belongs to US-006.",
+      "acceptanceCriteria": [
+        "[unit] chatHostState for a handle whose web.exposure has recorded a read and then called markExposed(now), while handle.meta.web is still unexposed, returns meta.web with exposedAt set and the read in reads.",
+        "[unit] chatHostState for a handle without web returns meta.web equal to the handle's meta.web.",
+        "[unit] sessionWebSnapshot returns a reads array that is a different instance from the exposure snapshot's and equal to it element by element.",
+        "[unit] footerSegments for a state whose meta.web.exposedAt is set and searches is 3 returns a left side whose segment after mode has role web and text web 3 searches.",
+        "[unit] footerSegments for a state with no meta.web returns a left side with no web role.",
+        "[unit] footerSegments with hint quit for an exposed state returns a left side with no web role.",
+        "[unit] fittedFooterModel for an exposed state at a width that forces the model and context to drop still draws web on the left side.",
+        "[unit] fittedFooterModel for an exposed state at a width that drops the web segment still draws the mode.",
+        "[integration] Rendering ChatApp with a host whose state is exposed draws a footer row containing web.",
+        "[unit] useSwitchNotices re-rendered within one sessionId from an unexposed meta.web to an exposed one whose newest read is titled Docs at https://example.com/docs appends exactly one notice starting This session read web content (Docs - https://example.com/docs).",
+        "[unit] That exposure notice text ends with Start a new session to clear this.",
+        "[unit] useSwitchNotices re-rendered into an exposed state with no read entries appends the exposure notice without a parenthetical.",
+        "[unit] useSwitchNotices mounted on a state that is already exposed appends no notice.",
+        "[unit] useSwitchNotices re-rendered across a sessionId change into an exposed state appends no exposure notice.",
+        "[unit] useSwitchNotices re-rendered from a trusted meta.web to one whose readCount exceeds trustedThrough, newest read a web__search titled Result at https://r.example/a, appends exactly one notice web trust ended: web__search returned new content (Result - https://r.example/a).",
+        "[unit] useSwitchNotices re-rendered from an untrusted meta.web to one with a higher readCount appends no trust-ended notice.",
+        "[unit] An exposure notice for a read whose title contains an ESC control sequence carries the title with that sequence removed.",
+        "[unit] A trust-ended notice for a read whose URL contains an ESC control sequence carries the URL with that sequence removed."
+      ],
+      "tags": [
+        "feature",
+        "web",
+        "security",
+        "session",
+        "tui"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Coordinates live security session state, event-driven React notices and the actual fitted footer with narrow-screen drop precedence. Session/trust state and untrusted terminal text require strict isolated TDD.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/chat/host-wiring.ts",
+        "packages/nax/src/chat/session-web.ts",
+        "packages/nax/src/tui/chat/footer-segments.ts",
+        "packages/nax/src/tui/chat/status-layout.ts",
+        "packages/nax/src/tui/chat/use-switch-notices.ts",
+        "packages/nax/src/tui/chat/styled-line.tsx",
+        "packages/nax/src/tui/chat/chat-status.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/chat/web/wiring.test.ts",
+          "reason": ": \"AC-10: the stored meta's web is the exposure the session opens with\" asserts `exposure.snapshot()` `toEqual` a three-field literal; the expectation gains `reads: []`, `readCount: 0`, `trustedThrough: null`, `sandboxEscapeAllowed: false` (restore defaults)."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "562ba61e67b716cd6b763731acefc41f3ca5b81e"
+    },
+    {
+      "id": "US-005",
+      "title": "Apply admitted approval grants to the current chat session",
+      "description": "**Goal** — Add explicit web grant choices to the approval controller and apply them to the current session before answering the chosen ask.\n\n**Motivation** — `canRemember` excludes web-exposure asks, so every later escape asks again.\n\n**Approach** — Chat: controller (`chat/ask-controller.ts`, `chat-host.ts`):\n- `AskChoice` gains `\"allow_web_escape\"` and `\"allow_web_until_read\"`.\n- `ChatAskControllerOptions` gains `trustWeb?: (grant: WebTrustGrant, throughReadCount?: number) => void`.\n- `resolve(requestId, choice, throughReadCount?)` takes the new optional third parameter. With a grant choice, on an open `approval_requested` whose `webExposure` is set and whose row admits that choice, it calls `trustWeb` with the grant and `throughReadCount` **before** answering `{ decision: \"allow\" }`. The escape choice is admitted by the three escape rows. The until-read choice is admitted by every row except `unseen-url`. Any other combination answers allow with no grant, like `allow_once`: no `trustWeb`, no row, or a row that does not admit the choice.\n- `ChatHost` passes `trustWeb: (grant, through) => this.handle?.web?.exposure.grant(grant, through)`. A handle without web makes it a no-op. `chat-host.ts` is at 599 of 600 lines, so the wiring must be net-zero, for example by moving the `createChatAskController` options into `host-wiring.ts`.\n\nRead-only integration invariants:\n- `ChatAskController.handle` (`ask-controller.ts:244-268`): the full-mode auto-approve keeps excluding `webExposure` asks, and `canRemember` keeps excluding them; unchanged.\n- `PendingAskFallback.prompt` (`packages/nax/src/chat/ask-fallback.ts:62`) sends `event.reason` to the remote interaction chain, so a remote approver already sees the web reason; unchanged.\n\nThe escape rows are `full-network`, `unsandboxed` and `sandbox-off`. Until-read admission requires a present recognized row other than `unseen-url`; a row-less fail-closed ask does not grant. The current handle is obtained at choice time, not captured when the controller is created. A missing callback or web handle answers allow but never creates trust. `throughReadCount` comes from the card; never replace it with a fresh exposure readCount. A grant answers only the selected request and must not sweep other open approvals.\n\n**Scope** — In: widened controller choices/signature/options, row admission, grant-before-answer ordering and net-zero host wiring. Out: shared state semantics (US-001), runtime row production (US-003), host-state/footer/notices (US-004), card options/read rows and displayed-count submission (US-006). A grant answers only the ask it was chosen on; other web-exposure asks already open when the grant is given are not auto-resolved. The remote interaction chain (Telegram/webhook ask fallback) keeps its allow/deny answer; it does not offer the two grants.\n\n**Interface** —\n```ts\ntrustWeb?: (grant: WebTrustGrant, throughReadCount?: number) => void\n```\n`AskChoice`: `\"allow_once\" | \"allow_session\" | \"deny\" | \"allow_web_escape\" | \"allow_web_until_read\"`. `ChatAskController.resolve`: `(requestId, choice, throughReadCount?: number)`. Host callback verbatim: `trustWeb: (grant, through) => this.handle?.web?.exposure.grant(grant, through)`. Import WebTrustGrant from @nathapp/nax-agent/internal. Preserve existing non-web approval memory and allow/deny behavior. For integration fixtures, compose createChatHost with open: (request) => harness.open(request), following test/unit/chat/chat-host-web-urls.test.ts:40; makeChatWebHarness itself returns a handle/session harness, not a ChatHost. Record at least one read before markExposed for the until-next-read host case, then deliver a fresh open approval_requested carrying webExposureRow. Exposure alone with readCount 0 must never satisfy the trusted-host assertion. The row lives on event.webExposureRow, not event.row; guard.assess receives sandboxed at the assessment level and unsandboxed under input.",
+      "acceptanceCriteria": [
+        "[unit] ChatAskController.resolve(id, \"allow_web_until_read\", 4) on an open approval_requested with webExposure true and webExposureRow \"unsandboxed\" calls trustWeb once with \"until-next-read\" and 4.",
+        "[unit] ChatAskController.resolve(id, \"allow_web_until_read\", 4) on an open approval_requested with webExposure true and webExposureRow \"unsandboxed\" calls answer(id, { decision: \"allow\" }) after trustWeb returns.",
+        "[unit] resolve(id, \"allow_web_escape\") on an open web-exposure approval with webExposureRow \"full-network\" calls trustWeb once with \"sandbox-escape\" and answers allow.",
+        "[unit] resolve(id, \"allow_web_escape\") on an open web-exposure approval with webExposureRow \"git-push\" answers allow and does not call trustWeb.",
+        "[unit] resolve(id, \"allow_web_until_read\") on an open web-exposure approval with webExposureRow \"unseen-url\" answers allow and does not call trustWeb.",
+        "[unit] resolve(id, \"allow_web_until_read\") on an approval without webExposure answers allow and does not call trustWeb.",
+        "[unit] resolve(id, \"allow_web_until_read\") on a controller built without trustWeb answers allow.",
+        "[unit] canRemember returns false for a web-exposure approval.",
+        "[integration] A ChatHost constructed using makeChatWebHarness's real ChatWeb and fake session, with a read recorded and the session web exposed, fed an approval_requested event with webExposure true and webExposureRow \"unsandboxed\" and then asks.resolve(requestId, \"allow_web_escape\"), leaves web.exposure.snapshot().sandboxEscapeAllowed true.",
+        "[integration] The same host, with at least one recorded read and exposed session web, resolving its open web-exposure unsandboxed approval with \"allow_web_until_read\" and the current readCount leaves web.exposure.isTrusted() true.",
+        "[integration] After that \"allow_web_escape\" resolve on the exposed ChatHost, web.guard.assess for a Bash WebCallAssessment with input.unsandboxed true and sandboxed true returns undefined.",
+        "[integration] A ChatHost whose open handle has no web, resolving a web-exposure approval with \"allow_web_escape\", answers the request with decision allow.",
+        "[unit] resolve(id, choice) on an open web-exposure approval with no webExposureRow answers allow without calling trustWeb when choice is allow_web_escape or allow_web_until_read."
+      ],
+      "tags": [
+        "feature",
+        "web",
+        "security",
+        "permissions",
+        "session"
+      ],
+      "dependencies": [
+        "US-001",
+        "US-003"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Extends the existing controller's choice dispatch and wires a current-handle callback across three source files, with a small options extraction for the host line cap; row admission and grant-before-answer ordering require strict isolated security TDD.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/chat/ask-controller.ts",
+        "packages/nax/src/chat/chat-host.ts",
+        "packages/nax/src/chat/host-wiring.ts",
+        "packages/nax/test/helpers/chat-web.ts",
+        "packages/nax/test/unit/chat/chat-host-web-urls.test.ts"
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "cf66e4a2b5c99ea23c4ff000aed9beb576520a85"
+    },
+    {
+      "id": "US-006",
+      "title": "Explain exposure and offer grants beside always-visible read rows",
+      "description": "**Goal** — Make web approvals name their cause and show the exact sanitized reads beside row-admitted grant options, submitting the displayed read count.\n\n**Motivation** — The reason row is an optional body row (`AskCard.tsx`, an approval's `bodyFloor` is 0), so on a phone-sized terminal it collapsed into `3 more lines`.\n\n**Approach** — Chat: card (`tui/chat/ask-card.ts`, new `tui/chat/ask-card-web.ts`, `AskCard.tsx`):\n- **Title (A).** For an approval with `webExposure`, `askTitle` appends ` · web content read` after the existing sandbox note: `Bash command · outside the sandbox · web content read`. The title is in the frame, which is never withheld.\n- **Options (D, F).** For an approval with `webExposure` and a `webExposureRow`, the options are, in this order:\n  1. `Yes` (`allow_once`)\n  2. `Yes, and allow commands outside the sandbox this session` (`allow_web_escape`), only when the row is `full-network`, `unsandboxed` or `sandbox-off`\n  3. `Yes, and trust web content until the next web read` (`allow_web_until_read`), only when the row is not `unseen-url` and the card shows at least one read row\n  4. `No` (`deny`)\n\n  A web-exposure approval with no row keeps `Yes` / `No`. Every non-web approval keeps today's options.\n- **Read rows (F).** `AskCardOptions` gains `webReads?: readonly WebRead[]` (default `[]`) and `webReadCount?: number`. `ChatApp` passes both from `state.meta.web`: `reads` filtered to `seq > (trustedThrough ?? 0)`, and `readCount`. For a web-exposure approval, `askCardModel` returns `AskCardApproval.webReadRows: readonly string[]` and `AskCardApproval.webReadCount`.\n  - The rows show the newest `WEB_READ_ROWS` (3) entries, newest last.\n  - When there are more, the first row is `+N earlier`.\n  - Each row is `<title> - <url>`, sanitised and cropped to the card's inner width. The title is cut at its end with `…` to at most half the width. The URL takes the rest, cut in the middle with `…`, keeping its host and its last path segment.\n  - `AskCard.tsx` draws the read rows in the card's **tail**, directly above the options. The tail is never withheld, so a short terminal hides body rows (command, summary, reason) before it hides a read row. The card's `measureAskCard().minimum` grows by exactly the number of read rows drawn (at most 4: three reads and `+N earlier`). A budget below that minimum takes the existing too-small path.\n  - Titles are cut by code point, never inside a surrogate pair.\n  - When the person picks a grant, `AskCard` passes the model's `webReadCount` as `resolve`'s third argument.\n- `ChatApp.tsx` (1641 lines) and `AskCard.tsx` (680 lines) are grandfathered over the 600-line cap and may not grow. Every line added there must be offset in the same file, with the new logic in `ask-card-web.ts`.\n\nEvery title and URL from a read passes through `sanitizeText` (`tui/chat/styled-line.tsx`) before it is drawn, in notices and on the card. They are web content and untrusted. F is not offered for `unseen-url`, because approving that fetch itself records a read and immediately ends F trust. F is not offered without at least one displayed read row, including older-build restores, fail-closed state and a zero-result-only search. A guard failure or row-less port keeps Yes/No only. Non-web approvals retain their current labels/choices; existing option-list equality in test/unit/tui/chat/ask-card.test.ts is a regression anchor. The drawn count, not a newer live readCount at keypress, must reach the controller. To assert measureAskCard's exact +3 minimum, compare the same approval model with only webReadRows changed; keep options, width, frame and countdown identical. Rebuilding a model with webReads absent would also remove the until-read option and would not isolate the read-row contribution. The pure model must still expose the specified webReadRows/webReadCount; width-aware cropping is performed through ask-card-web.ts at the existing measurement/drawing width seam, not by guessing terminal width. The approval event property consumed by options is webExposureRow, not the guard decision's row.\n\n**Scope** — In: cause in frame title, pure helper for row-specific options/read formatting, model fields, live unvouched reads from ChatApp, unwithheld read tail and exact minimum sizing, grant count submission; keep all added UI logic outside the two oversized components. Out: shared trust/restore semantics (US-001), provider/schema (US-002), guard/row production (US-003), live state/footer/notices (US-004), controller grant enforcement (US-005). The remote interaction chain (Telegram/webhook ask fallback) keeps its allow/deny answer; it does not offer the two grants. koda and other embedders get the guard's grant semantics through `WebExposure.grant`, but no koda UI is part of this feature. URLs the person typed (`recordTypedUrls`) are not reads: they do not end trust and do not appear in the read rows. Per-row trust (granting a single row at a time) is out of scope; D covers exactly the `full-network`, `unsandboxed` and `sandbox-off` rows.\n\n**Interface** — `AskCardOptions` gains `webReads?: readonly WebRead[]; webReadCount?: number`; `AskCardApproval` gains `webReadRows: readonly string[]; webReadCount?: number`. `WEB_READ_ROWS` is 3. Grant choice identifiers are `\"allow_web_escape\"` and `\"allow_web_until_read\"`; call `ChatAskController.resolve(requestId, choice, throughReadCount)` with the model's count for a grant. The new `packages/nax/src/tui/chat/ask-card-web.ts` owns the per-row grant options and the sanitised, cropped read rows (`+N earlier`), kept out of the files at their line cap. Read WebRead/WebGuardRow from @nathapp/nax-agent/internal. Preserve the existing too-small card behavior rather than hiding the read rows the user must vouch for.",
+      "acceptanceCriteria": [
+        "[unit] askCardModel for an approval with webExposure true and unsandboxed true returns title Bash command · outside the sandbox · web content read.",
+        "[unit] askCardModel for an unsandboxed approval without webExposure returns title Bash command · outside the sandbox.",
+        "[unit] askCardModel for a web-exposure approval with row \"unsandboxed\" and one webReads entry returns option choices allow_once, allow_web_escape, allow_web_until_read, deny in that order.",
+        "[unit] askCardModel for a web-exposure approval with row \"unsandboxed\" and no webReads returns option choices allow_once, allow_web_escape, deny.",
+        "[unit] askCardModel for a web-exposure approval with row \"git-push\" and one webReads entry returns option choices allow_once, allow_web_until_read, deny.",
+        "[unit] askCardModel for a web-exposure approval with row \"unseen-url\" returns option choices allow_once, deny.",
+        "[unit] askCardModel for a web-exposure approval with no row returns option choices allow_once, deny.",
+        "[unit] askCardModel for a non-web approval called without webReads returns an empty webReadRows and today's option choices (allow_once, allow_session, deny when canRemember is true; allow_once, deny when false), preserving the existing labels ASK_YES, ASK_YES_SESSION when present, and ASK_NO.",
+        "[unit] askCardModel for a web-exposure approval given 5 webReads returns webReadRows whose first row is +2 earlier followed by the 3 newest reads, newest last.",
+        "[unit] A read row for a title longer than half the inner width cuts the title at its end with … to at most half the width.",
+        "[unit] A read row for an over-long URL keeps the URL's host and last path segment with … in the middle.",
+        "[unit] A read row for a title containing an ESC control sequence draws the title with that sequence removed.",
+        "[unit] Drawing a web-exposure approval with 3 read rows and a 10-line command at a height that withholds body rows still draws all 3 read rows and every option.",
+        "[unit] `measureAskCard` for a web-exposure approval with 3 read rows returns a `minimum` exactly 3 greater than for the same approval with no read rows.",
+        "[unit] Pressing the key of Yes, and trust web content until the next web read on a card whose model webReadCount is 4 calls the controller's resolve with that request, \"allow_web_until_read\" and 4.",
+        "[unit] ChatApp rendering an open web-exposure ask passes the host state's unvouched reads to the card, so the card draws a row for a read recorded after the turn started."
+      ],
+      "tags": [
+        "feature",
+        "web",
+        "security",
+        "permissions",
+        "tui"
+      ],
+      "dependencies": [
+        "US-003",
+        "US-004",
+        "US-005"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Security-sensitive trust UI must bind visible reads to approval counts while preserving narrow-card measurement, sanitization and keyboard behavior across pure models and oversized React components. Strict isolated TDD is required.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/ask-card.ts",
+        "packages/nax/src/tui/chat/AskCard.tsx",
+        "packages/nax/src/tui/chat/ChatApp.tsx",
+        "packages/nax/src/tui/chat/styled-line.tsx",
+        "packages/nax/test/unit/tui/chat/ask-card.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/tui/chat/ask-card-web.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/tui/chat/ask-card.test.ts",
+          "reason": ": option-list equality for approvals pins `Yes` / `Yes, this session` / `No`; every non-web approval keeps that list, and only web-exposure fixtures with a row gain the grant options."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "c371de77585b83295cafc5b18fff452bd04a662c"
+    }
+  ],
+  "analysis": "Feature goal: close #3165 by making native nax chat web-exposure approvals understandable and allowing two explicit, session-scoped grants without removing the default full-mode defence. This is an enhancement to existing web/session/approval/TUI infrastructure, not greenfield. Graph navigation was unavailable in this tool environment; findings below come from direct source reads and repository searches. Repository architecture guidance was read at docs/architecture/ARCHITECTURE.md:1. No implementation or test commands were run while drafting this PRD.\n\nUS-001 findings and impact: packages/nax-agent/src/web/types.ts:25 defines the current three-field WebExposureSnapshot (exposedAt, seenUrls, searches), with WEB_SEEN_URL_CAP at :35. packages/nax-agent/src/web/exposure.ts:20 defines the WebExposure port; createWebExposure at :47 restores the three-field shape and snapshot at :85 returns fresh seenUrls. State changes synchronously notify subscribers, whose errors are deliberately not swallowed. Add bounded read history and explicit grant state here rather than in the host so all embedders share enforcement. Restore inputs must be widened separately from the required output snapshot, including SessionWebOptions.snapshot at packages/nax-agent/src/web/session-web.ts:71; otherwise old stored metadata and existing callers stop type-checking. New names go through packages/nax-agent/src/web/index.ts:11 and src/web/public.ts:12, not the root entry; api/nax-agent.api.txt has internal and web sections with WebExposureSnapshot around :891 and :1400 and must be regenerated in US-001 and US-003. Existing exact-equality regressions in packages/nax-agent/test/unit/web/exposure.test.ts:20, :81, :100 and :135 need the four new fields. Preserve all stored non-default values on full round trips and prove old-shape defaults separately. Existing web/public.test.ts and session-web.test.ts cover entry exports and session construction. recordRead counts events, not entries: search results share one seq, zero-result searches still increment, successful fetches increment, typed URLs do not. Cap entries at 50 independently of monotonic readCount. Copy read arrays on snapshot/restore boundaries so callers cannot mutate state. Titles and URLs truncate by code point, never UTF-16 slicing through emoji.\n\nUS-002 findings and impact: packages/nax-agent/src/web/provider.ts:133-136 counts searches and records result URLs before markExposed; :221-223 records fetched page URLs/links and marks exposure, after the unsupported early return. Insert recordRead before each markExposed, using the same fetchedAt value and a nonblank title or URL host fallback. Existing error paths leave exposure unchanged. packages/nax-agent/src/session-store/session-meta.ts:19 defines WebMetaSchema; :48 failClosedWeb and :67 preprocessWeb already preserve readable metadata while replacing malformed web values with an exposed state. Extend this existing path rather than rejecting the entire session. New metadata fields remain optional with schemaVersion 1, including trustedThrough nullable().optional(); do not default old-shape parsed metadata to a different shape, because packages/nax-agent/test/unit/session-store/session-meta-web.test.ts:67-73 pins unchanged old-shape round trips. Defaulting occurs in createWebExposure. Validate bounded reads and title/URL lengths, nonnegative integer counters, and cross-field counts, treating absent readCount as zero for legacy-state consistency. The fail-closed fixture at that test's :40 gains all four defaults. Provider fixtures already live in test/unit/web/provider-search.test.ts and provider-fetch.test.ts; stub the existing _webProviderDeps seam and search backend, avoiding real network. Verify the first emitted exposed snapshot already contains its read. Distinguish live restore eviction of an over-cap array from stored-meta rejection of an over-cap array. Be careful that Unicode code-point storage truncation and persistence length validation do not accidentally split surrogate pairs; preserve the specified bounds and test emoji at the exposure boundary.\n\nUS-003 findings and impact: packages/nax-agent/src/web/guard.ts:55 has WebGuardDecision without a row; assess near :166 uses commandReason then fetchReason. Preserve row precedence (git-push before full-network before unsandboxed before sandbox-off; unseen-url for fetch) and all current reason text. Apply grants only after computing that original row, so an unsandboxed git push cannot inherit the escape exemption. Until-next-read exempts all rows except unseen-url and must require exposure and readCount > 0; sandbox escape exempts exactly three command rows. Network ceiling/onExposed behavior is not being reset or broadened by trust. packages/nax-agent/src/tools/runtime-web-guard.ts:49 assessOrFailClosed currently returns reason only and :76 resolveWebExposureDenial / :139 resolveWebAwareAskOutcome converge on packages/nax-agent/src/tools/runtime-calltool.ts:425 resolveAskOutcome. That function builds AskRequest around :457; add webExposureRow to both allowed-call guard asks and upgraded policy/command-safety asks, not just one path. Thread through packages/nax-agent/src/permissions/types.ts:13, src/session/session-backend.ts:37, src/session/session-ask-link.ts:23 and :43, and src/session/agent-session-types.ts:189. ApprovalAsk is another structural intermediate and must also carry the row. The structural WebExposurePort at agent-session-types.ts:76 uses WebGuardDecision, so row remains optional for old embedders. Thrown assessments must produce no row and no available grants. A trusted policy ask remains an ordinary approval event; the library does not auto-approve it, but the chat full-mode host may. Existing tests: packages/nax-agent/test/unit/web/guard.test.ts and guard-network.test.ts; test/integration/web/runtime-web-guard.test.ts:1 exercises real tool runtime with a recording launcher; test/integration/session/native-web-exposure.test.ts:1 already proves port-to-session-event wiring and has row-less host port fixtures at :66; native-unsandboxed-commands.test.ts:14 provides opted-in unsandboxed setup. Reuse scripted-provider/sessionOptions helpers and stub sandbox seams, never actually push or spawn unsafe host commands.\n\nUS-004 findings and impact: packages/nax/src/chat/host-wiring.ts:93 chatHostState currently returns handle.meta verbatim while separately exposing webGuard. packages/nax/src/chat/session-web.ts:9 sessionWebSnapshot already adapts readonly seenUrls for storage and must copy reads too. persistSessionWeb at :72 subscribes to all exposure changes and serializes writes through HostQueue; leave that lifecycle unchanged. Its send wrapper drains metadata writes before events are yielded, but handle.meta is only refreshed later, so state must explicitly overlay a fresh live web snapshot mid-turn. Without this, an ask after a read shows stale read rows even though disk persistence works. Handles without web preserve their stored web state. packages/nax/src/tui/chat/footer-segments.ts:30 has no web role and :64 leftSegments emits mode, hints and sandbox only. packages/nax/src/tui/chat/status-layout.ts:113 leftStates currently drops off-sandbox then mode; add an independent web-drop step between them. Reuse unchanged webSpan from packages/nax/src/tui/chat/chat-status.ts:299 with its separator removed. ChatApp imports fittedFooterModel, not the legacy footer, at packages/nax/src/tui/chat/ChatApp.tsx:91, so patching only rightLine cannot fix the screen. packages/nax/src/tui/chat/use-switch-notices.ts:15 currently compares only sessionId/model/mode; include prior web state, suppress mount/switch notices, and sanitize every read title and URL with packages/nax/src/tui/chat/styled-line.tsx:69. Because sanitizeText retains newlines, the card renderer must still respect its existing single-row layout discipline when formatting a read. Be mindful that recordRead emits before markExposed and a zero-result search has a count without an entry; exposure notices omit missing parentheses and trust-ended notices must not dereference a missing newest read. Existing tests: packages/nax/test/unit/chat/web/wiring.test.ts (old snapshot equality needs defaults), test/unit/chat/turn-runner-web.test.ts, test/unit/tui/chat/footer-segments.test.ts:86, status-layout.test.ts:29, footer-fit-pipeline.test.ts:106, footer-fit-left.test.ts:124, chat-status-web.test.ts; test/ui/chat/chat-app-narrow-footer.test.tsx:58 proves the mounted seam, and test/ui/chat/acp-labels.test.tsx:123 supplies a useSwitchNotices harness.\n\nUS-005 findings and impact: packages/nax/src/chat/ask-controller.ts:9 AskChoice has three alternatives; options at :64 have answer/refuse but no grant callback; interface resolve at :80 and implementation at :288 currently only remember ordinary allows. handle at :244 deliberately excludes webExposure from full-mode auto-approval, and canRemember at :277 excludes webExposure; these defenses remain unchanged. Add row-admitted grants before answering allow, with absence of web/trust callback, absent row, non-web asks and inadmissible combinations falling back to allow-once. Do not resolve any other pending asks as a side effect of a grant. packages/nax/src/chat/chat-host.ts:157 constructs the controller with answer targeting the live current session (or subagent); trust likewise must target the current handle through a closure, not capture a stale session. This file is 599 lines and must be net-zero: extract controller-options assembly to existing host-wiring.ts if needed. packages/nax/test/helpers/chat-web.ts:27 makeChatWebHarness builds real ChatWeb state/storage over a scripted session and exposes web() at :83; although the spec describes it as a ChatHost harness, inspection shows it opens handles via openChatSession rather than constructing ChatHost itself, so compose it with existing ChatHost tests/helpers rather than assuming an unavailable host field. Existing chat-host-web-urls.test.ts and open-chat-session-web.test.ts show usage; ask-controller tests should retain existing non-web option/memory behavior.\n\nUS-006 findings and impact: packages/nax/src/tui/chat/ask-card.ts:84 AskCardOptions accepts only canRemember/entries; AskCardApproval at :91 has no reads; askTitle at :137 adds only the sandbox cause; askOptions at :236 generates ordinary memory choices; askCardModel at :268 returns the pure model. Keep pure web option/read formatting in new ask-card-web.ts. packages/nax/src/tui/chat/AskCard.tsx:269 approvalParts puts command/summary/reason/diff in body with bodyFloor 0, while options/countdown/rule live in an unwithheld tail at :286. Add cropped web rows to this tail, not optional body, and let the same layout account for their exact row contribution in measureAskCard at :463. The choose callback at :600 currently calls controller.resolve with two arguments; grant choices must pass the displayed model's count, never a newly read live count, to close the draw/answer race. packages/nax/src/tui/chat/ChatApp.tsx:528 supplies model options; add live unvouched reads and readCount there using state.meta.web (seq > trustedThrough default 0), with helper logic outside this already oversized file. Inner width is known by card layout rather than the current model constructor, so preserve the specified model fields and carry width-aware formatting through helpers without adding unsafe uncropped/wrapped rows or guessing terminal width. At most three newest reads plus a +N earlier row are required; titles get at most half inner width and end ellipsis, URLs middle ellipsis preserving host and last path segment. Neither ChatApp.tsx (1641 lines) nor AskCard.tsx (680 lines) may grow. Existing tests: packages/nax/test/unit/tui/chat/ask-card.test.ts and ask-card-title.test.ts; test/ui/chat/ask-card.test.tsx, ask-card-polish.test.tsx and chat-asks-keys.test.tsx exercise measurement, clipping and key resolution. Extend these existing suites for all specified behaviors so no additional test-only story is needed.\n\nDependency and migration plan: keep exactly the six binding stories. US-001 establishes types/state/exports; US-002 records and validates persisted data; US-003 enforces grants and propagates rows; US-004 consumes US-001's live state; US-005 depends on US-001/003 for grant wiring; US-006 depends on US-003/004/005 for the final UI seam. Cross-story compile risk: SessionMeta is inferred from WebMetaSchema, so its new optional properties arrive in US-002 even though the binding US-004/006 dependency lists do not explicitly include US-002. Preserve the required dependency lists and account for this inferred-type seam when integrating the stories; do not silently change the DAG or introduce a second persisted schema. US-004 and US-005 both touch host-wiring.ts; avoid overwriting each other's changes. US-001 and US-003 both regenerate the API snapshot. Old session metadata remains readable with no grants; malformed new metadata fails closed instead of losing history; root exports remain unchanged; row-less third-party ports retain Yes/No; non-web and ACP behavior remains unchanged. No release bump, config disable switch or exposure reset is part of this feature. Session resume and compaction preserve both exposure and grants through existing metadata persistence, while a genuinely new session clears them. A zero-result read invalidates until-next-read trust even though it creates no read entry. Stale answers never trust content newer than what was displayed. No optimistic host-side trust cache is permitted.\n\nTesting/engineering requirements: all six stories touch session trust/access-control or its approval UI and therefore use three-session-tdd, regardless of complexity. Show regressions failing against old code before implementation; strict test-writer isolation permits no src stubs. Use existing _deps seams and shared helpers, not global monkey patches or real network/process actions. Workspaces are isolated: commands run from the story's package, never bare bun test or bun run nax. nax-agent source remains Node-compatible with #src imports and explicit .ts relative imports; nax imports web symbols only from @nathapp/nax-agent/internal, while embedder exports use /web. Automatic lint/typecheck/build are pipeline concerns, not acceptance criteria. Read relevant package instructions and canonical .nax/rules before implementation; do not edit generated AGENTS/CLAUDE files. Preserve current policy denials, resolved permission modes, full-mode web exclusions, fallback remote allow/deny behavior, network ceiling and persistence queue. The feature is done only when the grant semantics, bounded backward-compatible metadata, event propagation and live mounted UI all satisfy their story criteria, including fail-closed exceptions, sanitization, narrow layouts and stale-card races.\n\nRefine-pass audit: enumerated all 100 explicit spec ACs and checked the same-story ordinal mappings: US-001 1-23, US-002 1-13, US-003 1-18, US-004 1-18, US-005 1-12 and US-006 1-16. All remain in acceptanceCriteria, with original qualifying clauses (including already-held reads, unchanged values, matching askRules, upgraded policy asks, combined unsandboxed git pushes, and same-approval measurement) retained. Supplemental failure criteria remain after these ranges; all nine failure-table scenarios have observable coverage. Every story already has negative and backward-compatibility criteria, so no invented hardening ACs were necessary. Confirmed all nine feature exclusions verbatim and the six binding dependency/workdir assignments unchanged. The context lists already contain the critical spec-recommended files within the five-file cap; unchanged webSpan/sanitizeText producers for US-004 are referenced in its description.\n\nCorrections from codebase re-check: recordRead is separate from markExposed (exposure.ts:20 and provider.ts:133-136), so the live-host criterion explicitly sets exposure instead of implying that recording alone exposes a session. makeChatWebHarness returns session/handle pieces, not a ChatHost (packages/nax/test/helpers/chat-web.ts:27); compose createChatHost as in packages/nax/test/unit/chat/chat-host-web-urls.test.ts:40 and record a positive read count before asserting F trust. Event rows use webExposureRow while guard decisions use row; sandboxed is a WebCallAssessment property, not a Bash input. measureAskCard includes option rows in its tail (packages/nax/src/tui/chat/AskCard.tsx:286 and :463), so its exact three-row delta compares the same options/frame/countdown with only webReadRows changed; removing webReads through askCardModel would also remove an option. Concrete existing option choices/labels and a typed consumer fixture make the prior vague compatibility/type criteria directly assertable. US-001/002/005 now route medium because they extend existing synchronous state/schema/controller patterns across a small number of source files; US-003/004/006 retain complex for their cross-module runtime/mounted-UI/layout integration. All retain three-session-tdd under the mandatory security/session override.",
+  "outOfScope": [
+    "A config switch that turns web-exposure asks off in full mode (#3165 option E) is deferred to a follow-up issue.",
+    "A command or key that resets a session's web exposure is not offered: compaction does not remove fetched text from what the model has seen, so only a new session clears it.",
+    "A grant answers only the ask it was chosen on; other web-exposure asks already open when the grant is given are not auto-resolved.",
+    "The remote interaction chain (Telegram/webhook ask fallback) keeps its allow/deny answer; it does not offer the two grants.",
+    "koda and other embedders get the guard's grant semantics through `WebExposure.grant`, but no koda UI is part of this feature.",
+    "ACP-backed chat sessions have no web tools and are unchanged.",
+    "URLs the person typed (`recordTypedUrls`) are not reads: they do not end trust and do not appear in the read rows.",
+    "While a pending quit hint replaces the footer's left side, the web marker is not drawn, as the mode is not today.",
+    "Per-row trust (granting a single row at a time) is out of scope; D covers exactly the `full-network`, `unsandboxed` and `sandbox-off` rows."
+  ],
+  "routingProfile": "native-codex-ds"
+}
