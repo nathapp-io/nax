@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { listCredentialFiles, listNaxEntries, resolveGitLayout } from "@nathapp/nax-agent";
 import { policyInputsModule as policyInputs, realOrRaw } from "@nathapp/nax-agent/internal";
 import { cleanupTempDir, makeTempDir } from "#test/helpers/index";
@@ -11,6 +11,30 @@ beforeEach(() => {
 });
 afterEach(() => cleanupTempDir(base));
 
+/**
+ * Run `fn` with git's upward discovery stopped at the fixture root.
+ *
+ * A temp dir is only "not a repo" while nothing above it is one, and that is not
+ * guaranteed: a nax workflow keeps `TMPDIR` inside the checkout it runs in, so the
+ * fixture lands under the repository and `rev-parse` legitimately walks up to that
+ * repository's `.git` -- the assertion then sees `main` and fails for a reason that
+ * has nothing to do with `resolveGitLayout`. `GIT_CEILING_DIRECTORIES` is git's own
+ * switch for this: naming the fixture's PARENT lets git examine the fixture (the repo
+ * cases below still resolve `<base>/.git`) but never ascend past it. `gitWithTimeout`
+ * passes `process.env` through, which is how the probe under test sees it.
+ */
+async function withoutAncestorRepo<T>(fixtureRoot: string, fn: () => Promise<T>): Promise<T> {
+  const key = "GIT_CEILING_DIRECTORIES";
+  const previous = process.env[key];
+  process.env[key] = dirname(fixtureRoot);
+  try {
+    return await fn();
+  } finally {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+  }
+}
+
 function git(args: string[], cwd: string): void {
   const r = Bun.spawnSync(["git", "-c", "user.email=a@b", "-c", "user.name=a", ...args], { cwd });
   if (r.exitCode !== 0) throw new Error(r.stderr.toString());
@@ -18,7 +42,7 @@ function git(args: string[], cwd: string): void {
 
 describe("resolveGitLayout", () => {
   test("not a repo -> none", async () => {
-    expect(await resolveGitLayout(base)).toEqual({ kind: "none" });
+    expect(await withoutAncestorRepo(base, () => resolveGitLayout(base))).toEqual({ kind: "none" });
   });
 
   test("absent root -> none", async () => {
