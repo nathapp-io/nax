@@ -1,6 +1,6 @@
 {
   "name": "@nathapp/nax",
-  "version": "0.96.5",
+  "version": "0.96.6",
   "description": "AI Coding Agent Orchestrator — loops until done",
   "type": "module",
   "bin": {
@@ -89,7 +89,7 @@
     "@modelcontextprotocol/client": "^2.4.0",
     "@modelcontextprotocol/core": "^2.4.0",
     "@modelcontextprotocol/server": "^2.4.0",
-    "@nathapp/nax-ai": "0.96.5",
+    "@nathapp/nax-ai": "0.96.6",
     "chalk": "^5.6.2",
     "commander": "^13.1.0",
     "highlight.js": "^11.12.0",
