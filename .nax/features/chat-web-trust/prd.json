@@ -3,7 +3,7 @@
   "feature": "chat-web-trust",
   "branchName": "feat/chat-web-trust",
   "createdAt": "2026-12-10T07:08:24.874Z",
-  "updatedAt": "2026-12-10T08:43:42.043Z",
+  "updatedAt": "2026-12-10T09:04:51.329Z",
   "userStories": [
     {
       "id": "US-001",
@@ -246,14 +246,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Coordinates live security session state, event-driven React notices and the actual fitted footer with narrow-screen drop precedence. Session/trust state and untrusted terminal text require strict isolated TDD."
+        "reasoning": "Coordinates live security session state, event-driven React notices and the actual fitted footer with narrow-screen drop precedence. Session/trust state and untrusted terminal text require strict isolated TDD.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/chat/host-wiring.ts",
@@ -274,7 +277,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "562ba61e67b716cd6b763731acefc41f3ca5b81e"
     },
     {
       "id": "US-005",
