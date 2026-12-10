@@ -11,7 +11,9 @@
  * counted, and a review without a ledger asks git nothing at all. That keeps a Git failure a fact about
  * the review's confidence rather than a reason to abort it.
  */
+
 import { getSafeLogger } from "@/logger";
+import { OBJECT_ID } from "@/utils/git-object-id";
 import { botGit } from "./git";
 import type { BotPushEntry, FindingLineage } from "./push-ledger";
 
@@ -55,8 +57,6 @@ export const _lineageDeps: LineageDeps = {
  * exit code — or a git that could not be spawned — is a question that went unanswered, not a "no".
  */
 type Answer = "yes" | "no" | "error";
-
-const BLAMED_SHA = /^[0-9a-f]{40}$/;
 
 async function ancestry(deps: LineageDeps, worktree: string, ancestor: string, descendant: string): Promise<Answer> {
   try {
@@ -108,7 +108,7 @@ async function blameCommit(
     if (exitCode !== 0) return undefined;
     // Porcelain's first line is `<sha> <original line> <final line>`; the sha is all this module needs.
     const blamed = stdout.split("\n")[0]?.split(" ")[0] ?? "";
-    return BLAMED_SHA.test(blamed) ? blamed : undefined;
+    return OBJECT_ID.test(blamed) ? blamed : undefined;
   } catch {
     return undefined;
   }

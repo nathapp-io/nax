@@ -363,7 +363,7 @@ nax workflow record -f auth --outcome promoted --json         # after the PR is 
 | `id` | The id of an open item the run listed, or of a supplementary item (`nax workflow status`). An entry of kind `ci` or `minor` may name an id the run did not list (the finishing tool tracks live checks and fix-now minors itself) |
 | `kind` | `finding`, `advisor`, `gate`, `ci`, `story`, `cannot-verify`, `minor`, `reason`. A run item of kind `ruling` is an `advisor` entry |
 | `disposition` | `fixed`, `waived`, `confirmed`, `overridden`, `verified`. `fixed` requires `sha`; the other four allow none |
-| `sha` | 7 to 40 hex characters. Its shape is checked; the commit's existence is not |
+| `sha` | 7 to 64 hex characters. Its shape is checked; the commit's existence is not |
 | `reason` | One non-empty line |
 
 `--outcome` is one of `pending`, `promoted`, `verified-ready` or `abandoned` and is written to the
@@ -514,7 +514,7 @@ caller's statement of who ruled and what they ruled.
 ```json
 {
   "version": 1,
-  "headSha": "<40-hex PR head the rulings were made against>",
+  "headSha": "<full PR head the rulings were made against>",
   "rulings": [
     {
       "item": "D-1",
@@ -529,7 +529,7 @@ caller's statement of who ruled and what they ruled.
 
 | Field | Rule |
 |:------|:-----|
-| `headSha` | 40 hex characters. Must equal the PR's current head, or nothing is applied |
+| `headSha` | The PR's current full object ID, either 40 hex characters (SHA-1) or 64 (SHA-256). A mismatch prevents all rulings from being applied |
 | `item` | The item id shown in the PR's item index (`D-1`, `B3`, ...) |
 | `key` | Optional. The full item key from the index, hash included; a mismatch skips the ruling |
 | `ruling` | 1 to 2000 characters. Its first non-empty line uses the same grammar as a thread reply: `fixed <sha>`, `waive: <reason>`, `confirm`, `override: <reason>` or `verified` |

@@ -11,8 +11,10 @@
  * This module is the wire format only. Reading the PR's comments, posting the record and gating
  * readiness live in the callers (US-006/US-007/US-008).
  */
+
 import { NaxError } from "@/errors";
 import { ownComments, type PrComment, stripNaxBotMarkers, withNaxBotMarker } from "@/forge";
+import { MIXED_CASE_OBJECT_ID_SOURCE } from "@/utils/git-object-id";
 import { neutralise } from "./pr-body-safe";
 
 export const CI_WAIVER_KEY = "w-ci-waiver";
@@ -25,7 +27,9 @@ export interface CiWaiver {
   readonly reason: string;
 }
 
-const HEADING = /^CI waiver at ([0-9A-Fa-f]{40}): (\d+) check\(s\) never got a runner$/;
+const HEADING = new RegExp(
+  String.raw`^CI waiver at (${MIXED_CASE_OBJECT_ID_SOURCE}): (\d+) check\(s\) never got a runner$`,
+);
 const CHECK_LINE = /^- `(.*)`$/;
 const REASON_PREFIX = "Reason: ";
 const UNNAMED_CHECK = "(unnamed check)";

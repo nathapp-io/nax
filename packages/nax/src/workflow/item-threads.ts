@@ -1,7 +1,9 @@
 /** Pure wire formats for durable workflow PR item threads. Posting and ownership live elsewhere. */
+
 import { createHash } from "node:crypto";
 import { NaxError } from "@/errors";
 import { isNaxBotMarkerKey, NAX_BOT_HEADER, parseNaxBotMarker } from "@/forge";
+import { MIXED_CASE_OBJECT_ID } from "@/utils/git-object-id";
 import { RULING_SHA_PATTERN, RULING_SHA_SOURCE } from "@/utils/ruling-sha";
 import type { Disposition } from "./decisions-sidecar";
 import { safeInline, safePath } from "./pr-body-safe";
@@ -30,7 +32,6 @@ const HASH_CHARS = 8;
 const SHORT_SHA_CHARS = 7;
 const MAX_REPLY_ID_CHARS = 20;
 const ITEM_KEY_PATTERN = /^w-([A-Za-z0-9._:-]+)\.[a-f0-9]{8}$/;
-const SHA_PATTERN = /^[a-fA-F0-9]{40}$/;
 /** The index body's first line: how many items it lists and how many of them are settled. */
 const MODERN_COUNT_LINE = /^nax workflow items: (\d+) \((\d+) settled\)$/;
 /** The first line the older writers wrote: an item count, and no settled count at all. */
@@ -246,7 +247,7 @@ export function renderItemReopened(sha: string): string {
 }
 
 function validSha(sha: string | undefined): string | undefined {
-  return sha !== undefined && SHA_PATTERN.exec(sha)?.[0] === sha ? sha : undefined;
+  return sha !== undefined && MIXED_CASE_OBJECT_ID.exec(sha)?.[0] === sha ? sha : undefined;
 }
 
 export function renderItemIndex(index: ItemIndex, settled = 0): string {

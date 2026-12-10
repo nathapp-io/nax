@@ -4,9 +4,11 @@
  * The summary lists the same files for a human; this record is the machine-readable copy the
  * readiness gate reads back (US-013/US-014), so the two must never be able to disagree.
  */
+
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import { editComment, hasNaxWorkflowMarker, postPrComment, stripNaxBotMarkers, withNaxBotMarker } from "@/forge";
 import { getLogger } from "@/logger";
+import { MIXED_CASE_OBJECT_ID_SOURCE } from "@/utils/git-object-id";
 import type { PostReviewInput } from "./post";
 
 export const COVERAGE_RECORD_KEY = "w-coverage";
@@ -16,7 +18,9 @@ export interface CoverageRecord {
   readonly uncovered: readonly string[];
 }
 
-const HEADING = /^Review coverage at ([0-9A-Fa-f]{40}): (\d+) required file\(s\) not read$/;
+const HEADING = new RegExp(
+  String.raw`^Review coverage at (${MIXED_CASE_OBJECT_ID_SOURCE}): (\d+) required file\(s\) not read$`,
+);
 const FILE_LINE = /^- `([^`]+)`$/;
 
 function heading(headSha: string, count: number): string {

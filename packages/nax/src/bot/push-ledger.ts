@@ -21,7 +21,9 @@
  * posts its own copy of its entry (`PUSH_RECORD_PREFIX`), which no summary rewrite can touch — see
  * `push-record.ts` for the reader that takes the two together.
  */
+
 import { markerPattern, type OwnComment, withNaxBotMarker } from "@/forge";
+import { OBJECT_ID } from "@/utils/git-object-id";
 import { firstIssueLine } from "@/workflow/blocking-findings";
 
 export interface BotPushItem {
@@ -73,7 +75,6 @@ const LEDGER_SUFFIX = " -->";
  * space is exactly such damage, which a `\S*` payload would hide by not matching the line at all.
  */
 const LEDGER_LINE = /<!-- nax-bot:pushes v1 (.*?) -->/;
-const FULL_SHA = /^[0-9a-f]{40}$/;
 /** Padded, canonical base64 in whole groups — the only form `encode` ever writes. */
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
@@ -110,7 +111,7 @@ function readItems(values: readonly unknown[]): BotPushItem[] | undefined {
 function readEntry(value: unknown): BotPushEntry | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const { base, sha, at, items } = value as Record<string, unknown>;
-  if (typeof base !== "string" || typeof sha !== "string" || !FULL_SHA.test(sha) || !Array.isArray(items))
+  if (typeof base !== "string" || typeof sha !== "string" || !OBJECT_ID.test(sha) || !Array.isArray(items))
     return undefined;
   const read = readItems(items);
   if (read === undefined) return undefined;

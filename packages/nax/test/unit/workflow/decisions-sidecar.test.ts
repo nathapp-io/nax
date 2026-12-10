@@ -127,9 +127,9 @@ describe("parseDecisionEntries", () => {
     );
   });
 
-  test("AC-7: a sha that is not 7 to 40 hex characters is refused", () => {
+  test("AC-7: a sha that is not 7 to 64 hex characters is refused", () => {
     expect(invalidMessage(() => parseDecisionEntries([entry({ sha: "xyz" })]))).toBe(
-      "decision B1: sha must be 7 to 40 hex characters",
+      "decision B1: sha must be 7 to 64 hex characters",
     );
   });
 

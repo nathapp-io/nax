@@ -107,12 +107,15 @@ describe("readyStep carried state after CI", () => {
     expect(run).not.toHaveBeenCalled();
   });
   test.each([
-    [false, "signal"],
-    [true, "signal"],
-    [false, "blocker"],
-    [true, "blocker"],
-  ] as const)("holds a new same-head carry during CI (workflow: %s, %s)", async (workflow, kind) => {
-    const headSha = "a".repeat(40);
+    [false, "signal", 40],
+    [true, "signal", 40],
+    [false, "blocker", 40],
+    [true, "blocker", 40],
+    [true, "empty", 64],
+    [true, "blocker", 64],
+    [true, "signal", 64],
+  ] as const)("reads the same-head carry after CI (workflow: %s, %s, %i hex)", async (workflow, kind, width) => {
+    const headSha = "a".repeat(width);
     const base = draftEnv();
     const env = {
       ...base,
@@ -131,7 +134,10 @@ describe("readyStep carried state after CI", () => {
     spyOn(_fixReportDeps, "readHeadGateNames").mockResolvedValue([]);
     const run = spyOn(env.forge, "run");
     spyOn(_fixReportDeps, "waitForChecks").mockImplementation(async () => {
-      const record = carriedRecordBody({ headSha, findings: [{ key: "f-new", severity: "important", issue: "Race" }] });
+      const record = carriedRecordBody({
+        headSha,
+        findings: kind === "empty" ? [] : [{ key: "f-new", severity: "important", issue: "Race" }],
+      });
       const body =
         kind === "signal"
           ? withNaxBotMarker("Incomplete", carryWidenKey(headSha))
@@ -142,6 +148,11 @@ describe("readyStep carried state after CI", () => {
       return greenCi;
     });
     const result = await readyStep(env, readyPass);
+    if (kind === "empty") {
+      expect(result.patch).toEqual({ markedReady: true });
+      expect(run).toHaveBeenCalledWith(markReadyArgv(env.ref.forge, env.info.url), { cwd: env.repoRoot });
+      return;
+    }
     expect(result.patch.markedReady).toBe(false);
     expect(result.patch.readyHeld).toContain(kind === "signal" ? "carried finding coverage is incomplete" : "f-new");
     expect(run).not.toHaveBeenCalledWith(markReadyArgv(env.ref.forge, env.info.url), expect.anything());

@@ -1,8 +1,10 @@
 /** PR-scoped, best-effort retention of unpushed commits outside disposable checkouts. */
+
 import { join } from "node:path";
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import { z } from "zod";
 import { getLogger } from "@/logger";
+import { MIXED_CASE_OBJECT_ID } from "@/utils/git-object-id";
 import type { BotFixEnv, BotFixState } from "./fix-steps";
 import { botGit } from "./git";
 import { hasPushWorthyItem } from "./review-blocking";
@@ -15,7 +17,7 @@ const SAVABLE_OUTCOMES = [
   "push-unknown",
   "cost-limit",
 ] as const;
-const shaSchema = z.string().regex(/^[0-9a-fA-F]{40}$/);
+const shaSchema = z.string().regex(MIXED_CASE_OBJECT_ID);
 export const SavedFixSchema = z.object({
   version: z.literal(1),
   sha: shaSchema,

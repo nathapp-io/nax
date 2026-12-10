@@ -24,9 +24,7 @@ import { join } from "node:path";
 import { gitlinkSafeAdd, gitSpawnEnv, hardenedGitArgv } from "@nathapp/nax-agent/internal";
 import { NaxError } from "@/errors";
 import { type SpawnOptions, type SpawnResult, typedSpawn } from "@/utils/bun-deps";
-
-/** A git object id: 40 hex (SHA-1) or 64 hex (SHA-256 repositories). */
-const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+import { OBJECT_ID } from "@/utils/git-object-id";
 
 /**
  * Injectable spawn seam — mirrors `_gitDeps.spawn` (`src/utils/git.ts`) and
