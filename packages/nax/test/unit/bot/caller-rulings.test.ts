@@ -39,8 +39,10 @@ describe("loadCallerRulings", () => {
     original = undefined;
   });
 
-  test("returns the parsed file", async () => {
-    expect(await subject.loadCallerRulings(path)).toEqual({ version: 1, headSha: head, rulings: [entry] });
+  test.each([40, 64])("returns the parsed file with a %i-digit head", async (width) => {
+    const input = { version: 1 as const, headSha: "aB".repeat(width / 2), rulings: [entry] };
+    text(input);
+    expect(await subject.loadCallerRulings(path)).toEqual(input);
   });
   test("key is optional and an empty list is accepted", async () => {
     const { key: _key, ...bare } = entry;
@@ -71,6 +73,7 @@ describe("loadCallerRulings", () => {
   });
   test.each([
     ["wrong version", { ...file(), version: 2 }],
+    ["partial SHA-256 head", { ...file(), headSha: "a".repeat(63) }],
     ["short head sha", { ...file(), headSha: "abc" }],
     ["non-hex head sha", { ...file(), headSha: "z".repeat(40) }],
     [
