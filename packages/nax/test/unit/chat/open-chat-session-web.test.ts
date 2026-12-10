@@ -139,7 +139,11 @@ test("AC-6 successful web fetch persists exposure before turn end", async () => 
     async () => Boolean((await h.storage.readMeta(handle.meta.sessionId))?.web?.exposedAt),
     (value) => value,
   );
-  expect(handle.web?.exposure.snapshot()).toEqual((await h.storage.readMeta(handle.meta.sessionId))?.web);
+  const stored = (await h.storage.readMeta(handle.meta.sessionId))?.web;
+  assertDefined(stored, "stored web");
+  // The stored meta carries the three fields its schema knows; the live snapshot is
+  // the superset that also holds the trust fields.
+  expect(handle.web?.exposure.snapshot()).toMatchObject(stored);
   expect(handle.meta.web).toBeUndefined();
 });
 test("AC-9 handle.session.send alone records nothing and forwards message and input unchanged", async () => {

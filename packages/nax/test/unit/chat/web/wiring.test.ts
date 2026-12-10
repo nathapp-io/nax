@@ -118,7 +118,15 @@ describe("createChatWeb — the restored exposure", () => {
     const web = { exposedAt: "2026-11-26T10:00:00.000Z", seenUrls: ["https://a.example/"], searches: 1 };
     const result = await chatWeb({ config: enabledConfig(), meta: metaOf(web) });
     assertDefined(result.web, "web");
-    expect(result.web.exposure.snapshot()).toEqual(web);
+    // An old-shape stored web restores the three fields it holds, and the four trust
+    // fields at their defaults.
+    expect(result.web.exposure.snapshot()).toEqual({
+      ...web,
+      reads: [],
+      readCount: 0,
+      trustedThrough: null,
+      sandboxEscapeAllowed: false,
+    });
   });
 
   test("a meta with no web opens unexposed", async () => {

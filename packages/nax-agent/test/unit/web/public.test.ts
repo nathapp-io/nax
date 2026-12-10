@@ -8,6 +8,9 @@ import * as web from "@nathapp/nax-agent/web";
 test("the entry exports exactly the web session runtime names", () => {
   expect(Object.keys(web).sort()).toEqual([
     "DEFAULT_WEB_EXPOSED_DOMAINS",
+    "WEB_READ_CAP",
+    "WEB_READ_TITLE_MAX",
+    "WEB_READ_URL_MAX",
     "WEB_SEARCH_KEY_ENV",
     "WEB_SEEN_URL_CAP",
     "createSearchBackend",
