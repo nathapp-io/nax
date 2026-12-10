@@ -2,6 +2,7 @@ import { errorMessage } from "@nathapp/nax-agent/internal";
 import { hasNaxWorkflowMarker, ownComments, type PrThread } from "@/forge";
 import { getLogger } from "@/logger";
 import type { BotSettledRuling } from "@/prompts";
+import { MIXED_CASE_OBJECT_ID } from "@/utils/git-object-id";
 import type { PrStepContext } from "../workflow/branch-step-context";
 import type { Disposition } from "../workflow/decisions-sidecar";
 import { type ItemIndex, type PrRuling, parseItemFiles, parseItemOpener } from "../workflow/item-threads";
@@ -216,7 +217,7 @@ function reviewedShas(index: ItemIndex | undefined): { reviewedHead: string; rev
   const reviewedHead = index?.reviewedHead;
   const reviewedBase = index?.reviewedBase;
   if (!reviewedHead || !reviewedBase) return undefined;
-  if (!/^[a-fA-F0-9]{40}$/.test(reviewedHead) || !/^[a-fA-F0-9]{40}$/.test(reviewedBase)) return undefined;
+  if (!MIXED_CASE_OBJECT_ID.test(reviewedHead) || !MIXED_CASE_OBJECT_ID.test(reviewedBase)) return undefined;
   return { reviewedHead, reviewedBase };
 }
 

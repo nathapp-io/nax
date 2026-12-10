@@ -4,10 +4,12 @@
  * goes through the same recorder a writer's thread reply takes (`recordPrRulings`); this module only loads,
  * validates and plans.
  */
+
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import { z } from "zod";
 import { NaxError } from "@/errors";
 import type { PrComment } from "@/forge/pr-types";
+import { MIXED_CASE_OBJECT_ID } from "@/utils/git-object-id";
 import type { SettledItems } from "../workflow/item-thread-state";
 import type { PrRuling } from "../workflow/item-threads";
 import { parseRulingKeyword } from "../workflow/ruling-keyword";
@@ -59,7 +61,7 @@ export const _callerRulingsDeps = {
 
 const CallerRulingsSchema = z.object({
   version: z.literal(1),
-  headSha: z.string().regex(/^[a-fA-F0-9]{40}$/),
+  headSha: z.string().regex(MIXED_CASE_OBJECT_ID),
   rulings: z
     .array(
       z.object({

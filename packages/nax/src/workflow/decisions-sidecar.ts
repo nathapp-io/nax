@@ -36,7 +36,7 @@ export interface DecisionEntry {
   readonly disposition: Disposition;
   /** One non-empty line. */
   readonly reason: string;
-  /** 7 to 40 hex characters; required when disposition is "fixed". */
+  /** 7 to 64 hex characters; required when disposition is "fixed". */
   readonly sha?: string;
 }
 
@@ -102,7 +102,7 @@ function checkSha(sha: unknown, id: string, disposition: Disposition): void {
     return;
   }
   if (typeof sha !== "string" || !SHA_PATTERN.test(sha)) {
-    throw invalid(`decision ${id}: sha must be 7 to 40 hex characters`);
+    throw invalid(`decision ${id}: sha must be 7 to 64 hex characters`);
   }
   if (disposition !== "fixed") throw invalid(`decision ${id}: sha is only allowed when disposition is fixed`);
 }

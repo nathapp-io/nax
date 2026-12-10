@@ -363,7 +363,7 @@ nax workflow record -f auth --outcome promoted --json         # after the PR is 
 | `id` | The id of an open item the run listed, or of a supplementary item (`nax workflow status`). An entry of kind `ci` or `minor` may name an id the run did not list (the finishing tool tracks live checks and fix-now minors itself) |
 | `kind` | `finding`, `advisor`, `gate`, `ci`, `story`, `cannot-verify`, `minor`, `reason`. A run item of kind `ruling` is an `advisor` entry |
 | `disposition` | `fixed`, `waived`, `confirmed`, `overridden`, `verified`. `fixed` requires `sha`; the other four allow none |
-| `sha` | 7 to 40 hex characters. Its shape is checked; the commit's existence is not |
+| `sha` | 7 to 64 hex characters. Its shape is checked; the commit's existence is not |
 | `reason` | One non-empty line |
 
 `--outcome` is one of `pending`, `promoted`, `verified-ready` or `abandoned` and is written to the

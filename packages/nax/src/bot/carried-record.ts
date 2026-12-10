@@ -17,8 +17,10 @@
  * `MAX_CARRIED_ENTRIES` and `MAX_CARRIED_CHARS` — and `carriedRecordBody` reports what it had to drop, so
  * the caller can hold the reviewed head instead of losing a finding.
  */
+
 import { type OwnComment, stripNaxBotMarkers } from "@/forge";
 import type { WorkflowSeverity } from "@/operations";
+import { OBJECT_ID, OBJECT_ID_SOURCE } from "@/utils/git-object-id";
 import { FINDING_TRIGGERS, type FindingTrigger } from "@/workflow/blocking-findings";
 
 /** Own-comment key prefix of one head's record: like `push-`, the key names what it speaks for. */
@@ -86,8 +88,7 @@ export interface CarriedRecord {
   readonly findings: readonly CarriedEntry[];
 }
 
-const FULL_SHA = /^[0-9a-f]{40}$/;
-const HEADING = /^Carried blocking findings at ([0-9a-f]{40}): (\d+)$/;
+const HEADING = new RegExp(String.raw`^Carried blocking findings at (${OBJECT_ID_SOURCE}): (\d+)$`);
 const BLOCK = /^<!-- nax-bot:carried v1 (.*?) -->$/;
 /** Padded, canonical base64 in whole groups — the only form `encode` writes. */
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
@@ -151,7 +152,7 @@ export function readCarriedEntry(value: unknown): CarriedEntry | undefined {
 function readPayload(decoded: unknown): CarriedRecord | undefined {
   if (typeof decoded !== "object" || decoded === null) return undefined;
   const item = decoded as Record<string, unknown>;
-  if (typeof item.headSha !== "string" || !FULL_SHA.test(item.headSha) || !Array.isArray(item.findings))
+  if (typeof item.headSha !== "string" || !OBJECT_ID.test(item.headSha) || !Array.isArray(item.findings))
     return undefined;
   const findings: CarriedEntry[] = [];
   for (const value of item.findings) {

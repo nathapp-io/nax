@@ -5,9 +5,11 @@
  * the next review narrow its range. The write is a re-read followed by an edit: another writer
  * (a workflow re-publish) may have moved the index since this review read it, and its value wins.
  */
+
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import { editComment, type ForgeDeps, listPrComments, type PrComment, type PrRef, withNaxBotMarker } from "@/forge";
 import { getLogger } from "@/logger";
+import { MIXED_CASE_OBJECT_ID } from "@/utils/git-object-id";
 import { readItemThreads } from "../workflow/item-thread-state";
 import { type ItemIndex, parseItemIndexSettled, renderItemIndex } from "../workflow/item-threads";
 
@@ -31,9 +33,6 @@ export type AdvanceReviewedHeadOutcome =
   | { readonly kind: "failed" };
 
 export const _reviewedHeadDeps = { listPrComments, editComment };
-
-/** A commit the index can name: the reviewed head and the merge base the review diffed against. */
-const SHA_PATTERN = /^[a-fA-F0-9]{40}$/;
 
 function warn(message: string, data: Record<string, unknown>): void {
   getLogger()?.warn("bot-reviewed-head", `[bot-reviewed-head] ${message}`, data);
@@ -79,7 +78,7 @@ async function writeIndex(
  * writer that moved the index in between owns it, and the next review falls back to the wider range.
  */
 export async function advanceReviewedHead(input: AdvanceReviewedHeadInput): Promise<AdvanceReviewedHeadOutcome> {
-  if (!SHA_PATTERN.test(input.head) || !SHA_PATTERN.test(input.base)) {
+  if (!MIXED_CASE_OBJECT_ID.test(input.head) || !MIXED_CASE_OBJECT_ID.test(input.base)) {
     return { kind: "skipped", reason: "invalid-sha" };
   }
   const comments = await readComments(input);

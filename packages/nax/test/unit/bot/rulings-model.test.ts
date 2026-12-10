@@ -216,7 +216,7 @@ describe("recordPrRulings model replies", () => {
     expect(out.open.map((i) => i.itemId)).toEqual(["B1"]);
     expect(out.asked).toBe(0);
   });
-  test.each(["12345", "abc12", "#4f9a2c1", "a".repeat(41)])(
+  test.each(["12345", "abc12", "#4f9a2c1", "a".repeat(65)])(
     "rejects grounded but non-durable fixed sha %s",
     async (sha) => {
       readModel.mockImplementation(async () => verdict({ disposition: "fixed", sha, quote: `build ${sha}` }));

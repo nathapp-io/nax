@@ -331,7 +331,7 @@ function blockingFindingLine(item: OpenItem): string {
   return `${itemLine(item)}${facts === "" ? "" : ` (${facts})`}`;
 }
 
-/** Short-sha length for display; the full 40-hex head is only in the `w-ci-waiver` record itself. */
+/** Short-sha length for display; the full head object ID is only in the `w-ci-waiver` record itself. */
 const SHORT_SHA = 7;
 
 /**
