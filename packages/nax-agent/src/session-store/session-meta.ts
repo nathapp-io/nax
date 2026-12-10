@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { z } from "zod";
 import { BashApprovalModeSchema } from "#src/config/bash-approval";
-import { WEB_SEEN_URL_CAP } from "#src/web/types";
+import { WEB_READ_CAP, WEB_READ_TITLE_MAX, WEB_READ_URL_MAX, WEB_SEEN_URL_CAP } from "#src/web/types";
 
 export const SESSION_META_MODES = ["none", "read", "ask", "full"] as const;
 export type SessionMetaMode = (typeof SESSION_META_MODES)[number];
@@ -12,15 +12,68 @@ export function defaultSessionsDir(configDir: string): string {
 }
 
 /**
- * The stored form of a session's web exposure. `seenUrls` is bounded by the same cap the
- * live exposure keeps, so a snapshot written by a build that lost track of it cannot
- * exceed the bound on the way back in.
+ * One stored read row. The title and URL are bounded by the caps the live exposure cuts to, so
+ * a row past them was not written by the tool that records reads; `failClosedWeb` is the answer
+ * rather than a truncated row nobody vouched for.
  */
-const WebMetaSchema = z.object({
+const WebReadSchema = z.object({
+  seq: z.number().int().min(0),
+  tool: z.enum(["web__search", "web__fetch"]),
+  title: z.string().max(WEB_READ_TITLE_MAX),
+  url: z.string().max(WEB_READ_URL_MAX),
+  at: z.string(),
+});
+
+/**
+ * The fields a stored `web` value carries: the three every build has written, plus the four
+ * trust ones. The trust fields are OPTIONAL on purpose -- metadata written before they existed
+ * stays readable (exposed, with no reads and no grant) instead of failing closed.
+ */
+const WebMetaFields = z.object({
   exposedAt: z.string().nullable(),
   seenUrls: z.array(z.string()).max(WEB_SEEN_URL_CAP),
   searches: z.number().int().min(0),
+  reads: z.array(WebReadSchema).max(WEB_READ_CAP).optional(),
+  readCount: z.number().int().min(0).optional(),
+  trustedThrough: z.number().int().min(0).nullable().optional(),
+  sandboxEscapeAllowed: z.boolean().optional(),
 });
+
+/** A stored `web` value as it arrives, before the cross-field rule is applied. */
+type StoredWebMeta = z.infer<typeof WebMetaFields>;
+
+/**
+ * The rule that ties the trust fields together: a count vouched for, and any read row, must
+ * name a read event the session actually counted. An absent `readCount` is zero, so a `web`
+ * that names reads or a grant without a count describes state this session cannot have.
+ */
+function storedWebConsistent(web: StoredWebMeta, ctx: z.RefinementCtx): void {
+  const readCount = web.readCount ?? 0;
+  if (web.trustedThrough !== null && web.trustedThrough !== undefined && web.trustedThrough > readCount) {
+    ctx.addIssue({
+      code: "custom",
+      message: `trustedThrough ${web.trustedThrough} is above readCount ${readCount}`,
+      path: ["trustedThrough"],
+    });
+  }
+  for (const [index, read] of (web.reads ?? []).entries()) {
+    if (read.seq > readCount) {
+      ctx.addIssue({
+        code: "custom",
+        message: `reads[${index}].seq ${read.seq} is above readCount ${readCount}`,
+        path: ["reads", index, "seq"],
+      });
+    }
+  }
+}
+
+/**
+ * The stored form of a session's web exposure. `seenUrls` is bounded by the same cap the
+ * live exposure keeps, so a snapshot written by a build that lost track of it cannot
+ * exceed the bound on the way back in -- and the trust half is validated as one value, so a
+ * `web` that disagrees with itself cannot restore a session as trusted.
+ */
+const WebMetaSchema = WebMetaFields.superRefine(storedWebConsistent);
 
 type WebMeta = z.infer<typeof WebMetaSchema>;
 
@@ -40,12 +93,21 @@ const MetaObjectSchema = z.object({
 
 /**
  * The exposure a malformed `web` value degrades to: still exposed, from the last time the
- * meta was written, with nothing pre-approved and no searches counted. Failing closed
- * matters more than the lost detail -- a session that read hostile text must not come
- * back looking as if it never did.
+ * meta was written, with nothing pre-approved, no searches counted, no reads kept and no
+ * trust granted. Failing closed matters more than the lost detail -- a session that read
+ * hostile text must not come back looking as if it never did, and must not come back
+ * holding a grant the malformed value asked for.
  */
 function failClosedWeb(meta: Record<string, unknown>): WebMeta {
-  return { exposedAt: firstString(meta.updatedAt, meta.createdAt), seenUrls: [], searches: 0 };
+  return {
+    exposedAt: firstString(meta.updatedAt, meta.createdAt),
+    seenUrls: [],
+    searches: 0,
+    reads: [],
+    readCount: 0,
+    trustedThrough: null,
+    sandboxEscapeAllowed: false,
+  };
 }
 
 /** The first of `values` that is a timestamp string; `null` when none is. */
