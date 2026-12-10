@@ -17,8 +17,11 @@
  */
 import type { LoopHandlerSet } from "@nathapp/nax-agent";
 import { createRuleDeliveryHandlers, type RuleDeliveryInput } from "@/context/rules/rule-delivery";
+import { acpRefusal } from "./acp";
+import { type ChatAskController, type ChatAskControllerOptions, createChatAskController } from "./ask-controller";
 import type { ChatHostState } from "./chat-host-types";
 import type { HostMemory } from "./host-memory";
+import type { ChatJobs } from "./jobs";
 import type { ChatSessionHandle } from "./open-chat-session";
 import { closeChatResources } from "./session-hygiene";
 import { sessionWebSnapshot } from "./session-web";
@@ -115,4 +118,39 @@ export function chatHostState(handle: ChatSessionHandle, contextWindow: number |
     ...(session.backend.sandbox === undefined ? {} : { sandbox: session.backend.sandbox }),
     ...(contextWindow === undefined ? {} : { contextWindow }),
   };
+}
+
+/** What the host's ask controller is built from: its settings, and the closures only the host can write. */
+export interface ChatAskWiringInput {
+  readonly approvalTimeoutMs?: number;
+  readonly now: () => Date;
+  readonly answer: ChatAskControllerOptions["answer"];
+  /** The host pieces the ACP write refusal reads: the jobs it guards and the repository it guards. */
+  readonly host: { readonly jobs: () => ChatJobs | undefined; readonly repoRoot: string };
+  /**
+   * The host's CURRENT handle, read when a grant choice is made — never the handle that was
+   * open when the controller was built. A switch, a resume or a reopen replaces it, and a
+   * grant must land on the session the person is looking at (US-005).
+   */
+  readonly handle: () => ChatSessionHandle | undefined;
+}
+
+/**
+ * The host's ask controller: the ACP write refusal, and a person's web trust grant wired to
+ * the session's own exposure (US-005).
+ *
+ * A host with no web handle, and a controller built without this wiring at all, answers the
+ * grant choice exactly as `allow_once` and creates no trust: trust is what an exposed session
+ * records, and a session with no exposure state has nothing to record it in.
+ */
+export function createChatAsks(input: ChatAskWiringInput): ChatAskController {
+  const model = () => input.handle()?.meta.model ?? "";
+  return createChatAskController({
+    mode: "guarded",
+    approvalTimeoutMs: input.approvalTimeoutMs,
+    now: input.now,
+    answer: input.answer,
+    refuse: acpRefusal({ jobs: input.host.jobs, repoRoot: input.host.repoRoot, model }),
+    trustWeb: (grant, through) => input.handle()?.web?.exposure.grant(grant, through),
+  });
 }

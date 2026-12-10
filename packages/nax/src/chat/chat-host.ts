@@ -15,13 +15,12 @@ import { projectOutputDir } from "@/runtime";
 import {
   ACP_RUN_COMMAND_UNSUPPORTED,
   type AcpRefreshResult,
-  acpRefusal,
   assertAcpInstalled,
   isChatAcpModel,
   reportAcpOpens,
 } from "./acp";
 import { withAgentCallModel } from "./agent-call-model";
-import { type ChatAskController, createChatAskController } from "./ask-controller";
+import type { ChatAskController } from "./ask-controller";
 import { type AskFallback, createAskFallback } from "./ask-fallback";
 import { type ChatBackgroundTasks, type ChatShellOutput, createHostTasks } from "./background";
 import { type ChatAgentRow, listAgentRows } from "./chat-agents-listing";
@@ -38,7 +37,13 @@ import { createHostQueue, type HostQueue } from "./host-queue";
 import { createHostRecents, type HostRecents } from "./host-recents";
 import { createHostCompacting, createHostSteering, type HostCompacting, type HostSteering } from "./host-steer-compact";
 import { chatToolProviders } from "./host-tool-providers";
-import { chatHostState, closeChatHost, createChatLoopHandlers, withChatSessionOperation } from "./host-wiring";
+import {
+  chatHostState,
+  closeChatHost,
+  createChatAsks,
+  createChatLoopHandlers,
+  withChatSessionOperation,
+} from "./host-wiring";
 import { type ChatJobs, type ChatRunAsks, createHostJobs } from "./jobs";
 import {
   type ChatHistory,
@@ -154,18 +159,12 @@ class NativeChatHost implements ChatHost {
     this.projectKey = getProjectKey(deps.config, deps.repoRoot);
     this.outputDir = projectOutputDir(this.projectKey, deps.config.outputDir);
     this.taskNoticeTurns = deps.config.interaction?.defaults.chatTaskNoticeTurns;
-    this.asks = createChatAskController({
-      mode: "guarded",
+    this.asks = createChatAsks({
       approvalTimeoutMs: deps.config.execution.approvalTimeout,
       now: deps.now,
-      answer: (id, reply) => {
-        (this.runs?.sessionFor(id) ?? this.requireHandle().session).answer(id, reply);
-      },
-      refuse: acpRefusal({
-        jobs: () => this.jobs,
-        repoRoot: deps.repoRoot,
-        model: () => this.handle?.meta.model ?? "",
-      }),
+      handle: () => this.handle,
+      host: { jobs: () => this.jobs, repoRoot: deps.repoRoot },
+      answer: (id, reply) => (this.runs?.sessionFor(id) ?? this.requireHandle().session).answer(id, reply),
     });
     const hostJobs =
       deps.resources && deps.naxEntry
