@@ -25,7 +25,7 @@ import { buildCommandMessage } from "@/prompts";
 import { runCommandShellLines } from "@/resources";
 import { NAX_VERSION } from "@/version";
 import { AskCard } from "./AskCard";
-import { askCardModel } from "./ask-card";
+import { askCardFor } from "./ask-card";
 import { bottomBlocked } from "./bottom-region";
 import {
   ChatInput,
@@ -522,13 +522,7 @@ export function ChatApp({
     handle: inputHandle,
   });
   const answer = ask?.type === "question" && ask.requestId === answerDraft.requestId ? answerDraft.draft : EMPTY_DRAFT;
-  const askModel =
-    ask === undefined
-      ? undefined
-      : askCardModel(ask, {
-          canRemember: ask.type === "approval_requested" && host.asks.canRemember(ask),
-          entries,
-        });
+  const askModel = askCardFor(ask, { canRemember: (e) => host.asks.canRemember(e), entries, web: state.meta.web });
   const todoDesiredRows = todoPanelRows(todoList, TODO_PANEL_MAX_ROWS, size.columns, theme).length;
   const frameOptions: ChatFrameOptions = {
     rows: size.rows,
