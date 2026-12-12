@@ -50,22 +50,25 @@ function explicitStrictToolSamplingDeclaration(model: {
  */
 
 export async function defaultProviders(ids?: readonly string[]): Promise<RawProvider[]> {
-  const { builtinProviders, getBuiltinModels, getBuiltinProviders } = await import(
-    "@earendil-works/pi-ai/providers/all"
-  );
+  const { builtinProviders, getBuiltinModels } = await import("@earendil-works/pi-ai/providers/all");
   const { getSupportedThinkingLevels } = await import("@earendil-works/pi-ai");
 
-  // Pi's catalog also contains image and classifier providers. This client
-  // exposes chat models only; a provider without any cannot serve a request.
-  const available = new Set<string>(getBuiltinProviders().filter((id) => getBuiltinModels(id).length > 0));
+  // Only providers pi-ai constructs by default are available. Its id list
+  // (getBuiltinProviders) also names providers left out of builtinProviders()
+  // on purpose, such as google-ai-ultra, which needs the app's own Google
+  // OAuth client. Pi's catalog also contains image and classifier providers;
+  // this client exposes chat models only, and a provider without any cannot
+  // serve a request.
+  const providers = new Map(builtinProviders().map((provider) => [provider.id, provider]));
+  const available = new Set<string>(
+    [...providers.keys()].filter((id) => getBuiltinModels(id as Parameters<typeof getBuiltinModels>[0]).length > 0),
+  );
   const wanted = ids ?? [...available];
 
   const unknown = wanted.filter((id) => !available.has(id));
   if (unknown.length > 0) {
     throw new Error(`Unknown pi-ai provider(s): ${unknown.join(", ")}.`);
   }
-
-  const providers = new Map(builtinProviders().map((provider) => [provider.id, provider]));
 
   return wanted.map((id) => {
     const provider = providers.get(id);

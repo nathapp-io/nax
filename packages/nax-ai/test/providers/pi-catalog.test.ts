@@ -72,6 +72,24 @@ describe("piProviders", () => {
     await expect(piProviders(["typesafe"])).rejects.toThrow(/typesafe/);
   });
 
+  // pi-ai lists google-ai-ultra among its built-in ids (with chat models) but
+  // leaves it out of builtinProviders(): an app must bring its own Google OAuth
+  // client. A provider pi will not construct is not available here.
+  it("skips a listed provider that pi-ai does not construct by default", async () => {
+    const providers = await piProviders();
+    expect(providers.map((provider) => provider.id)).not.toContain("google-ai-ultra");
+  });
+
+  it("rejects an explicitly requested provider that pi-ai does not construct", async () => {
+    await expect(piProviders(["google-ai-ultra"])).rejects.toThrow(/google-ai-ultra/);
+  });
+
+  it("serves gpt-6.3-astra from both openai and openai-codex", async () => {
+    const catalog = normaliseCatalog(await piProviders(["openai", "openai-codex"]));
+    expect(catalog.model("openai", "gpt-6.3-astra")?.protocol).toBe("openai-responses");
+    expect(catalog.model("openai-codex", "gpt-6.3-astra")?.protocol).toBe("openai-codex-responses");
+  });
+
   it("still rejects a hand-declared prohibited flow", () => {
     expect(() =>
       normaliseCatalog([
