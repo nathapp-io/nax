@@ -178,7 +178,9 @@ describe("classify through pi-ai with intercepted fetch", () => {
 
   test("AC-22 image to a text-only model sends nothing", async () => {
     const c = keyed();
-    const text = await c.model("opencode", "jev-1.13");
+    // A text-only classifier on the keyed provider, so the request is withheld
+    // for the image alone. pi-ai 1.10.0 gave opencode/jev-1.13 image input.
+    const text = await c.model("openrouter", "respan/span-01");
     expect(text.input).toEqual(["text"]);
     const r = await c.classify(text, { ...request, images: [{ data: "AAAA", mimeType: "image/png" }] });
     expect(r.status).toBe("error");
