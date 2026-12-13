@@ -168,6 +168,14 @@ This connects every enabled server once, records each tool's name and input-sche
 into `.nax/mcp-lock.json`, and that file is committed like `bun.lock`. Re-run it whenever
 a server is upgraded; an unchanged server rewrites the file byte-identically.
 
+Besides `mcp.servers`, the servers come from the Claude Code catalog (`.mcp.json`,
+`~/.claude.json`, and installed plugins, including servers a plugin declares inline under
+`mcpServers` in `.claude-plugin/plugin.json`). `nax mcp lock` starts each enabled server's
+command (a stdio server such as `npx ...` is executed) to read its tools, so lock only servers
+you trust. `nax mcp login`, `nax run` and interactive chat read the same sources; in chat a
+catalog server attaches only once it is locked, and the welcome line and `/mcp` show what is
+not locked or withheld.
+
 #### Global lock
 
 A server you configure the same way in every project (in `~/.nax/config.json`) can be
