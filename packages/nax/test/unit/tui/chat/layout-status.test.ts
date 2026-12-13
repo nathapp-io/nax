@@ -46,7 +46,17 @@ function expectColor(line: StyledLine, color: Span["color"]): void {
 }
 
 function welcomeEntry(overrides: Partial<WelcomeEntry> = {}): WelcomeEntry {
-  return { kind: "welcome", skills: 42, commands: 9, agents: 4, mcpServers: 3, mcpConnected: 2, mcpNotLocked: 0, mcpWithheld: 0, ...overrides };
+  return {
+    kind: "welcome",
+    skills: 42,
+    commands: 9,
+    agents: 4,
+    mcpServers: 3,
+    mcpConnected: 2,
+    mcpNotLocked: 0,
+    mcpWithheld: 0,
+    ...overrides,
+  };
 }
 
 function widths(lines: readonly StyledLine[]): readonly number[] {
@@ -142,7 +152,15 @@ describe("layoutTranscript: welcome entry", () => {
   });
 
   test("counts an empty catalog as zero of everything", () => {
-    const empty = welcomeEntry({ skills: 0, commands: 0, agents: 0, mcpServers: 0, mcpConnected: 0, mcpNotLocked: 0, mcpWithheld: 0 });
+    const empty = welcomeEntry({
+      skills: 0,
+      commands: 0,
+      agents: 0,
+      mcpServers: 0,
+      mcpConnected: 0,
+      mcpNotLocked: 0,
+      mcpWithheld: 0,
+    });
     expect(texts(layout([empty], { width: WIDE }))).toContain("skills 0 · commands 0 · mcp 0 (0 connected) · agents 0");
   });
 

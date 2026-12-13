@@ -63,6 +63,12 @@ export interface AgentSessionHostPorts {
    * becomes one ask through the session's approval port.
    */
   readonly webExposure?: WebExposurePort;
+  /**
+   * Why a tool name the session does not advertise is unavailable, when the host knows (for example a
+   * tool its MCP lock withheld). Called when the model calls an unknown name; a returned text replaces
+   * the generic unknown-tool error with a denial carrying it. Return undefined for names it knows nothing about.
+   */
+  readonly unavailableToolReason?: (toolName: string) => string | undefined;
 }
 
 /**

@@ -27,6 +27,7 @@ import { type ChatAgentRow, listAgentRows } from "./chat-agents-listing";
 import { clampModelEffort, EFFORT_LEVELS, type EffortLevel, withEffort } from "./chat-effort";
 import type { ChatHost, ChatHostDeps, ChatHostState, ChatSendOptions, ChatSessionRow } from "./chat-host-types";
 import { type ChatLedger, createChatLedger } from "./chat-ledger";
+import { withheldReasonOf } from "./chat-mcp-withheld";
 import type { ChatMode } from "./chat-mode";
 import { tierModels } from "./chat-models";
 import { createCloseConfirm } from "./close-confirm";
@@ -305,6 +306,7 @@ class NativeChatHost implements ChatHost {
       loopHandlers: this.loopHandlers,
       ...(this.toolProviders ? { toolProviders: this.toolProviders } : {}),
       ...(this.tasks ? { backgroundCommands: this.tasks } : {}),
+      ...(this.mcp ? { unavailableToolReason: withheldReasonOf(this.mcp) } : {}),
       ...(memoryIndex !== undefined ? { memoryIndex } : {}),
     };
   }

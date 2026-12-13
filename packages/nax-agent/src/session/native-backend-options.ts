@@ -138,6 +138,7 @@ const OptionsSchema = z.strictObject({
         .optional(),
       commandInterceptor: z.custom(hasMethods(["intercept"]), "must implement intercept").optional(),
       webExposure: z.custom(hasMethods(["assess"]), "must implement assess").optional(),
+      unavailableToolReason: z.custom((value) => typeof value === "function", "must be a function").optional(),
     })
     .optional(),
   bashApproval: z.enum(["raw", "gated", "escalate"]).optional(),

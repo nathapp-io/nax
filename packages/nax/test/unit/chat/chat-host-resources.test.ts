@@ -4,6 +4,7 @@ import { makeLogger, makeNaxConfig } from "@test/helpers";
 import { type ChatMcpState, type ChatResources, createChatHost, createChatStorage } from "@/chat";
 import { _openChatSessionDeps, type OpenChatSessionRequest, openChatSession } from "@/chat/open-chat-session";
 import { createRuleDeliveryHandlers } from "@/context/rules/rule-delivery";
+import type { McpWithheldEntry } from "@/mcp";
 import { buildResourceCatalog, createSkillsProvider, type ResourcePackage } from "@/resources";
 
 const originals = { ..._openChatSessionDeps };
@@ -259,6 +260,30 @@ describe("createChatHost resources", () => {
     await host.start({ mode: "guarded", model: "test/model" });
     const providers = backend.mock.calls[0]?.[0].toolProviders ?? [];
     expect(providers.some((p) => p.kind === "discovered" && p.id === "docs")).toBe(true);
+  });
+  test("a host with MCP state explains withheld tool names to every open, read live", async () => {
+    const f = fixture();
+    const withheld: McpWithheldEntry[] = [];
+    const mcp: ChatMcpState = { servers: [], diagnostics: [], events: () => [], withheld: () => withheld };
+    const host = createChatHost({ ...f.deps, open: f.open, resources: { ...f.resources, mcp } });
+    hosts.push(host);
+    await host.start({ mode: "guarded", model: "test/model" });
+    const explain = f.open.mock.calls[0]?.[0].unavailableToolReason;
+    expect(explain?.("docs__t")).toBeUndefined();
+    withheld.push({
+      serverId: "docs",
+      name: "t",
+      reason: "absent-from-lock",
+      lockSource: "none",
+      schemaHash: "0123456789abcdef",
+      description: "d",
+    });
+    expect(explain?.("docs__t")).toContain("nax mcp lock");
+  });
+  test("a host without MCP state passes no unavailable-tool explanation", async () => {
+    const f = fixture();
+    await f.build().start({ mode: "guarded", model: "test/model" });
+    expect(f.open.mock.calls[0]?.[0]).not.toHaveProperty("unavailableToolReason");
   });
   test("AC-23 host.mcp is the resources' MCP state", () => {
     const f = fixture();

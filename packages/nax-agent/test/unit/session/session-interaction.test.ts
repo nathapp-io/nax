@@ -192,6 +192,25 @@ describe("createSessionInteractionHandler", () => {
     expect(err.message).toContain('Unknown tool "mystery"');
   });
 
+  test("a context-tool request the host explains is denied with the host's reason, not unknown", async () => {
+    const h = harness({ kind: "ok", content: "" });
+    const asked: string[] = [];
+    const handler = createSessionInteractionHandler({
+      ...h.deps,
+      unavailableToolReason: (name) => {
+        asked.push(name);
+        return name === "srv__t" ? "withheld by the MCP lock" : undefined;
+      },
+    });
+    expect(await handler.onInteraction({ kind: "context-tool", name: "srv__t" })).toEqual({
+      answer: "Denied: withheld by the MCP lock",
+      denied: { reason: "withheld by the MCP lock", breach: false },
+    });
+    const err = await thrown(handler.onInteraction({ kind: "context-tool", name: "mystery" }));
+    expect(err.message).toContain('Unknown tool "mystery"');
+    expect(asked).toEqual(["srv__t", "mystery"]);
+  });
+
   test("a built-in tool runs through the runtime with its call context and the resolved turn signal", async () => {
     const h = harness({ kind: "ok", content: "file body" });
     const answer = await createSessionInteractionHandler(h.deps).onInteraction(codingTool("Read", { path: "a.ts" }));

@@ -5,13 +5,7 @@ import { type HookParseResult, hooksFromSettings, parseHooksJson } from "./parse
 import { parseMcpJson, parseMcpServers } from "./parse-mcp";
 import { isResourceObject, readResourceJson, resourceError } from "./parse-shared";
 import { _resourceFsDeps, type ResourceScanResult, scanAgentsDir, scanCommandsDir, scanSkillsDir } from "./scan-dirs";
-import type {
-  AgentResource,
-  McpServerResource,
-  ResourceDiagnostic,
-  ResourceOrigin,
-  ResourcePackage,
-} from "./types";
+import type { AgentResource, McpServerResource, ResourceDiagnostic, ResourceOrigin, ResourcePackage } from "./types";
 
 type DiagnosticSink = ResourceDiagnostic[];
 type JsonObject = Record<string, unknown>;
