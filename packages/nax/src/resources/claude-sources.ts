@@ -123,7 +123,11 @@ async function scanPackage(options: {
   const mcp =
     mcpText === undefined ? { resources: [], diagnostics: [] } : parseMcpJson(mcpPath, mcpText, origin, mcpScope);
   const merged = options.manifest
-    ? mergePluginMcp({ path: mcpPath, entries: mcp.resources }, inlineMcpServers(options.manifest.path, options.manifest.data, origin), origin)
+    ? mergePluginMcp(
+        { path: mcpPath, entries: mcp.resources },
+        inlineMcpServers(options.manifest.path, options.manifest.data, origin),
+        origin,
+      )
     : mcp;
   diagnostics.push(...mcp.diagnostics, ...(options.manifest ? merged.diagnostics : []));
   const hooksPath = options.settingsPath ?? join(root, "hooks/hooks.json");
