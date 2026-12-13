@@ -76,11 +76,11 @@ function inlineMcpServers(manifestPath: string, manifest: JsonObject | undefined
  * `.mcp.json` entry (the file is the explicit, standalone source) and the clash is reported.
  */
 function mergePluginMcp(
-  fromFile: readonly McpServerResource[],
+  fromFile: { path: string; entries: readonly McpServerResource[] },
   inline: { resources: readonly McpServerResource[]; diagnostics: readonly ResourceDiagnostic[] },
   origin: ResourceOrigin,
 ): { resources: McpServerResource[]; diagnostics: ResourceDiagnostic[] } {
-  const taken = new Set(fromFile.map((entry) => entry.name));
+  const taken = new Set(fromFile.entries.map((entry) => entry.name));
   const extra = inline.resources.filter((entry) => !taken.has(entry.name));
   const clashes = inline.resources
     .filter((entry) => taken.has(entry.name))
@@ -89,10 +89,10 @@ function mergePluginMcp(
         severity: "warn",
         path: entry.path,
         origin,
-        message: `[resources] mcp server ${entry.name} is declared in both .mcp.json and ${entry.path}; keeping .mcp.json`,
+        message: `[resources] mcp server ${entry.name} is declared in both ${fromFile.path} and ${entry.path}; keeping the .mcp.json entry`,
       }),
     );
-  return { resources: [...fromFile, ...extra], diagnostics: [...inline.diagnostics, ...clashes] };
+  return { resources: [...fromFile.entries, ...extra], diagnostics: [...inline.diagnostics, ...clashes] };
 }
 
 async function scanPackage(options: {
@@ -123,7 +123,7 @@ async function scanPackage(options: {
   const mcp =
     mcpText === undefined ? { resources: [], diagnostics: [] } : parseMcpJson(mcpPath, mcpText, origin, mcpScope);
   const merged = options.manifest
-    ? mergePluginMcp(mcp.resources, inlineMcpServers(options.manifest.path, options.manifest.data, origin), origin)
+    ? mergePluginMcp({ path: mcpPath, entries: mcp.resources }, inlineMcpServers(options.manifest.path, options.manifest.data, origin), origin)
     : mcp;
   diagnostics.push(...mcp.diagnostics, ...(options.manifest ? merged.diagnostics : []));
   const hooksPath = options.settingsPath ?? join(root, "hooks/hooks.json");

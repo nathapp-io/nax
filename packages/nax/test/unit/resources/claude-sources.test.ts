@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { cleanupTempDir, makeTempDir } from "@test/helpers";
+import { assertDefined, cleanupTempDir, makeTempDir } from "@test/helpers";
 import * as resources from "@/resources";
 import { _claudePathsDeps } from "@/resources/claude-paths";
 import { _resourceFsDeps } from "@/resources/scan-dirs";
@@ -105,7 +105,17 @@ describe("discoverClaudeCodePackages", () => {
       );
       expect(pkg?.mcpServers.map((m) => m.name).sort()).toEqual(["chrome", "remote"]);
       expect(pkg?.mcpServers.find((m) => m.name === "remote")?.transport).toBe("http");
-      expect(pkg?.diagnostics.map((d) => d.message).join("\n")).toContain("remote");
+      const clash = pkg?.diagnostics.find((d) => d.message.includes("remote"));
+      const manifestPath = pkg?.mcpServers.find((m) => m.name === "chrome")?.path;
+      assertDefined(manifestPath, "manifest path");
+      expect(clash?.message).toContain(`declared in both ${join(pkg?.root ?? "", ".mcp.json")} and ${manifestPath}`);
+    });
+    test("a malformed inline entry is reported by name and the valid one is kept", async () => {
+      const pkg = await pluginWith({ name: "superpowers", mcpServers: { ...inline, broken: { args: ["x"] } } });
+      expect(pkg?.mcpServers.map((m) => m.name)).toEqual(["chrome"]);
+      expect(pkg?.diagnostics).toHaveLength(1);
+      expect(pkg?.diagnostics[0]?.message).toContain("Unsupported MCP entry broken");
+      expect(pkg?.diagnostics[0]?.severity).toBe("warn");
     });
     test("an mcpServers value that is not an object is a diagnostic, not a crash", async () => {
       const pkg = await pluginWith({ name: "superpowers", mcpServers: "./servers.json" });

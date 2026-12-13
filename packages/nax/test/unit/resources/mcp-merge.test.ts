@@ -160,6 +160,25 @@ describe("mergeCatalogMcpServers — claude-plugin entries", () => {
     expect(result.sources.get("chrome-server")).toEqual({ source: "plugin", plugin: "chrome" });
   });
 
+  test("an inline plugin.json server gets the same id and expansion as a .mcp.json one", () => {
+    const manifest = "/p/.claude-plugin/plugin.json";
+    const inline = pkg(
+      "chrome@m",
+      [
+        entry("devtools", stdio("node", ["${CLAUDE_PLUGIN_ROOT}/server.js", "--flag"]), {
+          scope: "plugin",
+          origin,
+          path: manifest,
+        }),
+      ],
+      { origin, root: "/p" },
+    );
+    const result = mergeCatalogMcpServers({ mcp: undefined, catalog: buildResourceCatalog([inline]), env: noEnv });
+    expect(result.config.servers["chrome-devtools"]?.args).toEqual(["/p/server.js", "--flag"]);
+    expect(result.sources.get("chrome-devtools")).toEqual({ source: "plugin", plugin: "chrome" });
+    expect(result.diagnostics).toEqual([]);
+  });
+
   test("the package root overrides CLAUDE_PLUGIN_ROOT in the environment", () => {
     const result = mergeCatalogMcpServers({ mcp: undefined, catalog, env: { CLAUDE_PLUGIN_ROOT: "/elsewhere" } });
     expect(result.config.servers["chrome-server"]?.command).toBe("/p/bin/run");

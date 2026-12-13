@@ -100,6 +100,16 @@ export const _chatMcpDeps = {
 type Env = Readonly<Record<string, string | undefined>>;
 
 const CATALOG_DIAGNOSTIC_SUFFIXES = [".mcp.json", ".claude.json"] as const;
+const PLUGIN_MANIFEST_SUFFIX = ".claude-plugin/plugin.json";
+
+/**
+ * A catalog diagnostic `/mcp` shows: anything about the MCP files, and from a plugin manifest only
+ * what concerns its inline `mcpServers` (the manifest also carries unrelated findings).
+ */
+function isMcpDiagnostic(d: ResourceDiagnostic): boolean {
+  if (CATALOG_DIAGNOSTIC_SUFFIXES.some((suffix) => d.path.endsWith(suffix))) return true;
+  return d.path.endsWith(PLUGIN_MANIFEST_SUFFIX) && /\bmcp/i.test(d.message);
+}
 
 function reservedDiagnostic(id: string): ResourceDiagnostic {
   return {
@@ -150,9 +160,7 @@ export async function createChatMcp(input: {
     // `stages` picks `nax run` stages; a chat session is not one.
     if (locked) attached[id] = { ...server, stages: ["*"] };
   }
-  diagnostics.push(
-    ...input.catalog.diagnostics.filter((d) => CATALOG_DIAGNOSTIC_SUFFIXES.some((suffix) => d.path.endsWith(suffix))),
-  );
+  diagnostics.push(...input.catalog.diagnostics.filter(isMcpDiagnostic));
 
   const withheld = new Map<string, McpWithheldEntry>();
   let pool: McpPool | undefined;
