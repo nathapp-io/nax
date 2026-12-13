@@ -46,7 +46,7 @@ function expectColor(line: StyledLine, color: Span["color"]): void {
 }
 
 function welcomeEntry(overrides: Partial<WelcomeEntry> = {}): WelcomeEntry {
-  return { kind: "welcome", skills: 42, commands: 9, agents: 4, mcpServers: 3, mcpConnected: 2, ...overrides };
+  return { kind: "welcome", skills: 42, commands: 9, agents: 4, mcpServers: 3, mcpConnected: 2, mcpNotLocked: 0, mcpWithheld: 0, ...overrides };
 }
 
 function widths(lines: readonly StyledLine[]): readonly number[] {
@@ -123,8 +123,26 @@ describe("layoutTranscript: welcome entry", () => {
     expectColor(lineWith(lines, TIPS), "muted");
   });
 
+  test("names servers that are not locked and points at nax mcp lock", () => {
+    const entry = welcomeEntry({ mcpServers: 4, mcpConnected: 2, mcpNotLocked: 2 });
+    expect(texts(layout([entry], { width: WIDE }))).toContain(
+      "skills 42 · commands 9 · mcp 4 (2 connected, 2 not locked · run nax mcp lock) · agents 4",
+    );
+  });
+
+  test("names withheld tools too, singular for one", () => {
+    const entry = welcomeEntry({ mcpNotLocked: 1, mcpWithheld: 1 });
+    expect(texts(layout([entry], { width: WIDE * 2 }))).toContain(
+      "skills 42 · commands 9 · mcp 3 (2 connected, 1 not locked, 1 tool withheld · run nax mcp lock) · agents 4",
+    );
+    const onlyWithheld = welcomeEntry({ mcpWithheld: 3 });
+    expect(texts(layout([onlyWithheld], { width: WIDE * 2 }))).toContain(
+      "skills 42 · commands 9 · mcp 3 (2 connected, 3 tools withheld · run nax mcp lock) · agents 4",
+    );
+  });
+
   test("counts an empty catalog as zero of everything", () => {
-    const empty = welcomeEntry({ skills: 0, commands: 0, agents: 0, mcpServers: 0, mcpConnected: 0 });
+    const empty = welcomeEntry({ skills: 0, commands: 0, agents: 0, mcpServers: 0, mcpConnected: 0, mcpNotLocked: 0, mcpWithheld: 0 });
     expect(texts(layout([empty], { width: WIDE }))).toContain("skills 0 · commands 0 · mcp 0 (0 connected) · agents 0");
   });
 

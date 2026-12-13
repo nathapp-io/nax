@@ -4,6 +4,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import type { ChatHost } from "@/chat";
 import { buildResourceCatalog, type ResourcePackage } from "@/resources";
 import { welcomeEntry } from "@/tui/chat/session-transcript";
 
@@ -52,6 +53,17 @@ describe("welcomeEntry", () => {
   });
 
   test("a host with no catalog counts nothing", () => {
-    expect(welcomeEntry({})).toMatchObject({ commands: 0, skills: 0, agents: 0, mcpServers: 0, mcpConnected: 0 });
+    expect(welcomeEntry({})).toMatchObject({ commands: 0, skills: 0, agents: 0, mcpServers: 0, mcpConnected: 0, mcpNotLocked: 0, mcpWithheld: 0 });
+  });
+
+  test("counts unlocked servers and the tools the lock withheld so far", () => {
+    const row = (id: string, locked: boolean) => ({ id, source: "project" as const, transport: "stdio" as const, locked });
+    const mcp = {
+      servers: [row("a", true), row("b", false), row("c", false)],
+      diagnostics: [],
+      events: () => [],
+      withheld: () => [{ serverId: "a", name: "t" }],
+    } as unknown as ChatHost["mcp"];
+    expect(welcomeEntry({ mcp })).toMatchObject({ mcpServers: 3, mcpNotLocked: 2, mcpWithheld: 1 });
   });
 });
