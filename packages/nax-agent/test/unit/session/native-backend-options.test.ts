@@ -458,3 +458,22 @@ describe("parseNativeBackendOptions ask overlays and shadow", () => {
     );
   });
 });
+
+describe("parseNativeBackendOptions: hostPorts.unavailableToolReason", () => {
+  test("accepts a function and passes it through by identity", () => {
+    const unavailableToolReason = (_name: string) => undefined;
+    const parsed = parseNativeBackendOptions({ model: "openai/x", hostPorts: { unavailableToolReason } });
+    expect(parsed.raw.hostPorts?.unavailableToolReason).toBe(unavailableToolReason);
+  });
+  test("rejects a non-function with 'must be a function' on backend.hostPorts.unavailableToolReason", () => {
+    let caught: unknown;
+    try {
+      parseNativeBackendOptions({ model: "openai/x", hostPorts: { unavailableToolReason: "nope" } });
+    } catch (err) {
+      caught = err;
+    }
+    assertNaxError(caught);
+    expect(caught.message).toContain("must be a function");
+    expect(caught.context).toMatchObject({ path: "backend.hostPorts.unavailableToolReason" });
+  });
+});

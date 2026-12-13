@@ -123,4 +123,16 @@ describe("native backend opt-in asks", () => {
     expect((await bash(opened, {})).map((ask) => ask.tool)).toEqual(["Bash"]);
     expect(observed).toEqual(["printf posture-ok"]);
   });
+  test("a call to a tool the host explains is answered with the host's denial, not an unknown-tool error", async () => {
+    const opened = await open({
+      hostPorts: { unavailableToolReason: (name) => (name === "srv__t" ? "withheld by the MCP lock" : undefined) },
+    });
+    opened.provider.push(toolRound([{ id: "w1", name: "srv__t", input: {} }]), textRound("done"));
+    const events: SessionEvent[] = [];
+    for await (const event of opened.session.send("call it")) events.push(event);
+    expect(turnEndOf(events).status).toBe("completed");
+    expect(
+      opened.provider.requests.at(-1)?.messages.findLast((message) => message.role === "tool-result"),
+    ).toMatchObject({ toolCallId: "w1", content: expect.stringContaining("Denied: withheld by the MCP lock") });
+  });
 });
