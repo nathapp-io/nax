@@ -19,6 +19,7 @@ import {
   usageEvent,
   waitForCondition,
 } from "@test/helpers";
+import type { McpWithheldEntry } from "@/mcp";
 import { buildGeneralAgentPrompt } from "@/prompts";
 import type { AgentResource } from "@/resources";
 
@@ -594,4 +595,27 @@ describe("chat host flow provider isolation (nax-flow-send US-004)", () => {
       h.resources.toolProviders.map((provider) => provider.id),
     );
   });
+});
+
+test("a nested native backend gets the MCP lock's withheld-tool explanation", async () => {
+  const withheld: McpWithheldEntry[] = [
+    {
+      serverId: "docs",
+      name: "t",
+      reason: "absent-from-lock",
+      lockSource: "none",
+      schemaHash: "0123456789abcdef",
+      description: "d",
+    },
+  ];
+  const h = setup({
+    agents: [reviewer],
+    mcp: { servers: [], diagnostics: [], events: () => [], withheld: () => withheld },
+  });
+  await h.host.start({ mode: "guarded", model: CHAT_MODEL });
+  await h.host.send("go", () => {});
+  const explain = h.nestedBackends[0]?.hostPorts?.unavailableToolReason;
+  assertDefined(explain);
+  expect(explain("docs__t")).toContain("nax mcp lock");
+  expect(explain("docs__other")).toBeUndefined();
 });

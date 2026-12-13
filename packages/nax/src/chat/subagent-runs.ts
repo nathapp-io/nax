@@ -68,6 +68,8 @@ export interface SubagentRunsDeps {
   readonly memoryIndex?: () => string | undefined;
   /** The chat's background task registry, read per call; undefined when the chat has none. */
   readonly backgroundTasks?: () => ChatBackgroundTasks | undefined;
+  /** Why a tool name is unavailable (an MCP tool the lock withheld); each nested session gets it as a host port. */
+  readonly unavailableToolReason?: (toolName: string) => string | undefined;
 }
 
 export interface SubagentRuns {
@@ -414,6 +416,7 @@ export function createSubagentRuns(deps: SubagentRunsDeps): SubagentRuns {
         task,
         mode: current.mode,
         ...(current.webGuard ? { webExposure: current.webGuard } : {}),
+        ...(deps.unavailableToolReason ? { unavailableToolReason: deps.unavailableToolReason } : {}),
         model,
         ...(allowedTools !== undefined ? { allowedTools } : {}),
         toolProviders: deps.toolProviders,

@@ -529,6 +529,15 @@ describe("runSubagent resolved posture", () => {
     expect(sessionOptions().profile).toBe("full");
     expect(backendOptions()).not.toHaveProperty("hostPorts");
   });
+  test("a withheld-tool explanation reaches the backend's host ports, beside the web guard", async () => {
+    const explain = (name: string) => (name === "srv__t" ? "withheld" : undefined);
+    await run({ unavailableToolReason: explain });
+    expect(backendOptions().hostPorts?.unavailableToolReason).toBe(explain);
+    expect(backendOptions().hostPorts).not.toHaveProperty("webExposure");
+    const webExposure = { assess: () => undefined };
+    await run({ unavailableToolReason: explain, webExposure });
+    expect(backendCalls[1]?.hostPorts).toEqual({ webExposure, unavailableToolReason: explain });
+  });
   test("AC-19/20 full skips resolution and has only the sandbox posture", async () => {
     await run({ mode: "full" });
     expect(deps.resolveTuiPermissions).not.toHaveBeenCalled();

@@ -310,6 +310,15 @@ describe("SubagentRuns.run model override", () => {
     expect(runSubagent.mock.calls[0]?.[0].model).toBe(expected);
   });
 
+  test("the host's withheld-tool explanation is forwarded to every nested run", async () => {
+    const explain = (name: string) => (name === "srv__t" ? "withheld" : undefined);
+    const runSubagent = mock(async (_input: { unavailableToolReason?: unknown }) => ({ content: "ok" }));
+    _subagentRunsDeps.runSubagent = runSubagent as unknown as typeof _subagentRunsDeps.runSubagent; // test-ratchet-allow: as-unknown-as
+    const asks = createChatAskController({ mode: "guarded", answer: () => {} });
+    await createSubagentRuns(runsDeps({ asks, unavailableToolReason: explain })).run(haiku, "t");
+    expect(runSubagent.mock.calls[0]?.[0].unavailableToolReason).toBe(explain);
+  });
+
   test("AC-9 a tier name resolves through models.native", async () => {
     const config = makeNaxConfig({ models: { native: { balanced: "openai/gpt-x" } } });
     const { runSubagent, runs } = setup(config);

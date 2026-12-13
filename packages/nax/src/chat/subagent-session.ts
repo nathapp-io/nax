@@ -4,6 +4,7 @@ import {
   createAgentSession,
   createMemoryTranscriptStore,
   type LoopHandlerSet,
+  type NativeBackendOptions,
   nativeBackend,
   type SessionEvent,
   type ToolProvider,
@@ -30,6 +31,8 @@ import { type ChatMode, chatBackendPosture, chatSessionSettings } from "./chat-m
 
 export interface RunSubagentInput {
   readonly webExposure?: ChatHostState["webGuard"];
+  /** Why a tool name the session does not advertise is unavailable (an MCP tool the lock withheld). */
+  readonly unavailableToolReason?: (toolName: string) => string | undefined;
   readonly agent: AgentResource;
   readonly task: string;
   /** The chat session's mode at call time. */
@@ -74,6 +77,15 @@ export const _subagentSessionDeps = {
   resolveTuiPermissions,
 };
 
+/** The nested backend's host ports; undefined when the parent has neither port to share. */
+function subagentHostPorts(input: RunSubagentInput): NonNullable<NativeBackendOptions["hostPorts"]> | undefined {
+  if (input.webExposure === undefined && input.unavailableToolReason === undefined) return undefined;
+  return {
+    ...(input.webExposure ? { webExposure: input.webExposure } : {}),
+    ...(input.unavailableToolReason ? { unavailableToolReason: input.unavailableToolReason } : {}),
+  };
+}
+
 /** Build every option before any session exists, so a failure here never opens one. */
 async function subagentSessionOptions(
   input: RunSubagentInput,
@@ -90,10 +102,11 @@ async function subagentSessionOptions(
   });
   const catalogOverrides = input.config.agent?.native?.catalogOverrides;
   const compaction = input.config.execution.compaction;
+  const hostPorts = subagentHostPorts(input);
   return {
     backend: deps.nativeBackend({
       ...chatBackendPosture(input.mode, input.config, posture),
-      ...(input.webExposure ? { hostPorts: { webExposure: input.webExposure } } : {}),
+      ...(hostPorts ? { hostPorts } : {}),
       model: input.model,
       bashApproval: settings.bashApproval,
       allowUnsandboxed: true,
