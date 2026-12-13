@@ -124,6 +124,7 @@ describe("native backend opt-in asks", () => {
     expect(observed).toEqual(["printf posture-ok"]);
   });
   test("a call to a tool the host explains is answered with the host's denial, not an unknown-tool error", async () => {
+    stubSessionSandboxDeps(_sessionSandboxDeps);
     const opened = await open({
       hostPorts: { unavailableToolReason: (name) => (name === "srv__t" ? "withheld by the MCP lock" : undefined) },
     });
