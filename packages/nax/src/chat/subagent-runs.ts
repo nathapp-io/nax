@@ -36,7 +36,7 @@ import {
   taskRoute,
   untrackedRoute,
 } from "./subagent-route";
-import { runSubagent } from "./subagent-session";
+import { type RunSubagentInput, runSubagent } from "./subagent-session";
 import { createNestedSpend } from "./subagent-spend";
 import { mapSubagentTools } from "./subagent-tools";
 
@@ -254,6 +254,11 @@ interface AdoptedRun {
   track(run: Promise<ToolResult>): void;
 }
 
+/** The withheld-tool explanation as a nested run's input field, or nothing when the host has none. */
+function withheldToolPort(deps: SubagentRunsDeps): Pick<RunSubagentInput, "unavailableToolReason"> {
+  return deps.unavailableToolReason ? { unavailableToolReason: deps.unavailableToolReason } : {};
+}
+
 export function createSubagentRuns(deps: SubagentRunsDeps): SubagentRuns {
   const owners = new Map<string, AgentSession>();
   const active = new Set<AgentSession>();
@@ -416,7 +421,7 @@ export function createSubagentRuns(deps: SubagentRunsDeps): SubagentRuns {
         task,
         mode: current.mode,
         ...(current.webGuard ? { webExposure: current.webGuard } : {}),
-        ...(deps.unavailableToolReason ? { unavailableToolReason: deps.unavailableToolReason } : {}),
+        ...withheldToolPort(deps),
         model,
         ...(allowedTools !== undefined ? { allowedTools } : {}),
         toolProviders: deps.toolProviders,
