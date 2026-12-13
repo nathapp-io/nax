@@ -142,13 +142,21 @@ Chat builds a resource catalog when the session opens. It reads:
 
 - your Claude Code setup: the project's `.claude/` skills, commands, agents and settings hooks, your
   user `~/.claude/` skills and commands, installed Claude Code plugins, and MCP servers from
-  `.mcp.json` and `.claude.json`;
+  `.mcp.json`, `.claude.json` and installed plugins (a plugin's `.mcp.json`, plus any servers it
+  declares inline under `mcpServers` in `.claude-plugin/plugin.json`; if both declare the same
+  server id, the `.mcp.json` entry is kept and a diagnostic notes the clash);
 - shared user skills in `~/.agents/skills`;
 - nax's own user agents in `~/.nax/agents` (honours `NAX_GLOBAL_CONFIG_DIR`).
 
 A command file can include shell lines written as `` !`command` ``. When you run the command, each
 line runs first and its output replaces it in the message; if one fails, the command is not sent.
 This works on native models only.
+
+Catalog MCP servers (from `.mcp.json`, `~/.claude.json` and plugins) attach in native chat only once
+`nax mcp lock` has pinned them, and a tool missing from the lock, or whose schema changed, is
+withheld. The welcome line counts servers that are not locked (`mcp 4 (2 connected, 2 not locked ·
+run nax mcp lock)`), `/mcp` lists them with any withheld tools, and if the agent calls a withheld
+tool the error says the lock withheld it.
 
 Skills load on demand. Named agents run as **subagents**: the chat model hands a self-contained
 task to one, in the foreground or in the background, and gets its result back without filling the

@@ -82,6 +82,37 @@ describe("discoverClaudeCodePackages", () => {
       diagnostics: [],
     });
   });
+  describe("plugin manifest mcpServers", () => {
+    const inline = { chrome: { command: "npx", args: ["chrome-devtools-mcp@1.6.0"] } };
+    async function pluginWith(manifest: unknown, mcpJson?: unknown) {
+      await enable({ "sp@m": true });
+      const record = await install();
+      await put(join(record.installPath, ".claude-plugin/plugin.json"), manifest);
+      if (mcpJson !== undefined) await put(join(record.installPath, ".mcp.json"), mcpJson);
+      await registry({ "sp@m": [record] });
+      return (await discover())[2];
+    }
+    test("reads inline servers as plugin scope when the plugin has no .mcp.json", async () => {
+      const pkg = await pluginWith({ name: "superpowers", mcpServers: inline });
+      expect(pkg?.mcpServers).toMatchObject([{ name: "chrome", transport: "stdio", scope: "plugin" }]);
+      expect(pkg?.mcpServers[0]?.path).toEndWith(".claude-plugin/plugin.json");
+      expect(pkg?.diagnostics).toEqual([]);
+    });
+    test("merges with .mcp.json; on a duplicate id the .mcp.json entry wins and a diagnostic says so", async () => {
+      const pkg = await pluginWith(
+        { name: "superpowers", mcpServers: { ...inline, remote: { command: "inline-cmd" } } },
+        { mcpServers: { remote: { type: "http", url: "https://h" } } },
+      );
+      expect(pkg?.mcpServers.map((m) => m.name).sort()).toEqual(["chrome", "remote"]);
+      expect(pkg?.mcpServers.find((m) => m.name === "remote")?.transport).toBe("http");
+      expect(pkg?.diagnostics.map((d) => d.message).join("\n")).toContain("remote");
+    });
+    test("an mcpServers value that is not an object is a diagnostic, not a crash", async () => {
+      const pkg = await pluginWith({ name: "superpowers", mcpServers: "./servers.json" });
+      expect(pkg?.mcpServers).toEqual([]);
+      expect(pkg?.diagnostics.map((d) => d.message).join("\n")).toContain("mcpServers");
+    });
+  });
   test("first user install wins even after matching project records", async () => {
     await enable({ "sp@m": true });
     const project = await install("project", { scope: "project", projectPath: repoRoot });
