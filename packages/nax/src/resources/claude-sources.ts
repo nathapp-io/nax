@@ -2,10 +2,10 @@ import { join } from "node:path";
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import { readClaudeJsonMcp } from "./claude-json";
 import { type HookParseResult, hooksFromSettings, parseHooksJson } from "./parse-hooks";
-import { parseMcpJson } from "./parse-mcp";
+import { parseMcpJson, parseMcpServers } from "./parse-mcp";
 import { isResourceObject, readResourceJson, resourceError } from "./parse-shared";
 import { _resourceFsDeps, type ResourceScanResult, scanAgentsDir, scanCommandsDir, scanSkillsDir } from "./scan-dirs";
-import type { AgentResource, ResourceDiagnostic, ResourceOrigin, ResourcePackage } from "./types";
+import type { AgentResource, McpServerResource, ResourceDiagnostic, ResourceOrigin, ResourcePackage } from "./types";
 
 type DiagnosticSink = ResourceDiagnostic[];
 type JsonObject = Record<string, unknown>;
@@ -50,6 +50,51 @@ async function optionalObject(options: {
   return undefined;
 }
 
+/**
+ * Servers a plugin declares inline under `mcpServers` in `.claude-plugin/plugin.json`, as
+ * Claude Code allows. Only an object is read; a path or array form is reported, not guessed at.
+ */
+function inlineMcpServers(manifestPath: string, manifest: JsonObject | undefined, origin: ResourceOrigin) {
+  const declared = manifest?.mcpServers;
+  if (declared === undefined) return { resources: [], diagnostics: [] };
+  if (isResourceObject(declared)) return parseMcpServers(manifestPath, declared, origin, "plugin");
+  return {
+    resources: [],
+    diagnostics: [
+      {
+        severity: "warn" as const,
+        path: manifestPath,
+        origin,
+        message: `[resources] mcpServers in ${manifestPath} must be an object; other forms are not read`,
+      },
+    ],
+  };
+}
+
+/**
+ * `.mcp.json` first, then the manifest's inline servers. A server id both declare keeps the
+ * `.mcp.json` entry (the file is the explicit, standalone source) and the clash is reported.
+ */
+function mergePluginMcp(
+  fromFile: { path: string; entries: readonly McpServerResource[] },
+  inline: { resources: readonly McpServerResource[]; diagnostics: readonly ResourceDiagnostic[] },
+  origin: ResourceOrigin,
+): { resources: McpServerResource[]; diagnostics: ResourceDiagnostic[] } {
+  const taken = new Set(fromFile.entries.map((entry) => entry.name));
+  const extra = inline.resources.filter((entry) => !taken.has(entry.name));
+  const clashes = inline.resources
+    .filter((entry) => taken.has(entry.name))
+    .map(
+      (entry): ResourceDiagnostic => ({
+        severity: "warn",
+        path: entry.path,
+        origin,
+        message: `[resources] mcp server ${entry.name} is declared in both ${fromFile.path} and ${entry.path}; keeping the .mcp.json entry`,
+      }),
+    );
+  return { resources: [...fromFile.entries, ...extra], diagnostics: [...inline.diagnostics, ...clashes] };
+}
+
 async function scanPackage(options: {
   id: string;
   root: string;
@@ -58,6 +103,8 @@ async function scanPackage(options: {
   settings?: JsonObject;
   settingsPath?: string;
   plugin?: boolean;
+  /** The plugin's decoded `.claude-plugin/plugin.json`, whose inline `mcpServers` are read. */
+  manifest?: { path: string; data: JsonObject | undefined };
   diagnostics: DiagnosticSink;
 }): Promise<ResourcePackage> {
   const { id, root, componentRoot, origin, diagnostics } = options;
@@ -75,7 +122,14 @@ async function scanPackage(options: {
   const mcpScope = options.plugin ? "plugin" : "project";
   const mcp =
     mcpText === undefined ? { resources: [], diagnostics: [] } : parseMcpJson(mcpPath, mcpText, origin, mcpScope);
-  diagnostics.push(...mcp.diagnostics);
+  const merged = options.manifest
+    ? mergePluginMcp(
+        { path: mcpPath, entries: mcp.resources },
+        inlineMcpServers(options.manifest.path, options.manifest.data, origin),
+        origin,
+      )
+    : mcp;
+  diagnostics.push(...mcp.diagnostics, ...(options.manifest ? merged.diagnostics : []));
   const hooksPath = options.settingsPath ?? join(root, "hooks/hooks.json");
   const hooksText = options.plugin ? await optionalText({ path: hooksPath, origin, diagnostics }) : undefined;
   const hooks: HookParseResult = options.plugin
@@ -93,7 +147,7 @@ async function scanPackage(options: {
     skills: skills.resources,
     commands: commands.resources,
     agents: agents.resources,
-    mcpServers: mcp.resources,
+    mcpServers: merged.resources,
     hooks: "resource" in hooks && hooks.resource ? [hooks.resource] : [],
     diagnostics,
   };
@@ -185,8 +239,9 @@ async function pluginPackage(options: {
   const root = record.installPath;
   if (!(await usableInstallPath({ key, root, origin, diagnostics }))) return undefined;
   const pluginDiagnostics: DiagnosticSink = [];
+  const manifestPath = join(root, ".claude-plugin/plugin.json");
   const manifest = await optionalObject({
-    path: join(root, ".claude-plugin/plugin.json"),
+    path: manifestPath,
     origin,
     diagnostics: pluginDiagnostics,
   });
@@ -200,6 +255,7 @@ async function pluginPackage(options: {
     componentRoot: root,
     origin: namedOrigin,
     plugin: true,
+    manifest: { path: manifestPath, data: manifest },
     diagnostics: pluginDiagnostics,
   });
 }

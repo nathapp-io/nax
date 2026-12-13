@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { cleanupTempDir, makeTempDir } from "@test/helpers";
+import { assertDefined, cleanupTempDir, makeTempDir } from "@test/helpers";
 import * as resources from "@/resources";
 import { _claudePathsDeps } from "@/resources/claude-paths";
 import { _resourceFsDeps } from "@/resources/scan-dirs";
@@ -80,6 +80,47 @@ describe("discoverClaudeCodePackages", () => {
       mcpServers: [{ name: "remote", transport: "http", scope: "plugin" }],
       hooks: [{ events: ["Stop"] }],
       diagnostics: [],
+    });
+  });
+  describe("plugin manifest mcpServers", () => {
+    const inline = { chrome: { command: "npx", args: ["chrome-devtools-mcp@1.6.0"] } };
+    async function pluginWith(manifest: unknown, mcpJson?: unknown) {
+      await enable({ "sp@m": true });
+      const record = await install();
+      await put(join(record.installPath, ".claude-plugin/plugin.json"), manifest);
+      if (mcpJson !== undefined) await put(join(record.installPath, ".mcp.json"), mcpJson);
+      await registry({ "sp@m": [record] });
+      return (await discover())[2];
+    }
+    test("reads inline servers as plugin scope when the plugin has no .mcp.json", async () => {
+      const pkg = await pluginWith({ name: "superpowers", mcpServers: inline });
+      expect(pkg?.mcpServers).toMatchObject([{ name: "chrome", transport: "stdio", scope: "plugin" }]);
+      expect(pkg?.mcpServers[0]?.path).toEndWith(".claude-plugin/plugin.json");
+      expect(pkg?.diagnostics).toEqual([]);
+    });
+    test("merges with .mcp.json; on a duplicate id the .mcp.json entry wins and a diagnostic says so", async () => {
+      const pkg = await pluginWith(
+        { name: "superpowers", mcpServers: { ...inline, remote: { command: "inline-cmd" } } },
+        { mcpServers: { remote: { type: "http", url: "https://h" } } },
+      );
+      expect(pkg?.mcpServers.map((m) => m.name).sort()).toEqual(["chrome", "remote"]);
+      expect(pkg?.mcpServers.find((m) => m.name === "remote")?.transport).toBe("http");
+      const clash = pkg?.diagnostics.find((d) => d.message.includes("remote"));
+      const manifestPath = pkg?.mcpServers.find((m) => m.name === "chrome")?.path;
+      assertDefined(manifestPath, "manifest path");
+      expect(clash?.message).toContain(`declared in both ${join(pkg?.root ?? "", ".mcp.json")} and ${manifestPath}`);
+    });
+    test("a malformed inline entry is reported by name and the valid one is kept", async () => {
+      const pkg = await pluginWith({ name: "superpowers", mcpServers: { ...inline, broken: { args: ["x"] } } });
+      expect(pkg?.mcpServers.map((m) => m.name)).toEqual(["chrome"]);
+      expect(pkg?.diagnostics).toHaveLength(1);
+      expect(pkg?.diagnostics[0]?.message).toContain("Unsupported MCP entry broken");
+      expect(pkg?.diagnostics[0]?.severity).toBe("warn");
+    });
+    test("an mcpServers value that is not an object is a diagnostic, not a crash", async () => {
+      const pkg = await pluginWith({ name: "superpowers", mcpServers: "./servers.json" });
+      expect(pkg?.mcpServers).toEqual([]);
+      expect(pkg?.diagnostics.map((d) => d.message).join("\n")).toContain("mcpServers");
     });
   });
   test("first user install wins even after matching project records", async () => {

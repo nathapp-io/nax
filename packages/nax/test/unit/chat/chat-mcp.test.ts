@@ -245,6 +245,30 @@ describe("createChatMcp", () => {
     const chat = await createChatMcp(input({}, catalog));
     expect(chat.state.diagnostics.map((d) => d.message)).toEqual(["a", "c"]);
   });
+  test("diagnostics: a plugin manifest's MCP findings show, its unrelated ones do not", async () => {
+    install();
+    const origin = { kind: "claude-plugin", plugin: "p", marketplace: "m" } as const;
+    const base = projectCatalog("ctx");
+    const pkg = base.packages[0];
+    assertDefined(pkg, "pkg");
+    const manifest = "/p/.claude-plugin/plugin.json";
+    const catalog = buildResourceCatalog([
+      {
+        ...pkg,
+        mcpServers: [],
+        diagnostics: [
+          { severity: "warn", path: manifest, message: "[resources] Unsupported MCP entry x in /p", origin },
+          { severity: "warn", path: manifest, message: "[resources] mcpServers in /p must be an object", origin },
+          { severity: "error", path: manifest, message: "[resources] Invalid JSON in /p", origin },
+        ],
+      },
+    ]);
+    const chat = await createChatMcp(input({}, catalog));
+    expect(chat.state.diagnostics.map((d) => d.message)).toEqual([
+      "[resources] Unsupported MCP entry x in /p",
+      "[resources] mcpServers in /p must be an object",
+    ]);
+  });
   test("withheld() records each withheld tool once across repeated tools() calls", async () => {
     const f = install();
     f.pool.listTools = async () => [{ name: "t", description: "d", inputSchema: { type: "object" } }];

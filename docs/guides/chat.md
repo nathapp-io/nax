@@ -142,13 +142,30 @@ Chat builds a resource catalog when the session opens. It reads:
 
 - your Claude Code setup: the project's `.claude/` skills, commands, agents and settings hooks, your
   user `~/.claude/` skills and commands, installed Claude Code plugins, and MCP servers from
-  `.mcp.json` and `.claude.json`;
+  `.mcp.json`, `.claude.json` and installed plugins (a plugin's `.mcp.json`, plus any servers it
+  declares inline under `mcpServers` in `.claude-plugin/plugin.json`; if both declare the same
+  server id, the `.mcp.json` entry is kept and a diagnostic notes the clash);
 - shared user skills in `~/.agents/skills`;
 - nax's own user agents in `~/.nax/agents` (honours `NAX_GLOBAL_CONFIG_DIR`).
 
 A command file can include shell lines written as `` !`command` ``. When you run the command, each
 line runs first and its output replaces it in the message; if one fails, the command is not sent.
 This works on native models only.
+
+Catalog MCP servers (from `.mcp.json`, `~/.claude.json` and plugins, including servers a plugin
+declares inline in `.claude-plugin/plugin.json`) attach only once `nax mcp lock` has pinned them, and a
+tool missing from the lock, or whose schema changed, is withheld. The gate is applied when the chat
+builds its tool providers, so it holds whichever model the session runs, native or `acp:<agent>`; the
+servers an ACP agent configures for itself are the agent's own and are not governed by the lock. The
+welcome line counts servers that are not locked and tools the lock withheld (for example
+`mcp 4 (2 connected, 2 not locked, 3 tools withheld · run nax mcp lock)`), `/mcp` lists them with
+any withheld tools, and when a native session's agent (or one of its subagents) calls a withheld tool,
+the denial says the lock withheld it and points at `nax mcp lock`.
+
+Inline plugin servers are not chat-only: `nax mcp lock`, `nax mcp login` and `nax run` read the same
+catalog, so a plugin's inline server is locked, signed in and attached like one from its `.mcp.json`.
+Note that `nax mcp lock` starts each enabled server's own command (for a stdio server, for example
+`npx ...`) to read its tools, so run it only for servers you trust to execute on your machine.
 
 Skills load on demand. Named agents run as **subagents**: the chat model hands a self-contained
 task to one, in the foreground or in the background, and gets its result back without filling the

@@ -65,6 +65,8 @@ export interface OpenChatSessionRequest {
   readonly metadataQueue?: HostQueue;
   readonly backgroundCommands?: BackgroundCommandPort;
   readonly toolProviders?: readonly ToolProvider[];
+  /** Why a tool name the session does not advertise is unavailable (an MCP tool the lock withheld), when known. */
+  readonly unavailableToolReason?: (toolName: string) => string | undefined;
   readonly storage: SessionStorage;
   readonly cwd: string;
   readonly repoRoot: string;
@@ -212,9 +214,15 @@ async function sessionOptions(
     backend: deps.nativeBackend({
       ...chatBackendPosture(mode, request.config, posture),
       ...(web ? { sandbox: web.sandbox } : {}),
-      ...(commandShadow !== undefined || request.backgroundCommands !== undefined || web !== undefined
+      ...(commandShadow !== undefined ||
+      request.backgroundCommands !== undefined ||
+      request.unavailableToolReason !== undefined ||
+      web !== undefined
         ? {
             hostPorts: {
+              ...(request.unavailableToolReason !== undefined
+                ? { unavailableToolReason: request.unavailableToolReason }
+                : {}),
               ...(web ? { webExposure: web.guard } : {}),
               ...(commandShadow !== undefined ? { commandShadow } : {}),
               ...(request.backgroundCommands !== undefined ? { backgroundCommands: request.backgroundCommands } : {}),

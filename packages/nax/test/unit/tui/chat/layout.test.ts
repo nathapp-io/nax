@@ -766,7 +766,16 @@ describe("layoutTranscript: status and listing entries beside a message", () => 
   /** One entry of every kind US-011 added, so a message is laid out among them all. */
   function statusRun(): readonly TranscriptEntry[] {
     return [
-      { kind: "welcome", skills: 1, commands: 2, agents: 3, mcpServers: 4, mcpConnected: 5 },
+      {
+        kind: "welcome",
+        skills: 1,
+        commands: 2,
+        agents: 3,
+        mcpServers: 4,
+        mcpConnected: 5,
+        mcpNotLocked: 0,
+        mcpWithheld: 0,
+      },
       { kind: "notice", text: "n" },
       { kind: "warning", text: "w" },
       { kind: "error", text: "e" },

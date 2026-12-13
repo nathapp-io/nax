@@ -36,7 +36,7 @@ import {
   taskRoute,
   untrackedRoute,
 } from "./subagent-route";
-import { runSubagent } from "./subagent-session";
+import { type RunSubagentInput, runSubagent } from "./subagent-session";
 import { createNestedSpend } from "./subagent-spend";
 import { mapSubagentTools } from "./subagent-tools";
 
@@ -68,6 +68,8 @@ export interface SubagentRunsDeps {
   readonly memoryIndex?: () => string | undefined;
   /** The chat's background task registry, read per call; undefined when the chat has none. */
   readonly backgroundTasks?: () => ChatBackgroundTasks | undefined;
+  /** Why a tool name is unavailable (an MCP tool the lock withheld); each nested session gets it as a host port. */
+  readonly unavailableToolReason?: (toolName: string) => string | undefined;
 }
 
 export interface SubagentRuns {
@@ -252,6 +254,11 @@ interface AdoptedRun {
   track(run: Promise<ToolResult>): void;
 }
 
+/** The withheld-tool explanation as a nested run's input field, or nothing when the host has none. */
+function withheldToolPort(deps: SubagentRunsDeps): Pick<RunSubagentInput, "unavailableToolReason"> {
+  return deps.unavailableToolReason ? { unavailableToolReason: deps.unavailableToolReason } : {};
+}
+
 export function createSubagentRuns(deps: SubagentRunsDeps): SubagentRuns {
   const owners = new Map<string, AgentSession>();
   const active = new Set<AgentSession>();
@@ -414,6 +421,7 @@ export function createSubagentRuns(deps: SubagentRunsDeps): SubagentRuns {
         task,
         mode: current.mode,
         ...(current.webGuard ? { webExposure: current.webGuard } : {}),
+        ...withheldToolPort(deps),
         model,
         ...(allowedTools !== undefined ? { allowedTools } : {}),
         toolProviders: deps.toolProviders,

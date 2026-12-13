@@ -64,6 +64,11 @@ test("AC-1 native web guard is merged with existing host ports and sandbox wins 
   expect(nativeOptions()?.hostPorts).toEqual({ backgroundCommands, commandShadow: shadow, webExposure: web.guard });
   expect(nativeOptions()?.sandbox).toBe(web.sandbox);
 });
+test("an unavailable-tool explanation on the request reaches the native backend's host ports", async () => {
+  const unavailableToolReason = () => "withheld";
+  await h.open({ mode: "guarded", unavailableToolReason });
+  expect(nativeOptions()?.hostPorts?.unavailableToolReason).toBe(unavailableToolReason);
+});
 test("AC-2 conflicting web provider is removed and session web occurs exactly once", async () => {
   const providers = [otherWeb];
   await h.open({ toolProviders: providers });

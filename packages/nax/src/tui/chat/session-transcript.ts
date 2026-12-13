@@ -27,6 +27,10 @@ export function welcomeEntry(host: Partial<Pick<ChatHost, "catalog" | "mcp">>): 
     agents: catalog?.agents.length ?? 0,
     mcpServers: servers.length,
     mcpConnected: servers.filter((server) => lastServerEvent(events, server.id)?.kind === "connected").length,
+    mcpNotLocked: servers.filter((server) => !server.locked).length,
+    // The lock withholds tools while providers resolve at session open, which can be after this row
+    // is built; whatever is known now is counted, and `/mcp` stays the live view.
+    mcpWithheld: host.mcp?.withheld().length ?? 0,
   };
 }
 

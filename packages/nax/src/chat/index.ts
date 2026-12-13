@@ -76,6 +76,7 @@ export {
   createChatMcp,
 } from "./chat-mcp";
 export { formatMcpListing } from "./chat-mcp-listing";
+export { withheldToolReason } from "./chat-mcp-withheld";
 export {
   type ChatMode,
   type ChatSessionSettings,

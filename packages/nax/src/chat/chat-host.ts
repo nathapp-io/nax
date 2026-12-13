@@ -27,9 +27,10 @@ import { type ChatAgentRow, listAgentRows } from "./chat-agents-listing";
 import { clampModelEffort, EFFORT_LEVELS, type EffortLevel, withEffort } from "./chat-effort";
 import type { ChatHost, ChatHostDeps, ChatHostState, ChatSendOptions, ChatSessionRow } from "./chat-host-types";
 import { type ChatLedger, createChatLedger } from "./chat-ledger";
+import { withheldReasonOf } from "./chat-mcp-withheld";
 import type { ChatMode } from "./chat-mode";
 import { tierModels } from "./chat-models";
-import { createCloseConfirm } from "./close-confirm";
+import { createCloseConfirmIfOwned } from "./close-confirm";
 import { type ContextWindowCache, createContextWindowCache } from "./context-window-cache";
 import { createHostMemory, type HostMemory } from "./host-memory";
 import { chatHostCompact, type HostMemoryCompact } from "./host-memory-compact";
@@ -207,6 +208,7 @@ class NativeChatHost implements ChatHost {
         turnListener: () => this.turnListener,
         memoryIndex: () => this.activeMemoryIndex,
         backgroundTasks: () => this.tasks,
+        ...(resources.mcp ? { unavailableToolReason: withheldReasonOf(resources.mcp) } : {}),
       });
       const hostTasks = createHostTasks({ outputDir: this.outputDir, now: deps.now, logger: deps.logger });
       this.tasks = hostTasks.tasks;
@@ -218,10 +220,8 @@ class NativeChatHost implements ChatHost {
       const providers = [...resources.toolProviders, ...(hostJobs?.providers ?? []), hostTasks.provider];
       this.toolProviders = chatToolProviders({ catalog: resources.catalog, providers, runs: this.runs, compact });
     }
-    if (hostJobs || this.tasks) {
-      const closeOptions = { hostJobs, tasks: this.tasks, asks: this.asks, logger: deps.logger };
-      this.confirmBeforeClose = createCloseConfirm(closeOptions);
-    }
+    const closeOptions = { hostJobs, tasks: this.tasks, asks: this.asks, logger: deps.logger };
+    this.confirmBeforeClose = createCloseConfirmIfOwned(closeOptions);
     this.fallback = createAskFallback({
       controller: this.asks,
       chain: deps.chain,
@@ -305,6 +305,7 @@ class NativeChatHost implements ChatHost {
       loopHandlers: this.loopHandlers,
       ...(this.toolProviders ? { toolProviders: this.toolProviders } : {}),
       ...(this.tasks ? { backgroundCommands: this.tasks } : {}),
+      ...(this.mcp ? { unavailableToolReason: withheldReasonOf(this.mcp) } : {}),
       ...(memoryIndex !== undefined ? { memoryIndex } : {}),
     };
   }

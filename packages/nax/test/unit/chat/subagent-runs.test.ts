@@ -294,11 +294,13 @@ describe("SubagentRuns.run model override", () => {
   withDepsRestore(_subagentRunsDeps);
   const haiku = makeAgentResource({ name: "haiku-agent", model: "haiku" });
 
-  function setup(config = makeNaxConfig()) {
-    const runSubagent = mock(async (_input: { model: string }) => ({ content: "ok" }));
+  function setup(config = makeNaxConfig(), extra: Partial<SubagentRunsDeps> = {}) {
+    const runSubagent = mock(async (_input: { model: string; unavailableToolReason?: unknown }) => ({
+      content: "ok",
+    }));
     _subagentRunsDeps.runSubagent = runSubagent as unknown as typeof _subagentRunsDeps.runSubagent; // test-ratchet-allow: as-unknown-as
     const asks = createChatAskController({ mode: "guarded", answer: () => {} });
-    return { runSubagent, runs: createSubagentRuns(runsDeps({ asks, config })) };
+    return { runSubagent, runs: createSubagentRuns(runsDeps({ asks, config, ...extra })) };
   }
 
   test.each([
@@ -308,6 +310,13 @@ describe("SubagentRuns.run model override", () => {
     const { runSubagent, runs } = setup();
     await runs.run(haiku, "t", undefined, requested);
     expect(runSubagent.mock.calls[0]?.[0].model).toBe(expected);
+  });
+
+  test("the host's withheld-tool explanation is forwarded to every nested run", async () => {
+    const explain = (name: string) => (name === "srv__t" ? "withheld" : undefined);
+    const { runSubagent, runs } = setup(makeNaxConfig(), { unavailableToolReason: explain });
+    await runs.run(haiku, "t");
+    expect(runSubagent.mock.calls[0]?.[0].unavailableToolReason).toBe(explain);
   });
 
   test("AC-9 a tier name resolves through models.native", async () => {

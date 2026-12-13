@@ -29,6 +29,11 @@ async function cancelOwned(options: CloseConfirmOptions, owned: readonly { reado
   }
 }
 
+/** The close confirmation for a host that owns jobs or background tasks; undefined when it owns neither. */
+export function createCloseConfirmIfOwned(options: CloseConfirmOptions): (() => Promise<boolean>) | undefined {
+  return options.hostJobs || options.tasks ? createCloseConfirm(options) : undefined;
+}
+
 /** Decide whether to quit without irreversibly closing the host's job controller. */
 export function createCloseConfirm(options: CloseConfirmOptions): () => Promise<boolean> {
   return async () => {

@@ -19,7 +19,18 @@ export interface ToolChild {
 }
 
 export type TranscriptEntry =
-  | { kind: "welcome"; skills: number; commands: number; agents: number; mcpServers: number; mcpConnected: number }
+  | {
+      kind: "welcome";
+      skills: number;
+      commands: number;
+      agents: number;
+      mcpServers: number;
+      mcpConnected: number;
+      /** Catalog servers the lock does not list, so chat did not attach them. */
+      mcpNotLocked: number;
+      /** Tools the lock had withheld when the row was built; more can surface once providers resolve. */
+      mcpWithheld: number;
+    }
   | { kind: "user"; text: string; mentions?: readonly string[] }
   /** One mention nax expanded on send: what travelled, and the body ctrl+o reveals. */
   | { kind: "attachment"; path: string; status: MentionStatus; note: string; body: string; open?: boolean }

@@ -46,6 +46,12 @@ export interface SessionInteractionDeps {
   readonly embedderTools: ReadonlyMap<string, EmbedderTool>;
   /** Declared coding tools withheld by the runtime's advertisement policy. Never execute these calls. */
   readonly unavailableTools?: ReadonlySet<string>;
+  /**
+   * The host's explanation for a tool name the session does not know, asked at call time (the answer
+   * can change as providers resolve). A returned text becomes the denial the model and user see;
+   * undefined leaves the call an unknown tool.
+   */
+  readonly unavailableToolReason?: (toolName: string) => string | undefined;
   readonly asks: SessionAskPort;
   /** The running turn's signal (a never-aborting one between turns). */
   readonly turnSignal: () => AbortSignal;
@@ -495,6 +501,9 @@ export function createSessionInteractionHandler(deps: SessionInteractionDeps): S
           const reason = `Tool "${request.name}" is not available under the session policy`;
           return { answer: `Denied: ${reason}`, denied: { reason, breach: false } };
         }
+        const hostReason = deps.unavailableToolReason?.(request.name);
+        if (hostReason !== undefined)
+          return { answer: `Denied: ${hostReason}`, denied: { reason: hostReason, breach: false } };
         throw toolError(`Unknown tool "${request.name}"`, request.name);
       }
       const tool = deps.embedderTools.get(request.name);

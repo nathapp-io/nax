@@ -36,12 +36,22 @@ const STATUS_STYLE = {
   error: { glyph: "error", color: "danger" },
 } as const satisfies Record<StatusEntry["kind"], { readonly glyph: keyof ChatGlyphs; readonly color: ChatColorToken }>;
 
+/** The MCP count's parenthetical: how many are connected, and what the lock is holding back. */
+function mcpDetail(entry: WelcomeEntry): string {
+  const problems = [
+    ...(entry.mcpNotLocked > 0 ? [`${entry.mcpNotLocked} not locked`] : []),
+    ...(entry.mcpWithheld > 0 ? [`${entry.mcpWithheld} ${entry.mcpWithheld === 1 ? "tool" : "tools"} withheld`] : []),
+  ];
+  const connected = `${entry.mcpConnected} connected`;
+  return problems.length === 0 ? connected : `${[connected, ...problems].join(", ")}${COUNT_SEPARATOR}run nax mcp lock`;
+}
+
 /** The banner's summary line: what the session has to work with, and how much is live. */
 function countParts(entry: WelcomeEntry): readonly string[] {
   return [
     `skills ${entry.skills}`,
     `commands ${entry.commands}`,
-    `mcp ${entry.mcpServers} (${entry.mcpConnected} connected)`,
+    `mcp ${entry.mcpServers} (${mcpDetail(entry)})`,
     `agents ${entry.agents}`,
   ];
 }

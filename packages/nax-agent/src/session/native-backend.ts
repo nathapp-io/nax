@@ -189,6 +189,7 @@ async function openNative(resolved: ResolvedNativeOptions, ctx: BackendOpenConte
     unavailableTools: new Set(
       (support.declaredTools ?? []).filter((name) => !support.tools.some((tool) => tool.name === name)),
     ),
+    unavailableToolReason: raw.hostPorts?.unavailableToolReason,
     embedderTools: new Map(ctx.tools.map((tool) => [tool.name, tool])),
     asks: ctx.asks,
     turnSignal: ctx.turnSignal,

@@ -257,6 +257,8 @@ export interface SubagentHostOptions {
   readonly holdNestedPastCancel?: boolean;
   /** The memory host the chat's resources carry; absent when the test does not need memory. */
   readonly memory?: MemoryHost;
+  /** The MCP state the chat's resources carry; absent when the test does not need it. */
+  readonly mcp?: ChatResources["mcp"];
   /**
    * Replaces the default `[{ id: "base" }]` provider list the chat resources carry, so a
    * test can hand the chat the workflow, jobs and memory providers a real run sees.
@@ -341,6 +343,7 @@ export function makeSubagentHostHarness(options: SubagentHostOptions = {}): Suba
     naxPlugins: [],
     teardown: async () => {},
     ...(options.memory !== undefined ? { memory: options.memory } : {}),
+    ...(options.mcp !== undefined ? { mcp: options.mcp } : {}),
   };
 
   const chatSessions: ScriptedSession[] = [];
