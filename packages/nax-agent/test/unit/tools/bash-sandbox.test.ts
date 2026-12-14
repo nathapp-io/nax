@@ -96,6 +96,7 @@ describe("Bash through the launcher", () => {
     });
     expect(tool.description).not.toContain("paths are NOT contained");
     expect(tool.description).toContain("inside an OS sandbox");
+    expect(tool.description).toContain("Keep NAX_SANDBOXED intact");
     expect(tool.description).toContain("network access is unrestricted");
     expect(tool.description).toContain("That screen is advisory");
   });

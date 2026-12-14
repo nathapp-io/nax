@@ -25,7 +25,7 @@ import { interceptShell } from "#src/command-interceptor/index";
 import { agentOutputOverlay } from "#src/internal/agent-output-env";
 import type { ArgvExecResult } from "#src/internal/argv-exec";
 import { runArgv } from "#src/internal/argv-exec";
-import { formatExecBody } from "#src/internal/exec-framing";
+import { cleanupFields, formatExecBody, SANDBOX_CHECK_GUIDANCE } from "#src/internal/exec-framing";
 import type { BashApprovalMode } from "../config/bash-approval.ts";
 import type { SandboxRecord } from "../sandbox/index.ts";
 import { type CommandLauncher, rawBashRefusalReason, sandboxSentence, unsandboxedSentence } from "../sandbox/index.ts";
@@ -119,14 +119,8 @@ const PREFER_STRUCTURED_TOOLS_SENTENCE =
   "PREFER the structured tools when they express the task -- Read, Glob, Grep, Git and RunCommand return " +
   "bounded, parseable output, and Bash exists for what they cannot express. ";
 
-/**
- * US-001: a background process holding a pipe keeps the shell from exiting
- * cleanly, so the runtime SIGKILLs the whole process group after a short
- * drain grace. Every description variant states this so the model knows its
- * `&`ed processes will not outlive the call.
- */
 const BACKGROUND_PROCESSES_KILLED_SENTENCE =
-  "background processes still holding the command's output are killed when the command exits. ";
+  "Unmanaged background processes in the command group are killed when the command exits, even with redirected output. ";
 
 /**
  * `gated`'s description, also used verbatim for `escalate` when no human is
@@ -229,7 +223,7 @@ function bashToolDescription(shell: string, opts: BashToolOptions): string {
     if (state.kind === "available")
       return rawDescription(
         shell,
-        `The command runs from the repository root ${sandboxSentence(state.network, state.sharedTmp !== false, platform)} `,
+        `${SANDBOX_CHECK_GUIDANCE} The command runs from the repository root ${sandboxSentence(state.network, state.sharedTmp !== false, platform)} `,
       );
     if (state.kind === "unavailable") return rawUnavailableDescription(shell, state.reason);
     return rawDescription(shell);
@@ -245,7 +239,7 @@ function bashToolDescription(shell: string, opts: BashToolOptions): string {
       ? escalateDescription(shell, opts.patterns)
       : gatedDescription(shell, opts.patterns);
   if (state.kind === "available") {
-    return `${policyDescription} Commands that pass run ${sandboxSentence(state.network, state.sharedTmp !== false, platform)}`;
+    return `${policyDescription} ${SANDBOX_CHECK_GUIDANCE} Commands that pass run ${sandboxSentence(state.network, state.sharedTmp !== false, platform)}`;
   }
   if (state.kind === "unavailable") return `${policyDescription} ${unsandboxedSentence(state.reason)}`;
   return policyDescription;
@@ -484,9 +478,10 @@ export function createBashTool(opts: BashToolOptions = {}): CodingTool {
           // group: under `timedOut` or `aborted` the code is nax's own kill
           // (128+signal) or the -1 never-spawned sentinel, not the command's.
           // `orphansKilled` still records it -- the shell exited by itself and
-          // only background processes holding the pipe were reaped afterward.
+          // cleanup targeted only the remaining group members.
           audit: {
             executed: launched.executed,
+            ...cleanupFields(launched),
             ...(launched.sandbox !== undefined ? { sandbox: launched.sandbox } : {}),
             ...(!launched.timedOut && launched.aborted !== true ? { exitCode: launched.exitCode } : {}),
           },

@@ -397,7 +397,7 @@ describe("resolveCodingToolSupport — Exec package name from the story package 
     writeFileSync(join(memberDir, "Cargo.toml"), '[package]\nname = "member-crate"\nversion = "0.1.0"\n');
 
     const originalSpawn = _argvExecDeps.spawn;
-    const spawnStub = makeSpawn(() => "");
+    const spawnStub = makeSpawn(() => ({ pid: 0 }));
     _argvExecDeps.spawn = spawnStub.spawn;
 
     try {

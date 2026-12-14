@@ -165,7 +165,9 @@ describe("createBashTool", () => {
     const result = await launcherResult({ exitCode: 0, stdout: "ok", aborted: false, orphansKilled: true });
     expect(result.content).toContain("ok");
     const lines = result.content.split("\n");
-    expect(lines[lines.length - 1]).toStartWith("[nax] background processes still holding the output were killed");
+    expect(lines[lines.length - 1]).toStartWith(
+      "[nax] sent termination signals to background processes left by the command",
+    );
   });
 
   test("US-003: bash returns up to readCeiling; pre-truncation size reports the full stdout", async () => {
@@ -334,9 +336,10 @@ describe("Bash audit exitCode (nax#2227)", () => {
   });
 
   test("an orphansKilled call keeps the exit code: the shell exited by itself", async () => {
-    stubRunArgv({ exitCode: 0, orphansKilled: true });
+    stubRunArgv({ exitCode: 0, orphansKilled: true, processCleanup: { pgid: 42, signal: "SIGTERM" } });
     const r = await createBashTool().run({ command: "sleep 9 &" }, ctx());
     expect(r.audit?.exitCode).toBe(0);
+    expect(r.audit?.processCleanup).toEqual({ pgid: 42, signal: "SIGTERM" });
   });
 
   test("the launcher path records the exit code beside the sandbox record", async () => {

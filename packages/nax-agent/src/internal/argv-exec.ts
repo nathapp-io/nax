@@ -11,10 +11,10 @@
  * US-001 adds three more invariants on the same shape:
  * - `signal?: AbortSignal` aborts the process group and reports `aborted`.
  * - An already-aborted signal never spawns and resolves with exitCode -1.
- * - After `exited`, both readers get `DRAIN_GRACE_MS` to close; if either
- *   stays open, the group is SIGKILLed and `orphansKilled: true` is set with
- *   whatever the readers captured so far.
+ * - After exit, bound the output drain and clean up the detached group even
+ *   when descendants redirected both streams (#3171).
  */
+import { setTimeout as delay } from "node:timers/promises";
 import { runtimeSpawn } from "#src/runtime/index";
 import { killProcessGroup } from "./process-kill.ts";
 
@@ -55,13 +55,14 @@ export interface ArgvExecResult {
   readonly timedOut: boolean;
   /** True when an abort killed the process group. Always set by runArgv. */
   readonly aborted?: boolean;
-  /** True when background processes holding a stream were SIGKILLed on drain. Always set by runArgv. */
+  /** Whether cleanup signalled remaining group members after command exit. */
   readonly orphansKilled?: boolean;
+  readonly processCleanup?: { readonly pgid: number; readonly signal: "SIGTERM" | "SIGKILL" };
 }
 
 /**
  * Time, in milliseconds, the readers are allowed to drain after `exited`
- * before runArgv SIGKILLs the whole group and reports `orphansKilled`. US-001.
+ * before runArgv cancels outstanding reads. US-001.
  * Injectable for tests; not exposed as user configuration.
  */
 export const DRAIN_GRACE_MS = 500;
@@ -251,6 +252,17 @@ function armDeadline(options: RunArgvOptions, onTimeout: () => void): () => void
   };
 }
 
+// The leader has exited. Never fall back to its potentially reused bare pid.
+// EOF tells us nothing about descendants that redirected their output.
+async function cleanupGroup(pgid: number): Promise<ArgvExecResult["processCleanup"]> {
+  const groupOnly = { singleProcessFallback: false };
+  const send = _argvExecDeps.killProcessGroup;
+  if (!send(pgid, 0, groupOnly) || !send(pgid, "SIGTERM", groupOnly)) return undefined;
+  await delay(150);
+  const forced = send(pgid, "SIGKILL", groupOnly);
+  return { pgid, signal: forced ? "SIGKILL" : "SIGTERM" };
+}
+
 export async function runArgv(options: RunArgvOptions): Promise<ArgvExecResult> {
   const signal = options.signal;
   // Already-aborted signal: never spawn. The caller gets `aborted: true` with
@@ -282,10 +294,10 @@ export async function runArgv(options: RunArgvOptions): Promise<ArgvExecResult> 
 
   let timedOut = false;
   let aborted = false;
-  let orphansKilled = false;
+  let leaderExited = false;
 
   const killGroup = (): void => {
-    _argvExecDeps.killProcessGroup(proc.pid, "SIGKILL");
+    _argvExecDeps.killProcessGroup(proc.pid, "SIGKILL", { singleProcessFallback: !leaderExited });
   };
 
   const stdoutController = new AbortController();
@@ -323,10 +335,12 @@ export async function runArgv(options: RunArgvOptions): Promise<ArgvExecResult> 
   // to settle (via reader.cancel()) after we kill the process group. US-001
   // requires that settlement stay bounded even when a background process
   // inherits the pipe and ignores the SIGKILL.
+  let result: ArgvExecResult;
   try {
     const stdoutPromise = drainToEof(proc.stdout, stdoutController.signal, options.onOutput?.bind(undefined, "stdout"));
     const stderrPromise = drainToEof(proc.stderr, stderrController.signal, options.onOutput?.bind(undefined, "stderr"));
     const exitCode = await proc.exited;
+    leaderExited = true;
 
     // Post-exit drain grace. After exit, the streams MUST close — they were
     // owned by the shell, which is now dead. Background processes that
@@ -353,32 +367,20 @@ export async function runArgv(options: RunArgvOptions): Promise<ArgvExecResult> 
     const stdoutClosed = stdoutSettled !== "expired";
     const stderrClosed = stderrSettled !== "expired";
 
-    if (!stdoutClosed || !stderrClosed) {
-      orphansKilled = true;
-      killGroup();
-      // The OS should close the pipes once the group dies; race that against
-      // a small post-kill budget. If a holdout somehow ignores SIGKILL or is
-      // not yet reaped, abort the matching reader controller — that drives
-      // `reader.cancel()` in drainToEof, which forces the pending `read()` to
-      // resolve with `done: true` and bounds settlement.
-      if (!stdoutClosed) stdoutController.abort();
-      if (!stderrClosed) stderrController.abort();
-    }
+    if (!stdoutClosed) stdoutController.abort();
+    if (!stderrClosed) stderrController.abort();
 
     // Always await the readers to harvest whatever they captured.
     const stdoutFinal = stdoutClosed ? (stdoutSettled as StreamDrain) : await stdoutPromise;
     const stderrFinal = stderrClosed ? (stderrSettled as StreamDrain) : await stderrPromise;
 
-    return {
-      exitCode,
-      stdout: stdoutFinal.text,
-      stderr: stderrFinal.text,
-      timedOut,
-      aborted,
-      orphansKilled,
-    };
+    result = { exitCode, stdout: stdoutFinal.text, stderr: stderrFinal.text, timedOut, aborted };
   } finally {
     clearDeadline();
     signal?.removeEventListener("abort", onAbort);
   }
+
+  // Cleanup time belongs to the runtime, outside the command deadline.
+  const processCleanup = aborted || timedOut ? undefined : await cleanupGroup(proc.pid);
+  return { ...result, orphansKilled: processCleanup !== undefined, ...(processCleanup && { processCleanup }) };
 }

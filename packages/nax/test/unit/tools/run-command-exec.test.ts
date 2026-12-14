@@ -217,7 +217,7 @@ describe("US-004 — the Exec branch opts its child into agent-friendly output",
 
   test("AC10: with no launcher, no Exec env and no inherited marker, the spawn env carries AGENT=1", async () => {
     _agentOutputEnvDeps.processEnv = () => ({ PATH: "/usr/bin" });
-    const stub = makeSpawn();
+    const stub = makeSpawn(() => ({ pid: 0 }));
     _argvExecDeps.spawn = stub.spawn;
 
     await runExecBranch({ argv: ["bun", "add", "left-pad"], target: "repoRoot" }, ctx, { exec: execOpts });
@@ -232,7 +232,7 @@ describe("US-004 — the Exec branch opts its child into agent-friendly output",
 
   test("AC12: an inherited CLAUDECODE and no Exec env leave the spawn with no env key", async () => {
     _agentOutputEnvDeps.processEnv = () => ({ PATH: "/usr/bin", CLAUDECODE: "1" });
-    const stub = makeSpawn();
+    const stub = makeSpawn(() => ({ pid: 0 }));
     _argvExecDeps.spawn = stub.spawn;
 
     await runExecBranch({ argv: ["bun", "add", "left-pad"], target: "repoRoot" }, ctx, { exec: execOpts });
