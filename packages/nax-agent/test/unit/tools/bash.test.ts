@@ -335,6 +335,14 @@ describe("Bash audit exitCode (nax#2227)", () => {
     expect(r.isError).toBe(true);
   });
 
+  test("a refused cleanup warns the agent while retaining the shell result", async () => {
+    stubRunArgv({ exitCode: 0, processCleanup: { pgid: 42, failed: true } });
+    const result = await createBashTool().run({ command: "echo ready" }, ctx());
+    expect(result.content).toContain("background cleanup failed");
+    expect(result.audit?.exitCode).toBe(0);
+    expect(result.audit?.processCleanup).toEqual({ pgid: 42, failed: true });
+  });
+
   test("an orphansKilled call keeps the exit code: the shell exited by itself", async () => {
     stubRunArgv({ exitCode: 0, orphansKilled: true, processCleanup: { pgid: 42, signal: "SIGTERM" } });
     const r = await createBashTool().run({ command: "sleep 9 &" }, ctx());

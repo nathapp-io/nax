@@ -257,13 +257,33 @@ describe("US-001 runArgv abort & drain", () => {
     expect((await peer).stdout.trim()).toBe("finished");
   });
 
+  test("#3171: permission failure cannot be reported as successful cleanup", async () => {
+    _argvExecDeps.spawn = makeSpawn(() => ({ pid: 12345 })).spawn;
+    const kill = spyOn(process, "kill").mockImplementation(() => {
+      throw Object.assign(new Error("permission denied"), { code: "EPERM" });
+    });
+    try {
+      const result = await runArgv({ argv: ["fake"], cwd: root, timeoutMs: 1000 });
+      expect(result.exitCode).toBe(0);
+      expect(result.orphansKilled).toBe(false);
+      expect(result.processCleanup).toEqual({ pgid: 12345, failed: true });
+      expect(kill).toHaveBeenCalledTimes(1);
+    } finally {
+      kill.mockRestore();
+    }
+  });
+
   test("#3171: escalation only signals the detached group after the leader exits", async () => {
     _argvExecDeps.spawn = makeSpawn(() => ({ pid: 12345 })).spawn;
     const send = mock((..._args: Parameters<typeof _argvExecDeps.killProcessGroup>) => true);
     _argvExecDeps.killProcessGroup = send;
     const result = await runArgv({ argv: ["fake"], cwd: root, timeoutMs: 1000 });
     expect(send.mock.calls).toEqual(
-      ([0, "SIGTERM", "SIGKILL"] as const).map((signal) => [12345, signal, { singleProcessFallback: false }]),
+      ([0, "SIGTERM", "SIGKILL"] as const).map((signal) => [
+        12345,
+        signal,
+        { singleProcessFallback: false, throwOnGroupError: true },
+      ]),
     );
     expect(result.processCleanup).toEqual({ pgid: 12345, signal: "SIGKILL" });
   });

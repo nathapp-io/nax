@@ -57,7 +57,9 @@ export interface ArgvExecResult {
   readonly aborted?: boolean;
   /** Whether cleanup signalled remaining group members after command exit. */
   readonly orphansKilled?: boolean;
-  readonly processCleanup?: { readonly pgid: number; readonly signal: "SIGTERM" | "SIGKILL" };
+  readonly processCleanup?:
+    | { readonly pgid: number; readonly signal: "SIGTERM" | "SIGKILL" }
+    | { readonly pgid: number; readonly failed: true };
 }
 
 /**
@@ -255,12 +257,17 @@ function armDeadline(options: RunArgvOptions, onTimeout: () => void): () => void
 // The leader has exited. Never fall back to its potentially reused bare pid.
 // EOF tells us nothing about descendants that redirected their output.
 async function cleanupGroup(pgid: number): Promise<ArgvExecResult["processCleanup"]> {
-  const groupOnly = { singleProcessFallback: false };
+  const groupOnly = { singleProcessFallback: false, throwOnGroupError: true };
   const send = _argvExecDeps.killProcessGroup;
-  if (!send(pgid, 0, groupOnly) || !send(pgid, "SIGTERM", groupOnly)) return undefined;
-  await delay(150);
-  const forced = send(pgid, "SIGKILL", groupOnly);
-  return { pgid, signal: forced ? "SIGKILL" : "SIGTERM" };
+  try {
+    if (!send(pgid, 0, groupOnly) || !send(pgid, "SIGTERM", groupOnly)) return undefined;
+    await delay(150);
+    const forced = send(pgid, "SIGKILL", groupOnly);
+    return { pgid, signal: forced ? "SIGKILL" : "SIGTERM" };
+  } catch {
+    // Preserve the shell result and report the failed cleanup separately.
+    return { pgid, failed: true };
+  }
 }
 
 export async function runArgv(options: RunArgvOptions): Promise<ArgvExecResult> {
@@ -382,5 +389,9 @@ export async function runArgv(options: RunArgvOptions): Promise<ArgvExecResult> 
 
   // Cleanup time belongs to the runtime, outside the command deadline.
   const processCleanup = aborted || timedOut ? undefined : await cleanupGroup(proc.pid);
-  return { ...result, orphansKilled: processCleanup !== undefined, ...(processCleanup && { processCleanup }) };
+  return {
+    ...result,
+    orphansKilled: processCleanup !== undefined && "signal" in processCleanup,
+    ...(processCleanup && { processCleanup }),
+  };
 }

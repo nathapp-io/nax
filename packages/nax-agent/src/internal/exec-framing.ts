@@ -17,19 +17,12 @@ export function cleanupFields(result?: Pick<ArgvExecResult, "processCleanup">) {
  * ladders a model reads interchangeably cannot drift — the deadline label is
  * the only difference between the call sites, so it is a parameter.
  */
-export function formatExecBody(
-  launched: {
-    aborted?: boolean;
-    orphansKilled?: boolean;
-    timedOut: boolean;
-    exitCode: number;
-    stdout: string;
-    stderr: string;
-  },
-  timeoutMs: number,
-): string {
+export function formatExecBody(launched: ArgvExecResult, timeoutMs: number): string {
   if (launched.aborted === true) {
     return `Cancelled: the turn ended while this command was running.\nexit ${launched.exitCode}\n${launched.stdout}\n${launched.stderr}`;
+  }
+  if (launched.processCleanup && "failed" in launched.processCleanup) {
+    return `exit ${launched.exitCode}\n${launched.stdout}\n${launched.stderr}\n[nax] background cleanup failed. Processes may still be running.`;
   }
   if (launched.orphansKilled === true) {
     return `exit ${launched.exitCode}\n${launched.stdout}\n${launched.stderr}\n[nax] sent termination signals to background processes left by the command`;
