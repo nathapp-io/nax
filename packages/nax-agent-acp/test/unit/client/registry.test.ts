@@ -139,7 +139,7 @@ describe("ACP agent registry (S4 spec §6.10)", () => {
       name: "codex",
       launch: [
         { command: "codex-acp", args: [] },
-        { command: "npx", args: ["-y", "@agentclientprotocol/codex-acp@~2.1.1"] },
+        { command: "npx", args: ["-y", "@agentclientprotocol/codex-acp@~2.14.1"] },
       ],
       readOnly: {
         mode: { configId: "mode", value: "read-only" },
