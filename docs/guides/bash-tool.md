@@ -177,6 +177,12 @@ segments; after `|`, `&` or `||` it does not, matching what the shell actually d
 | Sandbox | wrapped by `execution.sandbox` when available, in every mode; when it is unavailable, `raw` refuses and `gated` / `escalate` run unwrapped after one warning per process |
 | Audit | every call is ledgered — `executed` records what ran, `sandbox` records `{ backend, wrapped, reason? }`, and `exitCode` the shell's exit code (absent on timeout or abort) |
 
+### Background processes
+
+When a native Bash or `RunCommand` argv command exits, nax checks its process group for remaining children, even after a nonzero exit or when output went to a file. It sends `SIGTERM`, waits 150 ms, then sends `SIGKILL` if the group remains. The audit row keeps the command's exit code and adds `processCleanup` with the process group ID (`pgid`) and last signal when cleanup was needed. If the OS refuses the probe or signal, the row records `failed: true` and the tool warns the agent. Timeout and cancellation still stop the group immediately.
+
+Keep a temporary service and its consumer in the same command, or use a declared project command for checks that need host infrastructure. In chat, a managed background task keeps its command alive across tool calls. Cleanup applies when that command ends. Processes that create a separate session or process group can escape this cleanup.
+
 ## Debugging a denial
 
 Refusals are written to the tool-audit ledger

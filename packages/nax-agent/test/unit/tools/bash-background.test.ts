@@ -69,7 +69,7 @@ function fixture() {
 const sentence =
   'Set "runInBackground": true to return at once with a task id; when the command ends, a notice wakes you with its result, so there is no need to wait or poll.';
 const oldDescription =
-  "Run one shell command string under /bin/sh. PREFER the structured tools when they express the task -- Read, Glob, Grep, Git and RunCommand return bounded, parseable output, and Bash exists for what they cannot express. no command forms are granted for this stage; anything else is refused. Each segment of a `&&`/`||`/`;`/`|` chain is checked separately, and command substitution ($(...), backticks), process substitution, here-documents and `2>&1` are refused outright because they cannot be analysed. Paths and redirect targets must stay inside the repository root. background processes still holding the command's output are killed when the command exits. ";
+  "Run one shell command string under /bin/sh. PREFER the structured tools when they express the task -- Read, Glob, Grep, Git and RunCommand return bounded, parseable output, and Bash exists for what they cannot express. no command forms are granted for this stage; anything else is refused. Each segment of a `&&`/`||`/`;`/`|` chain is checked separately, and command substitution ($(...), backticks), process substitution, here-documents and `2>&1` are refused outright because they cannot be analysed. Paths and redirect targets must stay inside the repository root. Unmanaged background processes in the command group are killed when the command exits, even with redirected output. ";
 
 describe("withBackgroundSentence", () => {
   test("AC-23 appends the wake sentence when a background port is present", () => {

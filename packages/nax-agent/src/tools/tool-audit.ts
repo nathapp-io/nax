@@ -14,10 +14,12 @@
  * named <runId>-<epochMs>-<sessionName>.json when the runId is known, and
  * <epochMs>-<sessionName>.json otherwise.
  */
+
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { errorMessage } from "#src/infra/errors";
 import { getSafeLogger } from "#src/infra/index";
+import type { ArgvExecResult } from "#src/internal/argv-exec";
 import { redactRowStrings } from "#src/permissions/index";
 import type { SandboxRecord } from "../sandbox/index.ts";
 
@@ -64,6 +66,7 @@ export interface ToolCallRecord {
    * `approval` did).
    */
   readonly sandbox?: SandboxRecord;
+  readonly processCleanup?: ArgvExecResult["processCleanup"];
   /**
    * Bash rows only: the shell's exit code, present when nax did not kill the
    * process group (absent on timeout and turn abort; see `ToolResult.audit`).

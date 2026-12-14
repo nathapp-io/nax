@@ -13,6 +13,7 @@
 import type { CommandInterceptor } from "#src/command-interceptor/index";
 import type { ImageAttachment } from "#src/cost/standard-types";
 import { NaxError } from "#src/infra/index";
+import type { ArgvExecResult } from "#src/internal/argv-exec";
 import type { JSONSchema } from "#src/session/tool-descriptor";
 import type { SandboxRecord } from "../sandbox/index.ts";
 import type { OwnedPathsPolicy } from "./owned-paths.ts";
@@ -52,6 +53,7 @@ export interface ToolResult {
     readonly cwd?: string;
     /** P4: how an agent-authored Bash/Exec command ran; absent for every other tool. */
     readonly sandbox?: SandboxRecord;
+    readonly processCleanup?: ArgvExecResult["processCleanup"];
     /**
      * Bash only: the shell's exit code, present when nax did NOT kill the
      * process group -- absent under `timedOut` (deadline kill) and `aborted`

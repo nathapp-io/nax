@@ -146,6 +146,18 @@ describe.skipIf(!probe.available)(`live sandbox (${label})`, () => {
     };
   }
 
+  test("#3171: a redirected background job cannot write after the sandboxed Bash call ends", async () => {
+    const run = await bash();
+    const result = await run(
+      "(sh -c 'echo ready > started; sleep 1; echo leaked > survivor' >job.log 2>&1 &) && while [ ! -f started ]; do sleep 0.05; done",
+      5000,
+    );
+    expect(result.kind).toBe("ok");
+    expect(existsSync(join(root, "started"))).toBe(true);
+    await Bun.sleep(1200);
+    expect(existsSync(join(root, "survivor"))).toBe(false);
+  }, 30_000);
+
   test("a write inside the root lands; a write outside does not", async () => {
     const run = await bash();
     await run(`echo in > in.txt; echo out > ${outside}/leak.txt`);

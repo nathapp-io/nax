@@ -108,6 +108,21 @@ describe("tool-audit exitCode field (nax#2227)", () => {
     expect(records[0]).not.toHaveProperty("exitCode");
   });
 
+  test("#3171: the audit row keeps the shell exit and cleanup details together", async () => {
+    const processCleanup = { pgid: 1234, signal: "SIGTERM" } as const;
+    _bashToolDeps.runArgv = async () => ({
+      exitCode: 0,
+      stdout: "",
+      stderr: "",
+      timedOut: false,
+      orphansKilled: true,
+      processCleanup,
+    });
+    const records: ToolCallRecord[] = [];
+    await runtimeFor(createBashTool(), records).callTool("Bash", { command: "echo ready" });
+    expect(records[0]).toMatchObject({ tool: "Bash", outcome: "ok", exitCode: 0, processCleanup });
+  });
+
   test("end to end: a no-match grep through the real Bash tool lands as outcome error with exitCode 1", async () => {
     _bashToolDeps.runArgv = async () => ({ exitCode: 1, stdout: "", stderr: "", timedOut: false });
     const records: ToolCallRecord[] = [];

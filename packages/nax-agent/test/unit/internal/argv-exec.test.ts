@@ -25,7 +25,8 @@ describe("runArgv deadline release and output tee", () => {
     const spawn: typeof _argvExecDeps.spawn = makeSpawn().spawn;
     const proc = Object.assign(spawn(["fake"], { stdout: "pipe", stderr: "pipe" }), { exited: exit.promise });
     _argvExecDeps.spawn = () => proc;
-    const kill = mock(() => {
+    const kill = mock((_pid: number, signal: NodeJS.Signals | number) => {
+      if (signal === 0) return false;
       exit.resolve(137);
       return true;
     });
@@ -43,7 +44,7 @@ describe("runArgv deadline release and output tee", () => {
     await clock.advance(1);
     exit.resolve(0);
     const settled = await result;
-    expect(kill).not.toHaveBeenCalled();
+    expect(kill.mock.calls.map((call) => call[1])).toEqual([0]);
     expect(settled.timedOut).toBe(false);
     expect(settled.aborted).toBe(false);
     expect(clock.pending()).toBe(0);
@@ -111,7 +112,7 @@ describe("runArgv deadline release and output tee", () => {
   });
 
   test("F1: observer mutations cannot alter stdout or stderr capture", async () => {
-    _argvExecDeps.spawn = makeSpawn(() => ({ stdout: "original stdout", stderr: "original stderr" })).spawn;
+    _argvExecDeps.spawn = makeSpawn(() => ({ pid: 0, stdout: "original stdout", stderr: "original stderr" })).spawn;
     const onOutput = mock((_stream: "stdout" | "stderr", chunk: Uint8Array) => {
       chunk.fill(120);
     });
@@ -135,7 +136,7 @@ describe("runArgv deadline release and output tee", () => {
         controller.close();
       },
     });
-    _argvExecDeps.spawn = () => ({ ...proc, stdout });
+    _argvExecDeps.spawn = () => ({ ...proc, pid: 0, stdout });
     const onOutput = mock(() => {
       throw new Error("observer failed");
     });
@@ -217,6 +218,75 @@ describe("US-001 runArgv abort & drain", () => {
     const r = Bun.spawnSync(["/bin/sh", "-c", `ps -e -o args | grep '${marker}' | grep -v grep || true`]);
     return r.stdout.toString().trim();
   }
+
+  test.each([0, 7])("#3171: redirected children cannot outlive a shell exiting %i", async (code) => {
+    const result = await runArgv({
+      argv: ["sh", "-c", `(sleep 5 >server.log 2>&1 & echo $!) && exit ${code}`],
+      cwd: root,
+      timeoutMs: 3000,
+    });
+    expect(result.exitCode).toBe(code);
+    expect(result.orphansKilled).toBe(true);
+    const child = Number(result.stdout.trim());
+    expect(child).toBeGreaterThan(1);
+    await waitForCondition(
+      () => {
+        try {
+          process.kill(child, 0);
+          return false;
+        } catch (error) {
+          return error instanceof Error && "code" in error && error.code === "ESRCH";
+        }
+      },
+      2000,
+      25,
+    );
+  });
+
+  test("#3171: cleanup leaves a concurrent command running", async () => {
+    const ready = join(root, "ready");
+    const peer = runArgv({
+      argv: ["sh", "-c", "touch ready; while [ ! -f done ]; do sleep 0.05; done; echo finished"],
+      cwd: root,
+      timeoutMs: 5000,
+    });
+    await waitForFile(ready, 2000);
+    const result = await runArgv({ argv: ["sh", "-c", "(sleep 5 >/dev/null 2>&1 &)"], cwd: root, timeoutMs: 2000 });
+    await runArgv({ argv: ["touch", "done"], cwd: root, timeoutMs: 2000 });
+    expect(result.orphansKilled).toBe(true);
+    expect((await peer).stdout.trim()).toBe("finished");
+  });
+
+  test("#3171: permission failure cannot be reported as successful cleanup", async () => {
+    _argvExecDeps.spawn = makeSpawn(() => ({ pid: 12345 })).spawn;
+    const kill = spyOn(process, "kill").mockImplementation(() => {
+      throw Object.assign(new Error("permission denied"), { code: "EPERM" });
+    });
+    try {
+      const result = await runArgv({ argv: ["fake"], cwd: root, timeoutMs: 1000 });
+      expect(result.exitCode).toBe(0);
+      expect(result.orphansKilled).toBe(false);
+      expect(result.processCleanup).toEqual({ pgid: 12345, failed: true });
+      expect(kill).toHaveBeenCalledTimes(1);
+    } finally {
+      kill.mockRestore();
+    }
+  });
+
+  test("#3171: escalation only signals the detached group after the leader exits", async () => {
+    _argvExecDeps.spawn = makeSpawn(() => ({ pid: 12345 })).spawn;
+    const send = mock((..._args: Parameters<typeof _argvExecDeps.killProcessGroup>) => true);
+    _argvExecDeps.killProcessGroup = send;
+    const result = await runArgv({ argv: ["fake"], cwd: root, timeoutMs: 1000 });
+    expect(send.mock.calls).toEqual(
+      ([0, "SIGTERM", "SIGKILL"] as const).map((signal) => [
+        12345,
+        signal,
+        { singleProcessFallback: false, throwOnGroupError: true },
+      ]),
+    );
+    expect(result.processCleanup).toEqual({ pgid: 12345, signal: "SIGKILL" });
+  });
 
   test("US-001 AC1-AC4: a background process holding stdout is drained — orphansKilled, not timedOut, started, under 5 s, no survivor", async () => {
     const started = Date.now();

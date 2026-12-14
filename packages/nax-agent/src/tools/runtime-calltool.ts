@@ -23,6 +23,7 @@ import type { BashApprovalMode } from "#src/config/bash-approval";
 import type { ImageAttachment } from "#src/cost/standard-types";
 import { errorMessage } from "#src/infra/errors";
 import { getSafeLogger } from "#src/infra/index";
+import type { ArgvExecResult } from "#src/internal/argv-exec";
 import { ASK_CANCELLED_REASON, type AskControl, type AskResolver, type AskVerdict } from "#src/permissions/index";
 import type { WebGuardRow } from "#src/web/guard";
 import { type SandboxRecord, sandboxStatusField } from "../sandbox/index.ts";
@@ -48,6 +49,7 @@ export interface CallAudit {
   cwd?: string;
   approval?: { decidedBy: string; remembered: boolean; latencyMs: number };
   sandbox?: SandboxRecord;
+  readonly processCleanup?: ArgvExecResult["processCleanup"];
   exitCode?: number;
 }
 

@@ -25,7 +25,7 @@ import { relative } from "node:path";
 import { agentOutputOverlay } from "#src/internal/agent-output-env";
 import type { ArgvExecResult } from "#src/internal/argv-exec";
 import { runArgv } from "#src/internal/argv-exec";
-import { formatExecBody } from "#src/internal/exec-framing";
+import { cleanupFields, formatExecBody } from "#src/internal/exec-framing";
 import type { CommandLauncher, SandboxRecord } from "../sandbox/index.ts";
 import { deniedFlag, validateArgv } from "./exec-guard.ts";
 import { normalizeExec } from "./package-managers.ts";
@@ -192,6 +192,7 @@ export async function runExecBranch(
         executed: normalized.argv,
         target,
         cwd: normalized.cwd,
+        ...cleanupFields(launched),
         ...(launched.sandbox !== undefined ? { sandbox: launched.sandbox } : {}),
       },
     };

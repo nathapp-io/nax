@@ -15,6 +15,8 @@ import type { CommandShadow } from "#src/command-safety/index";
 import type { BashApprovalMode } from "#src/config/bash-approval";
 import type { ImageAttachment } from "#src/cost/standard-types";
 import { getSafeLogger } from "#src/infra/index";
+import type { ArgvExecResult } from "#src/internal/argv-exec";
+import { cleanupFields } from "#src/internal/exec-framing";
 import { type AskResolver, headlessAskResolver } from "#src/permissions/index";
 import type { WebExposurePort } from "#src/session/agent-session-types";
 import type { SandboxRecord, SandboxStatus } from "../sandbox/index.ts";
@@ -254,6 +256,7 @@ export function createCodingToolRuntime(opts: {
       cwd?: string;
       approval?: { decidedBy: string; remembered: boolean; latencyMs: number };
       sandbox?: SandboxRecord;
+      readonly processCleanup?: ArgvExecResult["processCleanup"];
       exitCode?: number;
       /** The model-facing policy cut the result — recorded as `ToolCallRecord.truncated`. */
       truncated?: boolean;
@@ -278,6 +281,7 @@ export function createCodingToolRuntime(opts: {
     // used to print as a bare "coding-tool invoked" with neither.
     _codingToolDeps.getLogger()?.[level]("coding-tool", `${tool} ${outcome}`, {
       storyId: opts.storyId,
+      ...cleanupFields(audit),
       tool,
       outcome,
       resultBytes,
@@ -295,6 +299,7 @@ export function createCodingToolRuntime(opts: {
       ...(audit?.executed !== undefined ? { executed: audit.executed } : {}),
       ...(audit?.target !== undefined ? { target: audit.target } : {}),
       ...(audit?.approval !== undefined ? { approval: audit.approval } : {}),
+      ...cleanupFields(audit),
       ...(audit?.sandbox !== undefined ? { sandbox: audit.sandbox } : {}),
       ...(audit?.exitCode !== undefined ? { exitCode: audit.exitCode } : {}),
       ...(audit?.truncated !== undefined ? { truncated: audit.truncated } : {}),

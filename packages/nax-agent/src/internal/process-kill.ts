@@ -16,7 +16,8 @@
  * @param signal - Signal to send (SIGTERM, SIGKILL, etc.); `0` probes whether the group still has a member
  * @param opts - `singleProcessFallback: false` skips step 2. Pass it once the group leader is known to have
  *   exited: the bare pid may have been reused by an unrelated process by then.
- * @returns true if kill was sent successfully, false if process already exited
+ *   Set `throwOnGroupError` to distinguish a refused signal from success.
+ * @returns false for a missing target. By default other group errors conservatively count as live.
  *
  * @example
  * ```ts
@@ -30,7 +31,7 @@
 export function killProcessGroup(
   pid: number,
   signal: NodeJS.Signals | number,
-  opts: { readonly singleProcessFallback?: boolean } = {},
+  opts: { readonly singleProcessFallback?: boolean; readonly throwOnGroupError?: boolean } = {},
 ): boolean {
   // A pid that is not a real child reaches other processes: 0 is our own group,
   // 1 (as -1) is every process we may signal, and a negative pid is init or a
@@ -53,7 +54,8 @@ export function killProcessGroup(
         return false;
       }
     }
-    // Other errors (EPERM, etc.) — signal was likely sent, return true
+    if (opts.throwOnGroupError) throw error;
+    // Existing callers treat an inaccessible group as potentially live.
     return true;
   }
 }

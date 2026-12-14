@@ -14,6 +14,7 @@
  * `./internal` through that module's star export, so its API-snapshot name and
  * the `#src/tools/run-command` specifier tests use both stay valid.
  */
+import { SANDBOX_CHECK_GUIDANCE } from "#src/internal/exec-framing";
 import type { CommandLauncher } from "../sandbox/index.ts";
 import { sandboxSentence, unsandboxedSentence } from "../sandbox/index.ts";
 import { describeExecAllowlist } from "./exec-allowlist-text.ts";
@@ -39,7 +40,7 @@ export const _runCommandToolDeps = {
 function execSandboxNote(launcher: CommandLauncher | undefined): string {
   const state = launcher?.state;
   if (state?.kind === "available")
-    return ` An "argv" call runs ${sandboxSentence(state.network, state.sharedTmp !== false, _runCommandToolDeps.platform())}`;
+    return ` ${SANDBOX_CHECK_GUIDANCE} An "argv" call runs ${sandboxSentence(state.network, state.sharedTmp !== false, _runCommandToolDeps.platform())}`;
   if (state?.kind === "unavailable") return ` ${unsandboxedSentence(state.reason)}`;
   return "";
 }
@@ -83,7 +84,7 @@ function withUnsandboxedArgvSentence(description: string, exec: RunCommandExecOp
 function execDescription(commandDescriptions: string, exec: RunCommandExecOptions): string {
   const launcher = exec.launcher;
   return withUnsandboxedArgvSentence(
-    `Two ways to run something. (1) Run one of this project's declared commands: ${commandDescriptions} — supply "command" and, optionally, "values" for its placeholders. (2) Run an allowlisted external command via "argv" (an array, e.g. ["bun","add","left-pad"]) — no shell, so no quoting and no shell metacharacters; ${describeExecAllowlist(exec.patterns)}. Supply exactly one of "command" or "argv".${declaredHostNote(launcher)}${execSandboxNote(launcher)}`,
+    `Two ways to run something. (1) Run one of this project's declared commands: ${commandDescriptions} — supply "command" and, optionally, "values" for its placeholders. (2) Run an allowlisted external command via "argv" (an array, e.g. ["bun","add","left-pad"]) — no shell, so no quoting and no shell metacharacters; ${describeExecAllowlist(exec.patterns)}. Supply exactly one of "command" or "argv". Background processes in the argv command group are terminated on exit.${declaredHostNote(launcher)}${execSandboxNote(launcher)}`,
     exec,
   );
 }
