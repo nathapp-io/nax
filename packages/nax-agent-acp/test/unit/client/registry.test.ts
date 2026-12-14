@@ -64,7 +64,7 @@ describe("ACP agent registry (S4 spec §6.10)", () => {
       name: "claude",
       launch: [
         { command: "claude-agent-acp", args: [] },
-        { command: "npx", args: ["-y", "@agentclientprotocol/claude-agent-acp@~0.85.1"] },
+        { command: "npx", args: ["-y", "@agentclientprotocol/claude-agent-acp@~0.117.1"] },
       ],
       readOnly: {
         mode: { configId: "mode", value: "default" },
@@ -85,7 +85,7 @@ describe("ACP agent registry (S4 spec §6.10)", () => {
       name: "pi",
       launch: [
         { command: "pi-acp", args: [] },
-        { command: "npx", args: ["-y", "pi-acp@0.0.34"] },
+        { command: "npx", args: ["-y", "pi-acp@0.0.36"] },
       ],
       readOnly: {
         mode: undefined,
@@ -239,7 +239,7 @@ describe("ACP agent registry (S4 spec §6.10)", () => {
   });
 
   test("pi's npx fallback pins an exact version (a tilde does not pin 0.0.x)", () => {
-    expect(registryEntry("pi")?.launch.at(-1)?.args.at(-1)).toBe("pi-acp@0.0.34");
+    expect(registryEntry("pi")?.launch.at(-1)?.args.at(-1)).toBe("pi-acp@0.0.36");
   });
 
   test.each(["__proto__", "toString", "constructor", "hasOwnProperty", "Claude", "", "custom"])(
