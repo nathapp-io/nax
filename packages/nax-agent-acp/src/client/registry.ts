@@ -154,7 +154,7 @@ const REGISTRY: ReadonlyMap<AcpAgentName, AgentRegistryEntry> = new Map([
   ],
   [
     "codex",
-    entry("codex", [local("codex-acp"), npx("@agentclientprotocol/codex-acp@~2.1.1")], ["OPENAI_API_KEY"], {
+    entry("codex", [local("codex-acp"), npx("@agentclientprotocol/codex-acp@~2.14.1")], ["OPENAI_API_KEY"], {
       // nax#2372: codex-acp enforces none/read/review with its own `read-only` mode (OS
       // sandbox, read-only filesystem, no network, every escalation asked of us). It has
       // no pre-approval channel, so no settings and no removed tools ride along; full and
