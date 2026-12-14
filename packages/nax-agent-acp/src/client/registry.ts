@@ -133,7 +133,7 @@ const REGISTRY: ReadonlyMap<AcpAgentName, AgentRegistryEntry> = new Map([
     "claude",
     entry(
       "claude",
-      [local("claude-agent-acp"), npx("@agentclientprotocol/claude-agent-acp@~0.85.1")],
+      [local("claude-agent-acp"), npx("@agentclientprotocol/claude-agent-acp@~0.117.1")],
       ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],
       {
         // #2366: no plan mode (it wrote its plan file without asking). The write tools are
@@ -246,7 +246,7 @@ const REGISTRY: ReadonlyMap<AcpAgentName, AgentRegistryEntry> = new Map([
   // wrapper PI_ACP_PI_COMMAND points at.
   [
     "pi",
-    entry("pi", [local("pi-acp"), npx("pi-acp@0.0.34")], [], {
+    entry("pi", [local("pi-acp"), npx("pi-acp@0.0.36")], [], {
       readOnly: {
         mode: undefined,
         disallowedTools: [],
