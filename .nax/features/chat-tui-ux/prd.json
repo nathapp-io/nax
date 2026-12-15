@@ -3,7 +3,7 @@
   "feature": "chat-tui-ux",
   "branchName": "feat/chat-tui-ux",
   "createdAt": "2026-12-15T03:42:23.920Z",
-  "updatedAt": "2026-12-15T07:18:08.178Z",
+  "updatedAt": "2026-12-15T07:29:24.400Z",
   "userStories": [
     {
       "id": "US-001",
@@ -490,14 +490,17 @@
       "dependencies": [
         "US-007"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Bounded inclusion/counting changes reuse the existing stable-ID windowing and output paths; no scheduler or execution integration changes are required."
+        "reasoning": "Bounded inclusion/counting changes reuse the existing stable-ID windowing and output paths; no scheduler or execution integration changes are required.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/picker-model.ts",
@@ -515,7 +518,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "1d4e5f60eadb80ca5066dbcfb9f2bdc5355931d5"
     },
     {
       "id": "US-009",
