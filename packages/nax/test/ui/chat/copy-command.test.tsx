@@ -40,12 +40,13 @@ async function withReply(text: string) {
 }
 
 describe("/copy on the chat screen", () => {
-  test("a reply without code copies whole, with the copied feedback", async () => {
+  test("a reply without code copies whole, and an OSC-only write reports a request", async () => {
     const ui = await withReply("the answer");
     await ui.submit("/copy");
     await ui.settle();
     expect(copied()).toEqual([osc52("the answer")]);
-    expect(ui.rows().join("\n")).toContain("copied 10 chars");
+    expect(ui.rows().join("\n")).toContain("Copy requested");
+    expect(ui.rows().join("\n")).not.toContain("copied 10 chars");
     expect(ui.rows().join("\n")).not.toContain("Copy response");
   });
 
@@ -62,7 +63,9 @@ describe("/copy on the chat screen", () => {
     ui.press(RETURN);
     await ui.settle();
     expect(copied()).toEqual([osc52("bun run test")]);
-    expect(ui.rows().join("\n")).toContain("copied 12 chars");
+    expect(write.mock.calls).toEqual([[osc52("bun run test")]]);
+    expect(ui.rows().join("\n")).toContain("Copy requested");
+    expect(ui.rows().join("\n")).not.toContain("copied 12 chars");
     expect(ui.rows().join("\n")).not.toContain("Copy response");
   });
 

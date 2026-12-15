@@ -12,18 +12,21 @@
  */
 import { parseModelSpec, type SessionEvent } from "@nathapp/nax-agent";
 import { acpModelLabel, type ChatHostState, type ChatMode, isChatAcpModel, sessionTitleText } from "@/chat";
+import { type FooterHint, HINT_PARTS, hintSpan, SEPARATOR } from "./chat-hint";
 import { contextSpan, formatTokens } from "./context-span";
 import { formatDuration } from "./duration";
 import { type FooterJob, type FooterTask, formatJobStrip, stripSpan } from "./job-strip";
 import { resolveWidth, singleRow } from "./layout-lines";
 import { displayWidth, type Span, type StyledLine } from "./styled-line";
-import { type ChatColorToken, type ChatGlyphs, resolveChatTheme } from "./theme";
+import { type ChatGlyphs, resolveChatTheme } from "./theme";
 import { toolTitle } from "./tool-card";
 import { elideSpansEnd, spansWidth } from "./wrap";
 
 /** What the turn is doing. Only meaningful while `running`. */
 export type TurnPhase = "thinking" | "writing" | "tool" | "approval" | "compacting" | "retrying";
 
+/** The hint wording lives in `chat-hint.ts`; re-exported so this module stays the footer's entry. */
+export { type FooterHint, hintSpans } from "./chat-hint";
 export { formatTokens, formatWindow } from "./context-span";
 export { type FooterJob, type FooterTask, formatJobStrip, stripSpan } from "./job-strip";
 
@@ -172,69 +175,8 @@ export function shortModel(model: string): string {
   return `${elideEnd(name, SHORT_MODEL_MAX, ELLIPSIS)}${suffix}`;
 }
 
-const SEPARATOR = " · ";
 const SANDBOX_OFF = "sandbox off";
 const SANDBOX_UNAVAILABLE = "sandbox unavailable";
-
-/** The hints with text of their own; `copied` and `layer` compose theirs from a caller's value. */
-type FixedHint =
-  | "quit"
-  | "discard"
-  | "widening"
-  | "clear"
-  | "busy"
-  | "queued"
-  | "background"
-  | "backgroundTmux"
-  | "expanded"
-  | "idle";
-
-/** The gesture the footer offers, in precedence order; only one is ever shown. */
-export type FooterHint = FixedHint | "copied" | "layer";
-
-/**
- * How each hint's text splits: the gesture it offers, and the extra keybinding that follows it
- * when it names a second one. A fitter drops the extra before the gesture, so the split lives
- * here, with the wording, rather than being recovered from the drawn text.
- */
-const HINT_PARTS: Readonly<Record<FixedHint, { readonly gesture: string; readonly extra?: string }>> = {
-  quit: { gesture: "press ctrl-c again to quit" },
-  discard: { gesture: "Ctrl+C again to discard" }, // the idle screen's warning, over a draft.
-  widening: { gesture: "Shift+Tab again for full" }, // what the confirming press would widen to (US-003).
-  clear: { gesture: "esc again to clear" },
-  busy: { gesture: "esc to interrupt" },
-  queued: { gesture: "esc to interrupt", extra: "up to edit queued · ctrl+s to send now" },
-  background: { gesture: "esc to interrupt", extra: "ctrl+b to background" },
-  backgroundTmux: { gesture: "esc to interrupt", extra: "ctrl+b ctrl+b to background" },
-  expanded: { gesture: "ctrl+o to collapse" },
-  idle: { gesture: "/ commands", extra: "shift+tab to cycle" },
-};
-
-/** The hint's own spans; `copied` and `layer` read their text from the caller. */
-export function hintSpans(
-  hint: FooterHint,
-  copiedChars = 0,
-  layerHint = "",
-): { readonly gesture: Span; readonly extra?: Span } {
-  const fixed = hint === "copied" || hint === "layer" ? undefined : HINT_PARTS[hint];
-  const gestureText = fixed?.gesture ?? (hint === "copied" ? `copied ${copiedChars} chars` : layerHint);
-  const color: ChatColorToken = hint === "quit" || hint === "discard" ? "warning" : "muted";
-  const gesture: Span = { text: gestureText, color };
-  return fixed?.extra === undefined ? { gesture } : { gesture, extra: { text: fixed.extra, color } };
-}
-
-/**
- * The hint's text as one span: the gesture, then its extra. The unfitted footer draws the idle
- * hint's extra alone, since the `/ commands` gesture exists only in the fitted footer.
- */
-function hintSpan(hint: FooterHint, copiedChars = 0, layerHint = ""): Span {
-  const { gesture, extra } = hintSpans(hint, copiedChars, layerHint);
-  if (hint === "idle") return extra ?? gesture;
-  return {
-    text: extra === undefined ? gesture.text : `${gesture.text}${SEPARATOR}${extra.text}`,
-    color: gesture.color,
-  };
-}
 
 const COST_DECIMALS = 2;
 const COST_PREFIX = "$";

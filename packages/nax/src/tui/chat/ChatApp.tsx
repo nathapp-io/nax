@@ -98,7 +98,7 @@ import { toggleTranscriptLine } from "./transcript-click";
 import { reduceTranscript, type TranscriptEntry } from "./transcript-model";
 import { turnStatsEntry } from "./turn-stats";
 import { useAgentView, withAgentView } from "./use-agent-view";
-import { footerHint, useClipboardFeedback } from "./use-clipboard-feedback";
+import { copyFooterHint, footerHint, useClipboardFeedback } from "./use-clipboard-feedback";
 import { useForegroundTails } from "./use-foreground-tails";
 import { useIdleCompact } from "./use-idle-compact";
 import { useImageAttach } from "./use-image-attach";
@@ -314,7 +314,7 @@ export function ChatApp({
 }: ChatAppProps): ReactElement {
   const { stdout } = useStdout();
   const [tmux] = useState(() => Boolean(_chatAppDeps.tmux()));
-  const { copiedChars, onCopy } = useClipboardFeedback(mouse);
+  const { copy, onCopy } = useClipboardFeedback(mouse);
   const [size, setSize] = useState<TerminalSize>(() => terminalSize(stdout));
   const state = host.current();
   const transcriptSession = useRef(state.sessionId);
@@ -1509,26 +1509,25 @@ export function ChatApp({
     state,
     status,
     hint:
-      copiedChars === undefined
-        ? footerHint({
-            quitArmed: keys.quitArmed(),
-            // The idle screen's warning that ctrl-c will discard the unsent draft.
-            discardArmed: keys.draftExitArmed(),
-            // The confirming press a widening preview is waiting for (US-003).
-            widening: keys.wideningArmed(),
-            clearArmed,
-            busy: turnRunning,
-            expanded,
-            backgroundable,
-            tmux,
-            // The esc layer's own hint, which names what esc would close, deny or cancel now.
-            layer: escHint !== undefined,
-            // Whether ctrl+s would send a queued line now (chat-polish US-005).
-            queued: queuedNow(),
-          })
-        : "copied",
+      copyFooterHint(copy) ??
+      footerHint({
+        quitArmed: keys.quitArmed(),
+        // The idle screen's warning that ctrl-c will discard the unsent draft.
+        discardArmed: keys.draftExitArmed(),
+        // The confirming press a widening preview is waiting for (US-003).
+        widening: keys.wideningArmed(),
+        clearArmed,
+        busy: turnRunning,
+        expanded,
+        backgroundable,
+        tmux,
+        // The esc layer's own hint, which names what esc would close, deny or cancel now.
+        layer: escHint !== undefined,
+        // Whether ctrl+s would send a queued line now (chat-polish US-005).
+        queued: queuedNow(),
+      }),
     layerHint: escHint,
-    copiedChars,
+    copiedChars: copy?.kind === "copied" ? copy.chars : undefined,
     glyphs: theme.glyphs,
     // The mode a shift+tab pressed during this turn will apply when it ends: the footer names
     // the waiting switch, and draws today's mode segment when nothing is queued.

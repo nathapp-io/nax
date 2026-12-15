@@ -41,6 +41,9 @@ const HINTS: readonly FooterHint[] = [
   "expanded",
   "clear",
   "copied",
+  "copyRequested",
+  "copySaved",
+  "copyUnconfirmed",
   "quit",
   "discard",
 ];
