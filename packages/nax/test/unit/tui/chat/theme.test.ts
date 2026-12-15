@@ -1,4 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { cleanup, render } from "ink-testing-library";
+import { sandboxSpan } from "@/tui/chat/chat-status";
+import { StyledLineView } from "@/tui/chat/styled-line";
 import { type ChatColorToken, type ChatTheme, resolveChatTheme, type TableGlyphs } from "@/tui/chat/theme";
 
 type ColorLevel = 0 | 1 | 2 | 3;
@@ -42,8 +45,8 @@ const DARK_HEX = {
 
 const LIGHT_HEX = {
   accent: "#0f7f71",
-  muted: "#6b7b78",
-  success: "#1f8a55",
+  muted: "#465653",
+  success: "#176b43",
   warning: "#9a6b00",
   danger: "#c23a33",
   diffAdd: "#d7f2e3",
@@ -53,7 +56,7 @@ const LIGHT_HEX = {
   borderFocus: "#0f7f71",
   syntaxKeyword: "#8a3fbf",
   syntaxString: "#2f7d32",
-  syntaxComment: "#7a8a87",
+  syntaxComment: "#52615e",
   syntaxNumber: "#a65a14",
   syntaxTitle: "#1f6fae",
 } satisfies Record<ChatColorToken, string>;
@@ -118,6 +121,22 @@ function expectNoColors(resolved: ChatTheme): void {
   }
 }
 
+const LIGHT_SURFACES = ["#ffffff", LIGHT_HEX.diffAdd, LIGHT_HEX.diffRemove, LIGHT_HEX.userBand] as const;
+const REQUIRED_CONTRAST = 4.5;
+
+function luminance(hex: string): number {
+  const channels = [1, 3, 5].map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16) / 255);
+  const linear = channels.map((channel) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * (linear[0] ?? 0) + 0.7152 * (linear[1] ?? 0) + 0.0722 * (linear[2] ?? 0);
+}
+
+function contrastRatio(foreground: string, background: string): number {
+  const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+  return ((values[0] ?? 0) + 0.05) / ((values[1] ?? 0) + 0.05);
+}
+
+afterEach(cleanup);
+
 describe("resolveChatTheme — colour tokens", () => {
   test("AC-1: an empty environment at colour level 3 enables colour and a dark background", () => {
     const resolved = theme({}, 3);
@@ -140,6 +159,37 @@ describe("resolveChatTheme — colour tokens", () => {
     expect(resolved.background).toBe("light");
     expect(resolved.colors.accent).toBe("#0f7f71");
     expect(resolved.colors).toEqual(LIGHT_HEX);
+  });
+
+  const lightTheme = theme({ COLORFGBG: "0;15" }, 3);
+  test.each([
+    ["AC-1", "muted"],
+    ["AC-2", "success"],
+    ["AC-3", "syntaxComment"],
+  ] as const)("%s: %s reaches 4.5:1 on every light surface", (_ac, token) => {
+    const foreground = lightTheme.colors[token];
+    expect(foreground).toBeDefined();
+    for (const surface of LIGHT_SURFACES) {
+      expect(contrastRatio(foreground ?? "", surface)).toBeGreaterThanOrEqual(REQUIRED_CONTRAST);
+    }
+  });
+
+  test("AC-4: dark truecolor retains the existing muted/success/comment triplet", () => {
+    const dark = theme({}, 3).colors;
+    expect([dark.muted, dark.success, dark.syntaxComment]).toEqual([
+      DARK_HEX.muted,
+      DARK_HEX.success,
+      DARK_HEX.syntaxComment,
+    ]);
+  });
+
+  test("AC-5: unavailable-sandbox warning stays readable without color", () => {
+    const span = sandboxSpan({ kind: "unavailable", backend: "srt", reason: "test" });
+    if (span === undefined) throw new Error("unavailable sandbox warning span is missing");
+    const resolved = theme({ NO_COLOR: "1" }, 3);
+    const { lastFrame } = render(StyledLineView({ line: [span], theme: resolved }));
+    expect(lastFrame()).toContain("sandbox unavailable");
+    expect(resolved.colors.warning).toBeUndefined();
   });
 
   test("AC-3 (edge): only the last COLORFGBG field selects the background", () => {
