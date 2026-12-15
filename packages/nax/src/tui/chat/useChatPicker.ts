@@ -15,7 +15,7 @@ import {
 import type { CopyChoice } from "./copy-response";
 import { type FeatureRow, listFeatures } from "./feature-list";
 import { helpSummary, stagesFromHelp } from "./help-picker";
-import { type PickerEntry, type PickerModel, pickerModel } from "./picker-model";
+import { filtersByQuery, type PickerEntry, type PickerModel, pickerModel } from "./picker-model";
 import type { PickerKind } from "./slash-commands";
 import type { TranscriptEntry } from "./transcript-model";
 import { opensTaskView } from "./use-agent-view";
@@ -389,7 +389,7 @@ export function useChatPicker({
   const current = state === undefined ? undefined : host.current();
   const model = state === undefined || current === undefined ? undefined : modelOf(state, current, host);
   const setQuery = useCallback((query: string): void => {
-    setState((current) => (current?.kind === "model" ? { ...current, query } : current));
+    setState((current) => (current !== undefined && filtersByQuery(current.kind) ? { ...current, query } : current));
   }, []);
   const cycle = useCallback(
     (entry: PickerEntry, step: 1 | -1): void => {

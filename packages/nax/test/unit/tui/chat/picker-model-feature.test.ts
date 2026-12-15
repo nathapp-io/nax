@@ -2,6 +2,8 @@
  * US-004: the feature picker's rows, title and notes. A row is one repository feature, its
  * detail the age of its spec and whether the feature has a PRD; a loading list and an empty one
  * each say so, and the rows left out by the cap are counted rather than drawn.
+ *
+ * US-007: the query is matched against every name first, so the cap counts matches, not rows.
  */
 import { describe, expect, test } from "bun:test";
 import type { FeatureRow } from "@/tui/chat/feature-list";
@@ -91,10 +93,58 @@ describe("pickerModel feature kind", () => {
     expect(entry?.detail).toBe("Apr 26 12:00 · spec only");
   });
 
-  test("no row is marked current, and typing does not filter", () => {
+  test("no row is marked current", () => {
     const features = [row({ name: "alpha" }), row({ name: "beta" })];
-    const model = featureModel({ features, query: "zzz" });
-    expect(model.entries.map((entry) => entry.value)).toEqual(["alpha", "beta"]);
+    const model = featureModel({ features });
     for (const entry of model.entries) expect(entry.current).not.toBe(true);
+  });
+});
+
+describe("pickerModel feature query (US-007)", () => {
+  /** 35 features, newest spec first: `feature-01` is the newest, `feature-35` the oldest. */
+  const NAMES = Array.from({ length: 35 }, (_unused, index) => `feature-${String(index + 1).padStart(2, "0")}`);
+  /** Three newer features whose names the query does not match; they sort ahead of the 35. */
+  const OTHERS = ["other-01", "other-02", "other-03"];
+  const LISTED = [...OTHERS, ...NAMES];
+  const FEATURES = LISTED.map((name, index) => row({ name, specModifiedAt: at((index + 1) * MIN_MS) }));
+
+  test("AC-8 a query matching 35 features yields the newest 30 matches", () => {
+    const model = featureModel({ features: FEATURES, query: "FEATURE" });
+    // The 30 newest matches, and none of the three newer features the query does not match.
+    expect(model.entries.map((entry) => entry.value)).toEqual(NAMES.slice(0, MAX_FEATURE_PICKER_ROWS));
+    expect(model.note).toEqual({ text: "5 older not shown · type /feature <name>", tone: "muted" });
+  });
+
+  test("AC-7 a query matches a name fragment case-insensitively, past the row cap", () => {
+    const model = featureModel({ features: FEATURES, query: "E-35" });
+    expect(model.entries.map((entry) => entry.value)).toEqual(["feature-35"]);
+    expect(model.note).toBeUndefined();
+  });
+
+  test("AC-9 clearing the query restores the unfiltered newest 30", () => {
+    const filtered = featureModel({ features: FEATURES, query: "TURE-35" });
+    expect(filtered.entries.map((entry) => entry.value)).toEqual(["feature-35"]);
+    const cleared = featureModel({ features: FEATURES, query: "" });
+    expect(cleared.entries.map((entry) => entry.value)).toEqual(LISTED.slice(0, MAX_FEATURE_PICKER_ROWS));
+  });
+
+  test("AC-10 a query matching no feature says No matching features", () => {
+    const model = featureModel({ features: FEATURES, query: "zzz" });
+    expect(model.entries).toEqual([]);
+    expect(model.note).toEqual({ text: "No matching features", tone: "muted" });
+  });
+
+  test("a loading and an empty list keep their own note under a query", () => {
+    expect(featureModel({ query: "a" }).note).toEqual({ text: "loading…", tone: "muted" });
+    expect(featureModel({ features: [], query: "a" }).note).toEqual({
+      text: "no features with a spec.md",
+      tone: "muted",
+    });
+  });
+
+  test("every feature is kept in allEntries, so the picker filters the whole list", () => {
+    const model = featureModel({ features: FEATURES, query: "E-35" });
+    expect(model.allEntries?.map((entry) => entry.value)).toEqual(LISTED);
+    expect(model.query).toBe("E-35");
   });
 });

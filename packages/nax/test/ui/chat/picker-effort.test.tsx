@@ -81,7 +81,12 @@ describe("mounted model effort", () => {
     });
     await ui.submit("/model");
     ui.press(key);
-    expect(entries(ui)).toEqual([`❯ p/m  effort ${expected}`]);
+    // The session is on q/other, which discovery does not list: its own row follows the
+    // catalogue's (US-007 AC-1), and the label column is as wide as that longest label.
+    expect(entries(ui)).toEqual([
+      `❯ p/m      effort ${expected}`,
+      "  q/other  Not discovered · effort default  (current)",
+    ]);
     ui.press(RETURN);
     await ui.settle();
     expect(ui.switchTo).toHaveBeenCalledWith({ model: withEffort("p/m", expected === "max" ? "max" : "default") });

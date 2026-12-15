@@ -242,8 +242,12 @@ describe("US-007 hook query state", () => {
     act(() => current().cancel());
     expect(current().model).toBeUndefined();
     act(() => current().open("model"));
+    // The query is empty again, and the session's own model-a — which neither discovered model
+    // names — is the third row, appended last as the current override (US-007 AC-1).
     expect(current().model?.query).toBe("");
-    expect(current().model?.entries).toHaveLength(2);
+    const rows = current().model?.entries ?? [];
+    expect(rows.map((entry) => entry.value)).toEqual(["anthropic/claude-x", "openai/gpt-y", "model-a"]);
+    expect(rows.at(-1)).toMatchObject({ current: true, detail: "Not discovered · effort default" });
   });
 });
 
