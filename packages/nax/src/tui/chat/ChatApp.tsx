@@ -79,7 +79,7 @@ import {
 import type { MouseEvents } from "./mouse-input";
 import { Picker, useChatPicker } from "./Picker";
 import { SlashMenu } from "./SlashMenu";
-import { idleInputHint, sessionTranscript } from "./session-transcript";
+import { failureEntry, failureKindOf, idleInputHint, sessionTranscript, type TurnMemory } from "./session-transcript";
 import {
   LISTING_TITLES,
   parseSlashCommand,
@@ -318,6 +318,12 @@ export function ChatApp({
   const [size, setSize] = useState<TerminalSize>(() => terminalSize(stdout));
   const state = host.current();
   const transcriptSession = useRef(state.sessionId);
+  /**
+   * What this mount knows about each session's last top-level turn (US-006), read when that
+   * session is opened again: `/clear` and `/resume` leave it standing, and every other
+   * session has its own entry. Nothing here resends anything — it only says what happened.
+   */
+  const turnMemory = useRef(new Map<string, TurnMemory>());
   const [entries, setEntries] = useState<readonly TranscriptEntry[]>(() => sessionTranscript(host));
   const [status, setStatus] = useState<TurnStatus>(IDLE_STATUS);
   const [todoList, setTodoList] = useState(() => host.todos?.());
@@ -688,7 +694,7 @@ export function ChatApp({
   useLayoutEffect(() => {
     if (transcriptSession.current === state.sessionId) return;
     transcriptSession.current = state.sessionId;
-    setEntries(sessionTranscript(host));
+    setEntries(sessionTranscript(host, turnMemory.current.get(state.sessionId)));
     todoSession.current = host.liveSession?.();
     setTodoList(host.todos?.());
   }, [host, state.sessionId]);
@@ -745,6 +751,16 @@ export function ChatApp({
         // What the turn decoded and when it stopped, as one muted row under the reply it
         // measured (US-007, US-004). Every turn end leaves one, however it ended.
         append(turnStatsEntry(turnEvents.current, event));
+        // The session's last outcome for the next resume (US-006): a failure is named here and
+        // remembered, a completed turn forgets one, and any other ending supersedes it. A
+        // nested call's `turn_end` is not the parent's, so it never records one.
+        const failure = failureKindOf(event);
+        const session = transcriptSession.current;
+        if (failure !== undefined) {
+          turnMemory.current.set(session, { kind: "failure", failure });
+          append(failureEntry(failure));
+        } else if (event.status === "completed") turnMemory.current.delete(session);
+        else turnMemory.current.set(session, { kind: "ended" });
       }
     },
     [append],

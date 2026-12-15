@@ -1,9 +1,38 @@
-/** Opening rows shared by the screen's initial render and session-id transitions. */
-import { type ChatHost, sessionTitleText } from "@/chat";
+/**
+ * Opening rows shared by the screen's initial render and session-id transitions.
+ *
+ * US-006: opening a session again says what became of the turn it last ran. A failure this
+ * mount watched is named by its own row, and a session whose final user message nothing
+ * answered says so once — unless the host's own notice (the interruption it recorded) already
+ * explains the turn. Only the last top-level outcome is remembered, and nothing here decides
+ * to send anything: the recovered turn is the user's to edit or resend.
+ */
+import type { SessionEvent } from "@nathapp/nax-agent";
+import { type ChatHistory, type ChatHost, sessionTitleText } from "@/chat";
 import type { McpServerEvent } from "@/mcp";
-import { replayHistory } from "./history-replay";
+import { lastTurnUnanswered, replayHistory } from "./history-replay";
 import { catalogMenuEntries } from "./slash-menu";
 import type { TranscriptEntry } from "./transcript-model";
+
+/** How a top-level turn failed, in the terms the row that closes the transcript names it. */
+export type TurnFailureKind = "fail-auth" | "other";
+
+/**
+ * What one mounted screen remembers about a session's last top-level turn, kept for the life
+ * of the mount: a failure worth naming the next time the session is opened, or an outcome
+ * that already supersedes one. A session the screen holds no memory of has an unknown last
+ * outcome — the case a fresh launch reads conservatively.
+ */
+export type TurnMemory = { readonly kind: "failure"; readonly failure: TurnFailureKind } | { readonly kind: "ended" };
+
+/** What a failed turn's row says: a credential failure names the model command, any other the edit key. */
+const AUTH_FAILED = "Auth failed · /model";
+const TURN_FAILED = "Turn failed · Up to edit";
+/** The provider error code that marks a credential failure rather than a turn's own fault. */
+const FAIL_AUTH = "fail-auth";
+
+/** What a resumed turn says when nothing recorded how it ended. */
+const UNANSWERED_TEXT = "No reply recorded · check /model";
 
 /** Teardown (`closed`) is not a connection status. */
 function lastServerEvent(events: readonly McpServerEvent[], id: string): McpServerEvent | undefined {
@@ -34,13 +63,45 @@ export function welcomeEntry(host: Partial<Pick<ChatHost, "catalog" | "mcp">>): 
   };
 }
 
-export function sessionTranscript(host: ChatHost): readonly TranscriptEntry[] {
-  const replayed = replayHistory(host.history?.() ?? { messages: [] });
+/** The row a failed turn closes the transcript with: what happened, and the way out. */
+export function failureEntry(kind: TurnFailureKind): TranscriptEntry {
+  return { kind: "error", text: kind === FAIL_AUTH ? AUTH_FAILED : TURN_FAILED };
+}
+
+/**
+ * How a top-level turn end failed, or undefined when it did not. An errored outcome without
+ * an error object is still a failure — the row names what the user can do, never a gap.
+ */
+export function failureKindOf(event: Extract<SessionEvent, { type: "turn_end" }>): TurnFailureKind | undefined {
+  if (event.status !== "errored") return undefined;
+  return event.error?.code === FAIL_AUTH ? "fail-auth" : "other";
+}
+
+/**
+ * What the opening transcript says about the turn the session last ran. A failure this mount
+ * watched is named; a known outcome supersedes it and leaves nothing to say; and a session
+ * whose last outcome is unknown says so only when a user message is what stands unanswered
+ * and the host has no stronger evidence of its own to offer.
+ */
+function lastTurnEntries(input: {
+  readonly history: ChatHistory;
+  readonly memory: TurnMemory | undefined;
+  readonly noticed: boolean;
+}): readonly TranscriptEntry[] {
+  if (input.memory?.kind === "failure") return [failureEntry(input.memory.failure)];
+  if (input.memory !== undefined || input.noticed) return [];
+  return lastTurnUnanswered(input.history) ? [{ kind: "notice", text: UNANSWERED_TEXT }] : [];
+}
+
+export function sessionTranscript(host: ChatHost, memory?: TurnMemory): readonly TranscriptEntry[] {
+  const history = host.history?.() ?? { messages: [] };
+  const replayed = replayHistory(history);
   const rows = [welcomeEntry(host), ...replayed];
   if (replayed.length > 0) {
     const { meta, sessionId } = host.current();
     rows.push({ kind: "notice", text: `resumed ${sessionTitleText(meta.title, sessionId)}` });
   }
+  rows.push(...lastTurnEntries({ history, memory, noticed: host.notice() !== undefined }));
   return rows;
 }
 

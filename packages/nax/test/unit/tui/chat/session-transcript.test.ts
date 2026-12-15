@@ -1,12 +1,32 @@
 /**
- * The welcome row's resource counts: one per name, the rows `/` lists and `/help` counts,
- * not every package's copy of a shadowed command or skill.
+ * The opening rows: the welcome row's resource counts — one per name, the rows `/` lists and
+ * `/help` counts, not every package's copy of a shadowed command or skill — and the failure
+ * evidence US-006 reads off a turn end.
  */
 
 import { describe, expect, test } from "bun:test";
+import type { SessionEvent, TurnEndStatus } from "@nathapp/nax-agent";
 import type { ChatMcpState } from "@/chat";
 import { buildResourceCatalog, type ResourcePackage } from "@/resources";
-import { welcomeEntry } from "@/tui/chat/session-transcript";
+import { failureEntry, failureKindOf, welcomeEntry } from "@/tui/chat/session-transcript";
+
+type TurnEnd = Extract<SessionEvent, { type: "turn_end" }>;
+
+/** A top-level turn end, as the stream reports it. */
+function turnEnd(status: TurnEndStatus, error?: { readonly code: string; readonly message: string }): TurnEnd {
+  return {
+    type: "turn_end",
+    sessionId: "s1",
+    turnId: "t1",
+    at: "now",
+    metadata: {},
+    status,
+    output: "",
+    usage: { inputTokens: 0, outputTokens: 0 },
+    costUsd: 0,
+    ...(error === undefined ? {} : { error }),
+  };
+}
 
 const ORIGIN = { kind: "claude-project" } as const;
 
@@ -80,5 +100,37 @@ describe("welcomeEntry", () => {
       ],
     } satisfies ChatMcpState;
     expect(welcomeEntry({ mcp })).toMatchObject({ mcpServers: 3, mcpNotLocked: 2, mcpWithheld: 1 });
+  });
+});
+
+describe("failureKindOf", () => {
+  test("names fail-auth as its own kind", () => {
+    expect(failureKindOf(turnEnd("errored", { code: "fail-auth", message: "401" }))).toBe("fail-auth");
+  });
+
+  test.each([
+    ["another provider code", turnEnd("errored", { code: "provider_error", message: "boom" })],
+    ["a turn that did not fail", turnEnd("completed")],
+    ["a cancelled turn", turnEnd("cancelled")],
+  ])("%s is not a fail-auth failure", (_name, event) => {
+    expect(failureKindOf(event)).not.toBe("fail-auth");
+  });
+
+  test("an errored turn with no error object is still a failure", () => {
+    expect(failureKindOf(turnEnd("errored"))).toBe("other");
+  });
+
+  test.each(["completed", "cancelled", "timed_out", "interrupted"] as const)("a %s turn did not fail", (status) => {
+    expect(failureKindOf(turnEnd(status))).toBeUndefined();
+  });
+});
+
+describe("failureEntry", () => {
+  test("names the model command for a fail-auth error", () => {
+    expect(failureEntry("fail-auth")).toEqual({ kind: "error", text: "Auth failed · /model" });
+  });
+
+  test("names the edit command for any other error", () => {
+    expect(failureEntry("other")).toEqual({ kind: "error", text: "Turn failed · Up to edit" });
   });
 });
