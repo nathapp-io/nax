@@ -1422,6 +1422,11 @@ export function ChatApp({
 
   /** Publish edits and claim the menus together, before the next batched key or render. */
   function changeDraft(next: InputDraft): void {
+    // A changed line ends the idle ctrl-c's discard gesture, arm and all: a draft edited back to
+    // its old text is a new draft, so the press after it offers the warning afresh rather than
+    // closing on one the user already moved past. A cursor move publishes the same text and is
+    // no edit — the warning a press armed over the line stands until the line itself changes.
+    if (next.editor.text !== editorRef.current.text) keys.disarmDraftExit();
     // The image hook reads this instead of a rendered draft: a read that lands after an
     // `await` inserts into the text as it stands then, not as it stood at the key press.
     editorRef.current = next.editor;

@@ -21,6 +21,8 @@ const ESCAPE = "\x1b";
 const CTRL_C = "\x03";
 const CTRL_V = "\x16";
 const RETURN = "\r";
+const BACKSPACE = "\x7f";
+const LEFT = "\x1b[D";
 
 /** What the footer says while an idle ctrl-c is waiting for its second press. */
 const DISCARD_HINT = "Ctrl+C again to discard";
@@ -347,6 +349,42 @@ describe("ChatApp disarmature", () => {
     expect(ui.frame()).not.toContain(DISCARD_HINT);
     now = 500;
     ui.press(CTRL_C);
+    expect(ui.close).not.toHaveBeenCalled();
+    expect(ui.frame()).toContain(DISCARD_HINT);
+    now = 1_000;
+    ui.press(CTRL_C);
+    await ui.flush();
+    expect(ui.close).toHaveBeenCalledTimes(1);
+  });
+
+  test("AC-4 moving the cursor is no edit and leaves the armed warning standing", async () => {
+    let now = 0;
+    _chatKeyDeps.now = () => now;
+    const ui = await drafting("draft");
+    ui.press(CTRL_C);
+    ui.press(LEFT);
+    expect(ui.frame()).toContain(DISCARD_HINT);
+    now = 1_000;
+    ui.press(CTRL_C);
+    await ui.flush();
+    expect(ui.close).toHaveBeenCalledTimes(1);
+  });
+
+  test("AC-7 editing the armed draft and typing it back still starts a new warning", async () => {
+    let now = 0;
+    _chatKeyDeps.now = () => now;
+    const ui = await drafting("draft");
+    ui.press(CTRL_C);
+    expect(ui.frame()).toContain(DISCARD_HINT);
+    // Away and back to the very same text: the gesture was ended by the edit, so the draft that
+    // stands now is not the one the warning was earned on.
+    ui.type("!");
+    ui.press(BACKSPACE);
+    expect(ui.frame()).toContain("> draft");
+    expect(ui.frame()).not.toContain(DISCARD_HINT);
+    now = 500;
+    ui.press(CTRL_C);
+    await ui.flush();
     expect(ui.close).not.toHaveBeenCalled();
     expect(ui.frame()).toContain(DISCARD_HINT);
     now = 1_000;

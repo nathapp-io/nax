@@ -85,6 +85,12 @@ export function useChatKeys({
    */
   draftExitArmed(): boolean;
   /**
+   * End the idle discard gesture now. The screen calls this on every edit of the prompt, so
+   * an arm the user has already moved past cannot come back by typing a character and deleting
+   * it again: the same text is not the same draft.
+   */
+  disarmDraftExit(): void;
+  /**
    * The mode a shift+tab pressed during the running turn will apply when it ends, or undefined
    * when no mode switch waits — including when the one waiting is the mode the session already
    * has, which the footer must draw exactly as it draws the mode today. Read from the queue
@@ -144,7 +150,12 @@ export function useChatKeys({
     return armedAt !== undefined && _chatKeyDeps.now() - armedAt < DOUBLE_INTERRUPT_MS;
   }
 
-  /** End the idle discard gesture: the press that spends it, an escape, or a turn boundary. */
+  /**
+   * End the idle discard gesture: the press that spends it, an edit of the draft, an escape,
+   * a close, or a turn boundary. The arm itself goes, not just its visibility — an edited draft
+   * typed back to its old text is a new draft, and must not revive a warning the user moved on
+   * from (the next ctrl-c arms a fresh one instead).
+   */
   function disarmDraftExit(): void {
     draftExit.current = undefined;
     clearTimer(discardExpiry);
@@ -311,6 +322,7 @@ export function useChatKeys({
     close,
     quitArmed,
     draftExitArmed,
+    disarmDraftExit,
     queuedMode,
     canControl,
     runControl,
