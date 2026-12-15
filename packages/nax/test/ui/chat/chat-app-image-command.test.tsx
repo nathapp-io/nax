@@ -276,8 +276,9 @@ describe("/image in the command surfaces", () => {
     await ui.resize(80, 40);
     await ui.submit("/help");
     expect(ui.frame(), "/help lists /image directly after /plugins").toContain(
-      // Each label is padded to nine columns and the description follows two spaces later.
-      "/plugins   List plugins and what they provide\n  /image     Attach an image to the next message",
+      // Each label is padded to nine columns, the description follows two spaces later and
+      // the row ends with what Return does with it (US-005).
+      "/plugins   List plugins and what they provide · Enter runs\n  /image     Attach an image to the next message · Enter runs",
     );
   });
 

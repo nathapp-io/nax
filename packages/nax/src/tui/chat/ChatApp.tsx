@@ -469,6 +469,13 @@ export function ChatApp({
     runCommand: (name) => {
       void submit(`/${name}`, false);
     },
+    // The overlay's two disruptive rows do not run their command (US-005): `/clear` and `/quit`
+    // are only written into the prompt, so the Return that clears the conversation or closes the
+    // host is one the user submits — and it then takes the typed line's own path, the host's
+    // close confirmation included.
+    stageCommand: (line) => {
+      inputHandle.current?.complete(line);
+    },
     copy: onCopy,
   });
   /** A turn is in flight from the send until its stream settles — the footer's busy rule. */

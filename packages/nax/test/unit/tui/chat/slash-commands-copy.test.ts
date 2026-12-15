@@ -54,9 +54,11 @@ async function run(line: string, model = "openai/gpt-6") {
 }
 
 describe("/copy", () => {
-  test("is a listed built-in with a description", () => {
+  test("is a listed built-in whose description names the optional response index", () => {
     expect(COMMANDS).toContain("copy");
-    expect(COMMAND_DESCRIPTIONS.copy).toBe("Copy a response to the clipboard");
+    // US-005: the Help row and the slash menu both read this line, so it says what the number
+    // after `/copy` counts — and which number is the latest response.
+    expect(COMMAND_DESCRIPTIONS.copy).toBe("Copy a response; optional N (1 = latest)");
   });
 
   test("no argument copies the latest response", async () => {

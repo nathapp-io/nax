@@ -42,7 +42,7 @@ const MODE_TITLE = "Permission mode";
 /** The placeholder an idle prompt draws: the screen's proof that the input is back. */
 const INPUT_PLACEHOLDER = 'Try "explain how nax run picks a model" · / for commands';
 /** The overlay's last row: `up` padded to thirteen key columns, two spaces, then its action. */
-const LAST_KEYBOARD_ROW = `up${" ".repeat(13)}edit queued messages (empty prompt)`;
+const LAST_KEYBOARD_ROW = `up${" ".repeat(13)}edit queued messages, then history recall (empty prompt)`;
 /** The overlay's rows in list order, so a case can say which row the pointer should be on. */
 const HELP_ENTRIES = helpPickerModel({}).entries;
 

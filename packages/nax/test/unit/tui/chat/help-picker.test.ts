@@ -14,7 +14,7 @@
 import { describe, expect, test } from "bun:test";
 import { type ChatHost, type ChatHostState, createChatAskController } from "@/chat";
 import { buildResourceCatalog, type ResourcePackage } from "@/resources";
-import { helpPickerModel, helpSummary } from "@/tui/chat/help-picker";
+import { helpPickerModel, helpSummary, stagesFromHelp } from "@/tui/chat/help-picker";
 import { CHAT_KEYS } from "@/tui/chat/help-text";
 import { pickerLayout, pickerModel, pickerRows } from "@/tui/chat/Picker";
 import { COMMAND_DESCRIPTIONS, COMMANDS, runSlashCommand } from "@/tui/chat/slash-commands";
@@ -51,6 +51,18 @@ const ORIGIN = { kind: "claude-project" } as const;
 /** A command row's label: its slash name, padded to the one width every row shares. */
 function paddedLabel(name: string): string {
   return `/${name}`.padEnd(LABEL_COLUMNS);
+}
+
+/** The built-ins whose Help row stages the command instead of running it (US-005). */
+const STAGED = new Set(["clear", "quit"]);
+
+/**
+ * What a built-in's Help row draws after its label: the description the slash menu gives it,
+ * then what Return does with the row — run the command, or stage its line into the prompt.
+ */
+function helpDetail(name: (typeof COMMANDS)[number]): string {
+  const hint = STAGED.has(name) ? "Enter stages" : "Enter runs";
+  return `${COMMAND_DESCRIPTIONS[name]} · ${hint}`;
 }
 
 function stateOf(model: string): ChatHostState {
@@ -166,9 +178,9 @@ describe("helpPickerModel", () => {
     );
   });
 
-  test("AC-7 each built-in's detail is its description", () => {
+  test("AC-7 each built-in's detail is its description, then what Return does with it", () => {
     expect(model.entries.slice(0, COMMANDS.length).map((entry) => entry.detail)).toEqual(
-      COMMANDS.map((name) => COMMAND_DESCRIPTIONS[name]),
+      COMMANDS.map((name) => helpDetail(name)),
     );
   });
 
@@ -207,6 +219,26 @@ describe("helpPickerModel", () => {
   test("the entries are the built-ins, the heading and the fifteen keyboard rows", () => {
     expect(model.entries).toHaveLength(COMMANDS.length + 1 + CHAT_KEYS.length);
     expect(model.entries).toHaveLength(35);
+  });
+});
+
+describe("what a Help row's Return does (US-005)", () => {
+  test("AC-3 only /clear and /quit stage their command instead of running it", () => {
+    expect(COMMANDS.filter((name) => stagesFromHelp(name))).toEqual(["clear", "quit"]);
+  });
+
+  test("AC-1 an ordinary built-in runs on Return", () => {
+    for (const name of COMMANDS.filter((entry) => !STAGED.has(entry))) {
+      expect(stagesFromHelp(name)).toBe(false);
+    }
+  });
+
+  test("AC-1 AC-3 each row advertises the one thing its Return does", () => {
+    const entries = helpPickerModel({}).entries.slice(0, COMMANDS.length);
+    for (const [at, name] of COMMANDS.entries()) {
+      const detail = entries[at]?.detail ?? "";
+      expect(detail.endsWith(STAGED.has(name) ? " · Enter stages" : " · Enter runs")).toBe(true);
+    }
   });
 });
 
@@ -256,8 +288,8 @@ describe("the help overlay's rows in the picker", () => {
     expect(rows).toHaveLength(COMMANDS.length);
     for (const [at, name] of COMMANDS.entries()) {
       const row = rows[at] ?? "";
-      expect(row.slice(DETAIL_COLUMN)).toBe(COMMAND_DESCRIPTIONS[name]);
-      expect(row.indexOf(COMMAND_DESCRIPTIONS[name])).toBe(DETAIL_COLUMN);
+      expect(row.slice(DETAIL_COLUMN)).toBe(helpDetail(name));
+      expect(row.indexOf(helpDetail(name))).toBe(DETAIL_COLUMN);
     }
     // The pointer's two columns hold the selected first row and a blank for every other one, so
     // the label starts at the same column whatever the pointer draws.
@@ -289,7 +321,7 @@ describe("the help overlay's rows in the picker", () => {
       // A keyboard entry carries no detail, so it never widens `labelColumns`: the built-ins'
       // descriptions sit at the column they sat at before the keys were padded.
       expect(displayWidth(row.slice(0, DETAIL_COLUMN))).toBe(DETAIL_COLUMN);
-      expect(row.slice(DETAIL_COLUMN)).toBe(COMMAND_DESCRIPTIONS[name]);
+      expect(row.slice(DETAIL_COLUMN)).toBe(helpDetail(name));
     }
   });
 

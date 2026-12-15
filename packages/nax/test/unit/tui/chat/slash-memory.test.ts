@@ -310,14 +310,15 @@ describe("runSlashCommand for /memory compact", () => {
 describe("runSlashCommand for /help with the memory built-in", () => {
   test("AC-21 inserts only the memory row, between jobs and quit", () => {
     // The rows the overlay draws, in order: `/memory` sits between `/jobs` and `/quit`, with
-    // its own description, and no other row moved.
+    // its own description, and no other row moved. Each row ends with what its Return does —
+    // `/quit`'s stages its line into the prompt (US-005), the other two run at once.
     const entries = helpPickerModel({}).entries;
     const jobs = entries.findIndex((entry) => entry.value === "jobs");
     expect(jobs).toBeGreaterThanOrEqual(0);
     expect(entries.slice(jobs, jobs + 3).map((entry) => [entry.value, entry.detail])).toEqual([
-      ["jobs", "Show nax jobs and background tasks"],
-      ["memory", "Show memory notes and sync status"],
-      ["quit", "Quit nax chat"],
+      ["jobs", "Show nax jobs and background tasks · Enter runs"],
+      ["memory", "Show memory notes and sync status · Enter runs"],
+      ["quit", "Quit nax chat · Enter stages"],
     ]);
   });
 });

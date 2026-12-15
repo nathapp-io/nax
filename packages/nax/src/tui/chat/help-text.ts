@@ -19,14 +19,14 @@ export const CHAT_KEYS: readonly KeyHelp[] = [
   { key: "home/end", action: "top / latest" },
   { key: "ctrl+o", action: "expand/collapse details" },
   { key: "ctrl+g", action: "jobs" },
-  { key: "shift+tab", action: "cycle mode" },
+  { key: "shift+tab", action: "cycle mode (full needs a second press to confirm)" },
   { key: "ctrl+t", action: "cycle reasoning effort" },
   { key: "ctrl+v", action: "paste image" },
   { key: "esc", action: "close overlay or interrupt turn" },
   { key: "ctrl+b", action: "move the running command to the background (twice in tmux)" },
-  { key: "ctrl+c", action: "quit when idle; interrupt when running (again to quit)" },
+  { key: "ctrl+c", action: "interrupt when running; idle, twice to discard a draft or quit" },
   { key: "ctrl+s", action: "steer the running turn (or interrupt and send)" },
-  { key: "up", action: "edit queued messages (empty prompt)" },
+  { key: "up", action: "edit queued messages, then history recall (empty prompt)" },
 ];
 
 /**

@@ -29,6 +29,25 @@ import { catalogMenuEntries } from "./slash-menu";
 /** The overlay's title, drawn by the picker's own frame. */
 export const HELP_TITLE = "Help";
 
+/** What Return does on a command row the overlay runs at once (US-005). */
+const HELP_RUN_HINT = "Enter runs";
+
+/** What Return does on a command row the overlay stages into the prompt instead (US-005). */
+const HELP_STAGE_HINT = "Enter stages";
+
+/**
+ * The built-ins whose Help row stages the command rather than running it (US-005): `/clear`
+ * and `/quit` both end the session the user is reading about, so a Return on either one only
+ * puts the line in the prompt. The Return that submits it is then the typed command, and it
+ * takes the ordinary path — close confirmation included.
+ */
+const STAGED_COMMANDS: ReadonlySet<string> = new Set(["clear", "quit"]);
+
+/** Whether Return on the Help row naming `name` stages the command instead of running it. */
+export function stagesFromHelp(name: string): boolean {
+  return STAGED_COMMANDS.has(name);
+}
+
 /** The slash every command row's label starts with. */
 const SLASH = "/";
 
@@ -50,14 +69,16 @@ const KEYBOARD_HEADING = CHAT_KEYBOARD_HELP.split("\n")[0] ?? "";
 
 /**
  * One row per built-in, in `COMMANDS` order: its slash name as the value a choice names, the
- * padded label, and the description the slash menu gives it. Nothing here names a catalog
- * command or skill — `/help` points at `/` search and `/skills` instead.
+ * padded label, and the description the slash menu gives it — followed by what Return does
+ * with the row, which is what tells a row that runs at once from one that only stages its
+ * command into the prompt (US-005). Nothing here names a catalog command or skill — `/help`
+ * points at `/` search and `/skills` instead.
  */
 function builtinEntries(): readonly PickerEntry[] {
   return COMMANDS.map((name) => ({
     value: name,
     label: `${SLASH}${name}`.padEnd(BUILTIN_LABEL_COLUMNS),
-    detail: COMMAND_DESCRIPTIONS[name],
+    detail: `${COMMAND_DESCRIPTIONS[name]} · ${stagesFromHelp(name) ? HELP_STAGE_HINT : HELP_RUN_HINT}`,
   }));
 }
 

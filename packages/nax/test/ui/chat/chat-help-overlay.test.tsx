@@ -19,8 +19,8 @@ const ESCAPE = "\x1b";
 const DOWN = "\x1b[B";
 const POINTER = "❯";
 const ORIGIN = { kind: "claude-project" } as const;
-/** The row `/help` draws for itself: its label padded to nine columns, then its description. */
-const HELP_ROW = `${POINTER} /help      Show commands and skills`;
+/** The row `/help` draws for itself: its padded label, its description, and what Return does. */
+const HELP_ROW = `${POINTER} /help      Show commands and skills · Enter runs`;
 /** The placeholder an idle prompt draws: the screen's proof that the input is back. */
 const INPUT_PLACEHOLDER = 'Try "explain how nax run picks a model" · / for commands';
 /** The hint the footer promises while the overlay is open. */
