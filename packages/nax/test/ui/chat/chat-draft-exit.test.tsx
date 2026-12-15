@@ -419,6 +419,25 @@ describe("ChatApp idle ctrl-c without a draft", () => {
     expect(ui.close).toHaveBeenCalledTimes(1);
     expect(ui.frame()).not.toContain(DISCARD_HINT);
   });
+
+  test("AC-9 emptying the draft ends the guard so the next ctrl-c closes on one press", async () => {
+    const now = 0;
+    _chatKeyDeps.now = () => now;
+    const ui = await drafting("draft");
+    // The guard first: the press that protects the draft arms its warning, and no press that
+    // reaches the close path could have shown it.
+    ui.press(CTRL_C);
+    expect(ui.close).not.toHaveBeenCalled();
+    expect(ui.frame()).toContain(DISCARD_HINT);
+    // Deleting the text leaves nothing unsent, so the very next press is the close path again.
+    for (let index = 0; index < "draft".length; index++) ui.press(BACKSPACE);
+    expect(ui.frame()).not.toContain("> draft");
+    expect(ui.frame()).not.toContain(DISCARD_HINT);
+    ui.press(CTRL_C);
+    await ui.flush();
+    expect(ui.close).toHaveBeenCalledTimes(1);
+    expect(ui.frame()).not.toContain(DISCARD_HINT);
+  });
 });
 
 describe("ChatApp ctrl-c during a running turn", () => {
