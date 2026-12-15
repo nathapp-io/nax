@@ -7,6 +7,7 @@
  */
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import type { SessionEvent, SessionEventBody } from "@nathapp/nax-agent";
+import { assertDefined } from "@test/helpers";
 import { cleanup, render } from "ink-testing-library";
 import { act } from "react";
 import { type ChatHistory, type ChatHost, type ChatHostState, createChatAskController } from "@/chat";
@@ -80,7 +81,9 @@ interface MountOptions {
 async function mount(options: MountOptions = {}) {
   const seeds = options.sessions ?? [{ id: "s1", title: "first session", history: NO_HISTORY }];
   const store = new Map(seeds.map((seed) => [seed.id, seed]));
-  let openId = (seeds[0] as SessionSeed).id;
+  const opening = seeds[0];
+  assertDefined(opening, "the harness's first session");
+  let openId = opening.id;
   const seed = (): SessionSeed => {
     const found = store.get(openId);
     if (found === undefined) throw new Error(`no session ${openId} in the harness store`);
