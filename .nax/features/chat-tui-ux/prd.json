@@ -3,7 +3,7 @@
   "feature": "chat-tui-ux",
   "branchName": "feat/chat-tui-ux",
   "createdAt": "2026-12-15T03:42:23.920Z",
-  "updatedAt": "2026-12-15T04:37:29.297Z",
+  "updatedAt": "2026-12-15T05:06:53.384Z",
   "userStories": [
     {
       "id": "US-001",
@@ -89,14 +89,17 @@
         "lifecycle"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Add a bounded draft-discard arm to existing key, composer and footer state while reusing close confirmation; session close behavior retains the strict session TDD override."
+        "reasoning": "Add a bounded draft-discard arm to existing key, composer and footer state while reusing close confirmation; session close behavior retains the strict session TDD override.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/ChatApp.tsx",
@@ -109,7 +112,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "baf031a5d8b7c4b9bd187ecfcafcd6405021358e"
     },
     {
       "id": "US-003",
