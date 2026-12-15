@@ -11,6 +11,7 @@ import { assertDefined } from "@test/helpers";
 import { cleanup, render } from "ink-testing-library";
 import { act } from "react";
 import { type ChatHistory, type ChatHost, type ChatHostState, createChatAskController } from "@/chat";
+import { ACP_FRESH_SESSION_NOTICE, ACP_HANDOFF_TRIMMED_NOTICE } from "@/chat/acp";
 import { ChatApp } from "@/tui/chat";
 
 const RETURN = "\r";
@@ -344,6 +345,22 @@ describe("US-006 a resumed session", () => {
     await ui.settle();
     expect(ui.rows().join("\n")).not.toContain("No reply recorded");
     expect(ui.rows().join("\n")).toContain(INTERRUPTED_NOTICE);
+  });
+
+  test.each([
+    ["an ACP fresh-session fallback", ACP_FRESH_SESSION_NOTICE("Claude")],
+    ["a capped ACP handoff", ACP_HANDOFF_TRIMMED_NOTICE("Claude", 3)],
+  ] as const)("AC-7 AC-8 an unanswered session carrying %s still says no reply was recorded", async (_name, notice) => {
+    const ui = await mount({
+      columns: 160,
+      rows: 40,
+      sessions: [{ id: "s1", title: "first session", history: UNANSWERED, notice }],
+    });
+    await ui.settle();
+    // The notice says how the session was opened; it says nothing about the turn, so it neither
+    // stands in for the outcome nor silences the fallback.
+    expect(ui.rows().join("\n")).toContain(notice);
+    expect(transcriptHas(ui.rows(), UNANSWERED_ROW)).toBe(true);
   });
 
   test("AC-9 an empty history draws the welcome and no unanswered row", async () => {

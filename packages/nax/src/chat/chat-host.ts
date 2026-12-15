@@ -30,6 +30,7 @@ import { type ChatLedger, createChatLedger } from "./chat-ledger";
 import { withheldReasonOf } from "./chat-mcp-withheld";
 import type { ChatMode } from "./chat-mode";
 import { tierModels } from "./chat-models";
+import { CHAT_INTERRUPTED_NOTICE } from "./chat-notices";
 import { createCloseConfirmIfOwned } from "./close-confirm";
 import { type ContextWindowCache, createContextWindowCache } from "./context-window-cache";
 import { createHostMemory, type HostMemory } from "./host-memory";
@@ -368,10 +369,7 @@ class NativeChatHost implements ChatHost {
     }
     await this.jobs?.attach();
     const resumed = this.requireHandle();
-    this.resumeNotice =
-      resumed.session.lastTurn?.status === "interrupted"
-        ? "The last turn was interrupted. Send a message to continue it."
-        : undefined;
+    this.resumeNotice = resumed.session.lastTurn?.status === "interrupted" ? CHAT_INTERRUPTED_NOTICE : undefined;
     await this.contextWindows.prime(resumed.meta.model);
     await this.recents?.recordOpen(resumed.meta.model);
   }

@@ -3,12 +3,14 @@
  *
  * US-006: opening a session again says what became of the turn it last ran. A failure this
  * mount watched is named by its own row, and a session whose final user message nothing
- * answered says so once — unless the host's own notice (the interruption it recorded) already
- * explains the turn. Only the last top-level outcome is remembered, and nothing here decides
- * to send anything: the recovered turn is the user's to edit or resend.
+ * answered says so once — unless the host recorded the interruption itself, which is the one
+ * notice that speaks for the turn. A notice about how the session was opened (a fresh ACP
+ * fallback, a capped handoff) says nothing about the turn and stays out of that decision.
+ * Only the last top-level outcome is remembered, and nothing here decides to send anything:
+ * the recovered turn is the user's to edit or resend.
  */
 import type { SessionEvent } from "@nathapp/nax-agent";
-import { type ChatHistory, type ChatHost, sessionTitleText } from "@/chat";
+import { type ChatHistory, type ChatHost, isOutcomeNotice, sessionTitleText } from "@/chat";
 import type { McpServerEvent } from "@/mcp";
 import { lastTurnUnanswered, replayHistory } from "./history-replay";
 import { catalogMenuEntries } from "./slash-menu";
@@ -81,15 +83,16 @@ export function failureKindOf(event: Extract<SessionEvent, { type: "turn_end" }>
  * What the opening transcript says about the turn the session last ran. A failure this mount
  * watched is named; a known outcome supersedes it and leaves nothing to say; and a session
  * whose last outcome is unknown says so only when a user message is what stands unanswered
- * and the host has no stronger evidence of its own to offer.
+ * and the host recorded nothing about that turn — see `isOutcomeNotice` for what counts.
  */
 function lastTurnEntries(input: {
   readonly history: ChatHistory;
   readonly memory: TurnMemory | undefined;
-  readonly noticed: boolean;
+  /** The host's own notice records how the last turn ended, so it explains the turn itself. */
+  readonly outcomeRecorded: boolean;
 }): readonly TranscriptEntry[] {
   if (input.memory?.kind === "failure") return [failureEntry(input.memory.failure)];
-  if (input.memory !== undefined || input.noticed) return [];
+  if (input.memory !== undefined || input.outcomeRecorded) return [];
   return lastTurnUnanswered(input.history) ? [{ kind: "notice", text: UNANSWERED_TEXT }] : [];
 }
 
@@ -101,7 +104,7 @@ export function sessionTranscript(host: ChatHost, memory?: TurnMemory): readonly
     const { meta, sessionId } = host.current();
     rows.push({ kind: "notice", text: `resumed ${sessionTitleText(meta.title, sessionId)}` });
   }
-  rows.push(...lastTurnEntries({ history, memory, noticed: host.notice() !== undefined }));
+  rows.push(...lastTurnEntries({ history, memory, outcomeRecorded: isOutcomeNotice(host.notice()) }));
   return rows;
 }
 
