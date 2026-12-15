@@ -3,7 +3,7 @@
   "feature": "chat-tui-ux",
   "branchName": "feat/chat-tui-ux",
   "createdAt": "2026-12-15T03:42:23.920Z",
-  "updatedAt": "2026-12-15T06:46:44.327Z",
+  "updatedAt": "2026-12-15T07:18:08.178Z",
   "userStories": [
     {
       "id": "US-001",
@@ -431,14 +431,17 @@
       "dependencies": [
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Extend existing model deduplication and reuse model-query editing for features with filter-before-cap semantics; current picker generations, dispatch and viewport already provide the required integration."
+        "reasoning": "Extend existing model deduplication and reuse model-query editing for features with filter-before-cap semantics; current picker generations, dispatch and viewport already provide the required integration.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/picker-model.ts",
@@ -457,7 +460,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "e0f49e1de399512fd1c3945c6722b8bfa86dbc8c"
     },
     {
       "id": "US-008",
