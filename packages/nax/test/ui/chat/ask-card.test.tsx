@@ -251,79 +251,172 @@ function advance(clock: ReturnType<typeof fakeClock>, ms: number): Promise<void>
   );
 }
 
+/** One web-exposure approval: the ask a session raises once it has read the web (US-006). */
+function webApproval(overrides: Partial<ChatApproval> = {}): ChatApproval {
+  return approval({ webExposure: true, webExposureRow: "unsandboxed", ...overrides });
+}
+
+/** Whether any drawn row carries the selection pointer. */
+function pointed(card: { rows: () => readonly string[] }): boolean {
+  return card.rows().some((row) => row.includes(THEME.glyphs.pointer));
+}
+
 describe("AskCard options and keys", () => {
-  test("AC-1 shows the first option behind the selection pointer", () => {
+  test("AC-1 a fresh ordinary approval shows no affirmative pointer", () => {
     const card = mountCard(approval());
-    expect(card.frame()).toContain("❯ 1. Yes");
+    // Every option is drawn, and the first is not the one behind the pointer.
+    expect(card.rows()).toContain("  1. Yes");
+    expect(pointed(card)).toBe(false);
   });
 
-  test("AC-2 downArrow then return chooses the session option", () => {
+  test("AC-2 return before any selection leaves the ordinary approval pending", () => {
     const card = mountCard(approval());
+    card.type(RETURN);
+    expect(card.resolve).not.toHaveBeenCalled();
+    expect(card.frame()).toContain("1. Yes");
+  });
+
+  test("AC-3 return before any selection leaves a web exposure approval pending", () => {
+    const card = mountCard(webApproval());
+    expect(card.frame()).toContain("web content read");
+    expect(pointed(card)).toBe(false);
+    card.type(RETURN);
+    expect(card.resolve).not.toHaveBeenCalled();
+    expect(card.frame()).toContain("1. Yes");
+  });
+
+  test("AC-5 downArrow from neutral then return grants allow_once", () => {
+    const card = mountCard(approval());
+    card.type(DOWN);
+    card.type(RETURN);
+    expect(card.resolve).toHaveBeenCalledWith("ask-1", "allow_once");
+  });
+
+  test("AC-6 upArrow from neutral then return denies the approval", () => {
+    const card = mountCard(approval());
+    card.type(UP);
+    card.type(RETURN);
+    expect(card.resolve).toHaveBeenCalledWith("ask-1", "deny");
+    expect(card.onDeclined).toHaveBeenCalledTimes(1);
+  });
+
+  test("AC-7 two downArrows then return grant allow_session when the ask may be remembered", () => {
+    const card = mountCard(approval());
+    card.type(DOWN);
     card.type(DOWN);
     card.type(RETURN);
     expect(card.resolve).toHaveBeenCalledWith("ask-1", "allow_session");
   });
 
-  test("AC-2 batched downArrow and return still choose the session option", () => {
+  test("AC-7 two batched downArrows and return still choose the session option", () => {
     const card = mountCard(approval());
-    card.typeBatch(DOWN, RETURN);
+    card.typeBatch(DOWN, DOWN, RETURN);
     expect(card.resolve).toHaveBeenCalledWith("ask-1", "allow_session");
     expect(card.frame()).toContain("❯ 2. Yes, and don't ask again for this in this session");
   });
 
+  test("a batched down arrow and return choose the option the batch moved to", () => {
+    const card = mountCard(approval());
+    card.typeBatch(DOWN, RETURN);
+    expect(card.resolve).toHaveBeenCalledWith("ask-1", "allow_once");
+    expect(card.frame()).toContain("❯ 1. Yes");
+  });
+
   test("batched navigation to No denies instead of authorizing the ask", () => {
     const card = mountCard(approval());
-    card.typeBatch(DOWN, DOWN, RETURN);
+    // Two of the four presses walk the pointer to the last option; the rest are clamped moves.
+    card.typeBatch(DOWN, DOWN, DOWN, DOWN, RETURN);
     expect(card.resolve).toHaveBeenCalledWith("ask-1", "deny");
     expect(card.onDeclined).toHaveBeenCalledTimes(1);
     // The pointer and the decision agree: the frame the batch left behind shows No selected.
     expect(card.frame()).toContain("❯ 3. No, tell nax what to do instead");
   });
 
-  test("AC-3 the number key chooses its own option", () => {
+  test("AC-8 escape on a neutral approval resolves deny", () => {
     const card = mountCard(approval());
-    card.type("1");
-    expect(card.resolve).toHaveBeenCalledWith("ask-1", "allow_once");
-  });
-
-  test("AC-4 escape chooses No", () => {
-    const card = mountCard(approval());
+    expect(pointed(card)).toBe(false);
     card.type(ESCAPE);
     expect(card.resolve).toHaveBeenCalledWith("ask-1", "deny");
   });
 
-  test("AC-4 escape reports the decline, so the screen can hint what to do instead", () => {
+  test("AC-9 the number key chooses its own option", () => {
+    const card = mountCard(approval());
+    expect(pointed(card)).toBe(false);
+    card.type("1");
+    expect(card.resolve).toHaveBeenCalledWith("ask-1", "allow_once");
+  });
+
+  test("AC-10 key a allows once", () => {
+    const card = mountCard(approval());
+    expect(pointed(card)).toBe(false);
+    card.type("a");
+    expect(card.resolve).toHaveBeenCalledWith("ask-1", "allow_once");
+  });
+
+  test("AC-11 key s leaves a non-rememberable approval pending", () => {
+    const card = mountCard(approval(), { canRemember: false });
+    expect(card.frame()).not.toContain("don't ask again");
+    card.type("s");
+    expect(card.resolve).not.toHaveBeenCalled();
+    // Still pending: the return that follows it chooses nothing either.
+    card.type(RETURN);
+    expect(card.resolve).not.toHaveBeenCalled();
+  });
+
+  test("AC-12 a replacement request ID starts neutral after the previous selection moved", () => {
+    const { controller, resolve } = fakeController(true);
+    const card = (ask: ChatPendingAsk): ReactElement => (
+      <AskCard
+        ask={ask}
+        model={askCardModel(ask, { canRemember: true, entries: NO_ENTRIES })}
+        controller={controller}
+        width={WIDTH}
+        budget={BUDGET}
+        theme={THEME}
+        answer={EMPTY_DRAFT}
+        onAnswerChange={() => {}}
+      />
+    );
+    const ui = render(card(approval()));
+    const rows = (): readonly string[] => (ui.lastFrame() ?? "").split("\n").map((row) => Bun.stripANSI(row).trimEnd());
+    const press = (key: string): void => {
+      act(() => {
+        ui.stdin.write(key);
+      });
+    };
+    press(DOWN);
+    expect(rows()).toContain("❯ 1. Yes");
+    // The same mounted card, handed the next ask: the pointer the first one moved is gone.
+    act(() => {
+      ui.rerender(card(approval({ requestId: "ask-2" })));
+    });
+    expect(rows().some((row) => row.includes(THEME.glyphs.pointer))).toBe(false);
+    press(RETURN);
+    expect(resolve).not.toHaveBeenCalled();
+    press(DOWN);
+    press(RETURN);
+    expect(resolve).toHaveBeenCalledWith("ask-2", "allow_once");
+  });
+
+  test("escape reports the decline, so the screen can hint what to do instead", () => {
     const card = mountCard(approval());
     card.type(ESCAPE);
     expect(card.onDeclined).toHaveBeenCalledTimes(1);
   });
 
-  test("AC-5 key a allows once", () => {
-    const card = mountCard(approval());
-    card.type("a");
-    expect(card.resolve).toHaveBeenCalledWith("ask-1", "allow_once");
-  });
-
-  test("AC-5 key d denies", () => {
+  test("key d denies", () => {
     const card = mountCard(approval());
     card.type("d");
     expect(card.resolve).toHaveBeenCalledWith("ask-1", "deny");
   });
 
-  test("AC-6 key s allows for the session when remembering is allowed", () => {
+  test("key s allows for the session when remembering is allowed", () => {
     const card = mountCard(approval());
     card.type("s");
     expect(card.resolve).toHaveBeenCalledWith("ask-1", "allow_session");
   });
 
-  test("AC-7 key s resolves nothing when remembering is not allowed", () => {
-    const card = mountCard(approval(), { canRemember: false });
-    expect(card.frame()).not.toContain("don't ask again");
-    card.type("s");
-    expect(card.resolve).not.toHaveBeenCalled();
-  });
-
-  test("AC-8 a ctrl letter resolves nothing", () => {
+  test("a ctrl letter resolves nothing", () => {
     const card = mountCard(approval());
     card.type(CTRL_A);
     expect(card.resolve).not.toHaveBeenCalled();
@@ -331,6 +424,9 @@ describe("AskCard options and keys", () => {
 
   test("up and down stay inside the option list", () => {
     const card = mountCard(approval());
+    // From neutral, three ups walk to the first option and stop there: nothing wraps around.
+    card.type(UP);
+    card.type(UP);
     card.type(UP);
     card.type(RETURN);
     expect(card.resolve).toHaveBeenCalledWith("ask-1", "allow_once");
@@ -338,7 +434,9 @@ describe("AskCard options and keys", () => {
 
   test("a shifted arrow leaves the selection to the viewport", () => {
     const card = mountCard(approval());
+    // The shifted press moves nothing, so the bare down that follows it lands on the first option.
     card.type(SHIFT_DOWN);
+    card.type(DOWN);
     card.type(RETURN);
     expect(card.resolve).toHaveBeenCalledWith("ask-1", "allow_once");
   });
@@ -635,6 +733,22 @@ describe("AskCard in the chat screen", () => {
     expect(screen.frame()).not.toContain("tell nax what to do instead");
     // The input's own hint is back: the session now holds a message, so it offers to continue.
     expect(screen.frame()).toContain(CONTINUE_HINT);
+  });
+
+  test("AC-4 a draft survives the return an approval steals between typing and sending", async () => {
+    const screen = mountScreen();
+    screen.press("draft");
+    screen.ask(approvalBody);
+    // The approval now owns the keyboard: the return that was meant for the draft answers
+    // nothing at all, and the draft behind the card is untouched.
+    screen.press(RETURN);
+    expect(screen.resolve).not.toHaveBeenCalled();
+    screen.press(DOWN);
+    screen.press(RETURN);
+    expect(screen.resolve).toHaveBeenCalledWith("ask-1", "allow_once");
+    expect(screen.frame()).toContain("> draft");
+    await screen.submit();
+    expect(screen.send).toHaveBeenCalledWith("draft", expect.any(Function));
   });
 
   test("AC-19 a draft typed before an ask is still there to send after it", async () => {

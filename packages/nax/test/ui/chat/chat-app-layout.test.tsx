@@ -644,8 +644,10 @@ describe("ChatApp pending ask layout", () => {
     expect(rowMatching(rows, /^Bash command +expires in 0:00$/)).toBeDefined();
     expect(rows).toContain("   npm test");
     expect(rows).toContain("   bun test --watch");
-    expect(rows).toContain("❯ 1. Yes");
+    // The approval opens neutral (US-004): every option is drawn, and none is behind the pointer.
+    expect(rows).toContain("  1. Yes");
     expect(rows).toContain("  2. Yes, and don't ask again for this in this session");
+    expect(rows.some((row) => row.includes("❯"))).toBe(false);
     expect(rows.at(-1)).toContain("⏵ guarded");
   });
 
