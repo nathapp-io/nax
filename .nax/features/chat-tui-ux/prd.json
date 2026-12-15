@@ -3,7 +3,7 @@
   "feature": "chat-tui-ux",
   "branchName": "feat/chat-tui-ux",
   "createdAt": "2026-12-15T03:42:23.920Z",
-  "updatedAt": "2026-12-15T05:40:24.075Z",
+  "updatedAt": "2026-12-15T05:58:24.163Z",
   "userStories": [
     {
       "id": "US-001",
@@ -239,14 +239,17 @@
         "keyboard"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Existing approval focus and rendering need a bounded state change, but access-control grant decisions require the strict security override."
+        "reasoning": "Existing approval focus and rendering need a bounded state change, but access-control grant decisions require the strict security override.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/AskCard.tsx",
@@ -268,7 +271,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "f97a1837deb1a573c2a158a190ba06329dfaa4f2"
     },
     {
       "id": "US-005",
