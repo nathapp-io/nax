@@ -446,6 +446,9 @@ export function ChatApp({
     refresh: update,
     onError: showError,
     onNotice: (text) => append({ kind: "notice", text }),
+    // The draft stays the screen's own: the hook asks what the composer holds at ctrl-c time
+    // (see `unsentDraft` below) rather than owning the text or the pictures.
+    unsentDraft: unsentDraftIdentity,
   });
   /** The picker a `picker` outcome opens (US-027): the list, and what its keys do. */
   const picker = useChatPicker({
@@ -597,6 +600,21 @@ export function ChatApp({
     notice: (text) => append({ kind: "notice", text }),
     active: () => targets.input,
   });
+
+  /**
+   * What the composer holds at this instant, as one identity — the prompt's text and the
+   * numbers of the pictures attached to it — or undefined when both are empty. It is read from
+   * the refs the input and the image hook write on every change, never from the rendered draft:
+   * a ctrl-c delivered in the same batch as the typing that filled or emptied the prompt must
+   * see the text that typing left, not the frame before it. The picture numbers are the draft's
+   * own identity — `attachToDraft` never reuses one — so an attach or a removal is a new draft.
+   */
+  function unsentDraftIdentity(): string | undefined {
+    const text = editorRef.current.text;
+    const images = imageAttach.current().images;
+    if (text === "" && images.length === 0) return undefined;
+    return `${text}\u0000${images.map((image) => image.number).join(",")}`;
+  }
 
   // Ctrl+o toggles detail; ctrl+v attaches a clipboard image; ctrl+s steers the running turn
   // (or interrupts it and sends the draft next); escape interrupts only when no bottom surface
@@ -1455,6 +1473,8 @@ export function ChatApp({
       copiedChars === undefined
         ? footerHint({
             quitArmed: keys.quitArmed(),
+            // The idle screen's warning that ctrl-c will discard the unsent draft.
+            discardArmed: keys.draftExitArmed(),
             clearArmed,
             busy: turnRunning,
             expanded,

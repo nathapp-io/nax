@@ -177,7 +177,16 @@ const SANDBOX_OFF = "sandbox off";
 const SANDBOX_UNAVAILABLE = "sandbox unavailable";
 
 /** The hints with text of their own; `copied` and `layer` compose theirs from a caller's value. */
-type FixedHint = "quit" | "clear" | "busy" | "queued" | "background" | "backgroundTmux" | "expanded" | "idle";
+type FixedHint =
+  | "quit"
+  | "discard"
+  | "clear"
+  | "busy"
+  | "queued"
+  | "background"
+  | "backgroundTmux"
+  | "expanded"
+  | "idle";
 
 /** The gesture the footer offers, in precedence order; only one is ever shown. */
 export type FooterHint = FixedHint | "copied" | "layer";
@@ -189,6 +198,7 @@ export type FooterHint = FixedHint | "copied" | "layer";
  */
 const HINT_PARTS: Readonly<Record<FixedHint, { readonly gesture: string; readonly extra?: string }>> = {
   quit: { gesture: "press ctrl-c again to quit" },
+  discard: { gesture: "Ctrl+C again to discard" }, // the idle screen's warning, over a draft.
   clear: { gesture: "esc again to clear" },
   busy: { gesture: "esc to interrupt" },
   queued: { gesture: "esc to interrupt", extra: "up to edit queued · ctrl+s to send now" },
@@ -206,7 +216,7 @@ export function hintSpans(
 ): { readonly gesture: Span; readonly extra?: Span } {
   const fixed = hint === "copied" || hint === "layer" ? undefined : HINT_PARTS[hint];
   const gestureText = fixed?.gesture ?? (hint === "copied" ? `copied ${copiedChars} chars` : layerHint);
-  const color: ChatColorToken = hint === "quit" ? "warning" : "muted";
+  const color: ChatColorToken = hint === "quit" || hint === "discard" ? "warning" : "muted";
   const gesture: Span = { text: gestureText, color };
   return fixed?.extra === undefined ? { gesture } : { gesture, extra: { text: fixed.extra, color } };
 }
@@ -283,7 +293,7 @@ function leftLine(input: {
   queuedMode?: ChatMode;
 }): StyledLine {
   const { state, hint, glyphs, copiedChars, layerHint, queuedMode } = input;
-  if (hint === "quit") return [hintSpan(hint)];
+  if (hint === "quit" || hint === "discard") return [hintSpan(hint)];
   const sandbox = sandboxSpan(state.sandbox);
   const gesture = hintSpan(hint, copiedChars, layerHint);
   const spans: Span[] = [modeSpan(state, glyphs, queuedMode), { text: SEPARATOR, color: "muted" }, gesture];

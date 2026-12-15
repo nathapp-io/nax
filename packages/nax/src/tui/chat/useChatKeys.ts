@@ -1,4 +1,4 @@
-import { useApp, useInput } from "ink";
+import { type Key, useApp, useInput } from "ink";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import {
   type ChatHost,
@@ -28,6 +28,15 @@ function clearTimer(handle: TimerRef): void {
   handle.current = undefined;
 }
 
+/**
+ * An idle ctrl-c that armed a discard: when it was pressed, and the draft it saw. The identity
+ * is what makes an edit — or a send, or a picture attached since — the end of that gesture.
+ */
+interface DraftExit {
+  readonly at: number;
+  readonly identity: string;
+}
+
 interface ChatKeysOptions {
   host: ChatHost;
   running: RefObject<boolean>;
@@ -41,9 +50,26 @@ interface ChatKeysOptions {
    * which it closes) and the key does nothing more.
    */
   takeCtrlC?: () => boolean;
+  /**
+   * The unsent draft standing in the composer at this keypress, as an identity — the prompt's
+   * text and the pictures attached to it — or undefined when the composer holds nothing. The
+   * screen supplies it rather than moving the draft here: read synchronously, because a key can
+   * be delivered in the same batch as the typing that filled or emptied the prompt, and the
+   * render before that batch is a frame behind.
+   */
+  unsentDraft?: () => string | undefined;
 }
 
-export function useChatKeys({ host, running, refresh, onError, onNotice, active, takeCtrlC }: ChatKeysOptions): {
+export function useChatKeys({
+  host,
+  running,
+  refresh,
+  onError,
+  onNotice,
+  active,
+  takeCtrlC,
+  unsentDraft,
+}: ChatKeysOptions): {
   locked: boolean;
   /**
    * True while a ctrl-c that cancelled a turn is still within the double-interrupt window:
@@ -51,6 +77,13 @@ export function useChatKeys({ host, running, refresh, onError, onNotice, active,
    * `refresh()` schedules, and again on the one its expiry schedules.
    */
   quitArmed(): boolean;
+  /**
+   * True while an idle ctrl-c is waiting for its second press to discard the unsent draft, so
+   * the footer can offer it. It reads the composer as it stands, not as it was drawn: the
+   * warning ends by itself as soon as the draft it was armed on changes, and when its window
+   * lapses. It is a window of its own — the running-turn quit above never arms it.
+   */
+  draftExitArmed(): boolean;
   /**
    * The mode a shift+tab pressed during the running turn will apply when it ends, or undefined
    * when no mode switch waits — including when the one waiting is the mode the session already
@@ -78,28 +111,73 @@ export function useChatKeys({ host, running, refresh, onError, onNotice, active,
   const switching = useRef<Promise<void> | undefined>(undefined);
   const closing = useRef(false);
   const confirming = useRef(false);
+  /** The idle discard waiting for its second press, and the expiry that redraws it away. */
+  const draftExit = useRef<DraftExit | undefined>(undefined);
+  const discardExpiry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [locked, setLocked] = useState(false);
 
   /**
-   * Arm the quit for `DOUBLE_INTERRUPT_MS` and redraw when it lapses, so the footer's hint
-   * disappears on its own — the window `quitArmed` reports is the one the ctrl-c handler
+   * Arm a window's expiry for `DOUBLE_INTERRUPT_MS` and redraw when it lapses, so the footer's
+   * hint disappears on its own — the window `quitArmed` reports is the one the ctrl-c handler
    * closes on. `setInterval` could not be stopped by a cleanup before its next tick, which
    * is why every timer in the chat screen is a `setTimeout` chain.
    */
-  function armQuit(): void {
-    clearTimer(quitExpiry);
-    quitExpiry.current = setTimeout(() => {
-      quitExpiry.current = undefined;
+  function armExpiry(expiry: TimerRef): void {
+    clearTimer(expiry);
+    expiry.current = setTimeout(() => {
+      expiry.current = undefined;
       refresh();
     }, DOUBLE_INTERRUPT_MS);
   }
 
   // A pending expiry must not outlive the screen.
-  useEffect(() => () => clearTimer(quitExpiry), []);
+  useEffect(
+    () => () => {
+      clearTimer(quitExpiry);
+      clearTimer(discardExpiry);
+    },
+    [],
+  );
 
   function quitArmed(): boolean {
     const armedAt = interruptedAt.current;
     return armedAt !== undefined && _chatKeyDeps.now() - armedAt < DOUBLE_INTERRUPT_MS;
+  }
+
+  /** End the idle discard gesture: the press that spends it, an escape, or a turn boundary. */
+  function disarmDraftExit(): void {
+    draftExit.current = undefined;
+    clearTimer(discardExpiry);
+  }
+
+  function draftExitArmed(): boolean {
+    const armed = draftExit.current;
+    if (armed === undefined) return false;
+    // The draft as it stands, not as it was drawn: an edit ends the gesture before it redraws.
+    return _chatKeyDeps.now() - armed.at < DOUBLE_INTERRUPT_MS && unsentDraft?.() === armed.identity;
+  }
+
+  /**
+   * An idle ctrl-c. With nothing unsent it is the close path the screen always had; with a
+   * draft standing it only arms the warning, and the second press on that same draft — within
+   * `DOUBLE_INTERRUPT_MS` and with nothing typed or attached since — is the one that closes.
+   * Anything else is a fresh warning, so a draft is never discarded by a press that was not
+   * offering it while the content stood as the user last saw it.
+   */
+  function idleCtrlC(now: number): void {
+    const pending = unsentDraft?.();
+    if (pending === undefined) {
+      void close();
+      return;
+    }
+    const armed = draftExit.current;
+    if (armed !== undefined && armed.identity === pending && now - armed.at < DOUBLE_INTERRUPT_MS) {
+      void close();
+      return;
+    }
+    draftExit.current = { at: now, identity: pending };
+    armExpiry(discardExpiry);
+    refresh();
   }
 
   /** The queued mode, unless none waits or the one waiting is the mode the session already has. */
@@ -151,11 +229,18 @@ export function useChatKeys({ host, running, refresh, onError, onNotice, active,
   }
   async function close(): Promise<void> {
     if (closing.current || confirming.current) return;
+    // The warning is spent by this close, whether it goes through or is refused: a later press
+    // starts a new one rather than closing on a gesture the user cannot see any more.
+    disarmDraftExit();
     if (host.confirmBeforeClose) {
       confirming.current = true;
       try {
         // Keep the ask card answerable: closing/locked are only set after confirmation.
-        if ((await host.confirmBeforeClose()) === false) return;
+        if ((await host.confirmBeforeClose()) === false) {
+          // The press that armed a warning spent it, so the footer must stop offering it.
+          refresh();
+          return;
+        }
       } catch (error) {
         onError(error);
         return;
@@ -181,44 +266,60 @@ export function useChatKeys({ host, running, refresh, onError, onNotice, active,
   function moveForeground(): void {
     if (!host.tasks?.moveForeground()) onNotice?.("no running command to move to the background");
   }
+  /**
+   * Ctrl-c, in its two windows: an idle screen guards the unsent draft (see `idleCtrlC`),
+   * while a running turn keeps the cancellation window it always had — the first press cancels
+   * the turn and the second, inside `DOUBLE_INTERRUPT_MS`, quits. The two are separate arms, so
+   * one never spends the other: a turn settled after a cancel leaves the next press to protect
+   * whatever is still unsent.
+   */
   function interrupt(): void {
     const now = _chatKeyDeps.now();
-    if (
-      !running.current ||
-      (interruptedAt.current !== undefined && now - interruptedAt.current <= DOUBLE_INTERRUPT_MS)
-    ) {
-      void close();
-    } else {
-      interruptedAt.current = now;
-      armQuit();
-      host.cancel();
-      refresh();
+    if (!running.current) {
+      idleCtrlC(now);
+      return;
     }
+    if (interruptedAt.current !== undefined && now - interruptedAt.current <= DOUBLE_INTERRUPT_MS) {
+      void close();
+      return;
+    }
+    interruptedAt.current = now;
+    armExpiry(quitExpiry);
+    host.cancel();
+    refresh();
+  }
+  /** The chords that act on the session — ctrl+b, ctrl+t, shift+tab — each behind `canControl`. */
+  function sessionChord(input: string, key: Key): void {
+    if (key.ctrl && input === "b" && canControl()) moveForeground();
+    else if (key.ctrl && input === "t" && canControl()) cycleModelEffort();
+    else if (key.shift && key.tab && !key.ctrl && !key.meta && canControl()) cycleMode();
   }
   useInput((input, key) => {
     if (closing.current) return;
     if (key.ctrl && input === "c") {
       if (takeCtrlC?.() !== true) interrupt();
-    } else if (active?.() === false) {
       return;
-    } else if (key.ctrl && input === "b" && canControl()) {
-      moveForeground();
-    } else if (key.ctrl && input === "t" && canControl()) {
-      cycleModelEffort();
-    } else if (key.shift && key.tab && !key.ctrl && !key.meta && canControl()) {
-      cycleMode();
     }
+    if (active?.() === false) return;
+    // An escape leaves the idle discard gesture behind however it is answered: the warning is
+    // spent, so the next ctrl-c offers it afresh rather than closing on a press it stopped showing.
+    if (key.escape) disarmDraftExit();
+    else sessionChord(input, key);
   });
   return {
     locked,
     close,
     quitArmed,
+    draftExitArmed,
     queuedMode,
     canControl,
     runControl,
     async finishTurn() {
+      // A turn boundary ends both gestures: the cancellation window, and any discard warning
+      // armed before the turn — what is still unsent afterwards is protected from a fresh press.
       interruptedAt.current = undefined;
       clearTimer(quitExpiry);
+      disarmDraftExit();
       const next = queued.current;
       queued.current = undefined;
       if (next !== undefined && !closing.current) await runControl(() => host.switchTo(next));
