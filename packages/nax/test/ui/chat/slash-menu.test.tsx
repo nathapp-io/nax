@@ -421,7 +421,7 @@ describe("SlashMenu completion and dismissal", () => {
 });
 
 describe("SlashMenu window", () => {
-  test("AC-10 eighteen matches draw ten rows on a 30-row terminal", async () => {
+  test("AC-10 nineteen matches draw ten rows on a 30-row terminal", async () => {
     const ui = await screen();
     ui.type("/");
     const rows = ui.rows();
@@ -440,7 +440,7 @@ describe("SlashMenu window", () => {
       "  /clear     Clear the conversation",
       "  /cost      Show session cost",
       "  /feature   Load a feature spec into the conversation",
-      "  … 9 more",
+      "  … 10 more",
     ]);
   });
 

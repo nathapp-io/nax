@@ -20,7 +20,7 @@ import { buildResourceCatalog, formatPluginsListing, formatSkillsListing } from 
 import { formatSessionsListing } from "./session-listing";
 
 /** The no-argument commands whose argument is chosen in a picker rather than typed. */
-export type PickerKind = "model" | "resume" | "mode" | "effort" | "jobs" | "help" | "feature";
+export type PickerKind = "model" | "resume" | "mode" | "effort" | "jobs" | "help" | "feature" | "copy";
 
 export type SlashOutcome =
   | { kind: "send"; message: string }
@@ -43,6 +43,12 @@ export type SlashOutcome =
    * the placeholder and the notices.
    */
   | { kind: "attach"; path?: string }
+  /**
+   * `/copy [N]` asks the screen to copy the response `back` turns ago (1 = latest). The screen
+   * owns the transcript, so it reads the response, and it opens the copy picker when the
+   * response holds code blocks.
+   */
+  | { kind: "copy"; back: number }
   /**
    * `/server:prompt` (US-008): a line naming one of an attached MCP server's prompts, cut into
    * the server before the first `:` and the prompt after it, with the typed argument line
@@ -84,6 +90,7 @@ export const COMMANDS = [
   "mcp",
   "agents",
   "compact",
+  "copy",
   "jobs",
   "memory",
   "quit",
@@ -108,6 +115,7 @@ export const COMMAND_DESCRIPTIONS = {
   mcp: "List MCP servers",
   agents: "List agents",
   compact: "Compact the conversation history",
+  copy: "Copy a response to the clipboard",
   jobs: "Show nax jobs and background tasks",
   memory: "Show memory notes and sync status",
   quit: "Quit nax chat",
@@ -312,6 +320,19 @@ function imageCommand(command: SlashCommand): SlashOutcome {
   return path === "" ? { kind: "attach" } : { kind: "attach", path };
 }
 
+const COPY_USAGE = "usage: /copy [N]  (1 = latest)";
+
+/** `/copy [N]`: one optional positive whole number, how many responses back; the screen copies. */
+function copyCommand(command: SlashCommand, show: (text: string) => void): SlashOutcome | undefined {
+  const [arg, ...extra] = command.args;
+  if (arg === undefined) return { kind: "copy", back: 1 };
+  if (extra.length > 0 || !/^[1-9]\d*$/.test(arg)) {
+    show(COPY_USAGE);
+    return;
+  }
+  return { kind: "copy", back: Number(arg) };
+}
+
 /**
  * The `/server:prompt` line `command` names, or undefined when it names none. The server is
  * everything before the FIRST `:` — so a prompt may itself hold one — and only a server the
@@ -423,6 +444,8 @@ export async function runSlashCommand(
       // The screen owns the compaction: it holds the turn slot while it runs, so a line typed
       // meanwhile queues, and it is the only place the result's tokens reach the footer.
       return { kind: "compact" };
+    case "copy":
+      return copyCommand(command, show);
     case "jobs":
       return jobsCommand({ host, show });
     case "memory":

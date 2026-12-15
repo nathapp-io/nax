@@ -12,6 +12,7 @@ import {
 } from "@/chat";
 import type { BackgroundTask } from "@/chat/background/task-types";
 import type { ChatJob } from "@/chat/jobs/job-types";
+import { COPY_TITLE, type CopyChoice, copyPickerModel } from "./copy-response";
 import { type FeatureRow, MAX_FEATURE_PICKER_ROWS } from "./feature-list";
 import { HELP_TITLE, helpPickerModel } from "./help-picker";
 import { oneLine } from "./layout-lines";
@@ -41,6 +42,7 @@ const TITLES = {
   jobs: "Jobs and tasks · enter output · ctrl+x stop",
   help: HELP_TITLE,
   feature: "Load a feature",
+  copy: COPY_TITLE,
 } as const satisfies Record<PickerKind, string>;
 
 /** The permission modes in the order the picker offers them, with what each one means. */
@@ -117,6 +119,8 @@ export interface PickerModelInput {
   readonly modelNote?: (model: string) => string | undefined;
   /** The catalog summary the help overlay draws under its rows; absent on an empty catalog or an ACP brain. */
   readonly helpSummary?: string;
+  /** The response and its code blocks — the copy picker's rows. */
+  readonly copyChoices?: readonly CopyChoice[];
 }
 
 /** Display-safe single-row text: a model string and a session's title are not the theme's. */
@@ -398,6 +402,7 @@ export function pickerModel(input: PickerModelInput): PickerModel {
   if (input.kind === "help") return helpPickerModel({ summary: input.helpSummary });
   if (input.kind === "jobs") return jobsPickerModel(input);
   if (input.kind === "feature") return featurePickerModel(input);
+  if (input.kind === "copy") return copyPickerModel(input.copyChoices ?? []);
   if (input.kind === "mode") return { kind: "mode", title: TITLES.mode, entries: modeEntries(input) };
   if (input.kind === "effort") {
     const current = modelEffort(input.currentModel);

@@ -495,8 +495,8 @@ describe("agents command", () => {
     // that only shows the tail of the block would drop the first of them.
     await ui.resize(100, 60);
     await ui.line("/help");
-    // US-005 put `/compact` between `/agents` and `/jobs`; US-003 keeps that order in the overlay.
-    const chain = ["mcp", "agents", "compact", "jobs", "memory", "quit"] as const;
+    // US-005 put `/compact` after `/agents`, and `/copy` sits between it and `/jobs`; US-003 keeps that order in the overlay.
+    const chain = ["mcp", "agents", "compact", "copy", "jobs", "memory", "quit"] as const;
     const first = ui.helpRowAt("mcp");
     expect(first).toBeGreaterThanOrEqual(0);
     expect(chain.map((name) => ui.helpRowAt(name))).toEqual(chain.map((_name, at) => first + at));
