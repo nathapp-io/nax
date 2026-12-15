@@ -230,8 +230,8 @@ function modelEntries(input: PickerModelInput): readonly PickerEntry[] {
   return modelRows(input).map((row) => modelEntry(input, row, currentBase));
 }
 
-/** Shared by rendering and queued input: both resolve the same case-insensitive matches. */
-export function matchingEntries(entries: readonly PickerEntry[], query: string): readonly PickerEntry[] {
+/** The entries whose value holds the query, case-insensitively — the one match rule both kinds use. */
+function matchingEntries(entries: readonly PickerEntry[], query: string): readonly PickerEntry[] {
   const needle = query.toLowerCase();
   return entries.filter((entry) => entry.value.toLowerCase().includes(needle));
 }
@@ -243,6 +243,27 @@ export function matchingEntries(entries: readonly PickerEntry[], query: string):
  */
 export function filtersByQuery(kind: PickerKind): boolean {
   return kind === "model" || kind === "feature";
+}
+
+/** What a query leaves of a list: the rows the kind can draw, and how many matched in all. */
+export interface QueryEntries {
+  readonly entries: readonly PickerEntry[];
+  readonly matches: number;
+}
+
+/**
+ * The rows a filtering kind offers for a query: the case-insensitive matches over the whole
+ * list, cut to the rows that kind draws (US-007). The feature list is capped at
+ * MAX_FEATURE_PICKER_ROWS, so the rows a keyboard choice walks and the rows the picker draws are
+ * the same list — the pointer cannot reach a match the cap withheld. The model list is not
+ * capped, so every match stays reachable.
+ */
+export function queryEntries(kind: PickerKind, entries: readonly PickerEntry[], query: string): QueryEntries {
+  const matches = matchingEntries(entries, query);
+  return {
+    entries: kind === "feature" ? matches.slice(0, MAX_FEATURE_PICKER_ROWS) : matches,
+    matches: matches.length,
+  };
 }
 
 /** The mode rows: what each mode does, the session's own marked. */
@@ -458,13 +479,12 @@ function featurePickerModel(input: PickerModelInput): PickerModel {
   const nowMs = input.nowMs ?? _pickerDeps.now();
   const query = input.query ?? "";
   const allEntries = input.features === undefined ? [] : input.features.map((row) => featureEntry(row, nowMs));
-  const matches = matchingEntries(allEntries, query);
-  const entries = matches.slice(0, MAX_FEATURE_PICKER_ROWS);
-  const note = featureNote(input.features, { matches: matches.length, shown: entries.length });
+  const listed = queryEntries("feature", allEntries, query);
+  const note = featureNote(input.features, { matches: listed.matches, shown: listed.entries.length });
   return {
     kind: "feature",
     title: TITLES.feature,
-    entries,
+    entries: listed.entries,
     allEntries,
     query,
     ...(note === undefined ? {} : { note }),
@@ -493,13 +513,14 @@ export function pickerModel(input: PickerModelInput): PickerModel {
   }
   if (input.kind === "model") {
     const allEntries = modelEntries(input);
-    const entries = matchingEntries(allEntries, input.query ?? "");
+    const query = input.query ?? "";
+    const entries = queryEntries("model", allEntries, query).entries;
     return {
       kind: "model",
       title: TITLES.model,
       entries,
       allEntries,
-      query: input.query ?? "",
+      query,
       ...(entries.length === 0 ? { note: { text: "no models match", tone: "muted" as const } } : {}),
     };
   }

@@ -8,7 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import type { FeatureRow } from "@/tui/chat/feature-list";
 import { MAX_FEATURE_PICKER_ROWS } from "@/tui/chat/feature-list";
-import { type PickerModelInput, pickerModel } from "@/tui/chat/picker-model";
+import { type PickerModelInput, pickerModel, queryEntries } from "@/tui/chat/picker-model";
 
 const NOW_MS = Date.parse("2026-05-01T12:00:00.000Z");
 const MIN_MS = 60_000;
@@ -146,5 +146,23 @@ describe("pickerModel feature query (US-007)", () => {
     const model = featureModel({ features: FEATURES, query: "E-35" });
     expect(model.allEntries?.map((entry) => entry.value)).toEqual(LISTED);
     expect(model.query).toBe("E-35");
+  });
+
+  test("AC-8 the rows a query offers a kind are the capped rows for features, every match for models", () => {
+    // The Picker navigates and chooses from this list, so it must hold exactly what the model draws.
+    const features = featureModel({ features: FEATURES }).allEntries ?? [];
+    expect(queryEntries("feature", features, "FEATURE").entries.map((entry) => entry.value)).toEqual(
+      NAMES.slice(0, MAX_FEATURE_PICKER_ROWS),
+    );
+    expect(queryEntries("feature", features, "FEATURE").matches).toBe(35);
+    // The model list has no cap, so a query over 35 models still offers all 35.
+    const models = NAMES.map((name) => `p/${name}`);
+    const modelRows = pickerModel({
+      kind: "model",
+      models,
+      currentModel: models[0] ?? "",
+      currentMode: "guarded",
+    }).allEntries;
+    expect(queryEntries("model", modelRows ?? [], "p/feature").entries).toHaveLength(35);
   });
 });

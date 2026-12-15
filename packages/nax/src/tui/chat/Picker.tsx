@@ -50,10 +50,10 @@ import { resolveWidth, SPACE, styled } from "./layout-lines";
 import {
   displayText,
   filtersByQuery,
-  matchingEntries,
   type PickerEntry,
   type PickerModel,
   type PickerNote,
+  queryEntries,
 } from "./picker-model";
 import type { PickerKind } from "./slash-commands";
 import { displayWidth, type Span, type StyledLine, StyledLineView } from "./styled-line";
@@ -441,9 +441,15 @@ export function Picker({
   }
   const queryRef = useRef(query);
   queryRef.current = query;
-  /** Resolve against the synchronous query, not the previous render's filtered rows. */
+  /**
+   * Resolve against the synchronous query, not the previous render's filtered rows — and
+   * through the same cap the model applies, so a queued keystroke and the Return behind it
+   * can only reach a row the picker would draw (US-007).
+   */
   const entries = (): readonly PickerEntry[] =>
-    filtersByQuery(model.kind) ? matchingEntries(model.allEntries ?? model.entries, queryRef.current) : model.entries;
+    filtersByQuery(model.kind)
+      ? queryEntries(model.kind, model.allEntries ?? model.entries, queryRef.current).entries
+      : model.entries;
   const last = (): number => Math.max(FIRST_ENTRY, entries().length - 1);
   /** The newest pointer, clamped to the latest query's matches even within one input batch. */
   const pointer = (): number => {

@@ -284,6 +284,23 @@ describe("/feature with more specs than it draws (US-007)", () => {
     expect(ui.host.send).not.toHaveBeenCalled();
     expect(text(ui)).toContain('Try "explain how nax run picks a model"');
   });
+
+  test("a keyboard choice over a filtered list stops at the rows the cap keeps", async () => {
+    // 35 features all match the query, so only the newest 30 are offered: the pointer must not
+    // walk past them into a row the picker never draws.
+    const matches = Array.from({ length: 35 }, (_unused, index) => `match-${String(index + 1).padStart(2, "0")}`);
+    const newest = MANY_TIMES[MANY[0] ?? ""] ?? 0;
+    stubFeatures(matches, Object.fromEntries(matches.map((name, index) => [name, newest - index * 60_000])));
+    _slashCommandDeps.readText = async () => undefined;
+    const ui = await openFeaturePicker();
+    ui.press("match");
+    for (let step = 0; step < 40; step += 1) ui.press(DOWN);
+    ui.press(RETURN);
+    await ui.settle();
+    expect(text(ui)).not.toContain(TITLE);
+    expect(text(ui)).toContain("no feature match-30 (looked in /repo/.nax/features/match-30)");
+    expect(text(ui)).not.toContain("match-31");
+  });
 });
 
 describe("a feature listing that fails or settles late", () => {
