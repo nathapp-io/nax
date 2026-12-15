@@ -4,6 +4,25 @@ All notable changes to `@nathapp/nax-agent` are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While the version is `0.x`, a minor
 release may change the public API.
 
+## [0.96.9] - 2026-12-15
+
+### Added
+
+- `AgentSessionHostPorts.unavailableToolReason(toolName)`: a host can explain why a tool name
+  the session does not advertise is unavailable (for example a tool its MCP lock withheld). When
+  it returns a text, the model's call is denied with that text instead of failing as an unknown
+  tool (#3170).
+- `ToolCallRecord.processCleanup` and `ToolResult.audit.processCleanup` record the process group
+  a Bash or RunCommand call ran in and how its leftover processes were cleaned up (#3172).
+
+### Fixed
+
+- A native Bash or RunCommand command that started a background process (for example
+  `(server &)` with its output redirected) no longer leaves it running after the command, the
+  session or the run ends. Once the command exits, its process group gets SIGTERM, then SIGKILL
+  after 150 ms. The exit code is kept, and the model is told when the OS refuses the cleanup.
+  Timeouts and cancellation still kill immediately (#3171, #3172).
+
 ## [0.96.8] - 2026-12-12
 
 - No changes in this package. Released in lockstep with the other nax packages.

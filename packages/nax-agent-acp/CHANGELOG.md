@@ -3,6 +3,16 @@
 All notable changes to `@nathapp/nax-agent-acp` are recorded here. Versions move in
 step with `@nathapp/nax-agent`.
 
+## [0.96.9] - 2026-12-15
+
+### Changed
+
+- The `npx` fallbacks used when an agent's ACP adapter is not installed locally now pin
+  `@agentclientprotocol/codex-acp@~2.14.1` (was `~2.1.1`),
+  `@agentclientprotocol/claude-agent-acp@~0.117.1` (was `~0.85.1`) and `pi-acp@0.0.36` (was
+  `0.0.34`). The old Codex pin shipped a Codex that rejected newer models with
+  `model_not_in_accessible_catalog` (#3173, #3174, #3175).
+
 ## [0.96.8] - 2026-12-12
 
 - No changes in this package. Released in lockstep with the other nax packages.
