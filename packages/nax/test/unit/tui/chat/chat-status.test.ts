@@ -7,6 +7,7 @@ import {
   footerModel,
   formatJobStrip,
   formatTokens,
+  hintSpans,
   IDLE_STATUS,
   isSubagentEvent,
   reduceTurnStatus,
@@ -37,6 +38,7 @@ describe("footerHint", () => {
     ["AC-6", { tmux: true }, "backgroundTmux"],
     ["AC-7", { backgroundable: false }, "busy"],
     ["AC-8", { quitArmed: true }, "quit"],
+    ["US-002 discard", { discardArmed: true }, "discard"],
     ["clear wins", { clearArmed: true }, "clear"],
     ["idle foreground", { busy: false }, "idle"],
     ["expanded foreground", { busy: false, expanded: true }, "expanded"],
@@ -51,6 +53,13 @@ describe("footerHint", () => {
   test("US-006 AC-13 keeps an armed quit and an armed clear ahead of the esc layer", () => {
     expect(footerHint({ ...FOOTER_HINT_INPUT, quitArmed: true, layer: true })).toBe("quit");
     expect(footerHint({ ...FOOTER_HINT_INPUT, clearArmed: true, layer: true })).toBe("clear");
+  });
+
+  test("US-002 AC-3 an armed discard stands in the warning slot its own wording names", () => {
+    // The running-turn quit outranks it; it outranks the clear-arm and every busy hint.
+    expect(footerHint({ ...FOOTER_HINT_INPUT, discardArmed: true, quitArmed: true })).toBe("quit");
+    expect(footerHint({ ...FOOTER_HINT_INPUT, discardArmed: true, clearArmed: true })).toBe("discard");
+    expect(hintSpans("discard").gesture).toEqual({ text: "Ctrl+C again to discard", color: "warning" });
   });
 });
 

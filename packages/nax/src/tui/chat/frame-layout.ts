@@ -73,6 +73,7 @@ export const FRAME_REGION_ORDER = [
   "status",
   "statusGapAfter",
   "previews",
+  "widening",
   "surface",
   "menus",
   "diagnostic",
@@ -146,6 +147,13 @@ export interface ChatFrameOptions {
    * `MAX_PENDING_PREVIEW_ROWS` are allocated, and an overlay gets none of them.
    */
   readonly previews?: number;
+  /**
+   * The rows the widening preview wants — its packed lines (US-003). Unlike the pending
+   * previews these are part of the essential set: a confirmation the user is half way through
+   * is not a row to shed while they are looking at what it would grant, and the overlay that
+   * owns the bottom region does not hide it either.
+   */
+  readonly widening?: number;
   /** True while the live working line is drawn: it claims its row and its two pads. */
   readonly working?: boolean;
   /**
@@ -181,6 +189,7 @@ interface FittedFrame extends VisibleSurface {
   readonly usable: number;
   readonly rows: OptionalRows;
   readonly todo: number;
+  readonly widening: number;
   readonly working: boolean;
   readonly locked: boolean;
 }
@@ -330,6 +339,7 @@ function stackRegions(counts: Readonly<Record<FrameRegionName, number>>): ChatFr
     status: place(counts.status),
     statusGapAfter: place(counts.statusGapAfter),
     previews: place(counts.previews),
+    widening: place(counts.widening),
     surface: place(counts.surface),
     menus: place(counts.menus),
     diagnostic: place(counts.diagnostic),
@@ -374,6 +384,7 @@ function interactiveFrame(fitted: FittedFrame): ChatFrameAllocation {
     status: fitted.working ? STATUS_ROWS : NO_ROWS,
     statusGapAfter: gaps > NO_ROWS ? gaps - STATUS_GAP_ROWS : NO_ROWS,
     previews: fitted.rows.previews,
+    widening: fitted.widening,
     surface: rowCount(fitted.size.minimum) + fitted.rows.surface,
     menus: fitted.rows.menus,
     diagnostic: NO_ROWS,
@@ -401,6 +412,7 @@ function diagnosticFrame(height: number, usable: number): ChatFrameAllocation {
     status: NO_ROWS,
     statusGapAfter: NO_ROWS,
     previews: NO_ROWS,
+    widening: NO_ROWS,
     surface: NO_ROWS,
     menus: NO_ROWS,
     diagnostic: Math.min(DIAGNOSTIC_ROWS, usable),
@@ -429,7 +441,10 @@ export function allocateChatFrame(options: ChatFrameOptions): ChatFrameAllocatio
   const usable = usableFrameRows(height);
   const surface = visibleSurface(options);
   const working = options.working === true;
-  const essential = rowCount(surface.size.minimum) + FOOTER_ROWS + (working ? STATUS_ROWS : NO_ROWS);
+  // The widening preview is essential: it is what a confirming press would grant, so it is
+  // never the region that makes way for the header or the transcript (US-003).
+  const widening = rowCount(options.widening);
+  const essential = rowCount(surface.size.minimum) + FOOTER_ROWS + (working ? STATUS_ROWS : NO_ROWS) + widening;
   if (essential > usable) return diagnosticFrame(height, usable);
   const desired = desiredOptional(options, surface);
   const rows = reduceOptional(desired, essential + totalOptional(desired) - usable);
@@ -441,6 +456,7 @@ export function allocateChatFrame(options: ChatFrameOptions): ChatFrameAllocatio
     usable,
     rows: fittedRows,
     todo,
+    widening,
     working,
     locked: options.locked === true,
   });

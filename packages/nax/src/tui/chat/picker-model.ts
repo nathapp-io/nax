@@ -2,6 +2,7 @@
 import { parseModelSpec } from "@nathapp/nax-agent";
 import {
   acpModelLabel,
+  type ChatHostState,
   type ChatMode,
   type ChatSessionRow,
   EFFORT_LEVELS,
@@ -19,12 +20,21 @@ import { oneLine } from "./layout-lines";
 import { pickerTime } from "./relative-time";
 import type { PickerKind } from "./slash-commands";
 import { sanitizeText } from "./styled-line";
+import { wideningItems } from "./widening-preview";
 
 const LOADING = "loading…";
 const NO_SESSIONS = "no saved sessions";
 const NO_JOBS = "no jobs or tasks";
 const NO_FEATURES = "no features with a spec.md";
-/** The most jobs-picker rows built from the registries; the Picker's viewport cap is separate. */
+const NO_FEATURE_MATCHES = "No matching features";
+/** What the row of a model discovery does not list says, so the row is not taken for a discovered one. */
+const UNDISCOVERED = "Not discovered";
+/**
+ * The jobs picker's historical budget of rows built from the registries; the Picker's viewport
+ * cap is separate. Since US-008 it bounds the rows ended jobs and tasks take up and nothing
+ * else: every running row is listed however long the list, and a running count past this budget
+ * is what earns the count note on its own.
+ */
 export const MAX_JOB_PICKER_ROWS = 20;
 /** Ended jobs and tasks the picker keeps after the running ones; older ended rows are counted, not drawn (#2817). */
 export const MAX_ENDED_JOB_PICKER_ROWS = 5;
@@ -45,11 +55,17 @@ const TITLES = {
   copy: COPY_TITLE,
 } as const satisfies Record<PickerKind, string>;
 
-/** The permission modes in the order the picker offers them, with what each one means. */
+/**
+ * The permission modes in the order the picker offers them, with what each one means. Full is
+ * the mode a widening grants, so its row states the three facts the widening preview does
+ * rather than the old "never asks" — web approvals still ask, and the sandbox posture is the
+ * session's own (US-003) — which are composed per row, at the width the row has, from
+ * `wideningItems`.
+ */
 const MODE_CHOICES = [
   { mode: "guarded", detail: "asks before risky actions" },
-  { mode: "full", detail: "never asks; runs outside the sandbox when it is unavailable" },
-] as const satisfies readonly { readonly mode: ChatMode; readonly detail: string }[];
+  { mode: "full", detail: undefined },
+] as const satisfies readonly { readonly mode: ChatMode; readonly detail: string | undefined }[];
 
 /**
  * Injected seams. `now` is the clock a session row's relative time is read at, so a picker's
@@ -68,6 +84,12 @@ export interface PickerEntry {
   readonly effortLabel?: string;
   /** The muted effort, mode explanation, or session age column. */
   readonly detail?: string;
+  /**
+   * What the detail states, as facts the picker packs into the columns its row has left
+   * (US-003). The `/mode` picker's full row names the widening preview's three facts this way,
+   * so a narrow row shows the ones that fit rather than cutting one in half.
+   */
+  readonly detailItems?: readonly string[];
   /** True for the value the session is already on. */
   readonly current?: boolean;
   /** The process holding a saved session, when the storage layer reports one. */
@@ -104,6 +126,8 @@ export interface PickerModelInput {
   readonly currentModel: string;
   /** The permission mode the session is on, marked `(current)`. */
   readonly currentMode: ChatMode;
+  /** The session's sandbox, so the full mode's row states the posture it really has (US-003). */
+  readonly sandbox?: ChatHostState["sandbox"];
   /** The saved sessions; absent while `listSessions()` has not settled. */
   readonly sessions?: readonly ChatSessionRow[];
   /** What a choice warned about — a session another process holds. */
@@ -134,12 +158,27 @@ interface ModelRow {
   readonly original: string;
   /** Named by the recent-model list rather than by the catalogue. */
   readonly recent: boolean;
+  /** The session's own model, listed last because discovery does not name it (US-007). */
+  readonly undiscovered?: true;
+}
+
+/**
+ * The session's own model as the last row when nothing above names its base (US-007). A picker
+ * built from discovery alone would otherwise show no row marked `(current)` at all, so the model
+ * the session is on could be neither seen nor returned to. An empty id names nothing and adds
+ * nothing, and a base the rows above already hold adds nothing either.
+ */
+function withUndiscoveredCurrent(rows: readonly ModelRow[], currentModel: string): readonly ModelRow[] {
+  const base = parseModelSpec(currentModel).model;
+  if (base.trim() === "" || rows.some((row) => row.base === base)) return rows;
+  return [...rows, { base, original: currentModel, recent: false, undiscovered: true }];
 }
 
 /**
  * One row per base: the recently used bases first (newest first), then the catalogue's
- * remainder in catalogue order. A recent base the host no longer offers has no row at all, and
- * a base both lists name is listed once — by its recent row.
+ * remainder in catalogue order, then the session's own base when discovery missed it. A recent
+ * base the host no longer offers has no row at all unless the session is on it, and a base two
+ * of those lists name is listed once — by the recent row.
  */
 function modelRows(input: PickerModelInput): readonly ModelRow[] {
   const catalogue = new Map<string, string>();
@@ -153,12 +192,23 @@ function modelRows(input: PickerModelInput): readonly ModelRow[] {
     if (!catalogue.has(base) || recents.has(base)) continue;
     recents.set(base, stored);
   }
-  return [
+  const rows: readonly ModelRow[] = [
     ...Array.from(recents, ([base, original]) => ({ base, original, recent: true })),
     ...Array.from(catalogue)
       .filter(([base]) => !recents.has(base))
       .map(([base, original]) => ({ base, original, recent: false })),
   ];
+  return withUndiscoveredCurrent(rows, input.currentModel);
+}
+
+/**
+ * A row's detail: what keeps it from being used, when the host says something, or the effort the
+ * row names. The session's own undiscovered row says so first, so the row is never taken for one
+ * discovery reported.
+ */
+function modelDetail(row: ModelRow, effortLabel: string, note: string | undefined): string {
+  const detail = note !== undefined ? `unavailable: ${note}` : `${row.recent ? "recent · " : ""}effort ${effortLabel}`;
+  return row.undiscovered === true ? `${UNDISCOVERED} · ${detail}` : detail;
 }
 
 /**
@@ -170,14 +220,12 @@ function modelEntry(input: PickerModelInput, row: ModelRow, currentBase: string)
   const current = row.base === currentBase;
   const original = current && !row.recent ? input.currentModel : row.original;
   const effortLabel = input.pending?.get(row.base) ?? parseModelSpec(original).effort ?? "default";
-  const note = input.modelNote?.(row.base);
-  const detail = note !== undefined ? `unavailable: ${note}` : `${row.recent ? "recent · " : ""}effort ${effortLabel}`;
   return {
     value: row.base,
     label: displayText(isChatAcpModel(row.base) ? acpModelLabel(row.base) : row.base),
     original,
     effortLabel,
-    detail: displayText(detail),
+    detail: displayText(modelDetail(row, effortLabel, input.modelNote?.(row.base))),
     current,
   };
 }
@@ -187,10 +235,40 @@ function modelEntries(input: PickerModelInput): readonly PickerEntry[] {
   return modelRows(input).map((row) => modelEntry(input, row, currentBase));
 }
 
-/** Shared by rendering and queued input: both resolve the same case-insensitive matches. */
-export function matchingEntries(entries: readonly PickerEntry[], query: string): readonly PickerEntry[] {
+/** The entries whose value holds the query, case-insensitively — the one match rule both kinds use. */
+function matchingEntries(entries: readonly PickerEntry[], query: string): readonly PickerEntry[] {
   const needle = query.toLowerCase();
   return entries.filter((entry) => entry.value.toLowerCase().includes(needle));
+}
+
+/**
+ * Whether a kind's rows are filtered by a typed query (US-007): the model list and the
+ * repository's features. Every other kind is a fixed list, so it takes no query and draws no
+ * filter row.
+ */
+export function filtersByQuery(kind: PickerKind): boolean {
+  return kind === "model" || kind === "feature";
+}
+
+/** What a query leaves of a list: the rows the kind can draw, and how many matched in all. */
+export interface QueryEntries {
+  readonly entries: readonly PickerEntry[];
+  readonly matches: number;
+}
+
+/**
+ * The rows a filtering kind offers for a query: the case-insensitive matches over the whole
+ * list, cut to the rows that kind draws (US-007). The feature list is capped at
+ * MAX_FEATURE_PICKER_ROWS, so the rows a keyboard choice walks and the rows the picker draws are
+ * the same list — the pointer cannot reach a match the cap withheld. The model list is not
+ * capped, so every match stays reachable.
+ */
+export function queryEntries(kind: PickerKind, entries: readonly PickerEntry[], query: string): QueryEntries {
+  const matches = matchingEntries(entries, query);
+  return {
+    entries: kind === "feature" ? matches.slice(0, MAX_FEATURE_PICKER_ROWS) : matches,
+    matches: matches.length,
+  };
 }
 
 /** The mode rows: what each mode does, the session's own marked. */
@@ -198,7 +276,7 @@ function modeEntries(input: PickerModelInput): readonly PickerEntry[] {
   return MODE_CHOICES.map((choice) => ({
     value: choice.mode,
     label: choice.mode,
-    detail: choice.detail,
+    ...(choice.detail === undefined ? { detailItems: wideningItems(input.sandbox) } : { detail: choice.detail }),
     current: choice.mode === input.currentMode,
   }));
 }
@@ -303,13 +381,14 @@ interface JobRows {
   readonly entries: readonly PickerEntry[];
   readonly running: number;
   readonly ended: number;
-  /** Ended rows left out by MAX_ENDED_JOB_PICKER_ROWS. */
+  /** Ended rows left out — by the ended cap, or by the budget the running rows leave. */
   readonly hiddenEnded: number;
 }
 
 /**
- * Jobs and tasks merged into one deterministic list: every running row (capped at
- * MAX_JOB_PICKER_ROWS), then only the newest ended rows. An unreadable start sorts oldest.
+ * Jobs and tasks merged into one deterministic list (US-008): every running row, however many
+ * there are — the picker's own window reaches the older ones — then only the newest ended rows,
+ * filling what the historical budget leaves. An unreadable start sorts oldest.
  */
 function jobRows(input: PickerModelInput, nowMs: number): JobRows {
   const startedMs = (iso: string): number => {
@@ -330,9 +409,10 @@ function jobRows(input: PickerModelInput, nowMs: number): JobRows {
   ].sort(compareJobRows);
   const running = rows.filter((row) => row.running);
   const ended = rows.filter((row) => !row.running);
-  const shownEnded = ended.slice(0, MAX_ENDED_JOB_PICKER_ROWS);
+  const endedBudget = Math.max(0, MAX_JOB_PICKER_ROWS - running.length);
+  const shownEnded = ended.slice(0, Math.min(MAX_ENDED_JOB_PICKER_ROWS, endedBudget));
   return {
-    entries: [...running, ...shownEnded].slice(0, MAX_JOB_PICKER_ROWS).map((row) => row.entry),
+    entries: [...running, ...shownEnded].map((row) => row.entry),
     running: running.length,
     ended: ended.length,
     hiddenEnded: ended.length - shownEnded.length,
@@ -340,13 +420,16 @@ function jobRows(input: PickerModelInput, nowMs: number): JobRows {
 }
 
 /**
- * Once anything has ended, the note under the rows counts what is running and what ended, and how
- * many older ended rows were left out, so the active work is not lost among finished rows (#2817).
+ * The note under the rows, once something is withheld from the window: ended rows (#2817), or
+ * more running rows than the historical budget — every one of them is listed, and the count is
+ * what says how many (US-008). The note counts what is running and what ended, and how many
+ * ended rows were left out, so the active work is not lost among finished rows.
  */
 function jobsCountNote({ running, ended, hiddenEnded }: JobRows): PickerNote | undefined {
-  if (ended === 0) return undefined;
+  if (ended === 0 && running <= MAX_JOB_PICKER_ROWS) return undefined;
+  const counts = ended === 0 ? `${running} running` : `${running} running · ${ended} ended`;
   const hidden = hiddenEnded > 0 ? ` · ${hiddenEnded} older not shown` : "";
-  return { text: `${running} running · ${ended} ended${hidden}`, tone: "muted" };
+  return { text: `${counts}${hidden}`, tone: "muted" };
 }
 
 /** The jobs picker: no filtering, no current row; a warning outranks the empty and count notes. */
@@ -375,25 +458,47 @@ function featureEntry(row: FeatureRow, nowMs: number): PickerEntry {
   };
 }
 
+/** How a feature list's query matched: how many features matched, and how many are drawn. */
+interface FeatureMatches {
+  readonly matches: number;
+  readonly shown: number;
+}
+
 /**
  * The row a feature list draws under its entries: a list still loading says so, an empty one
- * notes that no feature has a spec, and the rows the cap left out are counted — the count says
- * how to reach them, since the picker does not filter and there is no second page.
+ * notes that no feature has a spec, a query that matched nothing says so rather than leaving an
+ * empty frame, and the matches the cap left out are counted — the rows the cap withheld are
+ * older matches, which the query can reach by naming them.
  */
-function featureNote(features: readonly FeatureRow[] | undefined, shown: number): PickerNote | undefined {
+function featureNote(features: readonly FeatureRow[] | undefined, listed: FeatureMatches): PickerNote | undefined {
   if (features === undefined) return { text: LOADING, tone: "muted" };
   if (features.length === 0) return { text: NO_FEATURES, tone: "muted" };
-  const hidden = features.length - shown;
+  if (listed.matches === 0) return { text: NO_FEATURE_MATCHES, tone: "muted" };
+  const hidden = listed.matches - listed.shown;
   return hidden === 0 ? undefined : { text: `${hidden} older not shown · type /feature <name>`, tone: "muted" };
 }
 
-/** The feature picker: no filtering, no current row; newest spec first is the reader's order. */
+/**
+ * The feature picker: no current row; newest spec first is the reader's order. The query is
+ * matched against every feature's name before the cap takes the newest rows, so a name the
+ * window would never draw is still reachable by typing part of it (US-007). Every row is kept
+ * in `allEntries` for the same reason the model picker keeps its own: a keystroke queued behind
+ * the last render matches the whole list, not the rows that render drew.
+ */
 function featurePickerModel(input: PickerModelInput): PickerModel {
   const nowMs = input.nowMs ?? _pickerDeps.now();
-  const features = input.features;
-  const entries = (features ?? []).slice(0, MAX_FEATURE_PICKER_ROWS).map((row) => featureEntry(row, nowMs));
-  const note = featureNote(features, entries.length);
-  return { kind: "feature", title: TITLES.feature, entries, ...(note === undefined ? {} : { note }) };
+  const query = input.query ?? "";
+  const allEntries = input.features === undefined ? [] : input.features.map((row) => featureEntry(row, nowMs));
+  const listed = queryEntries("feature", allEntries, query);
+  const note = featureNote(input.features, { matches: listed.matches, shown: listed.entries.length });
+  return {
+    kind: "feature",
+    title: TITLES.feature,
+    entries: listed.entries,
+    allEntries,
+    query,
+    ...(note === undefined ? {} : { note }),
+  };
 }
 
 /** The rows one kind of picker offers. */
@@ -418,13 +523,14 @@ export function pickerModel(input: PickerModelInput): PickerModel {
   }
   if (input.kind === "model") {
     const allEntries = modelEntries(input);
-    const entries = matchingEntries(allEntries, input.query ?? "");
+    const query = input.query ?? "";
+    const entries = queryEntries("model", allEntries, query).entries;
     return {
       kind: "model",
       title: TITLES.model,
       entries,
       allEntries,
-      query: input.query ?? "",
+      query,
       ...(entries.length === 0 ? { note: { text: "no models match", tone: "muted" as const } } : {}),
     };
   }

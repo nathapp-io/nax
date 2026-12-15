@@ -305,6 +305,27 @@ describe("the highlight follows its row", () => {
   });
 });
 
+describe("US-008 a registry warning outranks the job counts", () => {
+  const MINUTE_MS = 60_000;
+  const START_MS = Date.parse("2026-05-01T12:00:00.000Z");
+  /** 21 running jobs a minute apart: the newest first, so the oldest is the list's last row. */
+  const running = Array.from({ length: 21 }, (_, index) =>
+    job({
+      id: `run-${index.toString(16).padStart(8, "0")}`,
+      startedAt: new Date(START_MS - index * MINUTE_MS).toISOString(),
+    }),
+  );
+
+  test("AC-10 the refusal message replaces the 21-row count", async () => {
+    const jobs = fakeJobs(running, { canCancel: async () => ({ ok: false, message: REFUSAL }) });
+    const ui = await open({ jobs });
+    expect(noteOf(ui)).toContain("21 running");
+    await stopKey(ui);
+    expect(noteOf(ui)).toContain(REFUSAL);
+    expect(noteOf(ui)).not.toContain("21 running");
+  });
+});
+
 describe("the model picker", () => {
   test("AC-18 AC-19 ctrl+x stops nothing and leaves the picker as it was", async () => {
     const tasks = fakeTasks([task()]);

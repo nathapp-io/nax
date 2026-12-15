@@ -83,7 +83,7 @@ See [Permissions](permissions.md) for the rule syntax and
 | `ctrl+v` or `/image [path]` | Attach an image from the clipboard or a file. Images reach models that read images; a text-only model receives the path only. |
 | `/feature <name> [message]` | Load a feature's `spec.md` (and `prd.json`, when present) into the conversation. |
 | `ctrl+s` | Steer the running turn, or interrupt it and send. |
-| `up` on an empty prompt | Edit queued messages. Lines typed while a turn runs are queued. |
+| `up` on an empty prompt | Edit queued messages. Lines typed while a turn runs are queued; once the queue is empty the same key recalls history. |
 | `esc` | Close an overlay, or interrupt the running turn. |
 
 ---
@@ -97,7 +97,7 @@ shown. A shadowed plugin skill or command remains accessible by its qualified na
 
 | Command | What it does |
 |:--------|:-------------|
-| `/help` | Open a help overlay listing commands and keyboard controls. Press Return to run a command or Esc to close it. |
+| `/help` | Open a help overlay listing commands and keyboard controls. Press Return to run an ordinary command; on `/clear` and `/quit` it only writes the command into the prompt, and the Return that submits that line clears the conversation or closes the chat. Esc closes the overlay. |
 | `/mode` | Switch permission mode |
 | `/model` | Switch model |
 | `/effort` | Switch reasoning effort |
@@ -106,13 +106,13 @@ shown. A shadowed plugin skill or command remains accessible by its qualified na
 | `/clear` | Clear the conversation |
 | `/cost` | Show session cost |
 | `/feature` | Load a feature spec into the conversation |
-| `/skills` | List skills |
+| `/skills` | List skills; says `No skills discovered` when the catalog holds none and discovery reported nothing |
 | `/plugins` | List plugins and what they provide |
 | `/image` | Attach an image to the next message |
 | `/mcp` | List MCP servers |
 | `/agents` | List agents |
 | `/compact` | Compact the conversation history |
-| `/copy` | Copy a response to the clipboard |
+| `/copy` | Copy a response; optional N (1 = latest) |
 | `/jobs` | Show nax jobs and background tasks |
 | `/memory` | Show memory notes and sync status |
 | `/quit` | Quit nax chat |
@@ -141,10 +141,10 @@ terminal, including over SSH.
 | `home` / `end` | Jump to the top / the latest output |
 | `ctrl+o` | Expand or collapse details |
 | `ctrl+g` | Open the jobs picker |
-| `shift+tab` | Cycle permission mode |
+| `shift+tab` | Cycle permission mode. Narrowing to guarded applies at once; full mode needs a second press to confirm. |
 | `ctrl+t` | Cycle reasoning effort |
 | `ctrl+b` | Move the running command to the background (`ctrl+b ctrl+b` inside tmux) |
-| `ctrl+c` | Quit when idle; interrupt when running (press again to quit) |
+| `ctrl+c` | Interrupt the running turn (press again to quit). When idle, it quits; with an unsent draft, a second press discards the draft. |
 
 Live Bash output and the shell view are described in [Chat Shell Output](chat-shells.md).
 

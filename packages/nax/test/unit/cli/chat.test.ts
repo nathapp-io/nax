@@ -51,6 +51,8 @@ async function fixture() {
         undefined,
     ),
     stdinIsTTY: () => true,
+    // No transient startup progress line: the real stderr of the test run is not chat's terminal.
+    stderrIsTTY: () => false,
     ensureTrusted: async () => {},
     loadPlugins: async () => new PluginRegistry([]),
     loadResourceCatalog: async () => buildResourceCatalog([]),
@@ -80,7 +82,7 @@ async function fixture() {
       rendered.resolve();
       return shell;
     }),
-    onSignal: (signal: "SIGTERM" | "SIGHUP", handler: () => Promise<void>) => {
+    onSignal: (signal: Parameters<typeof api._chatCommandDeps.onSignal>[0], handler: () => Promise<void>) => {
       handlers.set(signal, handler);
       return () => {
         removed.push(signal);
@@ -431,7 +433,11 @@ describe("chatCommand", () => {
       expect(locked).toBe(false);
       expect(f.shell.unmount).toHaveBeenCalled();
       expect(f.deps.setExitCode).toHaveBeenCalledWith(signal === "SIGTERM" ? 143 : 129);
-      expect(f.removed.sort((a, b) => a.localeCompare(b))).toEqual(["SIGHUP", "SIGTERM"]);
+      // The trusted startup registers one temporary SIGINT handler and gives it up at the
+      // handoff (US-001); each mounted handler is released exactly once.
+      expect(f.removed.filter((name) => name === "SIGINT")).toHaveLength(1);
+      expect(f.removed.filter((name) => name === "SIGTERM")).toHaveLength(1);
+      expect(f.removed.filter((name) => name === "SIGHUP")).toHaveLength(1);
     },
   );
   test.each(["SIGTERM", "SIGHUP"] as const)("AC-21: %s releases a real store lock", async (signal) => {

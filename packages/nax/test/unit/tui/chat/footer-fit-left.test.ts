@@ -41,7 +41,11 @@ const HINTS: readonly FooterHint[] = [
   "expanded",
   "clear",
   "copied",
+  "copyRequested",
+  "copySaved",
+  "copyUnconfirmed",
   "quit",
+  "discard",
 ];
 const WIDTHS: readonly number[] = Array.from({ length: WIDEST - NARROWEST + 1 }, (_, index) => NARROWEST + index);
 
@@ -229,7 +233,9 @@ describe("fittedFooterModel fits every hint, mode and sandbox state", () => {
     const lost: string[] = [];
     for (const width of WIDTHS) {
       for (const hint of HINTS) {
-        if (hint === "quit") continue;
+        // An armed quit or an armed discard is the whole left side, by design: the warning it
+        // names is the one thing the row has to say, so no sandbox warning stands beside it.
+        if (hint === "quit" || hint === "discard") continue;
         for (const mode of MODES) {
           const { left } = fittedWithSandbox({ width, hint, sandbox: "unavailable", state: { mode } });
           const keepsWarning = left.includes(LONG_WARNING) || left.includes(SHORT_WARNING) || left.endsWith(ELLIPSIS);

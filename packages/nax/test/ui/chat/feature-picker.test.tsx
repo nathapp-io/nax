@@ -7,17 +7,22 @@
  * is stubbed at its `_deps` seam, so no case needs a feature tree on disk, and the chosen line
  * runs the real `/feature <name>` command through the prompt, which is why the notice a missing
  * spec earns is the command's own.
+ *
+ * US-007 adds the query: a fragment is matched against every feature's name before the newest-30
+ * cap takes its rows, so a spec older than the drawn window is still one keystroke away.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  assertDefined,
   pickerEntryRows as entryRows,
   pickerFrameOf as frameOf,
   pickerLabelOf as labelOf,
   mountChatPicker as mount,
 } from "@test/helpers";
-import { cleanup } from "ink-testing-library";
+import { cleanup, render } from "ink-testing-library";
 import { act } from "react";
 import { _featureListDeps } from "@/tui/chat/feature-list";
+import { type ChatPicker, useChatPicker } from "@/tui/chat/Picker";
 import { _slashCommandDeps } from "@/tui/chat/slash-commands";
 
 const TITLE = "Load a feature";
@@ -143,6 +148,158 @@ describe("choosing a feature row", () => {
     expect(text(ui)).not.toContain("> /feature");
     expect(text(ui)).toContain('Try "explain how nax run picks a model"');
     expect(ui.host.send).not.toHaveBeenCalled();
+  });
+});
+
+/** 31 features, newest spec first: `feature-01` holds the newest spec, `feature-31` the oldest. */
+const MANY = Array.from({ length: 31 }, (_unused, index) => `feature-${String(index + 1).padStart(2, "0")}`);
+const MANY_TIMES: Readonly<Record<string, number>> = Object.fromEntries(
+  MANY.map((name, index) => [name, Date.parse("2026-05-01T12:00:00.000Z") - index * 60_000]),
+);
+const OLDEST = "feature-31";
+/** A fragment only the oldest name holds, in the opposite case. */
+const OLDEST_FRAGMENT = "TURE-31";
+
+/** The labels of the rows the open feature picker draws. */
+function featureLabels(ui: ReturnType<typeof mount>): string[] {
+  return entryRows(frameOf(ui.rows(), TITLE).inside).map(labelOf);
+}
+
+/** `/feature` over the stubbed listing, with the list settled. */
+async function openFeaturePicker(): Promise<ReturnType<typeof mount>> {
+  const ui = mount();
+  await ui.submit("/feature");
+  await ui.settle();
+  await flushListing();
+  return ui;
+}
+
+/** The picker hook over the helper's fake host: what a typed query does to the list it draws. */
+function featureHook() {
+  const { host } = mount();
+  let picker: ChatPicker | undefined;
+  function Harness() {
+    picker = useChatPicker({
+      host,
+      runControl: async (task) => {
+        await task();
+        return true;
+      },
+      onError: () => {},
+      show: () => {},
+    });
+    return null;
+  }
+  render(<Harness />);
+  const current = (): ChatPicker => {
+    assertDefined(picker, "hook result");
+    return picker;
+  };
+  return {
+    open: () => act(() => current().open("feature")),
+    setQuery: (query: string) => act(() => current().setQuery(query)),
+    entries: () => current().model?.entries.map((entry) => entry.value) ?? [],
+    note: () => current().model?.note?.text,
+  };
+}
+
+describe("/feature with more specs than it draws (US-007)", () => {
+  test("AC-7 typing a case-insensitive fragment of the oldest name returns that feature", async () => {
+    stubFeatures(MANY, MANY_TIMES);
+    const ui = await openFeaturePicker();
+    // The cap draws the newest rows; the oldest is not among them until the query names it.
+    expect(featureLabels(ui)).toContain(MANY[0]);
+    expect(featureLabels(ui)).not.toContain(OLDEST);
+    ui.press(OLDEST_FRAGMENT);
+    expect(featureLabels(ui)).toEqual([OLDEST]);
+    expect(text(ui)).toContain(`Filter: ${OLDEST_FRAGMENT}`);
+  });
+
+  test("AC-8 a query matching 35 features yields the newest 30 matches", async () => {
+    const matches = Array.from({ length: 35 }, (_unused, index) => `match-${String(index + 1).padStart(2, "0")}`);
+    /** Newer features the query does not match: the cap must count matches, not rows. */
+    const others = ["ahead-01", "ahead-02"];
+    const names = [...others, ...matches];
+    const newest = MANY_TIMES[MANY[0] ?? ""] ?? 0;
+    stubFeatures(names, Object.fromEntries(names.map((name, index) => [name, newest - index * 60_000])));
+    const picker = featureHook();
+    picker.open();
+    await flushListing();
+    picker.setQuery("MATCH");
+    expect(picker.entries()).toEqual(matches.slice(0, 30));
+    expect(picker.note()).toBe("5 older not shown · type /feature <name>");
+  });
+
+  test("AC-9 clearing the feature filter restores the unfiltered newest 30", async () => {
+    stubFeatures(MANY, MANY_TIMES);
+    const picker = featureHook();
+    picker.open();
+    await flushListing();
+    picker.setQuery(OLDEST_FRAGMENT);
+    expect(picker.entries()).toEqual([OLDEST]);
+    picker.setQuery("");
+    expect(picker.entries()).toEqual(MANY.slice(0, 30));
+  });
+
+  test("AC-10 a nonmatching query says No matching features", async () => {
+    stubFeatures(MANY, MANY_TIMES);
+    const ui = await openFeaturePicker();
+    ui.press("zzz");
+    expect(featureLabels(ui)).toEqual([]);
+    expect(text(ui)).toContain("No matching features");
+  });
+
+  test("AC-11 a batched fragment and Return load the filtered feature's own spec once", async () => {
+    stubFeatures(MANY, MANY_TIMES);
+    const reads: string[] = [];
+    _slashCommandDeps.readText = async (path) => {
+      reads.push(path);
+      return path.endsWith(`/${OLDEST}/spec.md`) ? "# oldest spec" : undefined;
+    };
+    const ui = await openFeaturePicker();
+    act(() => {
+      for (const char of OLDEST_FRAGMENT) ui.ui.stdin.write(char);
+      ui.ui.stdin.write(RETURN);
+    });
+    await ui.settle();
+    expect(reads.filter((path) => path.endsWith(`/${OLDEST}/spec.md`))).toHaveLength(1);
+    expect(text(ui)).not.toContain(TITLE);
+    expect(ui.host.send).toHaveBeenCalledTimes(1);
+    expect(ui.host.send).toHaveBeenCalledWith(
+      expect.stringContaining("# oldest spec"),
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  test("AC-12 Escape while filtered dismisses the picker without sending anything", async () => {
+    stubFeatures(MANY, MANY_TIMES);
+    const ui = await openFeaturePicker();
+    ui.press(OLDEST_FRAGMENT);
+    expect(text(ui)).toContain(`Filter: ${OLDEST_FRAGMENT}`);
+    ui.press(ESCAPE);
+    await ui.settle();
+    expect(text(ui)).not.toContain(TITLE);
+    expect(text(ui)).not.toContain(OLDEST_FRAGMENT);
+    expect(ui.host.send).not.toHaveBeenCalled();
+    expect(text(ui)).toContain('Try "explain how nax run picks a model"');
+  });
+
+  test("a keyboard choice over a filtered list stops at the rows the cap keeps", async () => {
+    // 35 features all match the query, so only the newest 30 are offered: the pointer must not
+    // walk past them into a row the picker never draws.
+    const matches = Array.from({ length: 35 }, (_unused, index) => `match-${String(index + 1).padStart(2, "0")}`);
+    const newest = MANY_TIMES[MANY[0] ?? ""] ?? 0;
+    stubFeatures(matches, Object.fromEntries(matches.map((name, index) => [name, newest - index * 60_000])));
+    _slashCommandDeps.readText = async () => undefined;
+    const ui = await openFeaturePicker();
+    ui.press("match");
+    for (let step = 0; step < 40; step += 1) ui.press(DOWN);
+    ui.press(RETURN);
+    await ui.settle();
+    expect(text(ui)).not.toContain(TITLE);
+    expect(text(ui)).toContain("no feature match-30 (looked in /repo/.nax/features/match-30)");
+    expect(text(ui)).not.toContain("match-31");
   });
 });
 

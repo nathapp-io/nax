@@ -115,7 +115,7 @@ export const COMMAND_DESCRIPTIONS = {
   mcp: "List MCP servers",
   agents: "List agents",
   compact: "Compact the conversation history",
-  copy: "Copy a response to the clipboard",
+  copy: "Copy a response; optional N (1 = latest)",
   jobs: "Show nax jobs and background tasks",
   memory: "Show memory notes and sync status",
   quit: "Quit nax chat",
@@ -322,6 +322,14 @@ function imageCommand(command: SlashCommand): SlashOutcome {
 
 const COPY_USAGE = "usage: /copy [N]  (1 = latest)";
 
+/**
+ * What `/skills` shows when the listing has nothing at all to print (US-005): no skill row and
+ * no diagnostic the shared formatter reports. A catalog whose discovery did report something
+ * keeps the diagnostic, so this fallback never talks over it — and it lives here, not in the
+ * shared formatter, which other callers print verbatim.
+ */
+const NO_SKILLS_DISCOVERED = "No skills discovered";
+
 /** `/copy [N]`: one optional positive whole number, how many responses back; the screen copies. */
 function copyCommand(command: SlashCommand, show: (text: string) => void): SlashOutcome | undefined {
   const [arg, ...extra] = command.args;
@@ -426,9 +434,14 @@ export async function runSlashCommand(
       // The screen draws the overlay: the rows, the alignment and the summary all belong to
       // the picker, so `/help` prints nothing into the transcript (US-003).
       return { kind: "picker", picker: "help" };
-    case "skills":
-      show(formatSkillsListing(host.catalog ?? buildResourceCatalog([])));
+    case "skills": {
+      // The shared formatter prints every skill row and the diagnostics it reports; an empty
+      // listing is the one case where it had nothing to say, and the chat says so itself
+      // (US-005). A diagnostic makes the listing non-empty, so it is never talked over.
+      const listing = formatSkillsListing(host.catalog ?? buildResourceCatalog([]));
+      show(listing === "" ? NO_SKILLS_DISCOVERED : listing);
       break;
+    }
     case "plugins":
       show(formatPluginsListing(host.catalog ?? buildResourceCatalog([]), host.naxPlugins ?? []));
       break;

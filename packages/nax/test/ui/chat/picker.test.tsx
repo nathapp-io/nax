@@ -242,8 +242,12 @@ describe("US-007 hook query state", () => {
     act(() => current().cancel());
     expect(current().model).toBeUndefined();
     act(() => current().open("model"));
+    // The query is empty again, and the session's own model-a — which neither discovered model
+    // names — is the third row, appended last as the current override (US-007 AC-1).
     expect(current().model?.query).toBe("");
-    expect(current().model?.entries).toHaveLength(2);
+    const rows = current().model?.entries ?? [];
+    expect(rows.map((entry) => entry.value)).toEqual(["anthropic/claude-x", "openai/gpt-y", "model-a"]);
+    expect(rows.at(-1)).toMatchObject({ current: true, detail: "Not discovered · effort default" });
   });
 });
 
@@ -532,9 +536,15 @@ describe("Picker — failures and the keys it leaves alone", () => {
     expect(ui.rows().join("\n")).toContain(NEWEST_CODE_LINE);
   });
 
-  test("shift+tab still cycles the permission mode while a picker is open", async () => {
+  test("a picker stays open while shift+tab previews the widening and confirms it", async () => {
     const ui = mount();
     await ui.submit("/model");
+    // US-003: the first press shows what full mode means and switches nothing, picker or no picker.
+    ui.press(SHIFT_TAB);
+    await ui.settle();
+    expect(ui.switchTo).not.toHaveBeenCalled();
+    expect(ui.rows()).toContain("Switch model");
+    expect(ui.rows().join("\n")).toContain("Fewer prompts");
     ui.press(SHIFT_TAB);
     await ui.settle();
     expect(ui.switchTo).toHaveBeenCalledWith({ mode: "full" });

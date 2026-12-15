@@ -16,6 +16,7 @@ import { _jobPanelsDeps } from "@/tui/chat/use-job-panels";
 
 const RETURN = "\r";
 const ESCAPE = "\x1b";
+const DOWN = "\x1b[B";
 const CTRL_O = "\x0f";
 const TITLE = "Jobs and tasks · enter output · ctrl+x stop";
 const TASK_ID = "bash-1a2b3c4d";
@@ -209,6 +210,68 @@ describe("/jobs opens the picker", () => {
   test("a tasks-only host opens the picker too", async () => {
     const ui = await openWith({ tasks: fakeTasks([task()]) });
     expect(ui.rows()).toContain(TITLE);
+  });
+});
+
+describe("US-008 keeping every running job reachable", () => {
+  const POINTER = "❯";
+  const MINUTE_MS = 60_000;
+  const START_MS = Date.parse("2026-05-01T12:00:00.000Z");
+  /** `count` jobs started a minute apart: the first newest, so a long list's oldest is its last. */
+  const jobList = (count: number, state: ChatJob["state"]): ChatJob[] =>
+    Array.from({ length: count }, (_, index) =>
+      job({
+        id: `${state === "running" ? "run" : "end"}-${index.toString(16).padStart(8, "0")}`,
+        state,
+        startedAt: new Date(START_MS - index * MINUTE_MS).toISOString(),
+      }),
+    );
+  const NEWEST = "run-00000000";
+  const OLDEST = "run-00000014";
+  const pointerRow = (ui: ReturnType<typeof mount>): string =>
+    pickerEntries(ui).find((row) => row.startsWith(POINTER)) ?? "";
+  /** Down arrow `times` times, one keypress each, as a terminal delivers them. */
+  const moveDown = (ui: ReturnType<typeof mount>, times: number): void => {
+    for (let step = 0; step < times; step++) ui.press(DOWN);
+  };
+
+  test("AC-2 pages through the 21 running jobs to the oldest one", async () => {
+    const ui = await openWith({ jobs: fakeJobs(jobList(21, "running")) });
+    expect(pointerRow(ui)).toContain(NEWEST);
+    moveDown(ui, 20);
+    await ui.settle();
+    expect(pointerRow(ui)).toContain(OLDEST);
+  });
+
+  test("AC-3 Return on the oldest of 21 reads that job's log", async () => {
+    const jobs = fakeJobs(jobList(21, "running"), async () => "job log");
+    const ui = await openWith({ jobs });
+    moveDown(ui, 20);
+    await ui.settle();
+    ui.press(RETURN);
+    await ui.settle();
+    expect(jobs.logTail).toHaveBeenCalledWith(OLDEST, OUTPUT_LINES);
+  });
+
+  test("AC-4 counts all 21 running jobs under the rows", async () => {
+    const ui = await openWith({ jobs: fakeJobs(jobList(21, "running")) });
+    expect(text(ui)).toContain("21 running");
+  });
+
+  test("AC-6 reports the three ended rows a 19-running list hides", async () => {
+    const ui = await openWith({ jobs: fakeJobs([...jobList(19, "running"), ...jobList(4, "succeeded")]) });
+    expect(text(ui)).toContain("19 running · 4 ended · 3 older not shown");
+  });
+
+  test("AC-7 discloses two hidden ended rows beside the 21 running ones", async () => {
+    const ui = await openWith({ jobs: fakeJobs([...jobList(21, "running"), ...jobList(2, "succeeded")]) });
+    expect(text(ui)).toContain("21 running · 2 ended · 2 older not shown");
+  });
+
+  test("AC-11 an empty registry keeps the no jobs or tasks note", async () => {
+    const ui = await openWith({ jobs: fakeJobs([]) });
+    expect(ui.rows()).toContain(TITLE);
+    expect(text(ui)).toContain("no jobs or tasks");
   });
 });
 

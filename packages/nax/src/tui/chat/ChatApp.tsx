@@ -79,7 +79,7 @@ import {
 import type { MouseEvents } from "./mouse-input";
 import { Picker, useChatPicker } from "./Picker";
 import { SlashMenu } from "./SlashMenu";
-import { idleInputHint, sessionTranscript } from "./session-transcript";
+import { failureEntry, failureKindOf, idleInputHint, sessionTranscript, type TurnMemory } from "./session-transcript";
 import {
   LISTING_TITLES,
   parseSlashCommand,
@@ -98,7 +98,7 @@ import { toggleTranscriptLine } from "./transcript-click";
 import { reduceTranscript, type TranscriptEntry } from "./transcript-model";
 import { turnStatsEntry } from "./turn-stats";
 import { useAgentView, withAgentView } from "./use-agent-view";
-import { footerHint, useClipboardFeedback } from "./use-clipboard-feedback";
+import { copyFooterHint, footerHint, useClipboardFeedback } from "./use-clipboard-feedback";
 import { useForegroundTails } from "./use-foreground-tails";
 import { useIdleCompact } from "./use-idle-compact";
 import { useImageAttach } from "./use-image-attach";
@@ -109,6 +109,7 @@ import { useMentionMenu } from "./use-mention-menu";
 import { useSlashMenuKeys } from "./use-slash-menu-keys";
 import { useSwitchNotices } from "./use-switch-notices";
 import { useChatKeys } from "./useChatKeys";
+import { wideningPreviewLines } from "./widening-preview";
 import { cutSpans } from "./wrap";
 
 export interface ChatAppProps {
@@ -313,10 +314,16 @@ export function ChatApp({
 }: ChatAppProps): ReactElement {
   const { stdout } = useStdout();
   const [tmux] = useState(() => Boolean(_chatAppDeps.tmux()));
-  const { copiedChars, onCopy } = useClipboardFeedback(mouse);
+  const { copy, onCopy } = useClipboardFeedback(mouse);
   const [size, setSize] = useState<TerminalSize>(() => terminalSize(stdout));
   const state = host.current();
   const transcriptSession = useRef(state.sessionId);
+  /**
+   * What this mount knows about each session's last top-level turn (US-006), read when that
+   * session is opened again: `/clear` and `/resume` leave it standing, and every other
+   * session has its own entry. Nothing here resends anything — it only says what happened.
+   */
+  const turnMemory = useRef(new Map<string, TurnMemory>());
   const [entries, setEntries] = useState<readonly TranscriptEntry[]>(() => sessionTranscript(host));
   const [status, setStatus] = useState<TurnStatus>(IDLE_STATUS);
   const [todoList, setTodoList] = useState(() => host.todos?.());
@@ -438,6 +445,8 @@ export function ChatApp({
   const interactive = useRef(true);
   /** The full-screen agent view: the chat stays mounted underneath, hidden and inert, while it is open. */
   const agentView = useAgentView(host);
+  /** The ask card standing open, if any: it owns the bottom region and the focus ahead of the keys. */
+  const ask = host.asks.pending()[0];
   const keys = useChatKeys({
     active: () => interactive.current,
     takeCtrlC: agentView.closeForCtrlC,
@@ -446,6 +455,12 @@ export function ChatApp({
     refresh: update,
     onError: showError,
     onNotice: (text) => append({ kind: "notice", text }),
+    // The draft stays the screen's own: the hook asks what the composer holds at ctrl-c time
+    // (see `unsentDraft` below) rather than owning the text or the pictures.
+    unsentDraft: unsentDraftIdentity,
+    // A pending approval spends an armed widening preview rather than letting it confirm behind
+    // the card (US-003).
+    approvalPending: ask !== undefined,
   });
   /** The picker a `picker` outcome opens (US-027): the list, and what its keys do. */
   const picker = useChatPicker({
@@ -460,9 +475,15 @@ export function ChatApp({
     runCommand: (name) => {
       void submit(`/${name}`, false);
     },
+    // The overlay's two disruptive rows do not run their command (US-005): `/clear` and `/quit`
+    // are only written into the prompt, so the Return that clears the conversation or closes the
+    // host is one the user submits — and it then takes the typed line's own path, the host's
+    // close confirmation included.
+    stageCommand: (line) => {
+      inputHandle.current?.complete(line);
+    },
     copy: onCopy,
   });
-  const ask = host.asks.pending()[0];
   /** A turn is in flight from the send until its stream settles — the footer's busy rule. */
   const turnRunning = busy || status.running;
   // The menu offers what the host's catalogue adds to the built-ins, plus one row per prompt the
@@ -526,6 +547,11 @@ export function ChatApp({
   const answer = ask?.type === "question" && ask.requestId === answerDraft.requestId ? answerDraft.draft : EMPTY_DRAFT;
   const askModel = askCardFor(ask, { canRemember: (e) => host.asks.canRemember(e), entries, web: state.meta.web });
   const todoDesiredRows = todoPanelRows(todoList, TODO_PANEL_MAX_ROWS, size.columns, theme).length;
+  // What a shift+tab has armed and not yet spent: the facts full mode would grant, packed to
+  // the terminal's width (US-003). Nothing is drawn while no preview stands.
+  const wideningLines = keys.wideningArmed()
+    ? wideningPreviewLines({ sandbox: state.sandbox, columns: size.columns })
+    : [];
   const frameOptions: ChatFrameOptions = {
     rows: size.rows,
     ...measureFrameSurfaces({
@@ -539,6 +565,7 @@ export function ChatApp({
     }),
     menus: menu.open ? menu.rows : mention.view.rows,
     previews: Math.min(MAX_PENDING_PREVIEW_ROWS, steering.length + queued.length),
+    widening: wideningLines.length,
     working: workingShown,
     todoRows: todoDesiredRows,
     locked: agentView.hushes(keys.locked),
@@ -598,6 +625,21 @@ export function ChatApp({
     active: () => targets.input,
   });
 
+  /**
+   * What the composer holds at this instant, as one identity — the prompt's text and the
+   * numbers of the pictures attached to it — or undefined when both are empty. It is read from
+   * the refs the input and the image hook write on every change, never from the rendered draft:
+   * a ctrl-c delivered in the same batch as the typing that filled or emptied the prompt must
+   * see the text that typing left, not the frame before it. The picture numbers are the draft's
+   * own identity — `attachToDraft` never reuses one — so an attach or a removal is a new draft.
+   */
+  function unsentDraftIdentity(): string | undefined {
+    const text = editorRef.current.text;
+    const images = imageAttach.current().images;
+    if (text === "" && images.length === 0) return undefined;
+    return `${text}\u0000${images.map((image) => image.number).join(",")}`;
+  }
+
   // Ctrl+o toggles detail; ctrl+v attaches a clipboard image; ctrl+s steers the running turn
   // (or interrupts it and sends the draft next); escape interrupts only when no bottom surface
   // or control owns it. The hook decides whether a key is theirs to answer.
@@ -652,7 +694,7 @@ export function ChatApp({
   useLayoutEffect(() => {
     if (transcriptSession.current === state.sessionId) return;
     transcriptSession.current = state.sessionId;
-    setEntries(sessionTranscript(host));
+    setEntries(sessionTranscript(host, turnMemory.current.get(state.sessionId)));
     todoSession.current = host.liveSession?.();
     setTodoList(host.todos?.());
   }, [host, state.sessionId]);
@@ -709,6 +751,16 @@ export function ChatApp({
         // What the turn decoded and when it stopped, as one muted row under the reply it
         // measured (US-007, US-004). Every turn end leaves one, however it ended.
         append(turnStatsEntry(turnEvents.current, event));
+        // The session's last outcome for the next resume (US-006): a failure is named here and
+        // remembered, a completed turn forgets one, and any other ending supersedes it. A
+        // nested call's `turn_end` is not the parent's, so it never records one.
+        const failure = failureKindOf(event);
+        const session = transcriptSession.current;
+        if (failure !== undefined) {
+          turnMemory.current.set(session, { kind: "failure", failure });
+          append(failureEntry(failure));
+        } else if (event.status === "completed") turnMemory.current.delete(session);
+        else turnMemory.current.set(session, { kind: "ended" });
       }
     },
     [append],
@@ -1404,6 +1456,11 @@ export function ChatApp({
 
   /** Publish edits and claim the menus together, before the next batched key or render. */
   function changeDraft(next: InputDraft): void {
+    // A changed line ends the idle ctrl-c's discard gesture, arm and all: a draft edited back to
+    // its old text is a new draft, so the press after it offers the warning afresh rather than
+    // closing on one the user already moved past. A cursor move publishes the same text and is
+    // no edit — the warning a press armed over the line stands until the line itself changes.
+    if (next.editor.text !== editorRef.current.text) keys.disarmDraftExit();
     // The image hook reads this instead of a rendered draft: a read that lands after an
     // `await` inserts into the text as it stands then, not as it stood at the key press.
     editorRef.current = next.editor;
@@ -1452,22 +1509,25 @@ export function ChatApp({
     state,
     status,
     hint:
-      copiedChars === undefined
-        ? footerHint({
-            quitArmed: keys.quitArmed(),
-            clearArmed,
-            busy: turnRunning,
-            expanded,
-            backgroundable,
-            tmux,
-            // The esc layer's own hint, which names what esc would close, deny or cancel now.
-            layer: escHint !== undefined,
-            // Whether ctrl+s would send a queued line now (chat-polish US-005).
-            queued: queuedNow(),
-          })
-        : "copied",
+      copyFooterHint(copy) ??
+      footerHint({
+        quitArmed: keys.quitArmed(),
+        // The idle screen's warning that ctrl-c will discard the unsent draft.
+        discardArmed: keys.draftExitArmed(),
+        // The confirming press a widening preview is waiting for (US-003).
+        widening: keys.wideningArmed(),
+        clearArmed,
+        busy: turnRunning,
+        expanded,
+        backgroundable,
+        tmux,
+        // The esc layer's own hint, which names what esc would close, deny or cancel now.
+        layer: escHint !== undefined,
+        // Whether ctrl+s would send a queued line now (chat-polish US-005).
+        queued: queuedNow(),
+      }),
     layerHint: escHint,
-    copiedChars,
+    copiedChars: copy?.kind === "copied" ? copy.chars : undefined,
     glyphs: theme.glyphs,
     // The mode a shift+tab pressed during this turn will apply when it ends: the footer names
     // the waiting switch, and draws today's mode segment when nothing is queued.
@@ -1529,6 +1589,12 @@ export function ChatApp({
         // biome-ignore lint/suspicious/noArrayIndexKey: previews are positional, in send order.
         <FixedRow key={index}>
           <StyledLineView line={[{ text, color: "muted" }]} theme={theme} />
+        </FixedRow>
+      ))}
+      {wideningLines.slice(0, regions.widening.rows).map((text, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: the preview's rows are positional, in reading order.
+        <FixedRow key={index}>
+          <StyledLineView line={cutSpans([{ text, color: "muted" }], columns)} theme={theme} />
         </FixedRow>
       ))}
       {/* Keep local surface state mounted while hidden; hidden surfaces occupy no rows. */}

@@ -1,0 +1,659 @@
+{
+  "project": "nax-monorepo",
+  "feature": "chat-tui-ux",
+  "branchName": "feat/chat-tui-ux",
+  "createdAt": "2026-12-15T03:42:23.920Z",
+  "updatedAt": "2026-12-15T08:04:56.223Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Own startup and terminal diagnostics",
+      "description": "**Goal** — Give trusted chat startup explicit cancellable terminal ownership and keep late optional ACP diagnostics from corrupting the mounted screen.\n\n**Motivation** — In a fresh terminal, delayed discovery leaves a blank screen and late debug output displaces the header.\n\n**Approach** — Baseline: cli/chat.ts chatCommand awaits composition and chatLogger can write debug to stderr. Target: trusted startup owns a temporary progress line and hands terminal ownership to the renderer. US-001 distinguishes optional ACP failure from fatal setup. The interactive chat command retains its arguments and trust gate. Example before mounting on an interactive terminal, on stderr, is “Starting chat · Ctrl+C to cancel”. The alternate screen and final session summary use stdout. Exit codes remain 0 on normal completion, 1 on ordinary startup errors and 2 on trust refusal. Startup interrupt uses 130. Register temporary SIGINT through injected handlers only after trust, latch cancellation across awaited discovery/composition, clear transient progress before errors or first render, and release any acquired host exactly once without mounting cancelled work. Remove startup signal ownership at handoff so mounted ChatApp receives Ctrl+C once. Ensure both initialized and fallback chat logging cannot write late ACP debug failures to mounted terminal stderr, while known agent unavailability remains visible through /model.\n\n**Scope** — In: existing CLI composition, ACP diagnostic integration, renderer handoff and lifecycle tests; permit startup SIGINT registration/release in chat.test.ts while retaining exactly one release of each mounted SIGHUP and SIGTERM handler. Out: mounted draft-discard behavior (US-002) and model override/search behavior (US-007). Preserve provider authorization, sandbox enforcement, trust policy and web grant rules. This change affects the interaction that requests consent. Keep existing dependencies, CLI flags, provider protocols and terminal transports. Exclude changes to discovery timeouts, job scheduling, task execution, agent routing and paid provider access.\n\n**Interface** — Extend existing ChatCommandDeps/signal and writer seams; retain chatCommand, renderChat and ChatHost lifecycle boundaries. No new cross-story exports. Test with deferred discovery, injected signals, captured stderr/stdout and real mounted frames behind an injected renderer; never spawn the CLI or send real signals.",
+      "acceptanceCriteria": [
+        "[integration] With trust granted and discovery held pending, chatCommand writes “Starting chat · Ctrl+C to cancel” to interactive stderr before discovery settles.",
+        "[integration] With trust refused, chatCommand exits 2 before any progress announcement.",
+        "[integration] In chatCommand, during trusted startup before renderer handoff, SIGINT exits with code 130.",
+        "[integration] In chatCommand, a cancelled startup whose delayed discovery settles never mounts renderChat.",
+        "[integration] In chatCommand, after handoff, Ctrl+C reaches the mounted ChatApp idle exit handler exactly once.",
+        "[integration] A fatal setup error from chatCommand exits 1.",
+        "[integration] On fatal setup failure chatCommand reports its error on stderr after clearing progress.",
+        "[integration] In chatCommand, during a mounted chat, two late ACP probe debug failures leave captured stderr unchanged with either fallback or initialized logging.",
+        "[integration] After two late ACP probes fail during chatCommand, an 80×24 terminal capture still shows the project header above the transcript with the footer last.",
+        "[integration] In chatCommand, opening /model after an unavailable installed ACP offer with a known failure reason shows the affected agent’s availability note.",
+        "[integration] On normal quit, chatCommand returns success with the session summary on stdout after screen restoration.",
+        "[integration] After a trusted startup cancellation with an acquired host, chatCommand releases the host exactly once.",
+        "[integration] In chatCommand, with stderr redirected the startup path emits no transient progress control bytes.",
+        "[integration] In chatCommand, on normal handoff the progress line is cleared before the first interactive frame."
+      ],
+      "tags": [
+        "chat",
+        "cli",
+        "terminal",
+        "lifecycle",
+        "trust"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Async startup cancellation, logging and renderer ownership span several lifecycle boundaries; trust and session cleanup require strict security/session test isolation.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/cli/chat.ts",
+        "packages/nax/src/chat/acp/acp-catalog.ts",
+        "packages/nax/src/tui/chat/index.ts",
+        "packages/nax/test/unit/cli/chat.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/cli/chat.test.ts",
+          "reason": "Allow a temporary startup SIGINT handler to be registered and released while still verifying exactly one release of each mounted SIGHUP and SIGTERM handler."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "68dadecbec3f223a13beb9db4b439b6f03410016"
+    },
+    {
+      "id": "US-002",
+      "title": "Protect idle drafts on exit",
+      "description": "**Goal** — Make idle Ctrl+C reversible when the focused composer contains unsent text or an image.\n\n**Motivation** — Ctrl+C loses unsent text.\n\n**Approach** — Baseline: tui/chat/useChatKeys.ts closes on idle interrupt and cycles modes directly. Target: guard pending work and preview widening before committing it. The draft and attachment state live in ChatApp. This story implements only the idle-discard portion: first Ctrl+C preserves the draft and attachment and displays “Ctrl+C again to discard”; a second press on unchanged content strictly within two seconds enters the existing close path. Editing, Escape and expiry disarm the warning. Keep idle-discard state distinct from the running-turn cancellation window so a first running Ctrl+C cancels the turn, then settlement restores protection for any unsent draft. Continue honoring refused host close confirmation when jobs are active. Read current focus, text and image identity synchronously to avoid batched-key races, and keep warning visibility within the existing 32×10 frame budget.\n\n**Scope** — In: ChatApp draft/attachment state, useChatKeys idle exit state and fitted warning feedback, with existing key/image/layout/job-close suites extended using controlled clocks. Out: full-mode preview and confirmed queued switches (US-003), Help action staging (US-005) and clipboard outcome semantics (US-009). Preserve persisted session schemas, storage locks, credentials and retention. Cross-process recovery is limited to evidence already recorded.\n\n**Interface** — Extend the existing ChatApp→useChatKeys options and footer state without moving controlled InputDraft or image ownership out of ChatApp. Keep keys.close/host.confirmBeforeClose as the only confirmed close route. No new cross-story exports.",
+      "acceptanceCriteria": [
+        "[integration] With the composer focused and an idle text draft, first Ctrl+C in ChatApp leaves the full draft editable.",
+        "[integration] With just a pending image, first Ctrl+C in ChatApp preserves the attachment.",
+        "[integration] In ChatApp, a guarded exit shows “Ctrl+C again to discard” even at 32×10.",
+        "[integration] In ChatApp, a second Ctrl+C within two seconds on the unchanged idle draft reaches the existing close path once.",
+        "[integration] In ChatApp, with active jobs the confirmed discard still honors a refused host close confirmation.",
+        "[integration] In ChatApp, after Escape cancels the draft-exit warning, the next Ctrl+C starts a new warning.",
+        "[integration] In ChatApp, after editing the armed draft, the next Ctrl+C starts a new warning.",
+        "[integration] In ChatApp, at or beyond two seconds the next idle Ctrl+C arms a fresh warning.",
+        "[integration] With no draft or jobs one idle Ctrl+C closes ChatApp.",
+        "[integration] In ChatApp, during a running turn with draft text the first Ctrl+C cancels the turn.",
+        "[integration] In ChatApp, after that turn settles the next Ctrl+C protects the unsent draft."
+      ],
+      "tags": [
+        "chat",
+        "tui",
+        "keyboard",
+        "drafts",
+        "lifecycle"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Add a bounded draft-discard arm to existing key, composer and footer state while reusing close confirmation; session close behavior retains the strict session TDD override.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/ChatApp.tsx",
+        "packages/nax/src/tui/chat/useChatKeys.ts",
+        "packages/nax/src/tui/chat/ChatInput.tsx",
+        "packages/nax/src/tui/chat/use-image-attach.ts",
+        "packages/nax/src/tui/chat/use-clipboard-feedback.ts"
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "baf031a5d8b7c4b9bd187ecfcafcd6405021358e"
+    },
+    {
+      "id": "US-003",
+      "title": "Preview permission widening",
+      "description": "**Goal** — Require a readable preview and deliberate confirmation before Shift+Tab widens guarded chat permissions.\n\n**Motivation** — Permission controls can grant more than expected.\n\n**Approach** — Baseline: tui/chat/useChatKeys.ts closes on idle interrupt and cycles modes directly. Target: guard pending work and preview widening before committing it. The draft and attachment state live in ChatApp. Implement widening preview on the keyboard state delivered by US-002: first Shift+Tab arms but does not switch or queue full; a second consecutive press strictly before two seconds confirms once. Full→guarded remains immediate. During turns or compaction only confirmed full joins the existing queued effort/mode target, producing one combined host.switchTo after settlement; another Shift+Tab reverses that confirmed full target. Escape, printable dispatch, expiry, settlement before confirmation and approval focus cancel the unconfirmed preview. Pending approvals own focus ahead of mode controls, including Kitty input and open pickers. Mode picker Enter is already a deliberate displayed choice and applies it once. The preview and highlighted /mode full selection must fit the tested terminal sizes and state “Fewer prompts”, the actual sandbox posture and the web exception, not “never asks”. Read-only references include chat/chat-mode.ts for full-mode sandbox posture, chat/ask-controller.ts for web exceptions and the existing session history messages. No new automatic retries.\n\n**Scope** — In: existing keyboard queue/preview, mode picker rows/measurement, status/footer and mounted tests. Update all specified one-press-full expectations in chat-app-session, chat-app-kitty-keys, effort-keys, chat-compact, chat-asks-keys, chat-jobs, jobs-opener and picker suites, preserving their lock, notice, reversal, rollback, retry and effort-merging assertions. Out: idle draft discard already delivered by US-002, neutral approval selection (US-004), Help wording/staging (US-005) and model/feature discovery (US-007). Preserve provider authorization, sandbox enforcement, trust policy and web grant rules. This change affects the interaction that requests consent.\n\n**Interface** — Preserve host.switchTo, runControl and the existing queued switch path; derive Sandbox on from available state, Outside sandbox from unavailable state and Sandbox off from disabled or absent state. Keep preview state private to the mounted screen/hook. No new cross-story exports. Verify switches and non-switches at the host boundary with controlled clocks and captured 32×10, 42×12 and 80×24 frames.",
+      "acceptanceCriteria": [
+        "[integration] In ChatApp, at 32×10, 42×12 and 80×24 the highlighted /mode full option describes “Fewer prompts” without clipping that phrase.",
+        "[integration] In ChatApp, at 32×10, 42×12 and 80×24 an available sandbox is shown as “Sandbox on” in the full preview.",
+        "[integration] In ChatApp, at 32×10, 42×12 and 80×24 an unavailable sandbox is shown as “Outside sandbox” in the full preview.",
+        "[integration] In ChatApp, with sandbox disabled or ChatHostState.sandbox absent the full preview reads “Sandbox off”.",
+        "[integration] In ChatApp, the full preview makes the web approval exception readable at 32×10, 42×12 and 80×24, for example “Web may ask”.",
+        "[integration] In ChatApp, from guarded mode a first Shift+Tab shows a full preview without switching, including Kitty input and when a picker is open.",
+        "[integration] In ChatApp, a second consecutive Shift+Tab strictly before the two-second deadline while idle calls host.switchTo once with mode full.",
+        "[integration] In ChatApp, Escape from preview leaves guarded mode active.",
+        "[integration] In ChatApp, at or beyond two seconds a further Shift+Tab opens a fresh preview.",
+        "[integration] In ChatApp, an intervening printable key cancels preview before ordinary dispatch.",
+        "[integration] In ChatApp, from full mode a single Shift+Tab switches directly to guarded.",
+        "[integration] In ChatApp, during a turn or compaction a lone preview expires without queuing full.",
+        "[integration] In ChatApp, two consecutive Shift+Tabs strictly before the two-second deadline while busy defer the full switch until settlement.",
+        "[integration] In ChatApp, a queued effort change and confirmed full switch produce one combined host.switchTo on settlement.",
+        "[integration] In ChatApp, one further Shift+Tab after confirmed queued full restores the guarded target.",
+        "[integration] In ChatApp, choosing full with Enter in /mode applies the displayed selection once.",
+        "[integration] A rejected full switch leaves ChatApp in guarded mode with a retryable error.",
+        "[integration] In ChatApp, while widening is armed at 32×10, the visible action reads “Shift+Tab again for full”.",
+        "[integration] In ChatApp, a pending approval takes priority over Shift+Tab, leaving permission mode unchanged.",
+        "[integration] In ChatApp, turn settlement before confirmation disarms the pending busy preview.",
+        "[integration] In ChatApp, after an approval appears during preview and is dismissed, the next Shift+Tab starts a new preview without committing full."
+      ],
+      "tags": [
+        "chat",
+        "tui",
+        "permissions",
+        "security",
+        "keyboard"
+      ],
+      "dependencies": [
+        "US-002"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Access-control consent interacts with timed input, approvals, queued switches and compaction; security override requires strict isolated TDD.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/useChatKeys.ts",
+        "packages/nax/src/tui/chat/ChatApp.tsx",
+        "packages/nax/src/tui/chat/picker-model.ts",
+        "packages/nax/src/tui/chat/Picker.tsx",
+        "packages/nax/src/tui/chat/chat-status.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/ui/chat/chat-app-session.test.tsx",
+          "reason": "Confirm widening before expecting exactly one actual mode notice."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/chat-app-kitty-keys.test.tsx",
+          "reason": "Require a confirming Shift+Tab for both encodings before full mode, retaining immediate narrowing."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/effort-keys.test.tsx",
+          "reason": "Replace one-press full and two-press reversal with preview, confirm and cancel steps while retaining queued effort merging."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/chat-compact.test.tsx",
+          "reason": "Confirm the queued full switch before testing that compaction delays it."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/chat-asks-keys.test.tsx",
+          "reason": "Use confirmed full switches for mode warnings, queued reversal, lock, rollback and retry assertions."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/chat-jobs.test.tsx",
+          "reason": "Confirm the switch before testing blocked notice delivery during the host lock."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/jobs-opener.test.tsx",
+          "reason": "Confirm widening before checking footer exclusion under the switch lock."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/picker.test.tsx",
+          "reason": "Replace immediate Shift+Tab widening over a picker with preview followed by confirmation."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "cb942655eb698d0c559a0da37d66b2e8ef79e78c"
+    },
+    {
+      "id": "US-004",
+      "title": "Require deliberate approval",
+      "description": "**Goal** — Start each ordinary or web approval neutrally so an unselected Return cannot grant access.\n\n**Motivation** — Permission controls can grant more than expected.\n\n**Approach** — Baseline: tui/chat/AskCard.tsx starts approvals at index zero. Target: neutral focus for each approval request, preserving the separate question and choice paths. Change both the drawn pointer and synchronous key selection, including replacement request IDs on a still-mounted card. Return while neutral does nothing; Down first selects allow_once, Up first selects deny, and a second Down on a rememberable ordinary approval selects allow_session. Preserve Escape denial and explicit numeric/a/s shortcuts, including refusal to remember non-rememberable approvals. Keep the composer draft intact if an approval steals focus between typing and Return. Preserve the controller's existing eligibility and web-grant interpretation rather than reproducing grant logic in the UI.\n\n**Scope** — In: AskCard approval state/keyboard/layout, existing ask-card/web model integration and mounted draft focus tests; replace initial Yes pointer and implicit grant assertions in ask-card.test.tsx and chat-app-layout.test.tsx without losing bounded-layout or shortcut anchors. Out: mode widening preview (US-003), Help staging (US-005) and redesign of free-text or choice-question interactions; their existing behavior remains a regression anchor. Preserve provider authorization, sandbox enforcement, trust policy and web grant rules. This change affects the interaction that requests consent.\n\n**Interface** — Retain resolveAsk/controller decisions and separate question, host-choice and choice-question paths. Neutral state must be reset by ask.requestId and represented by rendering as well as key dispatch. No new cross-story exports. Assert controller results and mounted frames, including batched navigation/Return and question answer submission.",
+      "acceptanceCriteria": [
+        "[integration] A fresh AskCard for an ordinary approval shows no affirmative pointer.",
+        "[integration] In AskCard, Return before explicit selection leaves an ordinary approval pending.",
+        "[integration] In AskCard, Return before explicit selection leaves a web exposure approval pending.",
+        "[integration] In AskCard, when an approval takes focus between draft input and Return, the draft survives unchanged.",
+        "[integration] In AskCard, Down from neutral then Return grants allow_once for the ordinary approval.",
+        "[integration] In AskCard, Up from neutral then Return denies the ordinary approval.",
+        "[integration] In AskCard, Down twice then Return on a rememberable ordinary approval grants allow_session.",
+        "[integration] In AskCard, Escape on a neutral approval resolves deny.",
+        "[integration] In AskCard, numeric 1 on a neutral ordinary approval resolves allow_once.",
+        "[integration] In AskCard, the a shortcut resolves allow_once on a neutral ordinary approval.",
+        "[integration] In AskCard, the s shortcut leaves a non-rememberable approval pending.",
+        "[integration] In AskCard, a replacement request ID in the mounted card starts neutral even after the previous selection moved.",
+        "[integration] In AskCard, typing an answer followed by Return still submits a free-text question."
+      ],
+      "tags": [
+        "chat",
+        "tui",
+        "approvals",
+        "security",
+        "keyboard"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Existing approval focus and rendering need a bounded state change, but access-control grant decisions require the strict security override.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/AskCard.tsx",
+        "packages/nax/src/tui/chat/ask-card.ts",
+        "packages/nax/src/tui/chat/ask-card-web.ts",
+        "packages/nax/src/tui/chat/ChatApp.tsx"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/ui/chat/ask-card.test.tsx",
+          "reason": "Replace initial Yes pointer and implicit Return grant with neutral focus and explicit selection, preserving numeric and letter shortcuts."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/chat-app-layout.test.tsx",
+          "reason": "Replace the initial Yes pointer assertion with neutral approval rows while preserving bounded layout."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "f97a1837deb1a573c2a158a190ba06329dfaa4f2"
+    },
+    {
+      "id": "US-005",
+      "title": "Make Help actions and empty skills explicit",
+      "description": "**Goal** — Distinguish executable Help actions from staged disruptive commands and explain empty skill discovery.\n\n**Motivation** — Help can reset a session, a failed turn becomes an unexplained message on resume, and capped pickers hide work.\n\n**Approach** — Baseline: tui/chat/useChatPicker.ts executes Help entries directly. Target: stage disruptive entries and explain activation. Keep the empty catalogue fallback local to the chat command. Ordinary Help command rows advertise “Enter runs” beside the Escape hint and execute once. /clear and /quit advertise “Enter stages” and place their exact command in the editable composer, without clearing the session or closing the host on that first Return. A later typed-command submission follows the ordinary clear/close paths, including host close confirmation. Keyboard heading/empty-valued Help rows only dismiss. Update ordered Help guidance for queued editing before history recall, draft discard versus running Ctrl+C, confirmed full mode and /copy [N] with 1 meaning latest. For /skills, show “No skills discovered” only when both skills and relevant discovery diagnostics are absent; preserve diagnostics over the fallback and do not change shared catalog formatting.\n\n**Scope** — In: existing Help picker dispatch/activation rendering, composer staging, help-text rows, slash-command descriptions and local empty-skill output; update exact Help and copy description assertions while retaining row order. Out: underlying idle exit guard (US-002), permission preview state machine (US-003), neutral approvals (US-004), transcript recovery (US-006) and clipboard transport outcomes (US-009). Preserve persisted session schemas, storage locks, credentials and retention. Cross-process recovery is limited to evidence already recorded.\n\n**Interface** — Extend existing ChatApp/useChatPicker callbacks locally for staging rather than invoking disruptive commands from Help. Reuse the controlled composer handle and normal typed-command submission, keeping heading selection command-free. No new cross-story exports. Test Help keys and captured host.clear/close calls with injected hosts and existing suites.",
+      "acceptanceCriteria": [
+        "[integration] On an ordinary command row /help displays “Enter runs” alongside the Escape hint at 80 columns.",
+        "[integration] In /help, Enter on /cost in Help displays session cost once.",
+        "[integration] In /help, the /clear and /quit rows in Help advertise “Enter stages”.",
+        "[integration] In /help, Return on either disruptive Help row puts its exact command in the editable prompt.",
+        "[integration] In /help, the first Return on /clear in Help leaves the current session intact.",
+        "[integration] In /help, the first Return on /quit in Help leaves the host open.",
+        "[integration] In /help, submitting the staged /clear as a typed command starts a fresh conversation.",
+        "[integration] In /help, submitting the staged /quit follows ordinary host close confirmation.",
+        "[integration] In /help, Return on the Keyboard heading dismisses Help without dispatching a command.",
+        "[integration] In /help, the Up key row in Help explains queued editing before history recall from an empty prompt.",
+        "[integration] In /help, the Ctrl+C row distinguishes draft discard confirmation from running interruption.",
+        "[integration] In /help, the Shift+Tab row explains confirming full mode.",
+        "[integration] In /help, the /copy row explains the optional N with 1 meaning latest.",
+        "[integration] With no skills or relevant diagnostics, /skills displays “No skills discovered”.",
+        "[integration] With a discovery diagnostic and no skills, /skills shows the diagnostic instead of the empty fallback."
+      ],
+      "tags": [
+        "chat",
+        "tui",
+        "help",
+        "commands",
+        "sessions"
+      ],
+      "dependencies": [
+        "US-002",
+        "US-003"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Stage two Help commands through existing composer callbacks and update existing help/skills models; session reset and close confirmation retain strict session TDD isolation.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/useChatPicker.ts",
+        "packages/nax/src/tui/chat/help-text.ts",
+        "packages/nax/src/tui/chat/help-picker.ts",
+        "packages/nax/src/tui/chat/slash-commands.ts",
+        "packages/nax/src/tui/chat/ChatApp.tsx"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/tui/chat/help-text.test.ts",
+          "reason": "Update exact key rows for draft quit, permission preview and queue versus history navigation while retaining row order."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/chat-help-overlay-keys.test.tsx",
+          "reason": "Replace the final queue-only Up row expectation with queue and history guidance."
+        },
+        {
+          "path": "packages/nax/test/unit/tui/chat/slash-commands-copy.test.ts",
+          "reason": "Replace the copy description literal with response index guidance."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "2b78dc18fa02ad3b109abde7b03acf9bde9c2470"
+    },
+    {
+      "id": "US-006",
+      "title": "Recover failed and unanswered turns",
+      "description": "**Goal** — Show actionable live failures and evidence-based resumed turn outcomes without automatically resending user input.\n\n**Motivation** — Help can reset a session, a failed turn becomes an unexplained message on resume, and capped pickers hide work.\n\n**Approach** — Baseline: tui/chat/session-transcript.ts sessionTranscript builds opening rows from replayHistory. Target: recover the latest known failure by session or show a neutral unanswered turn. Example private state per mounted screen is a map keyed by session ID with a failure category, updated on terminal events and cleared for that session on subsequent success. Read-only references include chat/chat-mode.ts for full-mode sandbox posture, chat/ask-controller.ts for web exceptions and the existing session history messages. The agent reopen path restores interrupted status, so ordinary failures cannot be reconstructed from lastTurn alone. US-006 treats unknown history conservatively. Make top-level errored outcomes end the visible narrow transcript with “Auth failed · /model” for fail-auth and “Turn failed · Up to edit” otherwise, including absent error objects; preserve original provider detail for the wider frame and original prompt recall via Up. Keep private failure evidence across /clear and /resume within one mount, isolate it by session ID, and supersede older failures with later completed, cancelled, timed_out or interrupted parent terminal outcomes. Nested subagent failure is not parent failure. On a fresh launch with unknown final unanswered user history use “No reply recorded · check /model”, unless the host interruption message provides stronger evidence. Empty history keeps welcome. No new automatic retries.\n\n**Scope** — In: existing live transcript/event/stat ordering, session opening replay, per-mounted-screen recovery state and mounted history/key/layout suites. Out: startup ownership (US-001), idle discard (US-002) and Help staging (US-005). Preserve persisted session schemas, storage locks, credentials and retention. Cross-process recovery is limited to evidence already recorded. US-006 only: Exact failure reconstruction after a restart is deferred because ordinary error outcomes are absent from reopened lastTurn.\n\n**Interface** — Retain SessionEvent, host.history/notice/current and existing transcript models; thread only local failure evidence into existing sessionTranscript construction. Do not modify nax-agent's reopen contract or infer ordinary errors from reopened lastTurn. No new cross-story exports. Exercise top-level and nested events, session switching and zero resend calls through injected hosts, with 32×10 and 81×24 frame assertions.",
+      "acceptanceCriteria": [
+        "[integration] For a top-level errored turn_end with error.code equal to fail-auth, ChatApp shows “Auth failed · /model” as the final visible transcript row at 32×10 with a single-line recalled draft.",
+        "[integration] In ChatApp, widening the 32×10 fail-auth error frame to 81×24 exposes the original provider error detail.",
+        "[integration] In ChatApp, a top-level errored turn_end with an error code other than fail-auth or an absent error object shows “Turn failed · Up to edit” at 32×10 for a user prompt.",
+        "[integration] After /clear and /resume of a session with an errored top-level turn_end within one ChatApp mount, the opening transcript identifies the previous failed turn.",
+        "[integration] In ChatApp, a later completed turn in a previously failed session supersedes the failure notice on subsequent resume.",
+        "[integration] In ChatApp, a different saved session with a completed answer opens without the previous session’s error.",
+        "[integration] In ChatApp, on fresh launch with only a final unanswered user message and unknown outcome, the resumed transcript says “No reply recorded · check /model”.",
+        "[integration] In ChatApp, an interrupted resume keeps the host interruption notice in preference to the unknown-outcome fallback.",
+        "[integration] In ChatApp, resuming an empty history draws the normal welcome without an unanswered warning.",
+        "[integration] In ChatApp, resuming after failure makes zero automatic retries of the user message.",
+        "[integration] In ChatApp, Up on the empty live composer after fail-auth recalls the original draft.",
+        "[integration] In ChatApp, a nested subagent failure under a successful parent leaves no parent failure notice on resume.",
+        "[integration] In ChatApp, a later cancelled or timed_out parent turn supersedes an older failure for the same session.",
+        "[integration] In ChatApp, a later interrupted turn takes precedence over an older cached failure with the existing host interruption message."
+      ],
+      "tags": [
+        "chat",
+        "tui",
+        "sessions",
+        "recovery",
+        "transcript"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Live event reduction, per-session recovery and small-frame ordering cross multiple modules; session outcome/isolation behavior requires strict session TDD.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/session-transcript.ts",
+        "packages/nax/src/tui/chat/ChatApp.tsx",
+        "packages/nax/src/tui/chat/transcript-model.ts",
+        "packages/nax/src/tui/chat/turn-stats.ts",
+        "packages/nax/src/tui/chat/history-replay.ts"
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "feb74082810045e9855038d840d6d53e7913cfe5",
+      "outOfScope": [
+        "Exact failure reconstruction after restart requires additional persisted status."
+      ]
+    },
+    {
+      "id": "US-007",
+      "title": "Discover active models and older features",
+      "description": "**Goal** — Keep the active model visible outside discovery and make every feature name searchable before limiting results.\n\n**Motivation** — Help can reset a session, a failed turn becomes an unexplained message on resume, and capped pickers hide work.\n\n**Approach** — Baseline: tui/chat/picker-model.ts pickerModel derives models from the catalogue and caps feature and job entries. Target: include missing current models, search all feature names before limiting, and window all active jobs. US-007 and US-008 distinguish visibility from availability. This story owns the model and feature portions: append a single nonempty missing current model base after recents/discovery as a current override labelled “Not discovered”, deduplicate by parsed base and keep non-current missing recents excluded. Preserve the selected model's original effort and availability diagnostics. Search the full newest-first feature list by case-insensitive name fragment before selecting the newest 30 matches; clearing query restores newest 30, and a miss says “No matching features”. Extend existing synchronous picker query/selection handling and measurement so batched typing and Enter select the filtered feature's own name exactly once and Escape never sends it.\n\n**Scope** — In: existing pickerModel rows/filtering, Picker query UI/keyboard, useChatPicker lifecycle and feature/recent-model integration. Update picker.test.tsx reopening to show two discovered rows followed by the active model-a override with empty query; extend existing model-recents and feature-picker suites. Out: permission mode preview (US-003) and active job row budgets/counts (US-008). Preserve provider authorization, sandbox enforcement, trust policy and web grant rules. This change affects the interaction that requests consent. Exclude changes to discovery timeouts, job scheduling, task execution, agent routing and paid provider access.\n\n**Interface** — Reuse existing PickerModelInput/currentModel, parsed model base, feature-list ordering and command dispatch by feature name; filter before cap rather than changing discovery or persistence. No new cross-story exports. Test through /model and /feature mounted pickers with captured choices and existing injected feature readers.",
+      "acceptanceCriteria": [
+        "[integration] In /model a nonempty current openai/gpt-4o absent from discovery appears once as a current override appended after all recent and discovered rows.",
+        "[integration] In /model, filtering by gpt-4o finds the active openai/gpt-4o override missing from discovery.",
+        "[integration] In /model, a current openai/gpt-4o override missing from discovery is labelled “Not discovered”.",
+        "[integration] In /model, with the current base also in recents and discovery, pickerModel emits just one matching row.",
+        "[integration] In /model, an empty currentModel adds no synthetic row.",
+        "[integration] In /model, a non-current recent base missing from discovery stays excluded.",
+        "[integration] In /feature with 31 specs, typing a unique case-insensitive name fragment of the oldest returns that spec.",
+        "[integration] In /feature, a query matching 35 features yields the newest 30 matches.",
+        "[integration] In /feature, clearing the feature filter restores the unfiltered newest 30.",
+        "[integration] In /feature, a nonmatching feature query displays “No matching features”.",
+        "[integration] In /feature, Return on the filtered oldest feature loads its own spec once.",
+        "[integration] Escape while filtered dismisses /feature without sending."
+      ],
+      "tags": [
+        "chat",
+        "tui",
+        "pickers",
+        "models",
+        "features"
+      ],
+      "dependencies": [
+        "US-003"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Extend existing model deduplication and reuse model-query editing for features with filter-before-cap semantics; current picker generations, dispatch and viewport already provide the required integration.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/picker-model.ts",
+        "packages/nax/src/tui/chat/Picker.tsx",
+        "packages/nax/src/tui/chat/useChatPicker.ts",
+        "packages/nax/src/tui/chat/feature-list.ts",
+        "packages/nax/src/chat/recent-models.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/ui/chat/picker.test.tsx",
+          "reason": "Reopening with two discovered models and model-a active restores three rows with the override last and an empty query."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "e0f49e1de399512fd1c3945c6722b8bfa86dbc8c"
+    },
+    {
+      "id": "US-008",
+      "title": "Keep running jobs reachable",
+      "description": "**Goal** — Offer every running job/task through the existing windowed picker and count ended overflow accurately.\n\n**Motivation** — Help can reset a session, a failed turn becomes an unexplained message on resume, and capped pickers hide work.\n\n**Approach** — Baseline: tui/chat/picker-model.ts pickerModel derives models from the catalogue and caps feature and job entries. Target: include missing current models, search all feature names before limiting, and window all active jobs. US-007 and US-008 distinguish visibility from availability. This story owns the jobs portion: retain all running records regardless of the 20-row historical budget, then include only the newest ended rows that fit the remaining budget, capped at five ended rows. Hidden-ended counts include every omitted ended row, including those displaced by running entries. Preserve deterministic running-first/newest-first/ascending-ID tie ordering across jobs and tasks. Use the existing arrow/page viewport to reach older active IDs and pass the exact chosen ID to output/log retrieval. Count all 21 active entries when overflowing; preserve registry-warning precedence, the existing empty note and the specified undefined note for a lone running job without ended rows.\n\n**Scope** — In: picker-model job inclusion/counting and existing Picker/useChatPicker navigation/output integration, with picker-model-jobs.test.ts replacing its total-20 ceiling and mounted jobs suites proving oldest-ID reachability. Out: model/feature search (US-007) and job-panel redesign. Exclude changes to discovery timeouts, job scheduling, task execution, agent routing and paid provider access.\n\n**Interface** — Retain job/task registry records, PickerEntry.value IDs and showOutput/logTail boundary; distinguish available choices from the number of visible viewport rows. No new cross-story exports. Verify pure inclusion/counts alongside mounted paging/arrows and Return with injected registries.",
+      "acceptanceCriteria": [
+        "[integration] In /jobs, for 20 running records pickerModel offers 20 distinct active choices.",
+        "[integration] For 21 running records the /jobs picker can reach the oldest running ID using paging or arrows.",
+        "[integration] In /jobs, pressing Return on the oldest of 21 running jobs requests its log by the correct ID.",
+        "[integration] In /jobs, a 21-active list indicates all 21 running in the picker count.",
+        "[integration] In /jobs, for 19 running and four ended records pickerModel includes only the newest ended row.",
+        "[integration] For 19 running and four ended records the /jobs picker reports three ended rows hidden.",
+        "[integration] In /jobs, with 21 running and two ended the count discloses two hidden ended rows.",
+        "[integration] In /jobs, for ended records alone, the hidden count includes every row beyond the newest five.",
+        "[integration] In /jobs, equal start times across running jobs and tasks retain ascending ID order.",
+        "[integration] In /jobs, a registry warning keeps precedence over counts.",
+        "[integration] In /jobs, with no records the existing no jobs or tasks note remains visible.",
+        "[integration] In /jobs, with a single running job, no ended jobs and no warning, pickerModel keeps its count note undefined."
+      ],
+      "tags": [
+        "chat",
+        "tui",
+        "pickers",
+        "jobs"
+      ],
+      "dependencies": [
+        "US-007"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Bounded inclusion/counting changes reuse the existing stable-ID windowing and output paths; no scheduler or execution integration changes are required.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/picker-model.ts",
+        "packages/nax/src/tui/chat/Picker.tsx",
+        "packages/nax/src/tui/chat/useChatPicker.ts",
+        "packages/nax/src/tui/chat/job-panel-entries.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/tui/chat/picker-model-jobs.test.ts",
+          "reason": "Replace the total 20-entry ceiling for running jobs with complete active reachability and correct ended overflow."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "1d4e5f60eadb80ca5066dbcfb9f2bdc5355931d5"
+    },
+    {
+      "id": "US-009",
+      "title": "Report clipboard outcomes accurately",
+      "description": "**Goal** — Base copy feedback on observed transport evidence and prevent stale async completions from reviving dismissed results.\n\n**Motivation** — Clipboard, empty states and low contrast make the remaining feedback unreliable.\n\n**Approach** — Baseline: tui/chat/use-clipboard-feedback.ts immediately counts text and clipboard.ts discards transport results. Target: settle visible feedback from observed outcomes with a per-request generation guard. US-009 reports transport evidence without claiming success from an unacknowledged escape sequence. No new automatic retries. Keep exact OSC payloads and transport invocation order: OSC first, then applicable tmux load, then applicable macOS pbcopy. Catch an OSC writer exception without skipping either helper. Show “Copy requested” while local work is pending and for nonthrowing OSC-only writes; an OSC write is not delivery acknowledgement. If any local helper applies, its observed result determines settled feedback rather than falling back to the OSC request after local failure. Successful pbcopy confirms the character count and takes precedence over tmux failure; successful tmux alone reports “Saved to tmux”, including when pbcopy fails. Nonzero/rejected local helpers without a successful local helper report “Copy unconfirmed · select text”, as does a throwing OSC writer without helpers. Use a generation guard per request and invalidate it on later key, mouse press, newer copy and teardown so old promises cannot resurrect or overwrite feedback. Preserve response/code-block targeting and send only the chosen code payload.\n\n**Scope** — In: existing clipboard outcome return, feedback hook, ChatApp and footer/status plumbing. Update clipboard.test.ts undefined-return expectations to outcomes while preserving order/fallback anchors; update chat-app-layout.test.tsx to pending/acknowledged/unconfirmed feedback and dismissal, and copy-command.test.tsx OSC-only status with exact response/code payloads. Out: Help /copy guidance (US-005) and image attachment behavior (US-002). Keep existing dependencies, CLI flags, provider protocols and terminal transports. Exclude new global configuration, repository rule edits and operating system clipboard readback. US-009 only: Remote clipboard delivery verification is deferred because OSC 52 writes lack acknowledgements.\n\n**Interface** — Extend the existing copyToClipboard/useClipboardFeedback return state and footer consumption locally; retain injected writer, platform and helper seams rather than adding terminal transports. No new cross-story exports. Use deferred helper promises and in-memory OSC captures, never real clipboard processes.",
+      "acceptanceCriteria": [
+        "[integration] In ChatApp, with only OSC 52 available, /copy reports “Copy requested” after writing the response.",
+        "[integration] In ChatApp, the code-block picker sends only the selected code to the clipboard transport.",
+        "[integration] In ChatApp, a pending macOS mouse copy shows “Copy requested” before pbcopy settles.",
+        "[integration] In ChatApp, a zero pbcopy exit confirms “copied 5 chars” for hello.",
+        "[integration] In ChatApp, a nonzero pbcopy exit with no successful local helper reports “Copy unconfirmed · select text”.",
+        "[integration] In ChatApp, a rejected pbcopy with no successful local helper reports “Copy unconfirmed · select text”.",
+        "[integration] In ChatApp, a successful tmux buffer load alone reports “Saved to tmux” without claiming system clipboard delivery.",
+        "[integration] In ChatApp, a failed tmux load with no other local helper reports “Copy unconfirmed · select text”.",
+        "[integration] In ChatApp, successful pbcopy takes precedence over a failed tmux load.",
+        "[integration] In ChatApp, successful tmux plus failed pbcopy reports only the tmux buffer result.",
+        "[integration] In ChatApp, a subsequent key dismisses feedback even when the earlier helper settles later.",
+        "[integration] In ChatApp, a subsequent mouse press dismisses feedback even when the earlier helper settles later.",
+        "[integration] In ChatApp, a slower older helper completion cannot overwrite the newest copy result.",
+        "[integration] In ChatApp, a throwing OSC writer with no local helper produces the unconfirmed fallback.",
+        "[integration] In ChatApp, with tmux and macOS available, an OSC write exception still permits both helpers to run in tmux then pbcopy order.",
+        "[integration] In ChatApp, following an OSC write exception, helper outcomes follow the same precedence as after a successful OSC write, with pbcopy success first, then tmux success, otherwise unconfirmed."
+      ],
+      "tags": [
+        "chat",
+        "tui",
+        "clipboard",
+        "async",
+        "feedback"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "Observed multi-transport outcomes, helper fallback precedence and request-generation invalidation cross transport, hook and fitted footer state.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/clipboard.ts",
+        "packages/nax/src/tui/chat/use-clipboard-feedback.ts",
+        "packages/nax/src/tui/chat/ChatApp.tsx",
+        "packages/nax/src/tui/chat/chat-status.ts",
+        "packages/nax/src/tui/chat/footer-segments.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/ui/chat/chat-app-layout.test.tsx",
+          "reason": "Replace immediate copied counts and failure success assertions with pending, acknowledged or unconfirmed state and dismissal."
+        },
+        {
+          "path": "packages/nax/test/ui/chat/copy-command.test.tsx",
+          "reason": "OSC-only Linux replies and code blocks report requested status while preserving exact OSC payloads."
+        },
+        {
+          "path": "packages/nax/test/unit/tui/chat/clipboard.test.ts",
+          "reason": "Replace undefined transport returns with outcome assertions while preserving invocation order and best-effort fallbacks."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "477838494d90d9cc9a9f155f8d0ac2cabc6c55a4",
+      "outOfScope": [
+        "OSC 52 remote delivery verification has no acknowledgement channel."
+      ]
+    },
+    {
+      "id": "US-010",
+      "title": "Improve light palette contrast",
+      "description": "**Goal** — Darken light-theme muted, success and comment foregrounds to readable contrast on every supported light surface.\n\n**Motivation** — Clipboard, empty states and low contrast make the remaining feedback unreliable.\n\n**Approach** — Baseline: tui/chat/theme.ts resolves light palette tokens. Target: readable foreground contrast on supported light surfaces. Keep resolveChatTheme as the palette SSOT and change only the light HEX palette's muted, success and syntaxComment values enough to reach sRGB contrast of at least 4.5:1 on white and each light diffAdd, diffRemove and userBand background. The existing HEX table serves both color levels 2 and 3; do not add a new palette branch to limit the fix to level 3. Retain the existing dark triplet and other tokens, and preserve the textual unavailable-sandbox warning with NO_COLOR. Check styled-line and syntax consumers as references rather than introducing independent color overrides.\n\n**Scope** — In: existing light palette constants and theme.test.ts exact-value/contrast behavior, retaining other token expectations, plus a unit rendering assertion for the existing unavailable-sandbox warning with the resolved NO_COLOR theme. Out: permission-preview wording (US-003), clipboard feedback (US-009), layout redesign and dark/ANSI palette redesign. Exclude new global configuration, repository rule edits and operating system clipboard readback.\n\n**Interface** — Preserve resolveChatTheme({ env, colorLevel }) and existing ChatTheme token consumers. No new cross-story exports. Extend the existing unit suite with computed sRGB luminance/contrast assertions and dark/NO_COLOR regressions. For the NO_COLOR criterion, render the existing warning span/text using the resolved theme; resolveChatTheme does not generate warning text itself. No terminal process is required.",
+      "acceptanceCriteria": [
+        "[unit] With colorLevel 3 and COLORFGBG ending in 15, the resolveChatTheme muted token reaches sRGB contrast of at least 4.5 to 1 on white and each light diffAdd, diffRemove and userBand background.",
+        "[unit] In resolveChatTheme, with colorLevel 3 and COLORFGBG ending in 15 the success token reaches 4.5 to 1 on white and the light diffAdd, diffRemove and userBand backgrounds.",
+        "[unit] In resolveChatTheme, with colorLevel 3 and COLORFGBG ending in 15 syntaxComment reaches 4.5 to 1 on white and the light diffAdd, diffRemove and userBand backgrounds.",
+        "[unit] In resolveChatTheme, the dark truecolor theme retains its existing muted, success and syntaxComment triplet.",
+        "[unit] With NO_COLOR set to 1, rendering the existing unavailable-sandbox warning using the theme returned by resolveChatTheme keeps “sandbox unavailable” readable as text without color."
+      ],
+      "tags": [
+        "chat",
+        "tui",
+        "accessibility",
+        "theme"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "simple",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Three existing foreground constants change in one pure resolver module, with deterministic contrast and palette regression assertions.",
+        "initialComplexity": "simple",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
+      },
+      "contextFiles": [
+        "packages/nax/src/tui/chat/theme.ts",
+        "packages/nax/src/tui/chat/styled-line.tsx",
+        "packages/nax/src/tui/chat/syntax.ts",
+        "packages/nax/test/unit/tui/chat/theme.test.ts",
+        "packages/nax/src/tui/chat/chat-status.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/tui/chat/theme.test.ts",
+          "reason": "Replace light muted, success and syntaxComment hex expectations with darker accessible values while preserving other tokens."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "b80fcd7292ad5038788ebc3cbaf505f10109444c"
+    }
+  ],
+  "analysis": "Refine audit against spec.md: all 133 specification criteria remain in their original stories, in specification order. Enumerated mapping (spec number -> same acceptanceCriteria position): US-001 [1,2,3,4,5,6,7,8,9,10,11,12,13,14]; US-002 [1,2,3,4,5,6,7,8,9,10,11]; US-003 [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21]; US-004 [1,2,3,4,5,6,7,8,9,10,11,12,13]; US-005 [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]; US-006 [1,2,3,4,5,6,7,8,9,10,11,12,13,14]; US-007 [1,2,3,4,5,6,7,8,9,10,11,12]; US-008 [1,2,3,4,5,6,7,8,9,10,11,12]; US-009 [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]; US-010 [1,2,3,4,5]. Regression qualifiers such as unchanged draft, existing close/interruption/empty-note behavior, ordering, exact payloads and late-completion clauses are retained. US-010.5 is clarified at the actual theme-to-warning rendering boundary: resolveChatTheme returns tokens, not warning text. No criterion was deleted or moved, and no deprecated file-check tags occur. Each story already has a negative/conservative path, witnessed respectively by 001.2/4/6, 002.5/8, 003.17/19, 004.2/3/11, 005.5/6/15, 006.3/7/10, 007.5/6/10/12, 008.10/11, 009.5/6/8/14 and 010.5; no invented failure requirement is needed. Existing regression criteria include 001.11, 002.9/10, 003.11/14/16, 004.8/9/10/13, 005.2/8/9, 006.8/9/14, 007.4/6/9/12, 008.9/10/11/12, 009.2/7/9/10/15/16 and 010.4/5. All specified context files are included within five per story; expectedFiles remains empty. Binding IDs, workdirs and dependency arrays are unchanged. All seven feature exclusions remain verbatim at top level, and both inline story-local deferrals remain only on their respective stories. Re-reading existing close, Help dispatch and picker-query paths supports medium complexity for US-002, US-005 and US-007: these extend existing mechanisms rather than introducing new integrations; strict session/access-control strategies remain where applicable. The clipboard outcome and async invalidation work remains complex. Important codebase-fit clarifications: the light HEX table is shared by color levels 2 and 3 (theme.ts:283), so do not introduce a truecolor-only fork; and requested OSC-only feedback applies only without local helper evidence, not as a fallback that hides observed local failures.\n\nGoal and completion: deliver all 15 audit findings through exactly US-001–US-010 in the existing interactive chat in packages/nax. Done means observable keyboard, command, event, transport and small-terminal behavior satisfies every listed criterion; this is not a new UI, package, service or persistence format. All story paths are repository-rooted and every workdir is packages/nax. No new files are prescribed: extend existing modules and suites. Graph navigation tools were unavailable, so findings below come from direct source reads and targeted searches.\n\nArchitecture and conventions: packages/nax/package.json:96 declares Ink 6.7.0 and packages/nax/package.json:99 declares React 19; the package uses bun:test and ink-testing-library (packages/nax/test/ui/chat/chat-app-layout.test.tsx:1). ChatApp owns transcript, draft and row allocation, while keyboard ownership is divided among ask cards, pickers, menus and composer (packages/nax/src/tui/chat/ChatApp.tsx:1). The controlled InputDraft outlives the mounted composer (packages/nax/src/tui/chat/ChatInput.tsx:2); do not move draft ownership into useChatKeys. Keep pure row models separate from injected effects and preserve synchronous refs that protect batched keypresses. Read docs/architecture/ARCHITECTURE.md:13 and the relevant canonical rules before implementation; use existing _deps seams, cancellable timers and package boundaries. Design approach, verbatim: Keep the existing Ink screen and host. Test the decisions at the keyboard, session event and command boundaries with injected hosts, controlled clocks, deferred promises and captured frames. Simulate signals through injected handlers and capture output in memory without spawning the CLI or sending real signals. Use the existing package gate and scoped test conventions. There is no new package, persistence format or service. No new cross-story exports. Dependencies order changes to existing keyboard state and picker rendering. Verify through the mounted chat, with host calls captured at the boundary.\n\nUS-001 startup/diagnostics: chatCommand validates terminal and mode and awaits trust before composeChat (packages/nax/src/cli/chat.ts:446). composeChat awaits configuration, discovery, effort metadata, resources, ACP offers and host startup before rendering (packages/nax/src/cli/chat.ts:350). _chatCommandDeps already injects effects and signal registration, but ChatSignal currently names only SIGTERM/SIGHUP (packages/nax/src/cli/chat.ts:42, packages/nax/src/cli/chat.ts:55). Extend the existing seam for stderr TTY/raw transient output and temporary startup SIGINT ownership; do not use stdin TTY as proof stderr is interactive. A cancellation must latch through every awaited composition boundary, prevent renderer handoff even when delayed discovery resolves and close any acquired host once, without racing a new start against closed resources. runShell already memoizes close/shutdown and releases mounted handlers and prints summary in finally (packages/nax/src/cli/chat.ts:172). renderChat restores the alternate screen at most once and disables Ink's default Ctrl+C exit (packages/nax/src/tui/chat/index.ts:90, packages/nax/src/tui/chat/index.ts:152, packages/nax/src/tui/chat/index.ts:177). Clear startup progress and remove its SIGINT handler before that first frame; mounted ChatApp alone must own Ctrl+C. The fallback chatLogger currently sends every level, including debug, to stderr and otherwise returns the initialized logger directly (packages/nax/src/cli/chat.ts:343). Late warm probes call debug after mount (packages/nax/src/chat/acp/acp-catalog.ts:158), so suppression/routing must cover initialized as well as fallback logging without globally changing other commands. Retain model availability evidence through catalog.failed/unavailable and host.modelNote to pickerModel (packages/nax/src/chat/acp/acp-catalog.ts:68, packages/nax/src/tui/chat/useChatPicker.ts:126, packages/nax/src/tui/chat/picker-model.ts:169). Optional ACP failures must not become fatal setup errors. Preserve existing flags, trust outcomes and stdout summary after restoration, adding startup interrupt 130.\n\nUS-001 tests: extend packages/nax/test/unit/cli/chat.test.ts, whose fixture captures signals, removers, lifecycle and writers with deferred mount/exit promises (packages/nax/test/unit/cli/chat.test.ts:18). Its onSignal stub currently admits only the mounted signals (packages/nax/test/unit/cli/chat.test.ts:85); permit temporary SIGINT registration/removal without weakening exactly-once SIGHUP/SIGTERM release assertions. Use an injected render boundary that can mount the real ChatApp against memory streams for the late-ACP 80×24 frame and /model criteria; do not replace these with logger-only assertions. Reuse renderer lifecycle coverage in packages/nax/test/ui/chat/index.test.tsx and index-resize-repaint.test.tsx. Fatal errors must follow cleared progress; redirected stderr must get no transient controls.\n\nUS-002 drafts: useChatKeys.interrupt currently closes immediately whenever not running (packages/nax/src/tui/chat/useChatKeys.ts:182). Existing turn-cancel double-interrupt state is cleared by finishTurn (packages/nax/src/tui/chat/useChatKeys.ts:218); keep that distinct from the new idle discard warning. ChatApp owns InputDraft, editorRef and promptRevision (packages/nax/src/tui/chat/ChatApp.tsx:331, packages/nax/src/tui/chat/ChatApp.tsx:353); image attachment state is separately ref-backed, with asynchronous readers that preserve the newest editor (packages/nax/src/tui/chat/use-image-attach.ts:6). Supply current text/attachment identity and composer focus at key time through the existing hook boundary, not stale render snapshots. First idle Ctrl+C must preserve both full draft and images, second unchanged press strictly within 2,000ms must enter keys.close, and editing, Escape or expiry must disarm. keys.close already awaits confirmBeforeClose and can be refused by active jobs (packages/nax/src/tui/chat/useChatKeys.ts:153); never bypass it. Running cancellation takes priority and, after settlement, idle protection starts afresh. The footer is fitted through ChatApp and chat-status/footer segments; a short warning must outrank decorative hints and clipboard feedback at 32×10 (packages/nax/src/tui/chat/ChatApp.tsx:1448, packages/nax/src/tui/chat/use-clipboard-feedback.ts:30). Extend chat-app-keys.test.tsx, chat-app-layout.test.tsx, image attach suites and chat-jobs-close.test.tsx using controlled _chatKeyDeps.now, no real signals.\n\nUS-003 permission preview: cycleMode currently applies nextChatMode immediately or writes queued.mode while running, and effort cycling merges queued.model (packages/nax/src/tui/chat/useChatKeys.ts:117). Retain one combined confirmed switch queue; an armed widening preview is not a queued switch. Introduce reversible screen-private arming, with strict <2,000ms confirmation and cancellation on printable dispatch, Escape, expiry, approval focus and pre-confirmation settlement. Confirmed busy targets retain effort merging and one further Shift+Tab reverses the target; full-to-guarded is immediate. Pending approval must take precedence even though keys.active currently only checks interactive.current (packages/nax/src/tui/chat/ChatApp.tsx:441). runControl already serializes host actions and reports rollback failures; keep retries possible (packages/nax/src/tui/chat/useChatKeys.ts:135). MODE_CHOICES currently misleadingly says full never asks and can be clipped in entryRow (packages/nax/src/tui/chat/picker-model.ts:49, packages/nax/src/tui/chat/Picker.tsx:235). Extend existing mode rows/preview and row measurement so Fewer prompts, Sandbox on/Outside sandbox/Sandbox off and Web may ask remain readable at all specified sizes. The backend is read-only context: full keeps configured sandbox rather than disabling it (packages/nax/src/chat/chat-mode.ts:55), and web grants retain row-specific restrictions (packages/nax/src/chat/ask-controller.ts:137). Do not change permission resolution or grants. Update existing test expectations in chat-app-session.test.tsx, chat-app-kitty-keys.test.tsx, effort-keys.test.tsx, chat-compact.test.tsx, chat-asks-keys.test.tsx, chat-jobs.test.tsx, jobs-opener.test.tsx and picker.test.tsx to preview then confirm, retaining immediate narrowing, queued effort, host locks, reversal, rollback, retry and notice-count anchors. The asks/keys suite already injects clock and captures switchTo and pending asks (packages/nax/test/ui/chat/chat-asks-keys.test.tsx:10, packages/nax/test/ui/chat/chat-asks-keys.test.tsx:64).\n\nUS-004 approval focus: FramedAskCard currently initializes both selected state and latestSelected ref to zero (packages/nax/src/tui/chat/AskCard.tsx:566), and layout also defaults selection to zero (packages/nax/src/tui/chat/AskCard.tsx:287). Return immediately resolves options[selected] (packages/nax/src/tui/chat/AskCard.tsx:526). Represent neutral approval focus in both rendering and synchronous key state and reset it for each request ID even if the card stays mounted. Down from neutral chooses the first option; Up chooses deny; keep subsequent option order and explicit shortcuts. Ordinary/web approvals use resolveAsk, while host choice and choice-question cards have separate routing that must remain separate (packages/nax/src/tui/chat/AskCard.tsx:540, packages/nax/src/tui/chat/AskCard.tsx:613). Ask models already derive remembering eligibility from controller.canRemember, not UI guesses (packages/nax/src/tui/chat/ask-card.ts:91). Preserve these access-control boundaries and free-text questions. Update ask-card.test.tsx and chat-app-layout.test.tsx neutral-pointer/Return assertions while retaining numeric/letter shortcuts and bounded layout; retain ask-card-web.test.tsx, choice-card.test.tsx, choice-question-card.test.tsx and chat-input-focus.test.tsx regression paths.\n\nUS-005 Help/empty skills: useChatPicker.choose currently dispatches every nonempty Help entry directly via runCommand (packages/nax/src/tui/chat/useChatPicker.ts:258); ChatApp submits it immediately, without owning the draft, through the typed command path (packages/nax/src/tui/chat/ChatApp.tsx:457). Add a local staging route for only /clear and /quit using the composer handle/ref so the first Return edits the prompt without clearing/closing anything. Other commands still execute once, and empty-valued Keyboard rows only dismiss. Keep help activation wording in existing picker/model rendering and describe Enter runs versus Enter stages with Escape at 80 columns. CHAT_KEYS is the ordered SSOT for Help keyboard rows (packages/nax/src/tui/chat/help-text.ts:14); update exact guidance without changing its order. help-picker derives rows and counts from built-ins and catalogMenuEntries (packages/nax/src/tui/chat/help-picker.ts:56, packages/nax/src/tui/chat/help-picker.ts:93). /skills currently passes formatSkillsListing through show unchanged (packages/nax/src/tui/chat/slash-commands.ts:429); put the empty fallback locally in this chat command path, not in a shared catalog formatter, and preserve any discovery diagnostic. Update help-text.test.ts, chat-help-overlay-keys.test.tsx and slash-commands-copy.test.ts literals as specified, plus existing chat-help-overlay.test.tsx, chat-help-summary.test.tsx and slash-resources.test.tsx behavior.\n\nUS-006 recovery: sessionTranscript currently emits welcome, replayed history and a resumed notice, with no outcome context (packages/nax/src/tui/chat/session-transcript.ts:37). ChatApp initializes from it and rebuilds on session ID transitions (packages/nax/src/tui/chat/ChatApp.tsx:320, packages/nax/src/tui/chat/ChatApp.tsx:651). reduceTranscript only emits provider code/message on errored turn_end when error exists (packages/nax/src/tui/chat/transcript-model.ts:272); ChatApp appends turnStatsEntry afterwards, potentially burying the useful error (packages/nax/src/tui/chat/ChatApp.tsx:707). Adjust live/replayed outcome presentation and layout ordering together so the final visible row is the short actionable auth/generic failure at 32×10 while 81×24 exposes original detail and Up still recalls the original prompt. Extend existing transcript variants/layout if needed, preserving tool/thinking replay and per-entry layout invariants (packages/nax/src/tui/chat/layout.ts:320, packages/nax/src/tui/chat/history-replay.ts:147). Store only mounted-screen, per-session failure evidence; update only top-level terminal events, clear/supersede it on completed, cancelled, timed_out or interrupted outcomes, and do not let nested subagent failures contaminate parent sessions. Host resume already supplies the exact interruption notice (packages/nax/src/chat/chat-host.ts:370). Reopen only restores interrupted lastTurn, not ordinary failures (packages/nax-agent/src/session/agent-session.ts:574); this is a read-only reference, not permission to change that package or persisted schemas. Unknown final unanswered user history gets neutral No reply recorded · check /model only when stronger interruption/failure evidence is absent. Empty history retains welcome. No automatic resend/retry. Extend session-transcript.test.ts, history-replay.test.ts, transcript-model.test.ts, turn-stats.test.ts and mounted session/layout/key suites to cover /clear then /resume, cross-session isolation and supersession; pure history assertions alone cannot prove the recovery UX.\n\nUS-007 models/features: modelRows only includes recent bases still in discovery and catalogue bases (packages/nax/src/tui/chat/picker-model.ts:141). Add the missing nonempty current base exactly once after both groups, labelled Not discovered; preserve current effort/original value and continue excluding missing non-current recents. Existing modelEntry supplies modelNote and unavailable detail (packages/nax/src/tui/chat/picker-model.ts:165); do not confuse a current override's visibility with provider availability. listFeatures already reads every candidate and returns newest-first with deterministic name ties (packages/nax/src/tui/chat/feature-list.ts:124). The lost reachability is in featurePickerModel, which slices before offering any query support (packages/nax/src/tui/chat/picker-model.ts:391). Search the complete case-insensitive feature-name list before limiting to newest 30 matches, and restore newest 30 on clear. Picker currently reserves a filter row and reads synchronous query refs only for model kind (packages/nax/src/tui/chat/Picker.tsx:112, packages/nax/src/tui/chat/Picker.tsx:408, packages/nax/src/tui/chat/Picker.tsx:439); generalize the existing path for features without breaking model effort arrows, batched typing/Return, Escape or viewport allocation. useChatPicker already guards late list results with openings generation and loads the selected feature by its name through the command path (packages/nax/src/tui/chat/useChatPicker.ts:163, packages/nax/src/tui/chat/useChatPicker.ts:284). Extend picker-model-recents.test.ts, picker-model-feature.test.ts, feature-picker.test.tsx and picker.test.tsx. In the latter, reopening with two discovered models and model-a active must now show three rows, with the override last and query empty.\n\nUS-008 jobs: jobRows sorts running before ended, by descending startedAt then ascending ID across jobs/tasks, but slices the combined result to 20 (packages/nax/src/tui/chat/picker-model.ts:289, packages/nax/src/tui/chat/picker-model.ts:314). Its hiddenEnded count currently ignores ended rows removed by that final slice, and jobsCountNote is undefined whenever ended is zero (packages/nax/src/tui/chat/picker-model.ts:330, packages/nax/src/tui/chat/picker-model.ts:346). Keep every running entry; the 20-row limit becomes an ended-row capacity budget only, also bounded by newest five ended. Count every omitted ended row. At 21 active rows report all 21 even with no ended rows, while retaining undefined count note for the specified single-active case. Registry warning stays above count/empty notes. Picker already windows to eight visible entries, pages by current viewport and tracks dynamic jobs by ID (packages/nax/src/tui/chat/Picker.tsx:51, packages/nax/src/tui/chat/Picker.tsx:141, packages/nax/src/tui/chat/Picker.tsx:400). Preserve this rather than treating viewport size as availability. Choosing oldest must reach outputOf/logTail with its real ID (packages/nax/src/tui/chat/useChatPicker.ts:96). Extend picker-model-jobs.test.ts, jobs-picker.test.tsx and jobs-picker-stop.test.tsx, replacing the old total-20 ceiling assertion. Job-panel-entries and jobs-opener consume existing picker entries; preserve their semantics. Do not alter scheduling or execution.\n\nUS-009 clipboard: copyToClipboard currently returns Promise<void>, writes OSC before protected helper calls and discards helper exit codes (packages/nax/src/tui/chat/clipboard.ts:40). Preserve exact OSC payload and OSC→tmux→pbcopy invocation order, but catch OSC exceptions so both applicable helpers still run. Return observed evidence through this existing module boundary; no cross-story export is needed. If local helpers are applicable, settle to successful pbcopy first, successful tmux buffer second, otherwise unconfirmed even if OSC was written. Only when no local helper is applicable does a nonthrowing OSC write settle to Copy requested; a throwing OSC-only writer settles to unconfirmed. While helpers are pending, feedback is Copy requested. This distinction preserves the explicit local-failure criteria rather than treating a lack of OSC acknowledgement as success. useClipboardFeedback currently counts characters immediately and dismisses on input/mouse without completion evidence (packages/nax/src/tui/chat/use-clipboard-feedback.ts:41). Replace that success-only state with pending/requested, confirmed, tmux-only and unconfirmed feedback using a per-request generation token invalidated on key, mouse press, newer copy and teardown. Thread feedback through ChatApp, chat-status and footer-segments (packages/nax/src/tui/chat/ChatApp.tsx:1455, packages/nax/src/tui/chat/chat-status.ts:204, packages/nax/src/tui/chat/footer-segments.ts:68). Preserve footer fitting and higher-priority consent/exit actions. /copy's response and code-block selection already use copyTarget/copyChoices and useChatPicker.copy (packages/nax/src/tui/chat/ChatApp.tsx:737, packages/nax/src/tui/chat/useChatPicker.ts:276); keep selected payloads exact. Extend clipboard.test.ts outcome assertions while preserving invocation order and best-effort fallbacks; update chat-app-layout.test.tsx for pending/settled/dismissal behavior and copy-command.test.tsx for OSC-only requested status with exact payload anchors. Deferred promises must prove no stale helper can resurrect or overwrite feedback.\n\nUS-010 contrast: resolveChatTheme is a pure environment/color-level resolver (packages/nax/src/tui/chat/theme.ts:311). LIGHT_HEX_COLORS currently uses muted #6b7b78, success #1f8a55 and syntaxComment #7a8a87 with diffAdd #d7f2e3, diffRemove #fadcdb and userBand #eaf1ef (packages/nax/src/tui/chat/theme.ts:114). Dark triplet is #7d8f8c/#4cc38a/#6f817e (packages/nax/src/tui/chat/theme.ts:93). Darken only the three light foreground tokens sufficiently for sRGB WCAG contrast >=4.5 on white and each supported light band; keep other palette tokens, ANSI, glyph and NO_COLOR behavior. styled-line and syntax consumers already use tokens rather than independent palettes (packages/nax/src/tui/chat/styled-line.tsx:15, packages/nax/src/tui/chat/syntax.ts:32). Update theme.test.ts exact light expectations (packages/nax/test/unit/tui/chat/theme.test.ts:43) and add computed contrast assertions; retain readable textual unavailable-sandbox warning under NO_COLOR.\n\nDelivery, risks and migration: dependency order is binding: 003 after 002; 005 after 002+003; 007 after 003; 008 after 007; all others independent. Parallel stories still touch shared ChatApp, picker, footer and layout tests, so integrate changes without overwriting preceding state-machine work. Permission and session lifecycle stories use strict three-session-tdd isolation; data/rendering-only stories use the scope-appropriate strategy. Main risks are stale React state in batched keys, approval focus races, exact deadline inclusivity, queued effort/mode loss, close refusal and duplicate cleanup, late promise callbacks after cancellation/dismissal/unmount, cross-session failure leakage, misleading clipboard evidence and clipped actions on small screens. Preserve locks, trust, sandbox and grant enforcement; no persisted-data migration or credential access is required. Existing users keep command arguments and transports; only accidental activation patterns intentionally change, so existing exact-key/frame tests must be updated rather than compatibility-shimming unsafe behaviors. No new automatic retries. Use scoped bun test paths with timeouts from packages/nax and the existing package gate conventions; never bare bun test or real CLI/signal/subprocess/provider access in these suites. Package scripts are defined at packages/nax/package.json:10. No implementation or validation commands were run while drafting this PRD.",
+  "outOfScope": [
+    "Preserve provider authorization, sandbox enforcement, trust policy and web grant rules. This change affects the interaction that requests consent.",
+    "Preserve persisted session schemas, storage locks, credentials and retention. Cross-process recovery is limited to evidence already recorded.",
+    "Keep existing dependencies, CLI flags, provider protocols and terminal transports.",
+    "Exclude changes to discovery timeouts, job scheduling, task execution, agent routing and paid provider access.",
+    "Exclude new global configuration, repository rule edits and operating system clipboard readback.",
+    "US-006 only: Exact failure reconstruction after a restart is deferred because ordinary error outcomes are absent from reopened lastTurn.",
+    "US-009 only: Remote clipboard delivery verification is deferred because OSC 52 writes lack acknowledgements."
+  ],
+  "routingProfile": "native-codex-ds"
+}

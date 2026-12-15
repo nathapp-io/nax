@@ -211,6 +211,9 @@ describe("ChatApp jobs", () => {
   });
   test("US-014 AC-13 AC-14 does not send or take while mode switching", async () => {
     const ui = mount();
+    // US-003: a shift+tab widens on a confirming press, so the second press is the one that
+    // starts the switch this case holds open.
+    ui.press("\x1b[Z");
     ui.press("\x1b[Z");
     await ui.emit(NOTICE);
     expect(ui.send).not.toHaveBeenCalled();

@@ -13,6 +13,9 @@ import { CHAT_KEYBOARD_HELP, CHAT_KEYS, resourceHelp } from "@/tui/chat/help-tex
 /**
  * The key/action pairs of § Help keys, in order. A literal on purpose: this is the assertion
  * every other help test defers to, so comparing the export to itself would assert nothing.
+ * US-005 reworded three rows — shift+tab now names the confirming press full mode needs, ctrl+c
+ * separates discarding a draft (confirmed by a second press) from interrupting a turn, and up
+ * says queued editing comes before history recall — and the order is unchanged.
  */
 const TARGET_KEYS = [
   { key: "enter", action: "send" },
@@ -22,14 +25,14 @@ const TARGET_KEYS = [
   { key: "home/end", action: "top / latest" },
   { key: "ctrl+o", action: "expand/collapse details" },
   { key: "ctrl+g", action: "jobs" },
-  { key: "shift+tab", action: "cycle mode" },
+  { key: "shift+tab", action: "cycle mode (full needs a second press to confirm)" },
   { key: "ctrl+t", action: "cycle reasoning effort" },
   { key: "ctrl+v", action: "paste image" },
   { key: "esc", action: "close overlay or interrupt turn" },
   { key: "ctrl+b", action: "move the running command to the background (twice in tmux)" },
-  { key: "ctrl+c", action: "quit when idle; interrupt when running (again to quit)" },
+  { key: "ctrl+c", action: "interrupt when running; idle, twice to discard a draft or quit" },
   { key: "ctrl+s", action: "steer the running turn (or interrupt and send)" },
-  { key: "up", action: "edit queued messages (empty prompt)" },
+  { key: "up", action: "edit queued messages, then history recall (empty prompt)" },
 ];
 
 /**
@@ -45,14 +48,14 @@ const TARGET_KEYBOARD_HELP = [
   "home/end  top / latest",
   "ctrl+o  expand/collapse details",
   "ctrl+g  jobs",
-  "shift+tab  cycle mode",
+  "shift+tab  cycle mode (full needs a second press to confirm)",
   "ctrl+t  cycle reasoning effort",
   "ctrl+v  paste image",
   "esc  close overlay or interrupt turn",
   "ctrl+b  move the running command to the background (twice in tmux)",
-  "ctrl+c  quit when idle; interrupt when running (again to quit)",
+  "ctrl+c  interrupt when running; idle, twice to discard a draft or quit",
   "ctrl+s  steer the running turn (or interrupt and send)",
-  "up  edit queued messages (empty prompt)",
+  "up  edit queued messages, then history recall (empty prompt)",
 ].join("\n");
 
 describe("CHAT_KEYS", () => {
@@ -83,8 +86,10 @@ describe("CHAT_KEYBOARD_HELP", () => {
     expect(rows[0]).toBe("Keyboard");
   });
 
-  test("AC-13 names the queued-message recall as its last row", () => {
-    expect(CHAT_KEYBOARD_HELP.split("\n").at(-1)).toBe("up  edit queued messages (empty prompt)");
+  test("AC-13 names the queued-message recall, before history recall, as its last row", () => {
+    // US-005: the row now says what Up offers after the queue is empty, so a reader knows the
+    // history is still there behind it.
+    expect(CHAT_KEYBOARD_HELP.split("\n").at(-1)).toBe("up  edit queued messages, then history recall (empty prompt)");
   });
 });
 

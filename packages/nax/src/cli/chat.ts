@@ -40,9 +40,12 @@ import { ensureProjectTrusted, normalizeTrustPath, resolveTrustRoot } from "@/tr
 import { type ChatAppProps, formatChatExitSummary, renderChat, resolveChatTheme } from "@/tui/chat";
 import { NAX_VERSION } from "@/version";
 import { collectAuthList } from "./auth-list";
+import { createChatLogger, createStartupOwnership, isStartupCancelled, type StartupOwnership } from "./chat-startup";
 
 const SIGNAL_EXIT_CODES = { SIGTERM: 143, SIGHUP: 129 } as const;
-type ChatSignal = keyof typeof SIGNAL_EXIT_CODES;
+type MountedSignal = keyof typeof SIGNAL_EXIT_CODES;
+/** SIGINT belongs to the trusted startup until the handoff; the mounted screen owns it after. */
+type ChatSignal = MountedSignal | "SIGINT";
 type ChatShell = Pick<Instance, "unmount" | "waitUntilExit">;
 
 export interface ChatCommandOptions {
@@ -84,6 +87,12 @@ export const _chatCommandDeps = {
     return () => {
       process.off(signal, handler);
     };
+  },
+  /** Whether stderr is a terminal: only then is a transient progress line shown (US-001). */
+  stderrIsTTY: (): boolean => process.stderr.isTTY === true,
+  /** The raw stderr writer: the transient startup progress line and its erasure, with no newline. */
+  writeErrRaw: (text: string): void => {
+    process.stderr.write(text);
   },
   writeErr: (message: string): void => {
     process.stderr.write(`${message}\n`);
@@ -168,14 +177,27 @@ function screenProps(host: ChatHost, deps: ChatCommandDeps, cwd: string, config:
   };
 }
 
-/** Own the terminal lifetime; signal shutdown awaits lock release before allowing exit. */
-async function runShell(host: ChatHost, deps: ChatCommandDeps, cwd: string, config: NaxConfig): Promise<void> {
+/**
+ * Own the terminal lifetime; signal shutdown awaits lock release before allowing exit.
+ *
+ * The handoff at the top is where the trusted startup gives the terminal up (US-001): the
+ * progress line is erased, the chat's logger stops writing to it, and the startup SIGINT
+ * handler is dropped so the mounted screen receives CTRL-C exactly once. A startup cancelled
+ * before this point mounts nothing.
+ */
+async function runShell(
+  host: ChatHost,
+  deps: ChatCommandDeps,
+  cwd: string,
+  config: NaxConfig,
+  startup: StartupOwnership,
+): Promise<void> {
   let shell: ChatShell | undefined;
   let closing: Promise<void> | undefined;
   let shutdown: Promise<void> | undefined;
   const removers: (() => void)[] = [];
   const close = (): Promise<void> => (closing ??= host.close());
-  const stop = (signal: ChatSignal): Promise<void> =>
+  const stop = (signal: MountedSignal): Promise<void> =>
     (shutdown ??= (async () => {
       try {
         await close();
@@ -188,6 +210,8 @@ async function runShell(host: ChatHost, deps: ChatCommandDeps, cwd: string, conf
       }
     })());
   try {
+    if (startup.cancelled) return;
+    startup.handoff();
     for (const signal of ["SIGTERM", "SIGHUP"] as const) removers.push(deps.onSignal(signal, () => stop(signal)));
     shell = deps.renderChat(screenProps(host, deps, cwd, config));
     await shell.waitUntilExit();
@@ -198,7 +222,8 @@ async function runShell(host: ChatHost, deps: ChatCommandDeps, cwd: string, conf
     } finally {
       shell?.unmount();
       for (const remove of removers) remove();
-      writeExitSummary(host, deps);
+      // A cancelled startup never showed a session: there is nothing to summarize.
+      if (!startup.cancelled) writeExitSummary(host, deps);
     }
   }
 }
@@ -332,47 +357,56 @@ async function discoverModels(config: NaxConfig, deps: ChatCommandDeps): Promise
 }
 
 /**
- * The logger the whole chat writes through: the run's own when the CLI
- * initialized one, and otherwise a writer for the screen.
+ * The logger the whole chat writes through: the run's own when the CLI initialized one, and
+ * otherwise a writer for the terminal the chat owns while it starts.
  *
- * `getSafeLogger()` answers with a silent no-op instead of `null` when nothing
- * initialized it, so asking it here would drop every chat warning — the memory
- * host's "memory unavailable" among them. The chat owns stderr, so it is the
- * surface that can report those lines rather than lose them with the session.
+ * `getSafeLogger()` answers with a silent no-op instead of `null` when nothing initialized it,
+ * so asking it here would drop every chat warning — the memory host's "memory unavailable"
+ * among them. The chat owns stderr during startup, so it is the surface that can report those
+ * lines rather than lose them with the session; once the renderer has the terminal the logger
+ * writes nothing (US-001), so a late optional ACP failure cannot be drawn over the frame.
  */
-function chatLogger(deps: ChatCommandDeps): MemoryLogger {
-  const initialized = getInitializedLogger();
-  if (initialized !== null) return initialized;
-  const log = (stage: string, message: string): void => deps.writeErr(`[${stage}] ${message}`);
-  return { warn: log, error: log, info: log, debug: log };
+function chatLogger(deps: ChatCommandDeps, startup: StartupOwnership): MemoryLogger {
+  return createChatLogger({ initialized: getInitializedLogger(), writeErr: deps.writeErr, ownership: startup });
 }
 
-async function composeChat(options: ChatCommandOptions, deps: ChatCommandDeps, cwd: string): Promise<void> {
+async function composeChat(
+  options: ChatCommandOptions,
+  deps: ChatCommandDeps,
+  cwd: string,
+  startup: StartupOwnership,
+): Promise<void> {
   const naxDir = deps.findProjectDir(cwd);
   const config = options.profile?.length
     ? await deps.loadConfig(naxDir ?? undefined, { profile: options.profile })
     : await deps.loadConfig(naxDir ?? undefined);
+  startup.check();
   const repoRoot = naxDir ? dirname(naxDir) : cwd;
   // Read first: a bad value fails the command before anything is composed or drawn.
   const memlogSeconds = parseMemlogInterval(deps.env[MEMLOG_ENV]);
   const models = await discoverModels(config, deps);
+  startup.check();
   const effortLevels = await chatEffortLevels({
     config,
     models: options.model === undefined ? models : [...models, options.model],
     lookupThinkingLevels: deps.lookupThinkingLevels,
   });
+  startup.check();
   // Built before the resources: the memory host and its repo reads log through it.
-  const logger = chatLogger(deps);
+  const logger = chatLogger(deps, startup);
   const resources = await chatResources({ repoRoot, config, logger }, deps);
   const storage = deps.createChatStorage({ pid: process.pid, now: () => new Date(), logger });
-  const chain = await interactionChain(config, deps);
   const naxEntry = deps.naxEntry();
   let host: ChatHost;
   let acp: AcpCatalog;
+  let chain: InteractionChain | null = null;
   try {
+    chain = await interactionChain(config, deps);
+    startup.check();
     const sessionsDir = resolveChatSessionsDir(deps.env);
     acp = deps.createAcpCatalog({ env: deps.env, sessionsDir, logger });
     await acp.load();
+    startup.check();
     // Built beside the catalog and read before the host exists: the rows `/model` draws on the
     // first frame are the ones the last chat left behind.
     const recentModels = deps.createRecentModelStore({ path: recentModelsPath(sessionsDir), logger });
@@ -403,7 +437,14 @@ async function composeChat(options: ChatCommandOptions, deps: ChatCommandDeps, c
   // Nothing here offers a compaction: the chat's one card for memory is the agent's own
   // `compact` tool, asked in the conversation rather than at start-up (US-007).
   try {
-    await startHost(host, options, config);
+    const starting = startHost(host, options, config);
+    // A CTRL-C here must not wait on a session still opening: the race settles on the
+    // cancellation, and the host it acquired is closed exactly once by the catch below.
+    starting.catch(() => {});
+    await Promise.race([starting, startup.interrupted]);
+    // The host exists from here on: a cancelled startup closes it through the catch below,
+    // exactly once, and never mounts it.
+    startup.check();
   } catch (error) {
     try {
       await host.close();
@@ -423,7 +464,7 @@ async function composeChat(options: ChatCommandOptions, deps: ChatCommandDeps, c
           now: () => new Date(),
         });
   try {
-    await runShell(host, deps, cwd, config);
+    await runShell(host, deps, cwd, config, startup);
   } finally {
     // After runShell: the screen is gone, so the path and any queued failure reach the user.
     if (sampler !== undefined) {
@@ -432,6 +473,19 @@ async function composeChat(options: ChatCommandOptions, deps: ChatCommandDeps, c
       for (const warning of warnings) deps.writeErr(`[chat] ${warning}`);
     }
   }
+}
+
+/** Report why the launch directory could not be trusted, and with which exit code. */
+function reportTrustRefusal(error: unknown, deps: ChatCommandDeps, cwd: string): void {
+  if (error instanceof NaxError && error.code === "PROJECT_UNTRUSTED") {
+    const root = error.context?.root ?? cwd;
+    deps.writeErr(`Project not trusted: ${root}`);
+    deps.writeErr(typeof error.context?.hint === "string" ? error.context.hint : `run: nax trust add ${root}`);
+    deps.setExitCode(2);
+    return;
+  }
+  deps.writeErr(errorMessage(error));
+  deps.setExitCode(error instanceof NaxError && error.code === "TRUST_STORE_UNREADABLE" ? 2 : 1);
 }
 
 export async function chatCommand(
@@ -453,22 +507,34 @@ export async function chatCommand(
   try {
     await deps.ensureTrusted(cwd);
   } catch (error) {
-    if (error instanceof NaxError && error.code === "PROJECT_UNTRUSTED") {
-      const root = error.context?.root ?? cwd;
-      deps.writeErr(`Project not trusted: ${root}`);
-      deps.writeErr(typeof error.context?.hint === "string" ? error.context.hint : `run: nax trust add ${root}`);
-      deps.setExitCode(2);
-    } else {
-      deps.writeErr(errorMessage(error));
-      deps.setExitCode(error instanceof NaxError && error.code === "TRUST_STORE_UNREADABLE" ? 2 : 1);
-    }
+    reportTrustRefusal(error, deps, cwd);
     return;
   }
+  // A trusted startup owns the terminal until the renderer takes it over (US-001): the
+  // progress line is announced on an interactive stderr and a CTRL-C here ends the startup
+  // with 130 instead of hanging or mounting cancelled work.
+  const startup = createStartupOwnership(deps);
+  startup.announce();
+  const chatDeps: ChatCommandDeps = {
+    ...deps,
+    // A line written while the progress line is showing must not land on top of it.
+    writeErr: (message: string): void => {
+      startup.clear();
+      deps.writeErr(message);
+    },
+  };
   try {
-    await composeChat(options, deps, cwd);
+    await composeChat(options, chatDeps, cwd, startup);
   } catch (error) {
-    deps.writeErr(errorMessage(error));
-    deps.setExitCode(1);
+    startup.clear();
+    // A cancelled startup is not a failure: its code was set when CTRL-C arrived, and a
+    // composition step that rejects afterwards is the unwind, not a reportable setup error.
+    if (!startup.cancelled && !isStartupCancelled(error)) {
+      chatDeps.writeErr(errorMessage(error));
+      deps.setExitCode(1);
+    }
+  } finally {
+    startup.handoff();
   }
 }
 

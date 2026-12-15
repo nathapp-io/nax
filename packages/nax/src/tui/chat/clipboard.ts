@@ -36,20 +36,54 @@ export function osc52(text: string): string {
   return `\u001b]52;c;${Buffer.from(text, "utf8").toString("base64")}\u0007`;
 }
 
-/** OSC 52 first (any terminal that honours it), then tmux's buffer, then pbcopy on macOS; each best effort. */
-export async function copyToClipboard(text: string): Promise<void> {
-  _clipboardDeps.write(osc52(text));
-  if (_clipboardDeps.inTmux()) {
-    try {
-      await _clipboardDeps.spawnTmux(text);
-    } catch {
-      // Best effort: OSC 52 was already sent; tmux may be missing from PATH.
-    }
-  }
-  if (_clipboardDeps.platform !== "darwin") return;
+/**
+ * What the transports reported for one copy request — evidence, never a delivery claim. OSC 52 has
+ * no acknowledgement channel, so a write is only ever a request; a local helper's exit status is
+ * the one observation there is to settle feedback on.
+ */
+export type CopyOutcome =
+  /** OSC 52 was written and no local helper applied: the request stands, unacknowledged. */
+  | "requested"
+  /** The tmux buffer load exited zero and pbcopy did not confirm — the buffer, not the clipboard. */
+  | "tmux"
+  /** pbcopy exited zero: the one helper that confirms the clipboard itself took the text. */
+  | "pbcopy"
+  /** A local helper ran and none succeeded, or the OSC write threw with no helper to tell. */
+  | "unconfirmed";
+
+/** Write OSC 52, reporting whether the terminal took the write; a throw is not a delivery either. */
+function requestOsc(text: string): boolean {
   try {
-    await _clipboardDeps.spawnCopy(text);
+    _clipboardDeps.write(osc52(text));
+    return true;
   } catch {
-    // Best effort: OSC 52 was already sent; pbcopy may be unavailable.
+    // A writer that throws leaves the request unacknowledged; the local helpers below still run.
+    return false;
   }
+}
+
+/** Whether a local helper's observed result is a success: a nonzero exit or a rejection is not. */
+async function helperOk(run: (text: string) => Promise<number>, text: string): Promise<boolean> {
+  try {
+    return (await run(text)) === 0;
+  } catch {
+    // A helper that cannot be spawned is a failed helper, not a missing one: the copy is unconfirmed.
+    return false;
+  }
+}
+
+/**
+ * OSC 52 first (any terminal that honours it), then tmux's buffer, then pbcopy on macOS; each best
+ * effort, in that order, and a throw from any of them settles nothing but that transport. The
+ * outcome is the strongest observed evidence: a confirming pbcopy, then a loaded tmux buffer,
+ * then a request when no local helper applied, otherwise unconfirmed.
+ */
+export async function copyToClipboard(text: string): Promise<CopyOutcome> {
+  const requested = requestOsc(text);
+  const tmux = _clipboardDeps.inTmux() ? await helperOk(_clipboardDeps.spawnTmux, text) : undefined;
+  const pbcopy = _clipboardDeps.platform === "darwin" ? await helperOk(_clipboardDeps.spawnCopy, text) : undefined;
+  if (pbcopy === true) return "pbcopy";
+  if (tmux === true) return "tmux";
+  if (tmux === undefined && pbcopy === undefined) return requested ? "requested" : "unconfirmed";
+  return "unconfirmed";
 }

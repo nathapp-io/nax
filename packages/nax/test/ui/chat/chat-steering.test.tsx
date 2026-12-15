@@ -664,4 +664,4 @@ describe("/help names ctrl+s", () => {
 });
 
 /** The last built-in `/help` lists: the line the ctrl+s hint follows. */
-const LAST_BUILTIN = "/quit      Quit nax chat";
+const LAST_BUILTIN = "/quit      Quit nax chat · Enter stages";

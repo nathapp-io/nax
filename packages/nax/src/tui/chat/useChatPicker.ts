@@ -14,8 +14,8 @@ import {
 } from "@/chat";
 import type { CopyChoice } from "./copy-response";
 import { type FeatureRow, listFeatures } from "./feature-list";
-import { helpSummary } from "./help-picker";
-import { type PickerEntry, type PickerModel, pickerModel } from "./picker-model";
+import { helpSummary, stagesFromHelp } from "./help-picker";
+import { filtersByQuery, type PickerEntry, type PickerModel, pickerModel } from "./picker-model";
 import type { PickerKind } from "./slash-commands";
 import type { TranscriptEntry } from "./transcript-model";
 import { opensTaskView } from "./use-agent-view";
@@ -60,6 +60,13 @@ export interface ChatPickerOptions {
    * sink exactly as a typed line does. Absent: every help row only closes the overlay.
    */
   runCommand?(name: string): void;
+  /**
+   * Stage the command a disruptive help row names, as the exact slash line, into the prompt
+   * (US-005). `/clear` and `/quit` are not run by their Help row: the prompt holds the line, and
+   * the Return that submits it is what clears the session or closes the host — through the same
+   * path a typed line takes, close confirmation included. Absent: such a row only closes.
+   */
+  stageCommand?(line: string): void;
   /** Put a copy choice's text on the clipboard, with the screen's copied feedback. */
   copy?(text: string): void;
 }
@@ -106,6 +113,22 @@ function outputOf(host: ChatHost, id: string): { state: string; read: () => Prom
   return { state: job.state, read: () => jobs.logTail(id, OUTPUT_TAIL_LINES) };
 }
 
+/**
+ * What a Help row's Return does (US-004, US-005): the empty-valued rows — the `Keyboard`
+ * heading and the keys under it — only close; a row naming a command that ends the session
+ * stages its line into the prompt, so the command is one the user submits; any other row's
+ * command runs as a typed line does. Either callback absent leaves that row closing only.
+ */
+function chooseHelpRow(
+  entry: PickerEntry,
+  runCommand: ((name: string) => void) | undefined,
+  stageCommand: ((line: string) => void) | undefined,
+): void {
+  if (entry.value === "") return;
+  if (stagesFromHelp(entry.value)) stageCommand?.(`/${entry.value}`);
+  else runCommand?.(entry.value);
+}
+
 /** The warning a row earns when ctrl+x names something that is not running. */
 function notRunning(id: string): string {
   return `${id} is not running`;
@@ -128,6 +151,8 @@ function modelOf(state: PickerState, current: ChatHostState, host: ChatHost): Pi
     effortLevels: host.effortLevels?.(current.model) ?? EFFORT_LEVELS,
     currentModel: current.model,
     currentMode: current.mode,
+    // A full-mode row states the sandbox posture the session really has (US-003).
+    ...(current.sandbox === undefined ? {} : { sandbox: current.sandbox }),
     // A bound call: `modelNote` is a method on the host, so the bare reference would lose `this`.
     modelNote: (model) => host.modelNote?.(model),
     ...(state.kind === "jobs" && host.jobs ? { jobs: host.jobs.list() } : {}),
@@ -158,6 +183,7 @@ export function useChatPicker({
   show,
   openAgent,
   runCommand,
+  stageCommand,
   copy,
 }: ChatPickerOptions): ChatPicker {
   const [state, setState] = useState<PickerState | undefined>(undefined);
@@ -262,13 +288,12 @@ export function useChatPicker({
       // The help overlay answers no host control of its own (US-003): its rows name no session
       // action, so nothing is resumed and nothing is switched — which is what keeps a built-in's
       // name from reaching `actionFor`. It closes first, so its lifecycle cleanup has already
-      // run when the command it names starts; a row with a command name then hands that name to
-      // the screen, which submits it as a typed line would be (US-004). The empty-valued rows —
-      // the `Keyboard` heading and the keys under it — only close.
+      // run when the command it names starts; what the row's Return then does — stage the line
+      // or run it (US-004, US-005) — is `chooseHelpRow`'s single decision.
       if (kind === "help") {
         openings.current += 1;
         setState(undefined);
-        if (entry.value !== "") runCommand?.(entry.value);
+        chooseHelpRow(entry, runCommand, stageCommand);
         return;
       }
       // A copy row names a choice by index; the clipboard is local, so it works mid-turn.
@@ -306,7 +331,7 @@ export function useChatPicker({
       pending.current = new Map();
       void runControl(() => actionFor(host, kind, chosen));
     },
-    [state, host, runControl, showOutput, openAgent, runCommand, copy],
+    [state, host, runControl, showOutput, openAgent, runCommand, stageCommand, copy],
   );
 
   /** Draw `warning` (or clear it) on the picker that is open now; a picker closed since is left alone. */
@@ -364,7 +389,7 @@ export function useChatPicker({
   const current = state === undefined ? undefined : host.current();
   const model = state === undefined || current === undefined ? undefined : modelOf(state, current, host);
   const setQuery = useCallback((query: string): void => {
-    setState((current) => (current?.kind === "model" ? { ...current, query } : current));
+    setState((current) => (current !== undefined && filtersByQuery(current.kind) ? { ...current, query } : current));
   }, []);
   const cycle = useCallback(
     (entry: PickerEntry, step: 1 | -1): void => {

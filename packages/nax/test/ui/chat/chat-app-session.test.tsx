@@ -128,6 +128,9 @@ describe("ChatApp switch notices", () => {
 
   test("AC-2 shift+tab appends the actual mode", async () => {
     const ui = mount();
+    // US-003: the widening is confirmed by a second shift+tab inside the window, and exactly
+    // one notice is drawn for the one switch that confirmation makes.
+    await ui.key("\u001b[Z");
     await ui.key("\u001b[Z");
     expect(ui.host.current().mode).toBe("full");
     expect(ui.frame().split("mode: full")).toHaveLength(2);

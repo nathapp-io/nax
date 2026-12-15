@@ -64,6 +64,20 @@ function jobsModel(extra: Partial<PickerModelInput> = {}) {
   });
 }
 
+/** `count` running jobs started one minute apart, the first the newest (US-008). */
+function runningJobs(count: number): ChatJob[] {
+  return Array.from({ length: count }, (_, i) =>
+    job({ id: `run-${i.toString(16).padStart(8, "0")}`, startedAt: at(i + 1) }),
+  );
+}
+
+/** `count` ended jobs started one minute apart, the first the newest (US-008). */
+function endedJobs(count: number): ChatJob[] {
+  return Array.from({ length: count }, (_, i) =>
+    job({ id: `end-${i.toString(16).padStart(8, "0")}`, state: "succeeded", startedAt: at(i + 1) }),
+  );
+}
+
 describe("pickerModel jobs kind", () => {
   const originalNow = _pickerDeps.now;
   afterEach(() => {
@@ -208,18 +222,12 @@ describe("pickerModel jobs kind", () => {
     ]);
   });
 
-  test("AC-13 caps rows at MAX_JOB_PICKER_ROWS, keeping the newest", () => {
-    const jobs = Array.from({ length: 15 }, (_, i) =>
-      job({ id: `run-${i.toString(16).padStart(8, "0")}`, startedAt: at(i + 1) }),
-    );
-    const tasks = Array.from({ length: 10 }, (_, i) =>
-      task({ id: `bash-${i.toString(16).padStart(8, "0")}`, startedAt: at(100 + i) }),
-    );
-    const entries = jobsModel({ jobs, tasks }).entries;
+  test("AC-13 AC-1 offers 20 distinct active choices for 20 running records", () => {
+    const entries = jobsModel({ jobs: runningJobs(20) }).entries;
     expect(MAX_JOB_PICKER_ROWS).toBe(20);
     expect(entries).toHaveLength(20);
-    expect(entries[0]?.value).toBe("run-00000000");
-    expect(entries[19]?.value).toBe("bash-00000004");
+    expect(new Set(entries.map((entry) => entry.value)).size).toBe(20);
+    expect(entries.every((entry) => entry.detail?.startsWith("running") === true)).toBe(true);
   });
 
   test("AC-14 marks no row current", () => {
@@ -263,6 +271,64 @@ describe("pickerModel jobs kind", () => {
   test("typing does not filter the rows", () => {
     const jobs = [job({ id: "run-0000aaaa" })];
     expect(jobsModel({ jobs, query: "zzz" }).entries).toHaveLength(1);
+  });
+});
+
+describe("US-008 keeping every running job reachable", () => {
+  test("AC-4 retains all 21 running rows and counts them in the note", () => {
+    const model = jobsModel({ jobs: runningJobs(21) });
+    expect(model.entries).toHaveLength(21);
+    expect(model.entries.map((entry) => entry.value)).toEqual(runningJobs(21).map((row) => row.id));
+    expect(model.note).toEqual({ text: "21 running", tone: "muted" });
+  });
+
+  test("AC-5 AC-6 for 19 running and four ended includes only the newest ended row", () => {
+    const model = jobsModel({ jobs: [...runningJobs(19), ...endedJobs(4)] });
+    // The historical budget of 20 rows leaves exactly one row for the ended ones.
+    expect(MAX_JOB_PICKER_ROWS).toBe(20);
+    expect(model.entries).toHaveLength(20);
+    expect(model.entries.map((entry) => entry.value)).toEqual([
+      ...runningJobs(19).map((row) => row.id),
+      "end-00000000",
+    ]);
+    expect(model.note).toEqual({ text: "19 running · 4 ended · 3 older not shown", tone: "muted" });
+  });
+
+  test("AC-7 discloses two hidden ended rows when 21 are running", () => {
+    const model = jobsModel({ jobs: [...runningJobs(21), ...endedJobs(2)] });
+    expect(model.entries).toHaveLength(21);
+    expect(model.entries.map((entry) => entry.value)).toEqual(runningJobs(21).map((row) => row.id));
+    expect(model.note).toEqual({ text: "21 running · 2 ended · 2 older not shown", tone: "muted" });
+  });
+
+  test("AC-8 counts every ended row beyond the newest five when nothing is running", () => {
+    const model = jobsModel({ jobs: endedJobs(8) });
+    expect(MAX_ENDED_JOB_PICKER_ROWS).toBe(5);
+    expect(model.entries).toHaveLength(MAX_ENDED_JOB_PICKER_ROWS);
+    expect(model.entries.map((entry) => entry.value)).toEqual(endedJobs(5).map((row) => row.id));
+    expect(model.note).toEqual({ text: "0 running · 8 ended · 3 older not shown", tone: "muted" });
+  });
+
+  test("AC-9 equal start times across running jobs and tasks retain ascending ID order", () => {
+    const startedAt = at(3);
+    const ids = Array.from({ length: 21 }, (_, i) => `row-${String.fromCharCode(97 + i)}`);
+    const jobs = ids.filter((_, i) => i % 2 === 0).map((id) => job({ id, startedAt }));
+    const tasks = ids.filter((_, i) => i % 2 === 1).map((id) => task({ id, startedAt }));
+    expect(jobsModel({ jobs, tasks }).entries.map((entry) => entry.value)).toEqual(ids);
+  });
+
+  test("AC-10 a registry warning outranks the running count", () => {
+    const jobs = runningJobs(21);
+    // The same list without a warning counts its rows, so the warning has a count to outrank.
+    expect(jobsModel({ jobs }).note).toEqual({ text: "21 running", tone: "muted" });
+    expect(jobsModel({ jobs, warning: "job is not owned by this chat" }).note).toEqual({
+      text: "job is not owned by this chat",
+      tone: "warning",
+    });
+  });
+
+  test("AC-12 a lone running job with no ended row keeps no count note", () => {
+    expect(jobsModel({ jobs: runningJobs(1) }).note).toBeUndefined();
   });
 });
 

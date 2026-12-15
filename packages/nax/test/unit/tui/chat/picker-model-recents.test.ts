@@ -6,6 +6,9 @@
  * `effort <level>` because the value is remembered rather than configured. The catalogue then
  * fills in the bases those rows did not already show, in catalogue order, so nothing is listed
  * twice and nothing that was listed before disappears.
+ *
+ * US-007 makes the session's own model the last row when neither list names its base, deduped
+ * the same way and labelled `Not discovered` — an unavailable recent still has no row.
  */
 import { describe, expect, test } from "bun:test";
 import type { PickerModelInput } from "@/tui/chat/picker-model";
@@ -94,5 +97,55 @@ describe("pickerModel recent rows", () => {
       detail: "effort high",
       current: true,
     });
+  });
+});
+
+describe("pickerModel US-007 current model override", () => {
+  const ACTIVE = "openai/gpt-4o";
+
+  test("AC-1 an undiscovered current base is appended last, once, as the current override", () => {
+    const entries = model({ recents: ["c/z[low]"], currentModel: `${ACTIVE}[high]` }).entries;
+    expect(entries.map((entry) => entry.value)).toEqual(["c/z", "a/x", "b/y", ACTIVE]);
+    const override = entries.find((entry) => entry.value === ACTIVE);
+    expect(override).toMatchObject({
+      original: `${ACTIVE}[high]`,
+      effortLabel: "high",
+      detail: "Not discovered · effort high",
+      current: true,
+    });
+    expect(entries.filter((entry) => entry.current)).toHaveLength(1);
+  });
+
+  test("AC-4 a current base in recents and discovery emits just one row", () => {
+    const entries = model({ recents: ["b/y[low]"], currentModel: "b/y[high]" }).entries;
+    expect(entries.map((entry) => entry.value)).toEqual(["b/y", "a/x", "c/z"]);
+    expect(entries.filter((entry) => entry.current)).toHaveLength(1);
+    expect(entries.some((entry) => entry.detail?.includes("Not discovered") ?? false)).toBe(false);
+    // The same fixture gains a row only when discovery really misses the session's base (AC-1).
+    expect(values({ recents: ["b/y[low]"], currentModel: "q/missed" })).toEqual(["b/y", "a/x", "c/z", "q/missed"]);
+  });
+
+  test("AC-5 an empty currentModel adds no synthetic row", () => {
+    expect(values({ currentModel: "" })).toEqual(["a/x", "b/y", "c/z"]);
+    expect(values({ currentModel: "  " })).toEqual(["a/x", "b/y", "c/z"]);
+    // A nonempty undiscovered base does add its row, which is what an empty one must not do.
+    expect(values({ currentModel: ACTIVE })).toEqual(["a/x", "b/y", "c/z", ACTIVE]);
+  });
+
+  test("AC-6 a non-current recent base missing from discovery stays excluded", () => {
+    expect(values({ recents: ["q/gone[high]"], currentModel: "a/x" })).toEqual(["a/x", "b/y", "c/z"]);
+    // The same missing base is shown when the session is on it — exclusion is about recents.
+    expect(values({ recents: ["q/gone[high]"], currentModel: "q/gone" })).toEqual(["a/x", "b/y", "c/z", "q/gone"]);
+  });
+
+  test("an override keeps the availability diagnostic the host reports for it", () => {
+    const override = model({ currentModel: "q/thing", modelNote: () => "not signed in" }).entries.find(
+      (entry) => entry.value === "q/thing",
+    );
+    expect(override?.detail).toBe("Not discovered · unavailable: not signed in");
+  });
+
+  test("a query still matches the undiscovered row by its base", () => {
+    expect(values({ currentModel: ACTIVE, query: "GPT-4O" })).toEqual([ACTIVE]);
   });
 });

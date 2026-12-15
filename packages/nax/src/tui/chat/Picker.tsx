@@ -9,6 +9,11 @@
  * are drawn by the same machinery: the jobs list, and the help overlay's block of built-ins
  * and keys (US-003).
  *
+ * The model and feature lists are the two kinds a typed query filters (`filtersByQuery`), so
+ * both draw the filter row and both resolve a queued keystroke against the whole list rather
+ * than the rows last drawn — a feature's spec may be older than the newest rows the cap keeps
+ * (US-007).
+ *
  * The pure half is the list: `pickerModel` builds the rows a picker draws and `pickerLayout`
  * turns them into styled lines, windowed to `PICKER_MAX_ROWS` around the pointer and never
  * taller than the rows the screen can spare. The help overlay is the one kind not windowed to
@@ -42,10 +47,18 @@
 import { Box, type Key, useInput } from "ink";
 import { type ReactElement, useRef, useState } from "react";
 import { resolveWidth, SPACE, styled } from "./layout-lines";
-import { displayText, matchingEntries, type PickerEntry, type PickerModel, type PickerNote } from "./picker-model";
+import {
+  displayText,
+  filtersByQuery,
+  type PickerEntry,
+  type PickerModel,
+  type PickerNote,
+  queryEntries,
+} from "./picker-model";
 import type { PickerKind } from "./slash-commands";
 import { displayWidth, type Span, type StyledLine, StyledLineView } from "./styled-line";
 import type { ChatTheme } from "./theme";
+import { packItems } from "./widening-preview";
 import { cutSpans } from "./wrap";
 
 /** The most entries the picker draws at once; past this the window follows the pointer. */
@@ -100,9 +113,9 @@ export interface PickerLayout {
   readonly lines: readonly StyledLine[];
 }
 
-/** The rows a picker's frame and title claim, plus the note row when it has one. */
+/** The rows a picker's frame and title claim, plus its filter row and the note row when it has one. */
 function fixedRows(model: PickerModel): number {
-  return FRAME_ROWS + (model.kind === "model" ? 1 : 0) + (model.note === undefined ? 0 : 1);
+  return FRAME_ROWS + (filtersByQuery(model.kind) ? 1 : 0) + (model.note === undefined ? 0 : 1);
 }
 
 /**
@@ -227,19 +240,41 @@ function heldLabel(pid: number): string {
  * half the picker so one long label cannot push the others' details off the row.
  */
 function labelColumns(entries: readonly PickerEntry[], columns: number): number {
-  const widest = Math.max(
-    0,
-    ...entries.filter((entry) => entry.detail !== undefined).map((e) => displayWidth(e.label)),
-  );
+  const widest = Math.max(0, ...entries.filter(hasDetail).map((e) => displayWidth(e.label)));
   return Math.min(widest, Math.floor(columns / LABEL_COLUMN_SHARE));
+}
+
+/** Whether a row carries a detail at all — a literal one, or the items a narrow row packs. */
+function hasDetail(entry: PickerEntry): boolean {
+  return entry.detailItems !== undefined || entry.detail !== undefined;
+}
+
+/** The columns a row's trailing marks claim after its detail: the current mark and a holder. */
+function trailingColumns(entry: PickerEntry): number {
+  const current = entry.current === true ? COLUMN_GAP.length + displayWidth(CURRENT_MARK) : 0;
+  const held = entry.heldPid === undefined ? 0 : COLUMN_GAP.length + displayWidth(heldLabel(entry.heldPid));
+  return current + held;
+}
+
+/**
+ * A row's detail as it is drawn: the literal text, or — for an entry whose detail is a list of
+ * facts — as many of them as the columns the row has left can hold, joined. The facts are
+ * never cut in half, so a narrow row loses a whole fact rather than half a phrase (US-003).
+ */
+function detailText(entry: PickerEntry, theme: ChatTheme, columns: number, labelWidth: number): string | undefined {
+  if (entry.detailItems === undefined) return entry.detail;
+  const label = Math.max(labelWidth, displayWidth(entry.label));
+  const used = displayWidth(theme.glyphs.pointer) + SPACE.length + label + COLUMN_GAP.length + trailingColumns(entry);
+  return packItems(entry.detailItems, columns - used)[0];
 }
 
 /** One entry: the pointer, its label, then the detail, the marker and its holder's column. */
 function entryRow(entry: PickerEntry, chosen: boolean, theme: ChatTheme, columns: number, labelWidth = 0): StyledLine {
   const spans: Span[] = [pointerPrefix(theme, chosen), styled(entry.label, chosen ? { bold: true } : {})];
-  if (entry.detail !== undefined) {
+  const detail = detailText(entry, theme, columns, labelWidth);
+  if (detail !== undefined) {
     const pad = SPACE.repeat(Math.max(0, labelWidth - displayWidth(entry.label)));
-    spans.push(styled(`${pad}${COLUMN_GAP}${entry.detail}`, { color: "muted" }));
+    spans.push(styled(`${pad}${COLUMN_GAP}${detail}`, { color: "muted" }));
   }
   if (entry.current === true) spans.push(styled(`${COLUMN_GAP}${CURRENT_MARK}`, { color: "accent" }));
   if (entry.heldPid !== undefined) {
@@ -275,7 +310,7 @@ export function pickerLayout(model: PickerModel, options: PickerLayoutOptions): 
   const lines: StyledLine[] = [
     ruleRow(options.theme, columns),
     cutSpans([styled(displayText(model.title), { bold: true })], columns),
-    ...(model.kind === "model"
+    ...(filtersByQuery(model.kind)
       ? [
           cutSpans(
             [styled(model.query ? `Filter: ${displayText(model.query)}` : "type to filter", { color: "muted" })],
@@ -357,7 +392,7 @@ function applyEntryKey(key: Key, entry: PickerEntry, actions: PickerEntryActions
 /** Query deletion follows the same whole-grapheme convention as the chat editor. */
 const QUERY_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-/** Model-only editing; chords and navigation stay with their existing owners. */
+/** Query editing for the kinds that filter; chords and navigation stay with their existing owners. */
 function editedQuery(input: string, key: Key, query: string): string | undefined {
   if (key.ctrl || key.meta) return undefined;
   if (key.backspace || key.delete) {
@@ -406,9 +441,15 @@ export function Picker({
   }
   const queryRef = useRef(query);
   queryRef.current = query;
-  /** Resolve against the synchronous query, not the previous render's filtered rows. */
+  /**
+   * Resolve against the synchronous query, not the previous render's filtered rows — and
+   * through the same cap the model applies, so a queued keystroke and the Return behind it
+   * can only reach a row the picker would draw (US-007).
+   */
   const entries = (): readonly PickerEntry[] =>
-    model.kind === "model" ? matchingEntries(model.allEntries ?? model.entries, queryRef.current) : model.entries;
+    filtersByQuery(model.kind)
+      ? queryEntries(model.kind, model.allEntries ?? model.entries, queryRef.current).entries
+      : model.entries;
   const last = (): number => Math.max(FIRST_ENTRY, entries().length - 1);
   /** The newest pointer, clamped to the latest query's matches even within one input batch. */
   const pointer = (): number => {
@@ -433,9 +474,9 @@ export function Picker({
     setSelection(value);
   };
 
-  /** Returns true when model-query editing consumed the key, including empty deletion. */
+  /** Returns true when query editing consumed the key, including empty deletion. */
   const editQuery = (input: string, key: Key): boolean => {
-    if (model.kind !== "model" || key.escape) return false;
+    if (!filtersByQuery(model.kind) || key.escape) return false;
     const next = editedQuery(input, key, queryRef.current);
     if (next === undefined) return false;
     if (next === queryRef.current) return true;

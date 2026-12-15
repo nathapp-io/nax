@@ -214,6 +214,9 @@ describe("a click on the footer strip", () => {
     const { ui, click, footerRow, stripColumn } = withStrip({ tasks: fakeTasks([task()], output) });
     const gate = Promise.withResolvers<void>();
     ui.host.switchTo = () => gate.promise;
+    // US-003: the first press only previews the widening and the second confirms it, so the
+    // switch — the control lock this case is about — starts on the press that follows.
+    ui.press("\x1b[Z");
     ui.press("\x1b[Z");
     click({ x: stripColumn, y: footerRow });
     ui.press(CTRL_G);

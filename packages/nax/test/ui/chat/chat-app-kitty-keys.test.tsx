@@ -105,20 +105,28 @@ describe("ChatApp kitty keys", () => {
     expect(ui.rows().at(-1) ?? "").toContain(QUIT_HINT);
   });
 
-  test("US-002 AC-9 legacy shift+tab switches an idle guarded session to full", async () => {
+  test("US-002 AC-9 legacy shift+tab confirms a widening of an idle guarded session", async () => {
     const ui = idleScreen();
     expect(frameText(ui.rows())).toContain(GUARDED_MODE);
+    // US-003: the first press shows the preview and leaves the mode where it is; the second,
+    // in either encoding, is the one that widens it.
+    ui.press(SHIFT_TAB);
+    await settle(ui);
+    expect(ui.host.current().mode).toBe("guarded");
     ui.press(SHIFT_TAB);
     await settle(ui);
     expect(ui.host.current().mode).toBe("full");
     expect(frameText(ui.rows())).toContain(FULL_MODE);
   });
 
-  test("US-002 AC-10 kitty shift+tab cycles the full session back to guarded", async () => {
+  test("US-002 AC-10 kitty shift+tab narrows a full session at once", async () => {
     const ui = idleScreen();
     ui.press(SHIFT_TAB);
     await settle(ui);
+    ui.press(KITTY_SHIFT_TAB);
+    await settle(ui);
     expect(frameText(ui.rows())).toContain(FULL_MODE);
+    // Narrowing is never previewed: one press takes the permission back.
     ui.press(KITTY_SHIFT_TAB);
     await settle(ui);
     expect(ui.host.current().mode).toBe("guarded");

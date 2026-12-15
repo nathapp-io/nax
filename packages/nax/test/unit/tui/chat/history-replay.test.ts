@@ -9,8 +9,9 @@ import { mentionTranscriptEntries } from "@/tui/chat/mention-entries";
 import type { TranscriptEntry } from "@/tui/chat/transcript-model";
 
 let replayHistory: typeof import("@/tui/chat/history-replay").replayHistory;
+let lastTurnUnanswered: typeof import("@/tui/chat/history-replay").lastTurnUnanswered;
 beforeEach(async () => {
-  ({ replayHistory } = await import("@/tui/chat/history-replay"));
+  ({ replayHistory, lastTurnUnanswered } = await import("@/tui/chat/history-replay"));
 });
 
 const CALL = { id: "c1", name: "Read", input: { path: "a" } };
@@ -216,5 +217,44 @@ describe("replayHistory", () => {
       { kind: "tool", callId: "c1", status: "ok", preview: toolResultPreview(RESULT.content) },
       { kind: "tool", callId: "c2", status: "ok", preview: toolResultPreview("second") },
     ]);
+  });
+});
+
+describe("lastTurnUnanswered", () => {
+  test("true when nothing answered the final user message", () => {
+    expect(lastTurnUnanswered({ messages: [{ role: "user", content: "who am i" }] })).toBe(true);
+  });
+
+  test("true for a user message that follows an answered exchange", () => {
+    const history: ChatHistory = {
+      messages: [
+        { role: "user", content: "first" },
+        { role: "assistant", content: "answer" },
+        { role: "user", content: "second" },
+      ],
+    };
+    expect(lastTurnUnanswered(history)).toBe(true);
+  });
+
+  test("false when an answer follows the final user message", () => {
+    const history: ChatHistory = {
+      messages: [
+        { role: "user", content: "first" },
+        { role: "assistant", content: "answer" },
+      ],
+    };
+    expect(lastTurnUnanswered(history)).toBe(false);
+  });
+
+  test("false for an empty history", () => {
+    expect(lastTurnUnanswered({ messages: [] })).toBe(false);
+  });
+
+  test("false when the trailing user message draws no row of its own", () => {
+    expect(lastTurnUnanswered({ messages: [{ role: "user", content: "" }] })).toBe(false);
+  });
+
+  test("false when the history ends on a tool result", () => {
+    expect(lastTurnUnanswered({ messages: [{ role: "user", content: "hi" }, RESULT] })).toBe(false);
   });
 });

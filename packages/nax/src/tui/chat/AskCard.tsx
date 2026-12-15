@@ -40,6 +40,13 @@ import type {
   AskCardQuestion,
   AskOption,
 } from "./ask-card";
+import {
+  type AskPicked,
+  type AskSelection,
+  selectionFor,
+  startingSelection,
+  steppedSelection,
+} from "./ask-card-selection";
 import { type AskCardTitle, askCardTitle } from "./ask-card-title";
 import { resolveAsk, webReadRowLines } from "./ask-card-web";
 import { ChatInput, INPUT_RULE_ROWS, type InputDraft, inputRows } from "./ChatInput";
@@ -100,8 +107,11 @@ export interface AskCardContentOptions {
   readonly expiresAt: string;
   /** The clock the countdown is read at; absent means `_askCardDeps.now()`. */
   readonly nowMs?: number;
-  /** The option the pointer is on. It changes no row's width, so a measurement need not know it. */
-  readonly selected?: number;
+  /**
+   * The option the pointer is on. It changes no row's width, so a measurement need not know it;
+   * absent — or `undefined` — draws no pointer at all, which is how an approval opens (US-004).
+   */
+  readonly selected?: AskSelection;
 }
 
 export interface AskCardLayoutOptions extends AskCardContentOptions {
@@ -225,10 +235,10 @@ function optionPrefix(theme: ChatTheme, chosen: boolean): StyledLine {
   return [styled(`${theme.glyphs.pointer}${SPACE}`, { color: "accent" })];
 }
 
-/** One row per option, the number the card gives it and the pointer on the selected one. */
+/** One row per option, the number the card gives it and the pointer on the chosen one, if any. */
 function optionRows(
   model: AskCardApproval | AskCardChoice,
-  selected: number,
+  selected: AskSelection,
   context: LayoutContext,
 ): readonly StyledLine[] {
   return model.options.flatMap((option, at: number) => {
@@ -284,7 +294,7 @@ function approvalParts(
     ],
     tail: [
       ...webReadRowLines(approval, context),
-      ...optionRows(approval, options.selected ?? 0, context),
+      ...optionRows(approval, options.selected, context),
       ...title.countdown,
       ruleRow(context.theme, context.width, border),
     ],
@@ -523,8 +533,14 @@ export interface AskCardProps {
  * option by the number the card drew beside it, and `a` / `s` / `d` are the approval's own
  * shortcuts — none of them while ctrl or meta is held.
  */
-function chosenOption(input: string, key: Key, options: readonly AskOption[], selected: number): AskChoice | undefined {
-  if (key.return) return options[selected]?.choice;
+function chosenOption(
+  input: string,
+  key: Key,
+  options: readonly AskOption[],
+  selected: AskSelection,
+): AskChoice | undefined {
+  // A neutral card has nothing for return to answer: the person has to pick an option first.
+  if (key.return) return selected === undefined ? undefined : options[selected]?.choice;
   if (key.ctrl || key.meta) return undefined;
   const numbered = options.find((option) => String(option.index) === input);
   if (numbered !== undefined) return numbered.choice;
@@ -563,20 +579,28 @@ function FramedAskCard({
   active = true,
 }: AskCardProps & { readonly model: FramedAskModel }): ReactElement {
   const [nowMs, setNowMs] = useState<number>(() => _askCardDeps.now());
-  const [selected, setSelected] = useState(0);
+  /**
+   * The selection, and the ask it was made for: an approval opens neutral (US-004), and a card
+   * handed a replacement request while it stays mounted opens neutral again rather than keeping
+   * the pointer the previous ask's person moved.
+   */
+  const [picked, setPicked] = useState<AskPicked>(() => startingSelection(ask.requestId, model.kind));
   /**
    * The newest selection, ahead of the card's re-render. Two keys in one batch both run before
-   * React re-renders, so reducing the `selected` state would make the second key discard the
+   * React re-renders, so reading only the drawn state would make the second key discard the
    * first one's move — and a return in that batch would choose an option the card no longer
    * shows. Every handler reads and writes this ref, as `ChatInput` does for its draft.
    */
-  const latestSelected = useRef(0);
+  const latestSelected = useRef<AskPicked>(picked);
   const options = model.kind === "question" ? [] : model.options;
 
+  /** The option this ask's pointer is on — neutral while it is unmoved, or moved for another ask. */
+  const selected = (): AskSelection => selectionFor(latestSelected.current, ask.requestId, model.kind);
+
   /** Move the pointer, publishing the move for the next render. A clamped move stays put. */
-  const moveSelection = (next: number): void => {
-    latestSelected.current = next;
-    setSelected(next);
+  const moveSelection = (next: AskSelection): void => {
+    latestSelected.current = { requestId: ask.requestId, selected: next };
+    setPicked(latestSelected.current);
   };
 
   // The countdown's clock: a `setTimeout` chain, cancelled on unmount and once nothing is
@@ -605,8 +629,8 @@ function FramedAskCard({
   /** Bare arrows move either selectable card; shifted arrows belong to the viewport. */
   const moveFromKey = (key: Key): void => {
     if (key.shift) return;
-    if (key.upArrow) moveSelection(Math.max(0, latestSelected.current - 1));
-    else if (key.downArrow) moveSelection(Math.min(options.length - 1, latestSelected.current + 1));
+    if (key.upArrow) moveSelection(steppedSelection(selected(), -1, options.length));
+    else if (key.downArrow) moveSelection(steppedSelection(selected(), 1, options.length));
   };
 
   /** Choice ids never pass through the approval decision shortcuts. */
@@ -617,8 +641,11 @@ function FramedAskCard({
       return;
     }
     if (key.ctrl || key.meta) return;
+    const at = selected();
     const option = key.return
-      ? model.options[latestSelected.current]
+      ? at === undefined
+        ? undefined
+        : model.options[at]
       : model.options.find((option) => String(option.index) === input);
     if (option) controller.resolveChoice(ask.requestId, option.id);
     else moveFromKey(key);
@@ -637,7 +664,7 @@ function FramedAskCard({
         choose("deny");
         return;
       }
-      const choice = chosenOption(input, key, model.options, latestSelected.current);
+      const choice = chosenOption(input, key, model.options, selected());
       if (choice !== undefined) {
         choose(choice);
         return;
@@ -647,7 +674,17 @@ function FramedAskCard({
     { isActive: active },
   );
 
-  const layout = askCardLayout(model, { width, budget, theme, answer, expiresAt: ask.expiresAt, nowMs, selected });
+  // What the card draws is the published selection, so a move for another ask never draws.
+  const shown = selectionFor(picked, ask.requestId, model.kind);
+  const layout = askCardLayout(model, {
+    width,
+    budget,
+    theme,
+    answer,
+    expiresAt: ask.expiresAt,
+    nowMs,
+    selected: shown,
+  });
   return (
     <Box flexDirection="column">
       {layout.head.map((line, index) => (

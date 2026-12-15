@@ -107,8 +107,8 @@ const DARK_HEX_COLORS = {
 /** 24-bit colours, picked for a light terminal background. */
 const LIGHT_HEX_COLORS = {
   accent: "#0f7f71",
-  muted: "#6b7b78",
-  success: "#1f8a55",
+  muted: "#465653",
+  success: "#176b43",
   warning: "#9a6b00",
   danger: "#c23a33",
   diffAdd: "#d7f2e3",
@@ -118,7 +118,7 @@ const LIGHT_HEX_COLORS = {
   borderFocus: "#0f7f71",
   syntaxKeyword: "#8a3fbf",
   syntaxString: "#2f7d32",
-  syntaxComment: "#7a8a87",
+  syntaxComment: "#52615e",
   syntaxNumber: "#a65a14",
   syntaxTitle: "#1f6fae",
 } as const satisfies Record<ChatColorToken, string>;

@@ -253,6 +253,8 @@ describe("chat asks and keys", () => {
   });
   test("AC-8 Shift-Tab switches between turns", async () => {
     const ui = mount();
+    // US-003: the widening is confirmed by a second shift+tab inside the window.
+    ui.type("\x1b[Z");
     ui.type("\x1b[Z");
     await flush();
     expect(ui.switchTo).toHaveBeenCalledWith({ mode: "full" });
@@ -260,12 +262,16 @@ describe("chat asks and keys", () => {
   test("AC-9 refreshes status after switch", async () => {
     const ui = mount();
     ui.type("\x1b[Z");
+    ui.type("\x1b[Z");
     await flush();
     expect(ui.lastFrame()).toContain("model · full");
   });
   test("AC-10 and AC-11 defer mode switch until turn_end", async () => {
     const ui = mount();
     ui.start();
+    // The first press previews the widening and the second confirms it; both are held for the
+    // turn, and the queued switch lands when it ends (US-003).
+    ui.type("\x1b[Z");
     ui.type("\x1b[Z");
     expect(ui.switchTo).not.toHaveBeenCalled();
     await ui.finish();
@@ -274,11 +280,19 @@ describe("chat asks and keys", () => {
   });
   test("AC-12 warns on every entry into unavailable full mode", async () => {
     const ui = mount({ kind: "unavailable", backend: "srt", reason: "missing" });
-    for (let i = 0; i < 3; i++) {
+    // Each entry into full mode takes a preview and a confirmation; narrowing back is one
+    // press, since taking a permission away is never previewed (US-003). Three widenings, and
+    // the warning the one unavailable sandbox earns on the way into each of them.
+    for (let entry = 0; entry < 3; entry++) {
+      ui.type("\x1b[Z");
       ui.type("\x1b[Z");
       await flush();
+      if (entry < 2) {
+        ui.type("\x1b[Z");
+        await flush();
+      }
     }
-    expect(ui.lastFrame()?.split("sandbox unavailable: commands run outside the sandbox")).toHaveLength(3);
+    expect(ui.lastFrame()?.split("sandbox unavailable: commands run outside the sandbox")).toHaveLength(4);
   });
   test("AC-13 Ctrl-C during a turn cancels but does not close", () => {
     const ui = mount();
@@ -364,6 +378,9 @@ describe("chat asks and keys", () => {
     const ui = mount();
     const gate = Promise.withResolvers<void>();
     ui.switchTo.mockImplementationOnce(() => gate.promise);
+    // US-003: the widening takes a preview and a confirmation, so the switch is in flight only
+    // after the second press — and it is that switch the close has to finish before it exits.
+    ui.type("\x1b[Z");
     ui.type("\x1b[Z");
     ui.type("\x03");
     expect(ui.close).not.toHaveBeenCalled();
@@ -378,10 +395,14 @@ describe("chat asks and keys", () => {
   test("surfaces failed switches and permits retry", async () => {
     const ui = mount();
     ui.switchTo.mockRejectedValueOnce(new Error("switch failed"));
+    // US-003: each attempt is a preview and a confirming press, and a refused widening leaves
+    // the screen in guarded mode so the same two presses can ask again.
+    ui.type("\x1b[Z");
     ui.type("\x1b[Z");
     await flush();
     expect(ui.lastFrame()).toContain("switch failed");
     expect(ui.lastFrame()).toContain("model · guarded");
+    ui.type("\x1b[Z");
     ui.type("\x1b[Z");
     await flush();
     expect(ui.lastFrame()).toContain("model · full");
@@ -401,6 +422,9 @@ describe("chat asks and keys", () => {
   test("two queued cycles return to guarded without switching early", async () => {
     const ui = mount();
     ui.start();
+    // US-003: the first two presses confirm the widening and queue it; the third takes it back
+    // while the turn still runs, so the one switch that waits is the guarded mode itself.
+    ui.type("\x1b[Z");
     ui.type("\x1b[Z");
     ui.type("\x1b[Z");
     expect(ui.switchTo).not.toHaveBeenCalled();

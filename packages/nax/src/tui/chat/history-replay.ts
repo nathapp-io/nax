@@ -153,3 +153,16 @@ export function replayHistory(history: ChatHistory): readonly TranscriptEntry[] 
     replayMessage(message, results, { turnId: `${HISTORY_TURN_PREFIX}${index}`, timestamp }),
   );
 }
+
+/**
+ * Whether the stored history ends on something the user said and drew — the shape a turn
+ * that never answered leaves behind (US-006). A trailing message that draws no row of its
+ * own (empty content, an unknown role) is not evidence of a turn, and neither is an empty
+ * history: both keep the opening transcript silent.
+ */
+export function lastTurnUnanswered(history: ChatHistory): boolean {
+  const index = history.messages.length - 1;
+  const message = history.messages[index];
+  if (message === undefined || message.role !== "user") return false;
+  return replayUser(message.content, message.images).length > 0;
+}

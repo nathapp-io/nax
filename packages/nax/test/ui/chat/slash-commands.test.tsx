@@ -25,11 +25,18 @@ const HELP_COLUMN_GAP = "  ";
 const HELP_POINTER = "❯ ";
 const HELP_BLANK = "  ";
 
-/** One built-in row as the help overlay draws it: the pointer, the padded label, the description. */
+/** The two built-ins whose Help row stages its command rather than running it (US-005). */
+const STAGED_HELP_ROWS = new Set<string>(["clear", "quit"]);
+
+/**
+ * One built-in row as the help overlay draws it: the pointer, the padded label, the
+ * description, and what Return does with the row — run it, or stage its line (US-005).
+ */
 function helpRow(name: SlashCommandName): string {
   const at = COMMANDS.indexOf(name);
   const prefix = at === 0 ? HELP_POINTER : HELP_BLANK;
-  return `${prefix}${`/${name}`.padEnd(HELP_LABEL_COLUMNS)}${HELP_COLUMN_GAP}${COMMAND_DESCRIPTIONS[name]}`;
+  const hint = STAGED_HELP_ROWS.has(name) ? "Enter stages" : "Enter runs";
+  return `${prefix}${`/${name}`.padEnd(HELP_LABEL_COLUMNS)}${HELP_COLUMN_GAP}${COMMAND_DESCRIPTIONS[name]} · ${hint}`;
 }
 
 afterEach(() => {

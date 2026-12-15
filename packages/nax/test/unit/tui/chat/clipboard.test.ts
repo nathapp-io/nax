@@ -29,7 +29,7 @@ describe("pbcopy wrapper", () => {
     expect(spawn.mock.calls).toEqual([
       [["pbcopy"], { stdin: new TextEncoder().encode("hello 😀"), stdout: "ignore", stderr: "ignore" }],
     ]);
-    await expect(copyToClipboard("hello 😀")).resolves.toBeUndefined();
+    await expect(copyToClipboard("hello 😀")).resolves.toBe(exitCode === 0 ? "pbcopy" : "unconfirmed");
     expect(write.mock.calls).toEqual([[osc52("hello 😀")]]);
   });
 });
@@ -37,6 +37,54 @@ describe("copyToClipboard", () => {
   test("AC-16 writes OSC52", async () => {
     await copyToClipboard("hi");
     expect(write.mock.calls).toEqual([[osc52("hi")]]);
+  });
+  test("an OSC-only write reports an unacknowledged request", async () => {
+    await expect(copyToClipboard("hi")).resolves.toBe("requested");
+  });
+  test("a throwing OSC writer with no helper reports unconfirmed", async () => {
+    _clipboardDeps.write = () => {
+      throw new Error("stdout closed");
+    };
+    await expect(copyToClipboard("hi")).resolves.toBe("unconfirmed");
+  });
+  test("a throwing OSC writer still runs both helpers, tmux before pbcopy", async () => {
+    const order: string[] = [];
+    _clipboardDeps.write = () => {
+      throw new Error("stdout closed");
+    };
+    Object.assign(_clipboardDeps, {
+      inTmux: () => true,
+      platform: "darwin",
+      spawnTmux: async () => {
+        order.push("tmux");
+        return 0;
+      },
+      spawnCopy: async () => {
+        order.push("pbcopy");
+        return 0;
+      },
+    });
+    await expect(copyToClipboard("hi")).resolves.toBe("pbcopy");
+    expect(order).toEqual(["tmux", "pbcopy"]);
+  });
+  test("a throwing OSC writer with only a tmux load reports the tmux buffer", async () => {
+    _clipboardDeps.write = () => {
+      throw new Error("stdout closed");
+    };
+    Object.assign(_clipboardDeps, { inTmux: () => true, spawnTmux: async () => 0 });
+    await expect(copyToClipboard("hi")).resolves.toBe("tmux");
+  });
+  test("a throwing OSC writer whose helpers both fail reports unconfirmed", async () => {
+    _clipboardDeps.write = () => {
+      throw new Error("stdout closed");
+    };
+    Object.assign(_clipboardDeps, {
+      inTmux: () => true,
+      platform: "darwin",
+      spawnTmux: async () => 1,
+      spawnCopy: async () => 1,
+    });
+    await expect(copyToClipboard("hi")).resolves.toBe("unconfirmed");
   });
   test("AC-17 no linux subprocess", async () => {
     await copyToClipboard("hi");
@@ -51,18 +99,18 @@ describe("copyToClipboard", () => {
     await copyToClipboard("hi");
     expect(spawnCopy.mock.calls).toEqual([["hi"]]);
   });
-  test("AC-19 rejected pbcopy resolves", async () => {
+  test("AC-19 rejected pbcopy resolves unconfirmed", async () => {
     _clipboardDeps.platform = "darwin";
     _clipboardDeps.spawnCopy = async () => {
       throw new Error("unavailable");
     };
-    await expect(copyToClipboard("hi")).resolves.toBeUndefined();
+    await expect(copyToClipboard("hi")).resolves.toBe("unconfirmed");
     expect(write.mock.calls).toEqual([[osc52("hi")]]);
   });
-  test("AC-20 nonzero pbcopy resolves", async () => {
+  test("AC-20 nonzero pbcopy resolves unconfirmed", async () => {
     _clipboardDeps.platform = "darwin";
     _clipboardDeps.spawnCopy = async () => 1;
-    await expect(copyToClipboard("hi")).resolves.toBeUndefined();
+    await expect(copyToClipboard("hi")).resolves.toBe("unconfirmed");
     expect(write.mock.calls).toEqual([[osc52("hi")]]);
   });
 });
@@ -86,22 +134,33 @@ describe("inside tmux", () => {
       expect(write.mock.calls).toEqual([[osc52(text)]]);
       return spawnTmux(text);
     };
-    await copyToClipboard("hi");
+    await expect(copyToClipboard("hi")).resolves.toBe("tmux");
     expect(spawnTmux.mock.calls).toEqual([["hi"]]);
     expect(spawnCopy).not.toHaveBeenCalled();
   });
-  test("macOS inside tmux runs both tmux and pbcopy", async () => {
+  test("a failed tmux load with no other helper reports unconfirmed", async () => {
+    _clipboardDeps.inTmux = () => true;
+    _clipboardDeps.spawnTmux = async () => {
+      throw new Error("no tmux");
+    };
+    await expect(copyToClipboard("hi")).resolves.toBe("unconfirmed");
+  });
+  test("macOS inside tmux runs both tmux and pbcopy, and pbcopy settles the outcome", async () => {
     Object.assign(_clipboardDeps, { inTmux: () => true, platform: "darwin" });
-    await copyToClipboard("hi");
+    await expect(copyToClipboard("hi")).resolves.toBe("pbcopy");
     expect(spawnTmux.mock.calls).toEqual([["hi"]]);
     expect(spawnCopy.mock.calls).toEqual([["hi"]]);
+  });
+  test("a successful tmux load plus a failed pbcopy reports the tmux buffer", async () => {
+    Object.assign(_clipboardDeps, { inTmux: () => true, platform: "darwin", spawnCopy: async () => 1 });
+    await expect(copyToClipboard("hi")).resolves.toBe("tmux");
   });
   test("a failing tmux still resolves and pbcopy still runs", async () => {
     Object.assign(_clipboardDeps, { inTmux: () => true, platform: "darwin" });
     _clipboardDeps.spawnTmux = async () => {
       throw new Error("no tmux");
     };
-    await expect(copyToClipboard("hi")).resolves.toBeUndefined();
+    await expect(copyToClipboard("hi")).resolves.toBe("pbcopy");
     expect(spawnCopy.mock.calls).toEqual([["hi"]]);
   });
   test("outside tmux no tmux subprocess", async () => {
