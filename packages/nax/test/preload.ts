@@ -26,9 +26,14 @@ import { configureNaxCredentials } from "../src/config";
 import { _nativeCredentialDeps } from "../src/precheck/checks-native-credentials";
 import { _runTmpCloseDeps } from "../src/runtime/run-tmp-close";
 import { markTrusted } from "../src/trust";
+import { _clipboardDeps } from "../src/tui/chat/clipboard";
 
 // Never sweep the developer's real run temp parent during tests.
 _runTmpCloseDeps.sweepStaleRunTmpRoots = async () => {};
+
+// A chat copy inside tmux runs `tmux load-buffer`: a test run from a tmux pane would fill the
+// developer's real tmux buffer and clipboard. Tests that exercise the tmux path stub it back on.
+_clipboardDeps.inTmux = () => false;
 
 const isolatedGlobalDir = makeTempDir("nax-test-global-");
 

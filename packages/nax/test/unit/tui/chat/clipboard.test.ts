@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
-import { _clipboardDeps, copyToClipboard, osc52 } from "@/tui/chat/clipboard";
+import { _clipboardDeps, copyToClipboard, osc52, tmuxFromEnv } from "@/tui/chat/clipboard";
 
 const original = { ..._clipboardDeps };
 const write = mock((_text: string): void => {});
 const spawnCopy = mock(async (_text: string): Promise<number> => 0);
+const spawnTmux = mock(async (_text: string): Promise<number> => 0);
 beforeEach(() => {
   write.mockClear();
   spawnCopy.mockClear();
-  Object.assign(_clipboardDeps, { write, spawnCopy, platform: "linux" });
+  spawnTmux.mockClear();
+  Object.assign(_clipboardDeps, { write, spawnCopy, spawnTmux, platform: "linux", inTmux: () => false });
 });
 afterEach(() => Object.assign(_clipboardDeps, original));
 describe("osc52", () => {
@@ -62,5 +64,53 @@ describe("copyToClipboard", () => {
     _clipboardDeps.spawnCopy = async () => 1;
     await expect(copyToClipboard("hi")).resolves.toBeUndefined();
     expect(write.mock.calls).toEqual([[osc52("hi")]]);
+  });
+});
+describe("inside tmux", () => {
+  test("tmux load-buffer -w gets the text on stdin", async () => {
+    const spawn = mock((_command: string[], _options: Parameters<typeof _clipboardDeps.spawn>[1]) => ({
+      exited: Promise.resolve(0),
+    }));
+    _clipboardDeps.spawn = spawn;
+    await expect(original.spawnTmux("hi 😀")).resolves.toBe(0);
+    expect(spawn.mock.calls).toEqual([
+      [
+        ["tmux", "load-buffer", "-w", "-"],
+        { stdin: new TextEncoder().encode("hi 😀"), stdout: "ignore", stderr: "ignore" },
+      ],
+    ]);
+  });
+  test("loads the tmux buffer after OSC 52, on any platform", async () => {
+    _clipboardDeps.inTmux = () => true;
+    _clipboardDeps.spawnTmux = async (text) => {
+      expect(write.mock.calls).toEqual([[osc52(text)]]);
+      return spawnTmux(text);
+    };
+    await copyToClipboard("hi");
+    expect(spawnTmux.mock.calls).toEqual([["hi"]]);
+    expect(spawnCopy).not.toHaveBeenCalled();
+  });
+  test("macOS inside tmux runs both tmux and pbcopy", async () => {
+    Object.assign(_clipboardDeps, { inTmux: () => true, platform: "darwin" });
+    await copyToClipboard("hi");
+    expect(spawnTmux.mock.calls).toEqual([["hi"]]);
+    expect(spawnCopy.mock.calls).toEqual([["hi"]]);
+  });
+  test("a failing tmux still resolves and pbcopy still runs", async () => {
+    Object.assign(_clipboardDeps, { inTmux: () => true, platform: "darwin" });
+    _clipboardDeps.spawnTmux = async () => {
+      throw new Error("no tmux");
+    };
+    await expect(copyToClipboard("hi")).resolves.toBeUndefined();
+    expect(spawnCopy.mock.calls).toEqual([["hi"]]);
+  });
+  test("outside tmux no tmux subprocess", async () => {
+    await copyToClipboard("hi");
+    expect(spawnTmux).not.toHaveBeenCalled();
+  });
+  test("tmuxFromEnv reads the TMUX variable; empty or absent is not tmux", () => {
+    expect(tmuxFromEnv({ TMUX: "/tmp/tmux-501/default,1,0" })).toBe(true);
+    expect(tmuxFromEnv({ TMUX: "" })).toBe(false);
+    expect(tmuxFromEnv({})).toBe(false);
   });
 });
