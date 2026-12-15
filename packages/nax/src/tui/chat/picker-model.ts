@@ -29,7 +29,12 @@ const NO_FEATURES = "no features with a spec.md";
 const NO_FEATURE_MATCHES = "No matching features";
 /** What the row of a model discovery does not list says, so the row is not taken for a discovered one. */
 const UNDISCOVERED = "Not discovered";
-/** The most jobs-picker rows built from the registries; the Picker's viewport cap is separate. */
+/**
+ * The jobs picker's historical budget of rows built from the registries; the Picker's viewport
+ * cap is separate. Since US-008 it bounds the rows ended jobs and tasks take up and nothing
+ * else: every running row is listed however long the list, and a running count past this budget
+ * is what earns the count note on its own.
+ */
 export const MAX_JOB_PICKER_ROWS = 20;
 /** Ended jobs and tasks the picker keeps after the running ones; older ended rows are counted, not drawn (#2817). */
 export const MAX_ENDED_JOB_PICKER_ROWS = 5;
@@ -376,13 +381,14 @@ interface JobRows {
   readonly entries: readonly PickerEntry[];
   readonly running: number;
   readonly ended: number;
-  /** Ended rows left out by MAX_ENDED_JOB_PICKER_ROWS. */
+  /** Ended rows left out — by the ended cap, or by the budget the running rows leave. */
   readonly hiddenEnded: number;
 }
 
 /**
- * Jobs and tasks merged into one deterministic list: every running row (capped at
- * MAX_JOB_PICKER_ROWS), then only the newest ended rows. An unreadable start sorts oldest.
+ * Jobs and tasks merged into one deterministic list (US-008): every running row, however many
+ * there are — the picker's own window reaches the older ones — then only the newest ended rows,
+ * filling what the historical budget leaves. An unreadable start sorts oldest.
  */
 function jobRows(input: PickerModelInput, nowMs: number): JobRows {
   const startedMs = (iso: string): number => {
@@ -403,9 +409,10 @@ function jobRows(input: PickerModelInput, nowMs: number): JobRows {
   ].sort(compareJobRows);
   const running = rows.filter((row) => row.running);
   const ended = rows.filter((row) => !row.running);
-  const shownEnded = ended.slice(0, MAX_ENDED_JOB_PICKER_ROWS);
+  const endedBudget = Math.max(0, MAX_JOB_PICKER_ROWS - running.length);
+  const shownEnded = ended.slice(0, Math.min(MAX_ENDED_JOB_PICKER_ROWS, endedBudget));
   return {
-    entries: [...running, ...shownEnded].slice(0, MAX_JOB_PICKER_ROWS).map((row) => row.entry),
+    entries: [...running, ...shownEnded].map((row) => row.entry),
     running: running.length,
     ended: ended.length,
     hiddenEnded: ended.length - shownEnded.length,
@@ -413,13 +420,16 @@ function jobRows(input: PickerModelInput, nowMs: number): JobRows {
 }
 
 /**
- * Once anything has ended, the note under the rows counts what is running and what ended, and how
- * many older ended rows were left out, so the active work is not lost among finished rows (#2817).
+ * The note under the rows, once something is withheld from the window: ended rows (#2817), or
+ * more running rows than the historical budget — every one of them is listed, and the count is
+ * what says how many (US-008). The note counts what is running and what ended, and how many
+ * ended rows were left out, so the active work is not lost among finished rows.
  */
 function jobsCountNote({ running, ended, hiddenEnded }: JobRows): PickerNote | undefined {
-  if (ended === 0) return undefined;
+  if (ended === 0 && running <= MAX_JOB_PICKER_ROWS) return undefined;
+  const counts = ended === 0 ? `${running} running` : `${running} running · ${ended} ended`;
   const hidden = hiddenEnded > 0 ? ` · ${hiddenEnded} older not shown` : "";
-  return { text: `${running} running · ${ended} ended${hidden}`, tone: "muted" };
+  return { text: `${counts}${hidden}`, tone: "muted" };
 }
 
 /** The jobs picker: no filtering, no current row; a warning outranks the empty and count notes. */
