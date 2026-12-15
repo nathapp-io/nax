@@ -21,9 +21,12 @@ const ESCAPE = "\x1b";
 const RETURN = "\r";
 const DOWN = "\x1b[B";
 const CTRL_T = "\x14";
+const CTRL_C = "\x03";
 
 /** What the footer offers while a widening preview waits for its confirming press. */
 const WIDEN_HINT = "Shift+Tab again for full";
+/** The one fact of the preview that survives a footer taken over by another hint. */
+const PREVIEW_FACT = "Fewer prompts";
 /** The footer's two mode segments, as the theme draws them. */
 const GUARDED_MODE = "⏵ guarded";
 const FULL_MODE = "⏵⏵ full";
@@ -94,6 +97,7 @@ function mount(options: MountOptions = {}) {
     Object.assign(state, next);
   });
   const asks = createChatAskController({ mode: "guarded", answer: () => {} });
+  const cancel = mock(() => {});
   const host: ChatHost = {
     repoRoot: "/repo",
     models: [state.model],
@@ -103,7 +107,7 @@ function mount(options: MountOptions = {}) {
     current: () => state,
     notice: () => undefined,
     send,
-    cancel: mock(() => {}),
+    cancel,
     close: mock(async () => {}),
     start: async () => {},
     clear: async () => {},
@@ -175,6 +179,7 @@ function mount(options: MountOptions = {}) {
     ui,
     host,
     asks,
+    cancel,
     mockSwitchTo: switchTo,
     rows,
     frame,
@@ -462,6 +467,32 @@ describe("ChatApp defers a confirmed widening while the turn is busy", () => {
     await ui.flush();
     expect(ui.mockSwitchTo).not.toHaveBeenCalled();
     expect(ui.frame()).toContain(WIDEN_HINT);
+  });
+
+  test("AC-6 a ctrl-c that cancels the turn spends the preview it interrupted", async () => {
+    clocked();
+    const ui = await busy(SHIFT_TAB);
+    expect(ui.frame()).toContain(PREVIEW_FACT);
+    ui.press(CTRL_C);
+    await ui.flush();
+    expect(ui.cancel).toHaveBeenCalledTimes(1);
+    // The interruption is not the confirming press: the preview went with the ctrl-c. The footer
+    // now offers the quit instead, so the preview's own fact is what says the arm is spent.
+    expect(ui.frame()).not.toContain(PREVIEW_FACT);
+    // The press after the interruption opens a fresh preview rather than confirming the spent one,
+    // so a turn cancelled with ctrl-c never carries a widening nobody confirmed.
+    ui.press(SHIFT_TAB);
+    await ui.flush();
+    expect(ui.frame()).toContain(PREVIEW_FACT);
+    expect(ui.frame()).not.toContain("after turn");
+    // And confirming that fresh preview is what queues full, behind the turn that must settle first.
+    ui.press(SHIFT_TAB);
+    await ui.flush();
+    expect(ui.mockSwitchTo).not.toHaveBeenCalled();
+    await ui.finish();
+    await ui.flush();
+    expect(ui.mockSwitchTo).toHaveBeenCalledTimes(1);
+    expect(ui.mockSwitchTo).toHaveBeenCalledWith({ mode: "full" });
   });
 });
 

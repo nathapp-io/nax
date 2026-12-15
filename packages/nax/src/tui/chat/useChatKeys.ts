@@ -200,10 +200,11 @@ export function useChatKeys({
   }
 
   /**
-   * Spend the widening preview: the confirming press, an escape, a printed key, a settlement,
-   * a close. The arm goes, not just its visibility — a preview the user has moved past must
-   * not come back and confirm itself on the next press — and a spent preview is redrawn away,
-   * because a key that only cancels one changes nothing else the frame is built from.
+   * Spend the widening preview: the confirming press, an escape, a printed key, a ctrl-c, a
+   * settlement, a close. The arm goes, not just its visibility — a preview the user has moved
+   * past must not come back and confirm itself on the next press — and a spent preview is
+   * redrawn away, because a key that only cancels one changes nothing else the frame is built
+   * from.
    */
   function disarmWidening(): void {
     const armed = wideningAt.current !== undefined;
@@ -404,7 +405,11 @@ export function useChatKeys({
   }
   useInput((input, key) => {
     if (closing.current) return;
+    // A ctrl-c is not the widening chord either: it spends an unconfirmed preview before it is
+    // dispatched, whether this screen answers it or another surface takes it (US-003). Left
+    // standing, the press that cancelled a turn would be the one that confirms full.
     if (key.ctrl && input === "c") {
+      disarmWidening();
       if (takeCtrlC?.() !== true) interrupt();
       return;
     }
