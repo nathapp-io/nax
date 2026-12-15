@@ -46,6 +46,7 @@ import { displayText, matchingEntries, type PickerEntry, type PickerModel, type 
 import type { PickerKind } from "./slash-commands";
 import { displayWidth, type Span, type StyledLine, StyledLineView } from "./styled-line";
 import type { ChatTheme } from "./theme";
+import { packItems } from "./widening-preview";
 import { cutSpans } from "./wrap";
 
 /** The most entries the picker draws at once; past this the window follows the pointer. */
@@ -227,19 +228,41 @@ function heldLabel(pid: number): string {
  * half the picker so one long label cannot push the others' details off the row.
  */
 function labelColumns(entries: readonly PickerEntry[], columns: number): number {
-  const widest = Math.max(
-    0,
-    ...entries.filter((entry) => entry.detail !== undefined).map((e) => displayWidth(e.label)),
-  );
+  const widest = Math.max(0, ...entries.filter(hasDetail).map((e) => displayWidth(e.label)));
   return Math.min(widest, Math.floor(columns / LABEL_COLUMN_SHARE));
+}
+
+/** Whether a row carries a detail at all — a literal one, or the items a narrow row packs. */
+function hasDetail(entry: PickerEntry): boolean {
+  return entry.detailItems !== undefined || entry.detail !== undefined;
+}
+
+/** The columns a row's trailing marks claim after its detail: the current mark and a holder. */
+function trailingColumns(entry: PickerEntry): number {
+  const current = entry.current === true ? COLUMN_GAP.length + displayWidth(CURRENT_MARK) : 0;
+  const held = entry.heldPid === undefined ? 0 : COLUMN_GAP.length + displayWidth(heldLabel(entry.heldPid));
+  return current + held;
+}
+
+/**
+ * A row's detail as it is drawn: the literal text, or — for an entry whose detail is a list of
+ * facts — as many of them as the columns the row has left can hold, joined. The facts are
+ * never cut in half, so a narrow row loses a whole fact rather than half a phrase (US-003).
+ */
+function detailText(entry: PickerEntry, theme: ChatTheme, columns: number, labelWidth: number): string | undefined {
+  if (entry.detailItems === undefined) return entry.detail;
+  const label = Math.max(labelWidth, displayWidth(entry.label));
+  const used = displayWidth(theme.glyphs.pointer) + SPACE.length + label + COLUMN_GAP.length + trailingColumns(entry);
+  return packItems(entry.detailItems, columns - used)[0];
 }
 
 /** One entry: the pointer, its label, then the detail, the marker and its holder's column. */
 function entryRow(entry: PickerEntry, chosen: boolean, theme: ChatTheme, columns: number, labelWidth = 0): StyledLine {
   const spans: Span[] = [pointerPrefix(theme, chosen), styled(entry.label, chosen ? { bold: true } : {})];
-  if (entry.detail !== undefined) {
+  const detail = detailText(entry, theme, columns, labelWidth);
+  if (detail !== undefined) {
     const pad = SPACE.repeat(Math.max(0, labelWidth - displayWidth(entry.label)));
-    spans.push(styled(`${pad}${COLUMN_GAP}${entry.detail}`, { color: "muted" }));
+    spans.push(styled(`${pad}${COLUMN_GAP}${detail}`, { color: "muted" }));
   }
   if (entry.current === true) spans.push(styled(`${COLUMN_GAP}${CURRENT_MARK}`, { color: "accent" }));
   if (entry.heldPid !== undefined) {

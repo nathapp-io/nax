@@ -59,9 +59,9 @@ describe("effort keys", () => {
     expect(ui.switchTo).toHaveBeenCalledWith({ model: "p/m[max]" });
   });
   test.each([
-    ["AC-11", [SHIFT_TAB, CTRL_T], { mode: "full", model: "p/m[low]" }],
-    ["AC-12", [SHIFT_TAB], { mode: "full" }],
-    ["reverse combined order", [CTRL_T, SHIFT_TAB], { mode: "full", model: "p/m[low]" }],
+    ["AC-11", [SHIFT_TAB, SHIFT_TAB, CTRL_T], { mode: "full", model: "p/m[low]" }],
+    ["AC-12", [SHIFT_TAB, SHIFT_TAB], { mode: "full" }],
+    ["reverse combined order", [CTRL_T, SHIFT_TAB, SHIFT_TAB], { mode: "full", model: "p/m[low]" }],
   ] as const)("US-002 %s applies exactly one combined switch after the turn", async (_ac, keys, expected) => {
     const ui = fixture();
     await ui.submit("work");
@@ -91,14 +91,15 @@ async function settledAfter(...keys: readonly string[]) {
 }
 
 describe("queued mode cue", () => {
-  test("AC-7 a busy shift+tab draws the pending switch before the turn ends", async () => {
-    const ui = await busyAfter(SHIFT_TAB);
+  test("AC-7 a busy widening draws the pending switch before the turn ends", async () => {
+    // US-003: the widening takes a preview and a confirming press before it queues anything.
+    const ui = await busyAfter(SHIFT_TAB, SHIFT_TAB);
     expect(frameText(ui.rows())).toContain(FULL_CUE);
     expect(ui.switchTo).not.toHaveBeenCalled();
   });
 
   test("AC-8 the cue is gone once the running turn ends and the screen settles", async () => {
-    const ui = await busyAfter(SHIFT_TAB);
+    const ui = await busyAfter(SHIFT_TAB, SHIFT_TAB);
     expect(frameText(ui.rows())).toContain(FULL_CUE);
     await ui.finish();
     await ui.settle();
@@ -106,26 +107,36 @@ describe("queued mode cue", () => {
   });
 
   test("AC-9 the settled footer carries the mode the switch applied", async () => {
-    const ui = await settledAfter(SHIFT_TAB);
+    const ui = await settledAfter(SHIFT_TAB, SHIFT_TAB);
     expect(frameText(ui.rows())).toContain("⏵⏵ full");
   });
 
   test("AC-10 the settled switch is the one queued mode, applied to the host", async () => {
-    const ui = await settledAfter(SHIFT_TAB);
+    const ui = await settledAfter(SHIFT_TAB, SHIFT_TAB);
     expect(ui.switchTo.mock.calls).toEqual([[{ mode: "full" }]]);
     expect(ui.host.current().mode).toBe("full");
   });
 
-  test("AC-11 two busy shift+tabs queue the session's own mode and draw no cue", async () => {
+  test("AC-11 a lone busy shift+tab previews and queues nothing", async () => {
     const ui = await busyAfter(SHIFT_TAB);
+    expect(frameText(ui.rows())).not.toContain(CUE_TAIL);
+    expect(ui.switchTo).not.toHaveBeenCalled();
+  });
+
+  test("AC-11 a further busy shift+tab after the confirmed widening draws no cue", async () => {
+    const ui = await busyAfter(SHIFT_TAB, SHIFT_TAB);
     expect(frameText(ui.rows())).toContain(FULL_CUE);
     ui.press(SHIFT_TAB);
     expect(frameText(ui.rows())).not.toContain(CUE_TAIL);
     expect(ui.switchTo).not.toHaveBeenCalled();
   });
 
-  test("AC-12 an idle shift+tab switches at once instead of queueing", async () => {
+  test("AC-12 an idle widening switches on the confirming press", async () => {
     const ui = fixture();
+    ui.press(SHIFT_TAB);
+    await ui.settle();
+    expect(ui.switchTo).not.toHaveBeenCalled();
+    expect(ui.host.current().mode).toBe("guarded");
     ui.press(SHIFT_TAB);
     await ui.settle();
     expect(ui.switchTo).toHaveBeenCalledTimes(1);
@@ -133,8 +144,21 @@ describe("queued mode cue", () => {
     expect(ui.host.current().mode).toBe("full");
   });
 
+  test("AC-12 an armed idle preview is spent by another key before it can confirm", async () => {
+    const ui = fixture();
+    ui.press(SHIFT_TAB);
+    ui.press("x");
+    await ui.settle();
+    expect(ui.switchTo).not.toHaveBeenCalled();
+    ui.press(SHIFT_TAB);
+    await ui.settle();
+    expect(ui.switchTo).not.toHaveBeenCalled();
+    expect(ui.host.current().mode).toBe("guarded");
+  });
+
   test("AC-13 an idle switch draws no cue", async () => {
     const ui = fixture();
+    ui.press(SHIFT_TAB);
     ui.press(SHIFT_TAB);
     await ui.settle();
     expect(frameText(ui.rows())).not.toContain(CUE_TAIL);
@@ -178,8 +202,17 @@ function finishTurn(keys: ReturnType<typeof useChatKeys>): Promise<void> {
 }
 
 describe("queuedMode accessor", () => {
-  test("AC-14 two busy shift+tabs queue the session's own mode, so the accessor reads none", async () => {
+  test("AC-14 a busy preview queues nothing; the confirming press queues the widening", async () => {
     const ui = probe(true);
+    ui.press(SHIFT_TAB);
+    expect(ui.session().queuedMode()).toBeUndefined();
+    ui.press(SHIFT_TAB);
+    expect(ui.session().queuedMode()).toBe("full");
+  });
+
+  test("AC-14 a third busy press restores the session's own mode, so the accessor reads none", async () => {
+    const ui = probe(true);
+    ui.press(SHIFT_TAB);
     ui.press(SHIFT_TAB);
     expect(ui.session().queuedMode()).toBe("full");
     ui.press(SHIFT_TAB);
@@ -190,6 +223,7 @@ describe("queuedMode accessor", () => {
     const ui = probe(true);
     ui.press(SHIFT_TAB);
     ui.press(SHIFT_TAB);
+    ui.press(SHIFT_TAB);
     await finishTurn(ui.session());
     expect(ui.switchTo).toHaveBeenCalledTimes(1);
     expect(ui.switchTo).toHaveBeenCalledWith({ mode: "guarded" });
@@ -197,6 +231,7 @@ describe("queuedMode accessor", () => {
 
   test("AC-16 the accessor reads none once finishTurn has cleared the pending switch", async () => {
     const ui = probe(true);
+    ui.press(SHIFT_TAB);
     ui.press(SHIFT_TAB);
     expect(ui.session().queuedMode()).toBe("full");
     await finishTurn(ui.session());

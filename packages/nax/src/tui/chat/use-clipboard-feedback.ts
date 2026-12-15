@@ -20,6 +20,12 @@ export function footerHint(input: {
    * Absent means false, so a caller that never guards a draft keeps the hint it had before.
    */
   discardArmed?: boolean;
+  /**
+   * Whether a shift+tab has armed a widened permission mode and is waiting for the press that
+   * confirms it (US-003). Absent means false, so a caller that never previews keeps the hint
+   * it had before.
+   */
+  widening?: boolean;
   clearArmed: boolean;
   busy: boolean;
   expanded: boolean;
@@ -36,6 +42,7 @@ export function footerHint(input: {
 }): FooterHint {
   if (input.quitArmed) return "quit";
   if (input.discardArmed === true) return "discard";
+  if (input.widening === true) return "widening";
   if (input.clearArmed) return "clear";
   if (input.layer) return "layer";
   if (input.busy && input.queued === true) return "queued";

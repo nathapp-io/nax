@@ -109,6 +109,7 @@ import { useMentionMenu } from "./use-mention-menu";
 import { useSlashMenuKeys } from "./use-slash-menu-keys";
 import { useSwitchNotices } from "./use-switch-notices";
 import { useChatKeys } from "./useChatKeys";
+import { wideningPreviewLines } from "./widening-preview";
 import { cutSpans } from "./wrap";
 
 export interface ChatAppProps {
@@ -438,6 +439,8 @@ export function ChatApp({
   const interactive = useRef(true);
   /** The full-screen agent view: the chat stays mounted underneath, hidden and inert, while it is open. */
   const agentView = useAgentView(host);
+  /** The ask card standing open, if any: it owns the bottom region and the focus ahead of the keys. */
+  const ask = host.asks.pending()[0];
   const keys = useChatKeys({
     active: () => interactive.current,
     takeCtrlC: agentView.closeForCtrlC,
@@ -449,6 +452,9 @@ export function ChatApp({
     // The draft stays the screen's own: the hook asks what the composer holds at ctrl-c time
     // (see `unsentDraft` below) rather than owning the text or the pictures.
     unsentDraft: unsentDraftIdentity,
+    // A pending approval spends an armed widening preview rather than letting it confirm behind
+    // the card (US-003).
+    approvalPending: ask !== undefined,
   });
   /** The picker a `picker` outcome opens (US-027): the list, and what its keys do. */
   const picker = useChatPicker({
@@ -465,7 +471,6 @@ export function ChatApp({
     },
     copy: onCopy,
   });
-  const ask = host.asks.pending()[0];
   /** A turn is in flight from the send until its stream settles — the footer's busy rule. */
   const turnRunning = busy || status.running;
   // The menu offers what the host's catalogue adds to the built-ins, plus one row per prompt the
@@ -529,6 +534,11 @@ export function ChatApp({
   const answer = ask?.type === "question" && ask.requestId === answerDraft.requestId ? answerDraft.draft : EMPTY_DRAFT;
   const askModel = askCardFor(ask, { canRemember: (e) => host.asks.canRemember(e), entries, web: state.meta.web });
   const todoDesiredRows = todoPanelRows(todoList, TODO_PANEL_MAX_ROWS, size.columns, theme).length;
+  // What a shift+tab has armed and not yet spent: the facts full mode would grant, packed to
+  // the terminal's width (US-003). Nothing is drawn while no preview stands.
+  const wideningLines = keys.wideningArmed()
+    ? wideningPreviewLines({ sandbox: state.sandbox, columns: size.columns })
+    : [];
   const frameOptions: ChatFrameOptions = {
     rows: size.rows,
     ...measureFrameSurfaces({
@@ -542,6 +552,7 @@ export function ChatApp({
     }),
     menus: menu.open ? menu.rows : mention.view.rows,
     previews: Math.min(MAX_PENDING_PREVIEW_ROWS, steering.length + queued.length),
+    widening: wideningLines.length,
     working: workingShown,
     todoRows: todoDesiredRows,
     locked: agentView.hushes(keys.locked),
@@ -1480,6 +1491,8 @@ export function ChatApp({
             quitArmed: keys.quitArmed(),
             // The idle screen's warning that ctrl-c will discard the unsent draft.
             discardArmed: keys.draftExitArmed(),
+            // The confirming press a widening preview is waiting for (US-003).
+            widening: keys.wideningArmed(),
             clearArmed,
             busy: turnRunning,
             expanded,
@@ -1554,6 +1567,12 @@ export function ChatApp({
         // biome-ignore lint/suspicious/noArrayIndexKey: previews are positional, in send order.
         <FixedRow key={index}>
           <StyledLineView line={[{ text, color: "muted" }]} theme={theme} />
+        </FixedRow>
+      ))}
+      {wideningLines.slice(0, regions.widening.rows).map((text, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: the preview's rows are positional, in reading order.
+        <FixedRow key={index}>
+          <StyledLineView line={cutSpans([{ text, color: "muted" }], columns)} theme={theme} />
         </FixedRow>
       ))}
       {/* Keep local surface state mounted while hidden; hidden surfaces occupy no rows. */}

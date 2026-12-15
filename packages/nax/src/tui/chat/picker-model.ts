@@ -2,6 +2,7 @@
 import { parseModelSpec } from "@nathapp/nax-agent";
 import {
   acpModelLabel,
+  type ChatHostState,
   type ChatMode,
   type ChatSessionRow,
   EFFORT_LEVELS,
@@ -19,6 +20,7 @@ import { oneLine } from "./layout-lines";
 import { pickerTime } from "./relative-time";
 import type { PickerKind } from "./slash-commands";
 import { sanitizeText } from "./styled-line";
+import { wideningItems } from "./widening-preview";
 
 const LOADING = "loading…";
 const NO_SESSIONS = "no saved sessions";
@@ -45,11 +47,17 @@ const TITLES = {
   copy: COPY_TITLE,
 } as const satisfies Record<PickerKind, string>;
 
-/** The permission modes in the order the picker offers them, with what each one means. */
+/**
+ * The permission modes in the order the picker offers them, with what each one means. Full is
+ * the mode a widening grants, so its row states the three facts the widening preview does
+ * rather than the old "never asks" — web approvals still ask, and the sandbox posture is the
+ * session's own (US-003) — which are composed per row, at the width the row has, from
+ * `wideningItems`.
+ */
 const MODE_CHOICES = [
   { mode: "guarded", detail: "asks before risky actions" },
-  { mode: "full", detail: "never asks; runs outside the sandbox when it is unavailable" },
-] as const satisfies readonly { readonly mode: ChatMode; readonly detail: string }[];
+  { mode: "full", detail: undefined },
+] as const satisfies readonly { readonly mode: ChatMode; readonly detail: string | undefined }[];
 
 /**
  * Injected seams. `now` is the clock a session row's relative time is read at, so a picker's
@@ -68,6 +76,12 @@ export interface PickerEntry {
   readonly effortLabel?: string;
   /** The muted effort, mode explanation, or session age column. */
   readonly detail?: string;
+  /**
+   * What the detail states, as facts the picker packs into the columns its row has left
+   * (US-003). The `/mode` picker's full row names the widening preview's three facts this way,
+   * so a narrow row shows the ones that fit rather than cutting one in half.
+   */
+  readonly detailItems?: readonly string[];
   /** True for the value the session is already on. */
   readonly current?: boolean;
   /** The process holding a saved session, when the storage layer reports one. */
@@ -104,6 +118,8 @@ export interface PickerModelInput {
   readonly currentModel: string;
   /** The permission mode the session is on, marked `(current)`. */
   readonly currentMode: ChatMode;
+  /** The session's sandbox, so the full mode's row states the posture it really has (US-003). */
+  readonly sandbox?: ChatHostState["sandbox"];
   /** The saved sessions; absent while `listSessions()` has not settled. */
   readonly sessions?: readonly ChatSessionRow[];
   /** What a choice warned about — a session another process holds. */
@@ -198,7 +214,7 @@ function modeEntries(input: PickerModelInput): readonly PickerEntry[] {
   return MODE_CHOICES.map((choice) => ({
     value: choice.mode,
     label: choice.mode,
-    detail: choice.detail,
+    ...(choice.detail === undefined ? { detailItems: wideningItems(input.sandbox) } : { detail: choice.detail }),
     current: choice.mode === input.currentMode,
   }));
 }

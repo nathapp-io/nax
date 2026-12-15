@@ -128,6 +128,8 @@ function modelOf(state: PickerState, current: ChatHostState, host: ChatHost): Pi
     effortLevels: host.effortLevels?.(current.model) ?? EFFORT_LEVELS,
     currentModel: current.model,
     currentMode: current.mode,
+    // A full-mode row states the sandbox posture the session really has (US-003).
+    ...(current.sandbox === undefined ? {} : { sandbox: current.sandbox }),
     // A bound call: `modelNote` is a method on the host, so the bare reference would lose `this`.
     modelNote: (model) => host.modelNote?.(model),
     ...(state.kind === "jobs" && host.jobs ? { jobs: host.jobs.list() } : {}),

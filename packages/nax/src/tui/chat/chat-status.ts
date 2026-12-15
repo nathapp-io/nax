@@ -180,6 +180,7 @@ const SANDBOX_UNAVAILABLE = "sandbox unavailable";
 type FixedHint =
   | "quit"
   | "discard"
+  | "widening"
   | "clear"
   | "busy"
   | "queued"
@@ -199,6 +200,7 @@ export type FooterHint = FixedHint | "copied" | "layer";
 const HINT_PARTS: Readonly<Record<FixedHint, { readonly gesture: string; readonly extra?: string }>> = {
   quit: { gesture: "press ctrl-c again to quit" },
   discard: { gesture: "Ctrl+C again to discard" }, // the idle screen's warning, over a draft.
+  widening: { gesture: "Shift+Tab again for full" }, // what the confirming press would widen to (US-003).
   clear: { gesture: "esc again to clear" },
   busy: { gesture: "esc to interrupt" },
   queued: { gesture: "esc to interrupt", extra: "up to edit queued · ctrl+s to send now" },

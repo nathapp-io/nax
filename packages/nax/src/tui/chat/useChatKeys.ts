@@ -58,6 +58,12 @@ interface ChatKeysOptions {
    * render before that batch is a frame behind.
    */
   unsentDraft?: () => string | undefined;
+  /**
+   * Whether an ask card stands open right now. A pending approval owns the focus ahead of the
+   * mode controls (US-003), so a preview armed before it appeared is spent the moment it
+   * becomes true rather than left to confirm a widening the user never saw out.
+   */
+  approvalPending?: boolean;
 }
 
 export function useChatKeys({
@@ -69,6 +75,7 @@ export function useChatKeys({
   active,
   takeCtrlC,
   unsentDraft,
+  approvalPending,
 }: ChatKeysOptions): {
   locked: boolean;
   /**
@@ -90,6 +97,13 @@ export function useChatKeys({
    * it again: the same text is not the same draft.
    */
   disarmDraftExit(): void;
+  /**
+   * True while a shift+tab has armed a widening preview and nothing has spent it: the screen
+   * draws the preview of what full mode means, and the footer offers the confirming press
+   * (US-003). It ends with the window — two seconds from the arming press — as well as with a
+   * confirming press, an escape, a printed key, a settlement, and an approval taking focus.
+   */
+  wideningArmed(): boolean;
   /**
    * The mode a shift+tab pressed during the running turn will apply when it ends, or undefined
    * when no mode switch waits — including when the one waiting is the mode the session already
@@ -120,6 +134,13 @@ export function useChatKeys({
   /** The idle discard waiting for its second press, and the expiry that redraws it away. */
   const draftExit = useRef<DraftExit | undefined>(undefined);
   const discardExpiry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /**
+   * When a widening shift+tab armed its preview (US-003). A second press inside the window
+   * confirms it and this clears; the arm is spent by anything that makes the second press a
+   * different gesture, so no window survives one.
+   */
+  const wideningAt = useRef<number | undefined>(undefined);
+  const wideningExpiry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [locked, setLocked] = useState(false);
 
   /**
@@ -141,9 +162,19 @@ export function useChatKeys({
     () => () => {
       clearTimer(quitExpiry);
       clearTimer(discardExpiry);
+      clearTimer(wideningExpiry);
     },
     [],
   );
+
+  // An ask card taking the focus spends an armed widening preview: the approval is what the
+  // next key belongs to, so the press after the card goes must arm a preview of its own
+  // rather than confirm one raised before the card was there (US-003).
+  useEffect(() => {
+    if (approvalPending !== true) return;
+    wideningAt.current = undefined;
+    clearTimer(wideningExpiry);
+  }, [approvalPending]);
 
   function quitArmed(): boolean {
     const armedAt = interruptedAt.current;
@@ -166,6 +197,29 @@ export function useChatKeys({
     if (armed === undefined) return false;
     // The draft as it stands, not as it was drawn: an edit ends the gesture before it redraws.
     return _chatKeyDeps.now() - armed.at < DOUBLE_INTERRUPT_MS && unsentDraft?.() === armed.identity;
+  }
+
+  /**
+   * Spend the widening preview: the confirming press, an escape, a printed key, a settlement,
+   * a close. The arm goes, not just its visibility — a preview the user has moved past must
+   * not come back and confirm itself on the next press — and a spent preview is redrawn away,
+   * because a key that only cancels one changes nothing else the frame is built from.
+   */
+  function disarmWidening(): void {
+    const armed = wideningAt.current !== undefined;
+    wideningAt.current = undefined;
+    clearTimer(wideningExpiry);
+    if (armed) refresh();
+  }
+
+  /**
+   * The preview a first shift+tab armed, while its two-second window still stands. A card that
+   * took the focus since hides it: the approval is what the next key belongs to (US-003).
+   */
+  function wideningArmed(): boolean {
+    if (approvalPending === true) return false;
+    const armedAt = wideningAt.current;
+    return armedAt !== undefined && _chatKeyDeps.now() - armedAt < DOUBLE_INTERRUPT_MS;
   }
 
   /**
@@ -205,14 +259,52 @@ export function useChatKeys({
   async function switchMode(mode: ChatMode): Promise<void> {
     await runControl(() => host.switchTo({ mode }));
   }
-  function cycleMode(): void {
-    const mode = nextChatMode(queued.current?.mode ?? host.current().mode);
+
+  /**
+   * Apply a mode the screen has decided on: queued while a turn runs — the footer names the
+   * waiting switch as soon as the key is pressed, not at the next redraw, because a queue
+   * write alone changes no state — and switched on the host while idle.
+   */
+  function applyMode(mode: ChatMode): void {
     if (running.current) {
       queued.current = { ...queued.current, mode };
-      // The footer names the waiting switch as soon as the key is pressed, not at the next
-      // redraw: a queue write alone changes no state, so nothing would repaint until the turn ends.
       refresh();
-    } else void switchMode(mode);
+      return;
+    }
+    void switchMode(mode);
+  }
+
+  /**
+   * shift+tab (US-003). Narrowing — anything that lands on `guarded` — stays immediate, because
+   * it takes permission away. Widening is previewed first: the first press only arms, and the
+   * second, strictly inside the window, is the one that applies it. Nothing is queued or
+   * switched by the arming press, so a preview that expires, is escaped, or is settled away
+   * before its confirmation changes nothing at all.
+   *
+   * A pending approval owns the focus ahead of these controls: the key answers nothing, and an
+   * arm already standing is spent rather than left to confirm itself behind the card.
+   */
+  function cycleMode(): void {
+    if (host.asks.pending().length > 0) {
+      disarmWidening();
+      return;
+    }
+    const mode = nextChatMode(queued.current?.mode ?? host.current().mode);
+    if (mode !== "full") {
+      disarmWidening();
+      applyMode(mode);
+      return;
+    }
+    const now = _chatKeyDeps.now();
+    const armedAt = wideningAt.current;
+    if (armedAt !== undefined && now - armedAt < DOUBLE_INTERRUPT_MS) {
+      disarmWidening();
+      applyMode(mode);
+      return;
+    }
+    wideningAt.current = now;
+    armExpiry(wideningExpiry);
+    refresh();
   }
   function cycleModelEffort(): void {
     const model = queued.current?.model ?? host.current().model;
@@ -261,6 +353,7 @@ export function useChatKeys({
     }
     closing.current = true;
     queued.current = undefined;
+    disarmWidening();
     setLocked(true);
     try {
       // A reopen must settle before close releases the resulting session's lock.
@@ -299,11 +392,15 @@ export function useChatKeys({
     host.cancel();
     refresh();
   }
+  /** Whether a key is the widening chord: shift+tab, with no other modifier. */
+  function isWideningKey(key: Key): boolean {
+    return Boolean(key.shift && key.tab && !key.ctrl && !key.meta);
+  }
   /** The chords that act on the session — ctrl+b, ctrl+t, shift+tab — each behind `canControl`. */
   function sessionChord(input: string, key: Key): void {
     if (key.ctrl && input === "b" && canControl()) moveForeground();
     else if (key.ctrl && input === "t" && canControl()) cycleModelEffort();
-    else if (key.shift && key.tab && !key.ctrl && !key.meta && canControl()) cycleMode();
+    else if (isWideningKey(key) && canControl()) cycleMode();
   }
   useInput((input, key) => {
     if (closing.current) return;
@@ -316,6 +413,9 @@ export function useChatKeys({
     // spent, so the next ctrl-c offers it afresh rather than closing on a press it stopped showing.
     if (key.escape) disarmDraftExit();
     else sessionChord(input, key);
+    // A key that is not the widening chord spends an unconfirmed preview (US-003): an escape
+    // was answered above, and every other key goes on to the prompt exactly as it always did.
+    if (!isWideningKey(key)) disarmWidening();
   });
   return {
     locked,
@@ -323,15 +423,18 @@ export function useChatKeys({
     quitArmed,
     draftExitArmed,
     disarmDraftExit,
+    wideningArmed,
     queuedMode,
     canControl,
     runControl,
     async finishTurn() {
-      // A turn boundary ends both gestures: the cancellation window, and any discard warning
-      // armed before the turn — what is still unsent afterwards is protected from a fresh press.
+      // A turn boundary ends every gesture: the cancellation window, any discard warning armed
+      // before the turn — what is still unsent afterwards is protected from a fresh press — and
+      // a widening preview armed while the turn ran, which no longer has a turn to confirm in.
       interruptedAt.current = undefined;
       clearTimer(quitExpiry);
       disarmDraftExit();
+      disarmWidening();
       const next = queued.current;
       queued.current = undefined;
       if (next !== undefined && !closing.current) await runControl(() => host.switchTo(next));

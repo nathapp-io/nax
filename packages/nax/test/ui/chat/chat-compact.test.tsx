@@ -385,7 +385,11 @@ describe("a control switch queued while a compaction runs", () => {
     const gate = Promise.withResolvers<CompactResult>();
     const ui = mountScreen({ compact: () => gate.promise });
     await ui.submit("/compact");
-    // A shift+tab during the compaction is held for it, exactly as during a turn.
+    // A shift+tab during the compaction is held for it, exactly as during a turn — and, since
+    // US-003 widened the mode on a confirming press, the second press is the one that queues it.
+    ui.press(SHIFT_TAB);
+    await ui.settle();
+    expect(ui.switchTo).not.toHaveBeenCalled();
     ui.press(SHIFT_TAB);
     await ui.settle();
     expect(ui.switchTo).not.toHaveBeenCalled();
