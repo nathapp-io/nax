@@ -3,7 +3,7 @@
   "feature": "chat-tui-ux",
   "branchName": "feat/chat-tui-ux",
   "createdAt": "2026-12-15T03:42:23.920Z",
-  "updatedAt": "2026-12-15T07:29:24.400Z",
+  "updatedAt": "2026-12-15T07:55:56.836Z",
   "userStories": [
     {
       "id": "US-001",
@@ -551,14 +551,17 @@
         "feedback"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd-lite",
-        "reasoning": "Observed multi-transport outcomes, helper fallback precedence and request-generation invalidation cross transport, hook and fitted footer state."
+        "reasoning": "Observed multi-transport outcomes, helper fallback precedence and request-generation invalidation cross transport, hook and fitted footer state.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/clipboard.ts",
@@ -586,6 +589,7 @@
       "priorErrors": [],
       "priorFailures": [],
       "storyPoints": 1,
+      "storyGitRef": "477838494d90d9cc9a9f155f8d0ac2cabc6c55a4",
       "outOfScope": [
         "OSC 52 remote delivery verification has no acknowledgement channel."
       ]
