@@ -78,6 +78,8 @@ function fixture() {
     ),
     listCatalogModels: mock(async (_ids: readonly string[]): Promise<readonly string[]> => []),
     stdinIsTTY: () => true,
+    // No transient startup progress line: the real stderr of the test run is not chat's terminal.
+    stderrIsTTY: () => false,
     ensureTrusted: mock(async (_cwd: string) => {
       order.push("trust");
     }),
