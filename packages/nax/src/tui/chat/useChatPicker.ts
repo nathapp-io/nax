@@ -12,6 +12,7 @@ import {
   isEffortLevel,
   withEffort,
 } from "@/chat";
+import type { CopyChoice } from "./copy-response";
 import { type FeatureRow, listFeatures } from "./feature-list";
 import { helpSummary } from "./help-picker";
 import { type PickerEntry, type PickerModel, pickerModel } from "./picker-model";
@@ -37,6 +38,8 @@ interface PickerState {
   readonly features?: readonly FeatureRow[];
   /** What a choice warned about, drawn under the entries until the picker closes. */
   readonly warning?: string;
+  /** The copy picker's choices: the response and its code blocks, fixed when `/copy` opened it. */
+  readonly copyChoices?: readonly CopyChoice[];
 }
 
 /** A picker's rows that arrive asynchronously: the saved sessions, or the repository's features. */
@@ -57,14 +60,16 @@ export interface ChatPickerOptions {
    * sink exactly as a typed line does. Absent: every help row only closes the overlay.
    */
   runCommand?(name: string): void;
+  /** Put a copy choice's text on the clipboard, with the screen's copied feedback. */
+  copy?(text: string): void;
 }
 
 /** What the screen holds while a picker is open. */
 export interface ChatPicker {
   /** The picker the screen draws, or undefined while the input owns the bottom region. */
   readonly model: PickerModel | undefined;
-  /** Open the picker a `picker` outcome named; a resume list starts loading its sessions. */
-  open(kind: PickerKind): void;
+  /** Open the picker a `picker` outcome named; a resume list starts loading its sessions; `/copy` passes its choices. */
+  open(kind: PickerKind, copyChoices?: readonly CopyChoice[]): void;
   setQuery(query: string): void;
   /** Escape: the picker goes and nothing is chosen. */
   cancel(): void;
@@ -132,6 +137,7 @@ function modelOf(state: PickerState, current: ChatHostState, host: ChatHost): Pi
     ...(state.sessions === undefined ? {} : { sessions: state.sessions }),
     ...(state.features === undefined ? {} : { features: state.features }),
     ...(state.warning === undefined ? {} : { warning: state.warning }),
+    ...(state.copyChoices === undefined ? {} : { copyChoices: state.copyChoices }),
   });
 }
 
@@ -152,6 +158,7 @@ export function useChatPicker({
   show,
   openAgent,
   runCommand,
+  copy,
 }: ChatPickerOptions): ChatPicker {
   const [state, setState] = useState<PickerState | undefined>(undefined);
   /** Counts openings, so a `listSessions()` that settles late is dropped rather than drawn. */
@@ -189,11 +196,11 @@ export function useChatPicker({
   );
 
   const open = useCallback(
-    (kind: PickerKind): void => {
+    (kind: PickerKind, copyChoices?: readonly CopyChoice[]): void => {
       openings.current += 1;
       const opening = openings.current;
       pending.current = new Map();
-      setState({ kind, query: "", pending: pending.current });
+      setState({ kind, query: "", pending: pending.current, ...(copyChoices === undefined ? {} : { copyChoices }) });
       // Both lists are read after the picker is already drawn, so it says `loading…` while the
       // read runs; a feature row is a repository feature, a resume row a saved session.
       if (kind === "feature") {
@@ -264,6 +271,14 @@ export function useChatPicker({
         if (entry.value !== "") runCommand?.(entry.value);
         return;
       }
+      // A copy row names a choice by index; the clipboard is local, so it works mid-turn.
+      if (kind === "copy") {
+        const text = state?.copyChoices?.[Number(entry.value)]?.text;
+        openings.current += 1;
+        setState(undefined);
+        if (text !== undefined) copy?.(text);
+        return;
+      }
       // A feature row names a feature, not a session: the row goes and the screen runs the line
       // a typed `/feature <name>` would, so the command's own checks — a spec that was deleted
       // between listing and choosing, an invalid name — are the ones that answer (US-004).
@@ -291,7 +306,7 @@ export function useChatPicker({
       pending.current = new Map();
       void runControl(() => actionFor(host, kind, chosen));
     },
-    [state, host, runControl, showOutput, openAgent, runCommand],
+    [state, host, runControl, showOutput, openAgent, runCommand, copy],
   );
 
   /** Draw `warning` (or clear it) on the picker that is open now; a picker closed since is left alone. */

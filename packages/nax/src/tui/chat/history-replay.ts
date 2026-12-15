@@ -136,6 +136,12 @@ function replayMessage(
   }
 }
 
+/**
+ * The turn id every replayed entry carries, before the stored message's index. Each stored
+ * message gets its own, so a consumer that needs one id per user turn regroups on it.
+ */
+export const HISTORY_TURN_PREFIX = "history-";
+
 /** Render stored messages without thinking, running cards, or unbounded tool data. */
 export function replayHistory(history: ChatHistory): readonly TranscriptEntry[] {
   const results = new Map<string, StoredResult>();
@@ -144,6 +150,6 @@ export function replayHistory(history: ChatHistory): readonly TranscriptEntry[] 
   }
   const timestamp = history.savedAt ?? FALLBACK_TIMESTAMP;
   return history.messages.flatMap((message, index) =>
-    replayMessage(message, results, { turnId: `history-${index}`, timestamp }),
+    replayMessage(message, results, { turnId: `${HISTORY_TURN_PREFIX}${index}`, timestamp }),
   );
 }

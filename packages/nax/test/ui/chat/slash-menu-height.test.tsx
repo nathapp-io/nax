@@ -113,10 +113,10 @@ describe("SlashMenu height on a tall terminal", () => {
     expect(drawn.at(-2)).toContain("/compact");
   });
 
-  test("height AC-10 that menu's last row is `  … 3 more`", async () => {
+  test("height AC-10 that menu's last row is `  … 4 more`", async () => {
     const ui = await screen(TALL);
     ui.type("/");
-    expect(ui.menu().at(-1)).toBe("  … 3 more");
+    expect(ui.menu().at(-1)).toBe("  … 4 more");
   });
 });
 
@@ -130,9 +130,9 @@ describe("SlashMenu height on a 24-row terminal", () => {
     expect(drawn.at(-2)).toContain("/clear");
   });
 
-  test("height AC-12 that menu's last row is `  … 11 more`", async () => {
+  test("height AC-12 that menu's last row is `  … 12 more`", async () => {
     const ui = await screen(SHORT);
     ui.type("/");
-    expect(ui.menu().at(-1)).toBe("  … 11 more");
+    expect(ui.menu().at(-1)).toBe("  … 12 more");
   });
 });

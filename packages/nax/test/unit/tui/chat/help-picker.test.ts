@@ -150,9 +150,9 @@ describe("helpPickerModel", () => {
     expect(model.title).toBe("Help");
   });
 
-  test("AC-5 the first eighteen entries are the built-ins, in COMMANDS order", () => {
-    // Eighteen is the whole built-in set: the slice below would otherwise silently shorten.
-    expect(COMMANDS).toHaveLength(18);
+  test("AC-5 the first nineteen entries are the built-ins, in COMMANDS order", () => {
+    // Nineteen is the whole built-in set: the slice below would otherwise silently shorten.
+    expect(COMMANDS).toHaveLength(19);
     expect(model.entries.slice(0, COMMANDS.length).map((entry) => entry.value)).toEqual([...COMMANDS]);
   });
 
@@ -206,7 +206,7 @@ describe("helpPickerModel", () => {
 
   test("the entries are the built-ins, the heading and the fifteen keyboard rows", () => {
     expect(model.entries).toHaveLength(COMMANDS.length + 1 + CHAT_KEYS.length);
-    expect(model.entries).toHaveLength(34);
+    expect(model.entries).toHaveLength(35);
   });
 });
 
@@ -243,9 +243,9 @@ describe("helpSummary", () => {
 describe("the help overlay's rows in the picker", () => {
   const model = helpPickerModel({});
 
-  test("AC-15 a budget of forty rows draws all thirty-four entries under the three frame rows", () => {
-    expect(helpPickerModel({}).entries).toHaveLength(34);
-    expect(pickerRows(helpPickerModel({}), 40)).toBe(FRAME_ROWS + 34);
+  test("AC-15 a budget of forty rows draws all thirty-five entries under the three frame rows", () => {
+    expect(helpPickerModel({}).entries).toHaveLength(35);
+    expect(pickerRows(helpPickerModel({}), 40)).toBe(FRAME_ROWS + 35);
   });
 
   test("AC-16 at width eighty every built-in row starts its description at the same column", () => {
@@ -324,19 +324,19 @@ describe("the help picker's closing rule", () => {
     `${THEME.glyphs.rule.repeat(2)} ${cue} ${THEME.glyphs.rule.repeat(WIDTH - cue.length - 4)}`;
 
   test("AC-7 a window on the first entry says how many rows are below it", () => {
-    // Three frame rows leave seventeen of the thirty-four entries, so seventeen are withheld.
+    // Three frame rows leave seventeen of the thirty-five entries, so eighteen are withheld.
     expect(pickerLayout(model, { width: WIDTH, budget: 20, theme: THEME, selected: 0 }).lines).toHaveLength(20);
-    expect(closing(0)).toBe(cueRow("17 more below"));
+    expect(closing(0)).toBe(cueRow("18 more below"));
     expect(displayWidth(closing(0))).toBe(WIDTH);
   });
 
   test("AC-8 a window on the last entry says how many rows are above it", () => {
-    expect(closing(33)).toBe(cueRow("17 more above"));
-    expect(displayWidth(closing(33))).toBe(WIDTH);
+    expect(closing(34)).toBe(cueRow("18 more above"));
+    expect(displayWidth(closing(34))).toBe(WIDTH);
   });
 
   test("AC-9 a window between the two ends counts the rows on both sides", () => {
-    expect(closing(20)).toBe(cueRow("4 above · 13 below"));
+    expect(closing(20)).toBe(cueRow("4 above · 14 below"));
     expect(displayWidth(closing(20))).toBe(WIDTH);
   });
 
@@ -345,7 +345,7 @@ describe("the help picker's closing rule", () => {
     const rule = layout.lines.at(-1) ?? [];
     expect(rule.map((span) => span.text)).toEqual([
       THEME.glyphs.rule.repeat(2),
-      " 17 more below ",
+      " 18 more below ",
       THEME.glyphs.rule.repeat(WIDTH - 17),
     ]);
     expect(rule.map((span) => span.color)).toEqual(["border", "muted", "border"]);

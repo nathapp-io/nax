@@ -44,6 +44,7 @@ import {
   type TurnStatus,
   WORKING_TICK_MS,
 } from "./chat-status";
+import { codeBlocks, copyChoices, copyTarget } from "./copy-response";
 import { useEscConfirm } from "./esc-confirm";
 import { type EscAsk, type EscLayer, escHintText, topEscLayer } from "./esc-layer";
 import { AllocatedLine, FixedRow } from "./FixedRow";
@@ -459,6 +460,7 @@ export function ChatApp({
     runCommand: (name) => {
       void submit(`/${name}`, false);
     },
+    copy: onCopy,
   });
   const ask = host.asks.pending()[0];
   /** A turn is in flight from the send until its stream settles — the footer's busy rule. */
@@ -729,6 +731,14 @@ export function ChatApp({
     }
     if (outcome.kind === "picker") {
       picker.open(outcome.picker);
+      return;
+    }
+    // `/copy [N]`: a response with code blocks offers them in the copy picker; one without copies whole.
+    if (outcome.kind === "copy") {
+      const target = copyTarget(entries, outcome.back);
+      if ("notice" in target) append({ kind: "notice", text: target.notice });
+      else if (codeBlocks(target.text).length === 0) onCopy(target.text);
+      else picker.open("copy", copyChoices(target.text));
       return;
     }
     // `/image` hands over the picture's name, or none for the clipboard: the attach hook reads

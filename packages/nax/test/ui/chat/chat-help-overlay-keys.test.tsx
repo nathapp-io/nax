@@ -95,13 +95,13 @@ function mountAt(options: Parameters<typeof mount>[0] = {}) {
 }
 
 describe("paging the help overlay at 80x24", () => {
-  test("AC-1 the overlay draws fewer than 34 help entry rows", async () => {
+  test("AC-1 the overlay draws fewer than 35 help entry rows", async () => {
     const ui = mountAt();
     await ui.resize(80, 24);
     await ui.submit("/help");
     const drawn = ui.helpRows();
-    // The whole list is 34 rows, so a shorter window is what makes paging mean anything.
-    expect(HELP_ENTRIES).toHaveLength(34);
+    // The whole list is 35 rows, so a shorter window is what makes paging mean anything.
+    expect(HELP_ENTRIES).toHaveLength(35);
     expect(drawn.length).toBeGreaterThan(0);
     expect(drawn.length).toBeLessThan(HELP_ENTRIES.length);
   });

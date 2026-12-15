@@ -112,9 +112,23 @@ shown. A shadowed plugin skill or command remains accessible by its qualified na
 | `/mcp` | List MCP servers |
 | `/agents` | List agents |
 | `/compact` | Compact the conversation history |
+| `/copy` | Copy a response to the clipboard |
 | `/jobs` | Show nax jobs and background tasks |
 | `/memory` | Show memory notes and sync status |
 | `/quit` | Quit nax chat |
+
+### Copying a response
+
+`/copy` copies the latest response as the markdown the model wrote; `/copy N` copies the response
+`N` turns back (`/copy 1` is the latest). A response that holds fenced code blocks opens a picker:
+the full response first, then one row per block, labelled by its language and first line, which
+copies only the block's body.
+
+A copy, by `/copy` or by selecting transcript text with the mouse, writes the OSC 52 clipboard
+sequence, which most terminals honour, and also runs `pbcopy` on macOS. Inside tmux it also runs
+`tmux load-buffer -w -`: tmux ignores an application's OSC 52 unless `set-clipboard` is `on`, so
+this is what fills the tmux buffer and, on tmux 3.2 or later, forwards the copy to the outer
+terminal, including over SSH.
 
 ---
 
