@@ -3,7 +3,7 @@
   "feature": "chat-tui-ux",
   "branchName": "feat/chat-tui-ux",
   "createdAt": "2026-12-15T03:42:23.920Z",
-  "updatedAt": "2026-12-15T05:06:53.384Z",
+  "updatedAt": "2026-12-15T05:40:24.075Z",
   "userStories": [
     {
       "id": "US-001",
@@ -152,14 +152,17 @@
       "dependencies": [
         "US-002"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Access-control consent interacts with timed input, approvals, queued switches and compaction; security override requires strict isolated TDD."
+        "reasoning": "Access-control consent interacts with timed input, approvals, queued switches and compaction; security override requires strict isolated TDD.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/tui/chat/useChatKeys.ts",
@@ -206,7 +209,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "cb942655eb698d0c559a0da37d66b2e8ef79e78c"
     },
     {
       "id": "US-004",
