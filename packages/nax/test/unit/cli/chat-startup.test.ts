@@ -359,6 +359,23 @@ describe("chatCommand trusted startup (US-001)", () => {
     await running;
   });
 
+  test("AC-3: a step that rejects after SIGINT leaves the interrupt as the outcome", async () => {
+    const f = await fixture({ stderrTTY: true });
+    const config = Promise.withResolvers<import("@/config").NaxConfig>();
+    f.deps.loadConfig.mockImplementation(() => config.promise);
+    const running = f.chatCommand({}, f.deps);
+    await waitForCondition(() => f.deps.loadConfig.mock.calls.length === 1);
+    const interrupt = f.handlers.get("SIGINT");
+    assertDefined(interrupt, "the startup SIGINT handler");
+    await interrupt();
+    // The awaited composition step fails after the user already interrupted it.
+    config.reject(new Error("config unreadable"));
+    await running;
+    expect(f.deps.setExitCode.mock.calls.map(([code]) => code)).toEqual([130]);
+    expect(f.deps.writeErr).not.toHaveBeenCalled();
+    expect(f.deps.renderChat).not.toHaveBeenCalled();
+  });
+
   test("AC-4: a cancelled startup whose discovery settles late never mounts the screen", async () => {
     const f = await fixture({ stderrTTY: true });
     const discovery = Promise.withResolvers<import("@/cli/auth-list").AuthListReport>();

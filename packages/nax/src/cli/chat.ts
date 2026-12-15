@@ -527,8 +527,9 @@ export async function chatCommand(
     await composeChat(options, chatDeps, cwd, startup);
   } catch (error) {
     startup.clear();
-    // A cancelled startup is not a failure: its code was set when CTRL-C arrived.
-    if (!isStartupCancelled(error)) {
+    // A cancelled startup is not a failure: its code was set when CTRL-C arrived, and a
+    // composition step that rejects afterwards is the unwind, not a reportable setup error.
+    if (!startup.cancelled && !isStartupCancelled(error)) {
       chatDeps.writeErr(errorMessage(error));
       deps.setExitCode(1);
     }
