@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { BackgroundTask } from "@/chat/background/task-types";
 import type { ChatJob, ChatJobKind, ChatJobState } from "@/chat/jobs/job-types";
+import { pickerLayout } from "@/tui/chat/Picker";
 import {
   _pickerDeps,
   MAX_ENDED_JOB_PICKER_ROWS,
@@ -13,6 +14,8 @@ import {
   pickerModel,
 } from "@/tui/chat/picker-model";
 import { relativeTime } from "@/tui/chat/relative-time";
+import { displayWidth, plainText } from "@/tui/chat/styled-line";
+import { resolveChatTheme } from "@/tui/chat/theme";
 
 const NOW_MS = Date.parse("2026-05-01T12:00:00.000Z");
 const MIN_MS = 60_000;
@@ -346,5 +349,67 @@ describe("pickerModel existing kinds with jobs and tasks supplied", () => {
     const plain = pickerModel({ ...base, kind });
     expect(plain.entries.length).toBeGreaterThan(0);
     expect(pickerModel({ ...base, ...extras, kind })).toEqual(plain);
+  });
+});
+
+describe("jobs picker detail layout", () => {
+  const theme = resolveChatTheme({ env: {}, colorLevel: 0 });
+  function rows(input: Partial<PickerModelInput>, width: number) {
+    return pickerLayout(jobsModel(input), { theme, width, budget: 12 }).lines.slice(2, -1).map(plainText);
+  }
+
+  test("95-column agent and shell labels keep the full state and age at 100 columns", () => {
+    const tasks = [
+      task({ id: "a", kind: "agent", command: "x".repeat(89) }),
+      task({ id: "b", command: "y".repeat(90) }),
+    ];
+    const lines = rows({ tasks }, 100);
+    expect(lines).toHaveLength(2);
+    for (const line of lines) {
+      expect(line).toEndWith("…  running · 1 min ago");
+      expect(displayWidth(line)).toBeLessThanOrEqual(100);
+    }
+  });
+
+  test("aligns a wide Unicode label with a short shell command and keeps progress and cost", () => {
+    const jobs = [job({ id: "a", target: "東京".repeat(40), progress: { passed: 3, total: 7 }, cost: 1.2 })];
+    const tasks = [task({ id: "b" })];
+    const [long, short] = rows({ jobs, tasks }, 80);
+    expect(long).toContain("…");
+    expect(long).toEndWith("running · 1 min ago · 3/7 · $1.20");
+    expect(short).toContain("bash bun dev");
+    expect(displayWidth(long?.split("running")[0] ?? "")).toBe(displayWidth(short?.split("running")[0] ?? ""));
+  });
+
+  test("keeps tasks distinguishable when truncation hides the only difference", () => {
+    const prefix = `run ${"shared-prefix-".repeat(6)}`;
+    const tasks = [
+      task({ id: "bash-0000aaaa", command: `${prefix}one` }),
+      task({ id: "bash-0000bbbb", command: `${prefix}two` }),
+    ];
+    const lines = rows({ tasks }, 100);
+    expect(lines[0]).toContain("bash-0000aaaa");
+    expect(lines[1]).toContain("bash-0000bbbb");
+    const narrow = rows({ tasks }, 40);
+    expect(narrow[0]).toEndWith("aaaa  running · 1 min ago");
+    expect(narrow[1]).toEndWith("bbbb  running · 1 min ago");
+    for (const line of lines) {
+      expect(line).toContain("running · 1 min ago");
+      expect(displayWidth(line)).toBeLessThanOrEqual(100);
+    }
+  });
+
+  test("does not repeat an ID already shown in the detail", () => {
+    const command = "x".repeat(120);
+    const tasks = [task({ id: "bash-0000aaaa", command }), task({ id: "bash-0000bbbb", command })];
+    const [first] = rows({ tasks }, 100);
+    expect(first).toEndWith("…  running · 1 min ago · bash-0000aaaa");
+  });
+
+  test("narrow rows show whole facts, prioritizing the state", () => {
+    const tasks = [task({ id: "a", command: "x".repeat(120) })];
+    expect(rows({ tasks }, 40)[0]).toEndWith("running · 1 min ago");
+    expect(rows({ tasks }, 20)[0]).toEndWith("running");
+    expect(rows({ tasks }, 10)[0]).not.toMatch(/ {2}r/);
   });
 });
