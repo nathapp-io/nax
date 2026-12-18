@@ -56,10 +56,10 @@ import {
   queryEntries,
 } from "./picker-model";
 import type { PickerKind } from "./slash-commands";
-import { displayWidth, type Span, type StyledLine, StyledLineView } from "./styled-line";
+import { displayWidth, plainText, type Span, type StyledLine, StyledLineView } from "./styled-line";
 import type { ChatTheme } from "./theme";
 import { packItems } from "./widening-preview";
-import { cutSpans } from "./wrap";
+import { cutSpans, elideSpansEnd } from "./wrap";
 
 /** The most entries the picker draws at once; past this the window follows the pointer. */
 export const PICKER_MAX_ROWS = 8;
@@ -244,6 +244,31 @@ function labelColumns(entries: readonly PickerEntry[], columns: number): number 
   return Math.min(widest, Math.floor(columns / LABEL_COLUMN_SHARE));
 }
 
+/**
+ * Keep job state, age and optional progress together when possible. On narrow
+ * screens reserve a third of the available space for the command and drop
+ * trailing facts whole. A state that cannot fit beside even an ellipsis is omitted.
+ */
+function fitJobRows(entries: readonly PickerEntry[], columns: number, theme: ChatTheme): readonly PickerEntry[] {
+  const room = columns - displayWidth(theme.glyphs.pointer) - SPACE.length - COLUMN_GAP.length;
+  const marker = styled(theme.glyphs.ellipsis);
+  const minLabel = displayWidth(marker.text);
+  const maxLabel = labelColumns(entries, columns);
+  const detailRoom = room - Math.min(maxLabel, Math.floor(room / 3));
+  const details = entries.map(({ detail }) => {
+    if (!detail) return undefined;
+    const facts = packItems(detail.split(" · "), detailRoom)[0];
+    return facts && displayWidth(facts) <= room - minLabel ? facts : undefined;
+  });
+  const widest = Math.max(0, ...details.map((detail) => displayWidth(detail ?? "")));
+  const width = Math.min(maxLabel, room - widest);
+  return entries.map((entry, index) => ({
+    ...entry,
+    label: plainText(elideSpansEnd([styled(entry.label)], width, marker)),
+    detail: details[index],
+  }));
+}
+
 /** Whether a row carries a detail at all — a literal one, or the items a narrow row packs. */
 function hasDetail(entry: PickerEntry): boolean {
   return entry.detailItems !== undefined || entry.detail !== undefined;
@@ -306,7 +331,9 @@ export function pickerLayout(model: PickerModel, options: PickerLayoutOptions): 
   const last = Math.max(FIRST_ENTRY, model.entries.length - 1);
   const selected = Math.min(Math.max(options.selected ?? FIRST_ENTRY, FIRST_ENTRY), last);
   const first = windowStart(model.entries.length, selected, rows);
-  const labelWidth = labelColumns(model.entries.slice(first, first + rows), columns);
+  const visible = model.entries.slice(first, first + rows);
+  const entries = model.kind === "jobs" ? fitJobRows(visible, columns, options.theme) : visible;
+  const labelWidth = labelColumns(entries, columns);
   const lines: StyledLine[] = [
     ruleRow(options.theme, columns),
     cutSpans([styled(displayText(model.title), { bold: true })], columns),
@@ -318,9 +345,7 @@ export function pickerLayout(model: PickerModel, options: PickerLayoutOptions): 
           ),
         ]
       : []),
-    ...model.entries
-      .slice(first, first + rows)
-      .map((entry, at) => entryRow(entry, first + at === selected, options.theme, columns, labelWidth)),
+    ...entries.map((entry, at) => entryRow(entry, first + at === selected, options.theme, columns, labelWidth)),
     ...(model.note === undefined ? [] : [noteRow(model.note, options.theme, columns)]),
     closingRuleRow(model, options.theme, columns, { first, rows }),
   ];
