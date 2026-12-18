@@ -59,7 +59,7 @@ import type { PickerKind } from "./slash-commands";
 import { displayWidth, plainText, type Span, type StyledLine, StyledLineView } from "./styled-line";
 import type { ChatTheme } from "./theme";
 import { packItems } from "./widening-preview";
-import { cutSpans, elideSpansEnd } from "./wrap";
+import { cutSpans, elideSpansEnd, markSpansEnd } from "./wrap";
 
 /** The most entries the picker draws at once; past this the window follows the pointer. */
 export const PICKER_MAX_ROWS = 8;
@@ -262,11 +262,19 @@ function fitJobRows(entries: readonly PickerEntry[], columns: number, theme: Cha
   });
   const widest = Math.max(0, ...details.map((detail) => displayWidth(detail ?? "")));
   const width = Math.min(maxLabel, room - widest);
-  return entries.map((entry, index) => ({
-    ...entry,
-    label: plainText(elideSpansEnd([styled(entry.label)], width, marker)),
-    detail: details[index],
-  }));
+  const labels = entries.map((entry) => plainText(elideSpansEnd([styled(entry.label)], width, marker)));
+  return entries.map((entry, index) => {
+    const detail = details[index];
+    const label = labels[index] ?? entry.label;
+    // The model disambiguates identical commands, but clipping can create new
+    // collisions or drop a trailing ID. Keep the random end of the ASCII ID.
+    if (labels.indexOf(label) === labels.lastIndexOf(label) || detail?.endsWith(` · ${entry.value}`)) {
+      return { ...entry, label, detail };
+    }
+    const suffix = ` ${entry.value}`.slice(-Math.max(1, width - minLabel));
+    const marked = markSpansEnd([styled(entry.label)], width, styled(marker.text + suffix));
+    return { ...entry, label: plainText(marked), detail };
+  });
 }
 
 /** Whether a row carries a detail at all — a literal one, or the items a narrow row packs. */

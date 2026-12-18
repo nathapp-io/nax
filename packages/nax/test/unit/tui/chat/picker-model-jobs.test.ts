@@ -381,6 +381,31 @@ describe("jobs picker detail layout", () => {
     expect(displayWidth(long?.split("running")[0] ?? "")).toBe(displayWidth(short?.split("running")[0] ?? ""));
   });
 
+  test("keeps tasks distinguishable when truncation hides the only difference", () => {
+    const prefix = `run ${"shared-prefix-".repeat(6)}`;
+    const tasks = [
+      task({ id: "bash-0000aaaa", command: `${prefix}one` }),
+      task({ id: "bash-0000bbbb", command: `${prefix}two` }),
+    ];
+    const lines = rows({ tasks }, 100);
+    expect(lines[0]).toContain("bash-0000aaaa");
+    expect(lines[1]).toContain("bash-0000bbbb");
+    const narrow = rows({ tasks }, 40);
+    expect(narrow[0]).toEndWith("aaaa  running · 1 min ago");
+    expect(narrow[1]).toEndWith("bbbb  running · 1 min ago");
+    for (const line of lines) {
+      expect(line).toContain("running · 1 min ago");
+      expect(displayWidth(line)).toBeLessThanOrEqual(100);
+    }
+  });
+
+  test("does not repeat an ID already shown in the detail", () => {
+    const command = "x".repeat(120);
+    const tasks = [task({ id: "bash-0000aaaa", command }), task({ id: "bash-0000bbbb", command })];
+    const [first] = rows({ tasks }, 100);
+    expect(first).toEndWith("…  running · 1 min ago · bash-0000aaaa");
+  });
+
   test("narrow rows show whole facts, prioritizing the state", () => {
     const tasks = [task({ id: "a", command: "x".repeat(120) })];
     expect(rows({ tasks }, 40)[0]).toEndWith("running · 1 min ago");
