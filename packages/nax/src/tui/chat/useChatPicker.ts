@@ -30,6 +30,7 @@ function pickerMode(value: string): ChatMode {
 
 interface PickerState {
   readonly kind: PickerKind;
+  readonly modelsLoaded?: boolean;
   readonly query: string;
   readonly pending: ReadonlyMap<string, EffortLevel>;
   /** The saved sessions; absent while `listSessions()` has not settled. */
@@ -42,8 +43,8 @@ interface PickerState {
   readonly copyChoices?: readonly CopyChoice[];
 }
 
-/** A picker's rows that arrive asynchronously: the saved sessions, or the repository's features. */
-type PickerList = Pick<PickerState, "sessions" | "features">;
+/** Updates for an open picker when its asynchronous list is ready. */
+type PickerList = Pick<PickerState, "sessions" | "features" | "modelsLoaded">;
 
 export interface ChatPickerOptions {
   readonly host: ChatHost;
@@ -146,6 +147,7 @@ function modelOf(state: PickerState, current: ChatHostState, host: ChatHost): Pi
     query: state.query,
     pending: state.pending,
     models: host.models,
+    loadingModels: host.modelsReady !== undefined && !state.modelsLoaded,
     // US-006: the models used last come first, with the effort each was used at.
     ...(host.recentModels === undefined ? {} : { recents: host.recentModels() }),
     effortLevels: host.effortLevels?.(current.model) ?? EFFORT_LEVELS,
@@ -227,6 +229,14 @@ export function useChatPicker({
       const opening = openings.current;
       pending.current = new Map();
       setState({ kind, query: "", pending: pending.current, ...(copyChoices === undefined ? {} : { copyChoices }) });
+      // Re-read the live rows without resetting a query typed during discovery.
+      if (kind === "model" && host.modelsReady !== undefined) {
+        loadList(
+          opening,
+          host.modelsReady.then(() => ({ modelsLoaded: true })),
+        );
+        return;
+      }
       // Both lists are read after the picker is already drawn, so it says `loading…` while the
       // read runs; a feature row is a repository feature, a resume row a saved session.
       if (kind === "feature") {

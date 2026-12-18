@@ -42,13 +42,18 @@ export interface ChatModelChoicesInput {
 }
 
 /** Explicit local overrides remain usable even without discoverable provider auth. */
-export async function chatModelChoices(input: ChatModelChoicesInput): Promise<readonly string[]> {
+export function configuredChatModels(input: Pick<ChatModelChoicesInput, "config">): readonly string[] {
   const models = [
     ...tierModels(input.config),
     ...(input.config.agent?.native?.catalogOverrides ?? []).flatMap(({ provider, models }) =>
       models.filter((model) => model.supportsTools).map(({ id }) => `${provider}/${id}`),
     ),
   ];
+  return Object.freeze([...new Set(models)]);
+}
+
+export async function chatModelChoices(input: ChatModelChoicesInput): Promise<readonly string[]> {
+  const models = [...configuredChatModels(input)];
   try {
     models.push(...(await input.listCatalogModels(input.availableProviders)));
   } catch {

@@ -9,7 +9,14 @@
  */
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { PassThrough } from "node:stream";
-import { assertDefined, makeLogger, makeNaxConfig, waitForCondition, withConsoleCapture } from "@test/helpers";
+import {
+  assertDefined,
+  makeLogger,
+  makeNaxConfig,
+  makeScriptedSession,
+  waitForCondition,
+  withConsoleCapture,
+} from "@test/helpers";
 import type { Instance } from "ink";
 import { cleanup, render as inkRender } from "ink-testing-library";
 import { act, createElement, Fragment, type ReactElement, type ReactNode, useEffect } from "react";
@@ -230,7 +237,7 @@ async function fixture(input: FixtureInput = {}) {
   };
   const hosts: ReturnType<typeof createChatHost>[] = [];
   /** The real host over the deps `chatCommand` composed — the ACP catalog among them. */
-  const buildHost = (hostInput: Parameters<typeof createChatHost>[0]) => {
+  const buildHost = (hostInput: Parameters<typeof createChatHost>[0]): ReturnType<typeof createChatHost> => {
     const created = Object.assign(createChatHost(hostInput), hostFns);
     created.current = () => EXIT_STATE;
     created.history = () => ({
@@ -331,6 +338,129 @@ describe("chatCommand trusted startup (US-001)", () => {
     await running;
   });
 
+  test("opens with configured models and refreshes an open /model when auth settles", async () => {
+    const f = await fixture({ screen: true });
+    const discovery = Promise.withResolvers<import("@/cli/auth-list").AuthListReport>();
+    f.deps.listCatalogModels.mockResolvedValue(["other/late-model"]);
+    f.deps.lookupThinkingLevels.mockResolvedValue(["low"]);
+    let renderedAtDiscovery = false;
+    f.deps.collectAuthList.mockImplementation(() => {
+      renderedAtDiscovery = f.deps.renderChat.mock.calls.length === 1;
+      return discovery.promise;
+    });
+    const running = f.chatCommand({}, f.deps);
+    await waitForCondition(() => f.deps.renderChat.mock.calls.length === 1);
+    await f.rendered.promise;
+    const host = f.hosts[0];
+    assertDefined(host, "mounted host");
+    expect(renderedAtDiscovery).toBe(true);
+    expect(host.models).toContain("openai/gpt-6");
+    expect(host.models).not.toContain("other/late-model");
+    await f.screen?.resize(100, 32);
+    for (const char of "/model") await f.screen?.press(char);
+    await f.screen?.press(RETURN);
+    for (const char of "late") await f.screen?.press(char);
+    expect(f.screen?.rows().join(" ")).toContain("loading");
+    await Promise.resolve(
+      act(async () => {
+        discovery.resolve({ source: "file", providers: [] });
+        await host.modelsReady;
+      }),
+    );
+    expect(host.effortLevels?.("other/late-model")).toEqual(["default", "low"]);
+    expect(f.screen?.rows().join(" ")).toContain("late-model");
+    expect(f.screen?.rows().join(" ")).not.toContain("loading");
+    await f.screen?.press(CTRL_C);
+    await f.screen?.press(CTRL_C);
+    await running;
+  });
+
+  test("discovery preserves the highlighted model when a recent row appears above it", async () => {
+    const f = await fixture({ screen: true });
+    const discovery = Promise.withResolvers<import("@/cli/auth-list").AuthListReport>();
+    f.config.models.native = { balanced: "openai/gpt-6", powerful: "demo/target" };
+    f.deps.collectAuthList.mockImplementation(() => discovery.promise);
+    f.deps.listCatalogModels.mockResolvedValue(["other/late-model"]);
+    const running = f.chatCommand(
+      {},
+      {
+        ...f.deps,
+        createRecentModelStore: () => ({
+          load: async () => ["openai/gpt-6", "other/late-model"],
+          save: async () => {},
+        }),
+      },
+    );
+    await f.rendered.promise;
+    await f.screen?.press("/model");
+    await f.screen?.press(RETURN);
+    await f.screen?.press("\x1b[B");
+    expect(f.screen?.rows().join(" ")).toContain("❯ demo/target");
+    await Promise.resolve(
+      act(async () => {
+        discovery.resolve({ source: "file", providers: [] });
+        await f.hosts[0]?.modelsReady;
+      }),
+    );
+    expect(f.screen?.rows().join(" ")).toContain("other/late-model");
+    await f.screen?.press(RETURN);
+    await f.screen?.press(CTRL_C);
+    await running;
+    expect(f.hostFns.switchTo).toHaveBeenCalledWith({ model: "demo/target" });
+  });
+
+  test("a resumed model gets its effort limits before provider discovery", async () => {
+    const f = await fixture({ screen: true });
+    const discovery = Promise.withResolvers<import("@/cli/auth-list").AuthListReport>();
+    f.deps.collectAuthList.mockImplementation(() => discovery.promise);
+    f.deps.lookupThinkingLevels.mockResolvedValue(["low"]);
+    f.deps.createChatHost.mockImplementation((input) => {
+      const host = createChatHost({
+        ...input,
+        open: async () => ({
+          session: makeScriptedSession(EXIT_STATE.sessionId, async function* () {}),
+          meta: { ...EXIT_STATE.meta, model: "other/resumed[low]" },
+          release: async () => {},
+        }),
+      });
+      f.hosts.push(host);
+      return host;
+    });
+    const running = f.chatCommand({ resume: EXIT_STATE.sessionId }, f.deps);
+    await f.rendered.promise;
+    const host = f.hosts[0];
+    assertDefined(host, "resumed host");
+    const levels = host.effortLevels?.(host.current().model);
+    await f.screen?.press("/effort high");
+    await f.screen?.press(RETURN);
+    expect(f.screen?.rows().join(" ")).toContain('effort "high" is not available');
+    discovery.resolve({ source: "file", providers: [] });
+    await f.screen?.press(CTRL_C);
+    await running;
+    expect(levels).toEqual(["default", "low"]);
+  });
+
+  test("opening /model after discovery never draws a loading frame", async () => {
+    const f = await fixture({ screen: true });
+    const running = f.chatCommand({}, f.deps);
+    await f.rendered.promise;
+    await f.hosts[0]?.modelsReady;
+    const pending = f.hosts[0]?.modelsReady;
+    await f.screen?.press("/model");
+    const start = f.screen?.capture.length;
+    await f.screen?.press(RETURN);
+    const frames = f.screen?.capture
+      .slice(start)
+      .map(({ text }) => text)
+      .join(" ");
+    await f.screen?.press(CTRL_C);
+    await f.screen?.press(CTRL_C);
+    await running;
+    expect(pending).toBeUndefined();
+    expect(frames).toContain("openai/gpt-6");
+    expect(frames).not.toContain("loading");
+  });
+
   test("AC-2: a refused project exits 2 with no progress announcement", async () => {
     const f = await fixture({ stderrTTY: true });
     f.deps.ensureTrusted = async () => {
@@ -347,15 +477,15 @@ describe("chatCommand trusted startup (US-001)", () => {
 
   test("AC-3: SIGINT during a trusted startup exits with 130", async () => {
     const f = await fixture({ stderrTTY: true });
-    const discovery = Promise.withResolvers<import("@/cli/auth-list").AuthListReport>();
-    f.deps.collectAuthList.mockImplementation(() => discovery.promise);
+    const config = Promise.withResolvers<import("@/config").NaxConfig>();
+    f.deps.loadConfig.mockImplementation(() => config.promise);
     const running = f.chatCommand({}, f.deps);
     await waitForCondition(() => f.handlers.has("SIGINT"));
     const interrupt = f.handlers.get("SIGINT");
     assertDefined(interrupt, "the startup SIGINT handler");
     await interrupt();
     expect(f.deps.setExitCode).toHaveBeenCalledWith(130);
-    discovery.resolve({ source: "file", providers: [] });
+    config.resolve(f.config);
     await running;
   });
 
@@ -376,16 +506,16 @@ describe("chatCommand trusted startup (US-001)", () => {
     expect(f.deps.renderChat).not.toHaveBeenCalled();
   });
 
-  test("AC-4: a cancelled startup whose discovery settles late never mounts the screen", async () => {
+  test("AC-4: a cancelled startup whose config settles late never mounts the screen", async () => {
     const f = await fixture({ stderrTTY: true });
-    const discovery = Promise.withResolvers<import("@/cli/auth-list").AuthListReport>();
-    f.deps.collectAuthList.mockImplementation(() => discovery.promise);
+    const config = Promise.withResolvers<import("@/config").NaxConfig>();
+    f.deps.loadConfig.mockImplementation(() => config.promise);
     const running = f.chatCommand({}, f.deps);
     await waitForCondition(() => f.handlers.has("SIGINT"));
     const interrupt = f.handlers.get("SIGINT");
     assertDefined(interrupt, "the startup SIGINT handler");
     await interrupt();
-    discovery.resolve({ source: "file", providers: [] });
+    config.resolve(f.config);
     await running;
     expect(f.deps.renderChat).not.toHaveBeenCalled();
     expect(f.deps.createChatHost).not.toHaveBeenCalled();

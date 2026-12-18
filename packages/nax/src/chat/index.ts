@@ -85,7 +85,13 @@ export {
   chatSessionSettings,
   nextChatMode,
 } from "./chat-mode";
-export { type ChatModelChoicesInput, chatEffortLevels, chatModelChoices, tierModels } from "./chat-models";
+export {
+  type ChatModelChoicesInput,
+  chatEffortLevels,
+  chatModelChoices,
+  configuredChatModels,
+  tierModels,
+} from "./chat-models";
 export { CHAT_INTERRUPTED_NOTICE, isOutcomeNotice } from "./chat-notices";
 export { compactModelOf } from "./compact-model";
 export { type ContextWindowCache, createContextWindowCache } from "./context-window-cache";
