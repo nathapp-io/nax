@@ -82,7 +82,7 @@ class NativeChatHost implements ChatHost {
   readonly naxPlugins?: ChatResources["naxPlugins"];
   readonly mcp?: ChatResources["mcp"];
   readonly memory?: ChatResources["memory"];
-  private readonly nativeModels: readonly string[];
+  readonly modelsReady?: Promise<void>;
   readonly asks: ChatAskController;
   readonly jobs?: ChatJobs;
   readonly runAsks?: ChatRunAsks;
@@ -157,7 +157,7 @@ class NativeChatHost implements ChatHost {
     this.recents = recentsInput === undefined ? undefined : createHostRecents({ ...recentsInput, logger: deps.logger });
     const recents = this.recents;
     if (recents !== undefined) this.recentModels = () => recents.recentModels();
-    this.nativeModels = deps.models ?? tierModels(deps.config);
+    if (deps.modelsReady !== undefined) this.modelsReady = deps.modelsReady;
     this.projectKey = getProjectKey(deps.config, deps.repoRoot);
     this.outputDir = projectOutputDir(this.projectKey, deps.config.outputDir);
     this.taskNoticeTurns = deps.config.interaction?.defaults.chatTaskNoticeTurns;
@@ -244,7 +244,8 @@ class NativeChatHost implements ChatHost {
   /** The native models followed by the catalog's rows, read live: the catalog learns rows as agents open. */
   get models(): readonly string[] {
     const acp = this.deps.acp;
-    return acp ? [...this.nativeModels, ...acp.rows()] : this.nativeModels;
+    const models = this.deps.models ?? tierModels(this.deps.config);
+    return acp ? [...models, ...acp.rows()] : models;
   }
 
   effortLevels(model: string): readonly EffortLevel[] {

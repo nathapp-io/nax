@@ -12,6 +12,7 @@ import {
   type ChatResources,
   chatEffortLevels,
   chatModelChoices,
+  configuredChatModels,
   createAcpCatalog,
   createChatHost,
   createChatMcp,
@@ -191,6 +192,7 @@ async function runShell(
   cwd: string,
   config: NaxConfig,
   startup: StartupOwnership,
+  onMount: () => void,
 ): Promise<void> {
   let shell: ChatShell | undefined;
   let closing: Promise<void> | undefined;
@@ -214,6 +216,7 @@ async function runShell(
     startup.handoff();
     for (const signal of ["SIGTERM", "SIGHUP"] as const) removers.push(deps.onSignal(signal, () => stop(signal)));
     shell = deps.renderChat(screenProps(host, deps, cwd, config));
+    onMount();
     await shell.waitUntilExit();
     await shutdown;
   } finally {
@@ -384,14 +387,28 @@ async function composeChat(
   const repoRoot = naxDir ? dirname(naxDir) : cwd;
   // Read first: a bad value fails the command before anything is composed or drawn.
   const memlogSeconds = parseMemlogInterval(deps.env[MEMLOG_ENV]);
-  const models = await discoverModels(config, deps);
-  startup.check();
-  const effortLevels = await chatEffortLevels({
+  let models = configuredChatModels({ config });
+  let effortLevels = await chatEffortLevels({
     config,
     models: options.model === undefined ? models : [...models, options.model],
     lookupThinkingLevels: deps.lookupThinkingLevels,
   });
   startup.check();
+  // Auth helpers can take seconds. Publish catalog rows and their effort limits together
+  // so the picker never offers a newly discovered model with the wrong controls.
+  const mounted = Promise.withResolvers<void>();
+  const modelsReady = mounted.promise
+    .then(() => discoverModels(config, deps))
+    .then(async (choices) => {
+      const extra = choices.filter((model) => !models.includes(model));
+      if (extra.length === 0) return;
+      const levels = await chatEffortLevels({ config, models: extra, lookupThinkingLevels: deps.lookupThinkingLevels });
+      effortLevels = new Map([...effortLevels, ...levels]);
+      models = choices;
+    })
+    .catch(() => {
+      // The configured choices remain usable if optional catalog metadata fails.
+    });
   // Built before the resources: the memory host and its repo reads log through it.
   const logger = chatLogger(deps, startup);
   const resources = await chatResources({ repoRoot, config, logger }, deps);
@@ -412,9 +429,14 @@ async function composeChat(
     const recentModels = deps.createRecentModelStore({ path: recentModelsPath(sessionsDir), logger });
     const recents = { store: recentModels, initial: await recentModels.load() };
     host = deps.createChatHost({
-      models,
+      get models() {
+        return models;
+      },
+      modelsReady,
       acp,
-      effortLevels,
+      get effortLevels() {
+        return effortLevels;
+      },
       ...(naxEntry === undefined ? {} : { naxEntry }),
       config,
       cwd,
@@ -464,7 +486,7 @@ async function composeChat(
           now: () => new Date(),
         });
   try {
-    await runShell(host, deps, cwd, config, startup);
+    await runShell(host, deps, cwd, config, startup, mounted.resolve);
   } finally {
     // After runShell: the screen is gone, so the path and any queued failure reach the user.
     if (sampler !== undefined) {

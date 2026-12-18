@@ -331,6 +331,43 @@ describe("chatCommand trusted startup (US-001)", () => {
     await running;
   });
 
+  test("opens with configured models and refreshes an open /model when auth settles", async () => {
+    const f = await fixture({ screen: true });
+    const discovery = Promise.withResolvers<import("@/cli/auth-list").AuthListReport>();
+    f.deps.listCatalogModels.mockResolvedValue(["other/late-model"]);
+    f.deps.lookupThinkingLevels.mockResolvedValue(["low"]);
+    let renderedAtDiscovery = false;
+    f.deps.collectAuthList.mockImplementation(() => {
+      renderedAtDiscovery = f.deps.renderChat.mock.calls.length === 1;
+      return discovery.promise;
+    });
+    const running = f.chatCommand({}, f.deps);
+    await waitForCondition(() => f.deps.renderChat.mock.calls.length === 1);
+    await f.rendered.promise;
+    const host = f.hosts[0];
+    assertDefined(host, "mounted host");
+    expect(renderedAtDiscovery).toBe(true);
+    expect(host.models).toContain("openai/gpt-6");
+    expect(host.models).not.toContain("other/late-model");
+    await f.screen?.resize(100, 32);
+    for (const char of "/model") await f.screen?.press(char);
+    await f.screen?.press(RETURN);
+    for (const char of "late") await f.screen?.press(char);
+    expect(f.screen?.rows().join(" ")).toContain("loading");
+    await Promise.resolve(
+      act(async () => {
+        discovery.resolve({ source: "file", providers: [] });
+        await host.modelsReady;
+      }),
+    );
+    expect(host.effortLevels?.("other/late-model")).toEqual(["default", "low"]);
+    expect(f.screen?.rows().join(" ")).toContain("late-model");
+    expect(f.screen?.rows().join(" ")).not.toContain("loading");
+    await f.screen?.press(CTRL_C);
+    await f.screen?.press(CTRL_C);
+    await running;
+  });
+
   test("AC-2: a refused project exits 2 with no progress announcement", async () => {
     const f = await fixture({ stderrTTY: true });
     f.deps.ensureTrusted = async () => {
@@ -347,15 +384,15 @@ describe("chatCommand trusted startup (US-001)", () => {
 
   test("AC-3: SIGINT during a trusted startup exits with 130", async () => {
     const f = await fixture({ stderrTTY: true });
-    const discovery = Promise.withResolvers<import("@/cli/auth-list").AuthListReport>();
-    f.deps.collectAuthList.mockImplementation(() => discovery.promise);
+    const config = Promise.withResolvers<import("@/config").NaxConfig>();
+    f.deps.loadConfig.mockImplementation(() => config.promise);
     const running = f.chatCommand({}, f.deps);
     await waitForCondition(() => f.handlers.has("SIGINT"));
     const interrupt = f.handlers.get("SIGINT");
     assertDefined(interrupt, "the startup SIGINT handler");
     await interrupt();
     expect(f.deps.setExitCode).toHaveBeenCalledWith(130);
-    discovery.resolve({ source: "file", providers: [] });
+    config.resolve(f.config);
     await running;
   });
 
@@ -376,16 +413,16 @@ describe("chatCommand trusted startup (US-001)", () => {
     expect(f.deps.renderChat).not.toHaveBeenCalled();
   });
 
-  test("AC-4: a cancelled startup whose discovery settles late never mounts the screen", async () => {
+  test("AC-4: a cancelled startup whose config settles late never mounts the screen", async () => {
     const f = await fixture({ stderrTTY: true });
-    const discovery = Promise.withResolvers<import("@/cli/auth-list").AuthListReport>();
-    f.deps.collectAuthList.mockImplementation(() => discovery.promise);
+    const config = Promise.withResolvers<import("@/config").NaxConfig>();
+    f.deps.loadConfig.mockImplementation(() => config.promise);
     const running = f.chatCommand({}, f.deps);
     await waitForCondition(() => f.handlers.has("SIGINT"));
     const interrupt = f.handlers.get("SIGINT");
     assertDefined(interrupt, "the startup SIGINT handler");
     await interrupt();
-    discovery.resolve({ source: "file", providers: [] });
+    config.resolve(f.config);
     await running;
     expect(f.deps.renderChat).not.toHaveBeenCalled();
     expect(f.deps.createChatHost).not.toHaveBeenCalled();

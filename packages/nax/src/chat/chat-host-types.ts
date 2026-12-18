@@ -100,6 +100,8 @@ export interface ChatHost {
   /** The memory host this chat writes notes through; absent when memory is off or unavailable. */
   readonly memory?: ChatResources["memory"];
   readonly models: readonly string[];
+  /** Settles when optional provider discovery has updated the native choices. */
+  readonly modelsReady?: Promise<void>;
   readonly asks: ChatAskController;
   readonly jobs?: ChatJobs;
   readonly runAsks?: ChatRunAsks;
@@ -173,6 +175,7 @@ export interface ChatHostDeps {
   readonly naxEntry?: readonly string[];
   readonly resources?: ChatResources;
   readonly models?: readonly string[];
+  readonly modelsReady?: Promise<void>;
   /** The ACP agents offered as chat models; absent on a host that offers native models only. */
   readonly acp?: AcpCatalog;
   readonly effortLevels?: ReadonlyMap<string, readonly EffortLevel[]>;

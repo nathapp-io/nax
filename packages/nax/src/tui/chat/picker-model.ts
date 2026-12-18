@@ -120,6 +120,7 @@ export interface PickerModelInput {
   readonly query?: string;
   /** The host's models, in catalogue order — the model picker's rows. */
   readonly models: readonly string[];
+  readonly loadingModels?: boolean;
   /** The models used recently, newest first, with the effort each was used at (US-006). */
   readonly recents?: readonly string[];
   /** The model the session is on, marked `(current)`. */
@@ -525,13 +526,14 @@ export function pickerModel(input: PickerModelInput): PickerModel {
     const allEntries = modelEntries(input);
     const query = input.query ?? "";
     const entries = queryEntries("model", allEntries, query).entries;
+    const note = input.loadingModels ? LOADING : entries.length === 0 ? "no models match" : undefined;
     return {
       kind: "model",
       title: TITLES.model,
       entries,
       allEntries,
       query,
-      ...(entries.length === 0 ? { note: { text: "no models match", tone: "muted" as const } } : {}),
+      ...(note === undefined ? {} : { note: { text: note, tone: "muted" as const } }),
     };
   }
   const nowMs = input.nowMs ?? _pickerDeps.now();
