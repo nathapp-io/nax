@@ -20,6 +20,7 @@ import {
   createRecentModelStore,
   createWorkflowProvider,
   idleCompactAfterMs,
+  isChatAcpModel,
   MEMLOG_DIR,
   MEMLOG_ENV,
   parseMemlogInterval,
@@ -27,6 +28,7 @@ import {
   resolveChatSessionsDir,
   startChatMemorySampler,
   tierModels,
+  withEffort,
 } from "@/chat";
 import { findProjectDir, getProjectKey, globalConfigDir, loadConfig, modelEntryId, type NaxConfig } from "@/config";
 import { NaxError } from "@/errors";
@@ -388,11 +390,20 @@ async function composeChat(
   // Read first: a bad value fails the command before anything is composed or drawn.
   const memlogSeconds = parseMemlogInterval(deps.env[MEMLOG_ENV]);
   let models = configuredChatModels({ config });
-  let effortLevels = await chatEffortLevels({
-    config,
-    models: options.model === undefined ? models : [...models, options.model],
-    lookupThinkingLevels: deps.lookupThinkingLevels,
-  });
+  const effortLevels = new Map(
+    await chatEffortLevels({
+      config,
+      models: options.model === undefined ? models : [...models, options.model],
+      lookupThinkingLevels: deps.lookupThinkingLevels,
+    }),
+  );
+  // A resumed or directly named model may be absent from the picker until auth settles.
+  // Its effort limits come from the local catalog and need no provider credentials.
+  async function primeEffort(model: string): Promise<void> {
+    if (isChatAcpModel(model) || effortLevels.has(withEffort(model, "default"))) return;
+    const levels = await chatEffortLevels({ config, models: [model], lookupThinkingLevels: deps.lookupThinkingLevels });
+    for (const [base, supported] of levels) effortLevels.set(base, supported);
+  }
   startup.check();
   // Auth helpers can take seconds. Publish catalog rows and their effort limits together
   // so the picker never offers a newly discovered model with the wrong controls.
@@ -403,7 +414,7 @@ async function composeChat(
       const extra = choices.filter((model) => !models.includes(model));
       if (extra.length === 0) return;
       const levels = await chatEffortLevels({ config, models: extra, lookupThinkingLevels: deps.lookupThinkingLevels });
-      effortLevels = new Map([...effortLevels, ...levels]);
+      for (const [base, supported] of levels) effortLevels.set(base, supported);
       models = choices;
     })
     .catch(() => {
@@ -434,9 +445,8 @@ async function composeChat(
       },
       modelsReady,
       acp,
-      get effortLevels() {
-        return effortLevels;
-      },
+      effortLevels,
+      primeEffort,
       ...(naxEntry === undefined ? {} : { naxEntry }),
       config,
       cwd,

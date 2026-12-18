@@ -82,7 +82,7 @@ class NativeChatHost implements ChatHost {
   readonly naxPlugins?: ChatResources["naxPlugins"];
   readonly mcp?: ChatResources["mcp"];
   readonly memory?: ChatResources["memory"];
-  readonly modelsReady?: Promise<void>;
+  modelsReady?: Promise<void>;
   readonly asks: ChatAskController;
   readonly jobs?: ChatJobs;
   readonly runAsks?: ChatRunAsks;
@@ -153,11 +153,12 @@ class NativeChatHost implements ChatHost {
     this.memory = deps.resources?.memory;
     this.contextWindows = createContextWindowCache(() => _chatHostDeps.lookupContextWindow);
     this.hostMemory = createHostMemory({ memory: deps.resources?.memory, logger: deps.logger });
-    const recentsInput = deps.recents;
-    this.recents = recentsInput === undefined ? undefined : createHostRecents({ ...recentsInput, logger: deps.logger });
+    this.recents = deps.recents && createHostRecents({ ...deps.recents, logger: deps.logger });
     const recents = this.recents;
     if (recents !== undefined) this.recentModels = () => recents.recentModels();
-    if (deps.modelsReady !== undefined) this.modelsReady = deps.modelsReady;
+    this.modelsReady = deps.modelsReady?.then(() => {
+      this.modelsReady = undefined;
+    });
     this.projectKey = getProjectKey(deps.config, deps.repoRoot);
     this.outputDir = projectOutputDir(this.projectKey, deps.config.outputDir);
     this.taskNoticeTurns = deps.config.interaction?.defaults.chatTaskNoticeTurns;
@@ -371,7 +372,7 @@ class NativeChatHost implements ChatHost {
     await this.jobs?.attach();
     const resumed = this.requireHandle();
     this.resumeNotice = resumed.session.lastTurn?.status === "interrupted" ? CHAT_INTERRUPTED_NOTICE : undefined;
-    await this.contextWindows.prime(resumed.meta.model);
+    await Promise.all([this.contextWindows.prime(resumed.meta.model), this.deps.primeEffort?.(resumed.meta.model)]);
     await this.recents?.recordOpen(resumed.meta.model);
   }
 
@@ -404,6 +405,7 @@ class NativeChatHost implements ChatHost {
   private async switchSession(input: { mode?: ChatMode; model?: string }): Promise<void> {
     const previous = this.requireHandle();
     const from = this.current();
+    if (input.model !== undefined) await this.deps.primeEffort?.(input.model);
     const model =
       input.model === undefined ? from.model : clampModelEffort(input.model, this.effortLevels(input.model));
     const target = { mode: input.mode ?? from.mode, model };

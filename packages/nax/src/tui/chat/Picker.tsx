@@ -434,9 +434,10 @@ export function Picker({
   if (latest.current.kind !== model.kind || latest.current.query !== query) {
     latest.current = { kind: model.kind, query, index: FIRST_ENTRY };
   }
-  // The jobs list regroups as rows change state: the highlight is the row's value, and falls
-  // back to the first row only when that row is no longer listed (or nothing was chosen yet).
-  if (model.kind === "jobs" && !model.entries.some((entry) => entry.value === latest.current.value)) {
+  // Job status changes and newly discovered recent models can reorder an open list.
+  // Follow the highlighted identity until it disappears or the user edits the query.
+  const trackValue = model.kind === "jobs" || model.kind === "model";
+  if (trackValue && !model.entries.some((entry) => entry.value === latest.current.value)) {
     latest.current = { ...latest.current, index: FIRST_ENTRY, value: model.entries[FIRST_ENTRY]?.value };
   }
   const queryRef = useRef(query);
@@ -453,10 +454,10 @@ export function Picker({
   const last = (): number => Math.max(FIRST_ENTRY, entries().length - 1);
   /** The newest pointer, clamped to the latest query's matches even within one input batch. */
   const pointer = (): number => {
-    if (model.kind === "jobs") {
+    if (trackValue) {
       return Math.max(
         FIRST_ENTRY,
-        model.entries.findIndex((entry) => entry.value === latest.current.value),
+        entries().findIndex((entry) => entry.value === latest.current.value),
       );
     }
     return Math.min(Math.max(latest.current.index, FIRST_ENTRY), last());
@@ -468,7 +469,7 @@ export function Picker({
       kind: model.kind,
       query: queryRef.current,
       index,
-      ...(model.kind === "jobs" ? { value: entries()[index]?.value } : {}),
+      ...(trackValue ? { value: entries()[index]?.value } : {}),
     };
     latest.current = value;
     setSelection(value);

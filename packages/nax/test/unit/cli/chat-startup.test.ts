@@ -9,7 +9,14 @@
  */
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { PassThrough } from "node:stream";
-import { assertDefined, makeLogger, makeNaxConfig, waitForCondition, withConsoleCapture } from "@test/helpers";
+import {
+  assertDefined,
+  makeLogger,
+  makeNaxConfig,
+  makeScriptedSession,
+  waitForCondition,
+  withConsoleCapture,
+} from "@test/helpers";
 import type { Instance } from "ink";
 import { cleanup, render as inkRender } from "ink-testing-library";
 import { act, createElement, Fragment, type ReactElement, type ReactNode, useEffect } from "react";
@@ -230,7 +237,7 @@ async function fixture(input: FixtureInput = {}) {
   };
   const hosts: ReturnType<typeof createChatHost>[] = [];
   /** The real host over the deps `chatCommand` composed — the ACP catalog among them. */
-  const buildHost = (hostInput: Parameters<typeof createChatHost>[0]) => {
+  const buildHost = (hostInput: Parameters<typeof createChatHost>[0]): ReturnType<typeof createChatHost> => {
     const created = Object.assign(createChatHost(hostInput), hostFns);
     created.current = () => EXIT_STATE;
     created.history = () => ({
@@ -366,6 +373,92 @@ describe("chatCommand trusted startup (US-001)", () => {
     await f.screen?.press(CTRL_C);
     await f.screen?.press(CTRL_C);
     await running;
+  });
+
+  test("discovery preserves the highlighted model when a recent row appears above it", async () => {
+    const f = await fixture({ screen: true });
+    const discovery = Promise.withResolvers<import("@/cli/auth-list").AuthListReport>();
+    f.config.models.native = { balanced: "openai/gpt-6", powerful: "demo/target" };
+    f.deps.collectAuthList.mockImplementation(() => discovery.promise);
+    f.deps.listCatalogModels.mockResolvedValue(["other/late-model"]);
+    const running = f.chatCommand(
+      {},
+      {
+        ...f.deps,
+        createRecentModelStore: () => ({
+          load: async () => ["openai/gpt-6", "other/late-model"],
+          save: async () => {},
+        }),
+      },
+    );
+    await f.rendered.promise;
+    await f.screen?.press("/model");
+    await f.screen?.press(RETURN);
+    await f.screen?.press("\x1b[B");
+    expect(f.screen?.rows().join(" ")).toContain("❯ demo/target");
+    await Promise.resolve(
+      act(async () => {
+        discovery.resolve({ source: "file", providers: [] });
+        await f.hosts[0]?.modelsReady;
+      }),
+    );
+    expect(f.screen?.rows().join(" ")).toContain("other/late-model");
+    await f.screen?.press(RETURN);
+    await f.screen?.press(CTRL_C);
+    await running;
+    expect(f.hostFns.switchTo).toHaveBeenCalledWith({ model: "demo/target" });
+  });
+
+  test("a resumed model gets its effort limits before provider discovery", async () => {
+    const f = await fixture({ screen: true });
+    const discovery = Promise.withResolvers<import("@/cli/auth-list").AuthListReport>();
+    f.deps.collectAuthList.mockImplementation(() => discovery.promise);
+    f.deps.lookupThinkingLevels.mockResolvedValue(["low"]);
+    f.deps.createChatHost.mockImplementation((input) => {
+      const host = createChatHost({
+        ...input,
+        open: async () => ({
+          session: makeScriptedSession(EXIT_STATE.sessionId, async function* () {}),
+          meta: { ...EXIT_STATE.meta, model: "other/resumed[low]" },
+          release: async () => {},
+        }),
+      });
+      f.hosts.push(host);
+      return host;
+    });
+    const running = f.chatCommand({ resume: EXIT_STATE.sessionId }, f.deps);
+    await f.rendered.promise;
+    const host = f.hosts[0];
+    assertDefined(host, "resumed host");
+    const levels = host.effortLevels?.(host.current().model);
+    await f.screen?.press("/effort high");
+    await f.screen?.press(RETURN);
+    expect(f.screen?.rows().join(" ")).toContain('effort "high" is not available');
+    discovery.resolve({ source: "file", providers: [] });
+    await f.screen?.press(CTRL_C);
+    await running;
+    expect(levels).toEqual(["default", "low"]);
+  });
+
+  test("opening /model after discovery never draws a loading frame", async () => {
+    const f = await fixture({ screen: true });
+    const running = f.chatCommand({}, f.deps);
+    await f.rendered.promise;
+    await f.hosts[0]?.modelsReady;
+    const pending = f.hosts[0]?.modelsReady;
+    await f.screen?.press("/model");
+    const start = f.screen?.capture.length;
+    await f.screen?.press(RETURN);
+    const frames = f.screen?.capture
+      .slice(start)
+      .map(({ text }) => text)
+      .join(" ");
+    await f.screen?.press(CTRL_C);
+    await f.screen?.press(CTRL_C);
+    await running;
+    expect(pending).toBeUndefined();
+    expect(frames).toContain("openai/gpt-6");
+    expect(frames).not.toContain("loading");
   });
 
   test("AC-2: a refused project exits 2 with no progress announcement", async () => {
