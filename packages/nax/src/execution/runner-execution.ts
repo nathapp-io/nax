@@ -19,6 +19,7 @@ import type { DispatchContext } from "../runtime/dispatch-context";
 import { SessionManager } from "../session";
 import { storyPackageDir } from "../utils/path-frame";
 import { precomputeBatchPlan } from "./batching";
+import { runClassifierStep } from "./classifier-step";
 import type { DeferredReviewResult } from "./deferred-review";
 import { ensureStoryPackageDirs } from "./ensure-package-dirs";
 import type { ExitReason } from "./executor-types";
@@ -268,6 +269,12 @@ export async function runExecutionPhase(
   // US-001 — the guards and the no-pending-story skip live in the helper: inlining
   // them pushed this function past the cognitive-complexity limit (`check:complexity`).
   await captureRunStartBaseline(options, prd);
+
+  // Shadow story classifier: records a classifierDecision per ready story and
+  // never changes routing or fails the run. Logic lives in the helper (cognitive
+  // complexity, same as the baseline capture above).
+  // biome-ignore lint/style/noParameterAssign: continue the run with the classified PRD
+  prd = await runClassifierStep(options, prd);
 
   // PERF-1: Precompute batch plan once from ready stories
   const readyStories = getAllReadyStories(prd);
