@@ -3,7 +3,7 @@
   "feature": "ci-final-head",
   "branchName": "feat/ci-final-head",
   "createdAt": "2026-12-20T03:54:02.329Z",
-  "updatedAt": "2026-12-20T05:12:18.606Z",
+  "updatedAt": "2026-12-20T05:39:08.591Z",
   "userStories": [
     {
       "id": "US-001",
@@ -312,14 +312,17 @@
         "US-002",
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd-lite",
-        "reasoning": "Coordinates multiple existing bot and CLI consumers, preserves readiness ordering and exact per-push inputs, and adds read-only versus dispatch paths across injectable seams. No authentication or ruling authorization behavior changes."
+        "reasoning": "Coordinates multiple existing bot and CLI consumers, preserves readiness ordering and exact per-push inputs, and adds read-only versus dispatch paths across injectable seams. No authentication or ruling authorization behavior changes.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/bot/fix-report.ts",
@@ -346,7 +349,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "3433459fe495d7eb07c98386c6dd4604aec712cb"
     },
     {
       "id": "US-006",
