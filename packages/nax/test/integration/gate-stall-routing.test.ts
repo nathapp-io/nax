@@ -27,6 +27,7 @@ import {
   makeTempDir,
   makeTestRuntime,
   stalledProc,
+  withEmptyGroupProbe,
 } from "@test/helpers";
 import {
   _botChecksDeps,
@@ -52,6 +53,16 @@ import type { ReviewConfig } from "@/review/types";
 import { DEFAULT_GATE_STALL_POLICY, type GateStallPolicy, type GateStopReason } from "@/utils/gate-stall";
 import { runStoryGates } from "@/workflow/gates";
 import { _workflowDeps, type StepContext } from "@/workflow/step-context";
+
+// Some blocks below fake the spawn with a made-up pid. The exit lane's group
+// probe (#3184) must not reach a real process group through it.
+const realGroupKill = _qualityRunnerDeps.killProcessGroup;
+beforeEach(() => {
+  _qualityRunnerDeps.killProcessGroup = withEmptyGroupProbe(realGroupKill);
+});
+afterEach(() => {
+  _qualityRunnerDeps.killProcessGroup = realGroupKill;
+});
 
 /** A policy no schema default and no fixed-branch config can produce. */
 const POLICY: GateStallPolicy = { repeatedLineThreshold: 7, silenceTimeoutSeconds: 13 };

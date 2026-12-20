@@ -1,15 +1,17 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { makeSpawn, withDebugSpy, withInfoSpy } from "@test/helpers";
+import { makeSpawn, withDebugSpy, withEmptyGroupProbe, withInfoSpy } from "@test/helpers";
 import { runQualityQuietly } from "@/quality/log-scope";
 import { _qualityRunnerDeps, runQualityCommand } from "@/quality/runner";
 
-let originalSpawn: typeof _qualityRunnerDeps.spawn;
+let originalDeps: typeof _qualityRunnerDeps;
 beforeEach(() => {
-  originalSpawn = _qualityRunnerDeps.spawn;
+  originalDeps = { ..._qualityRunnerDeps };
   _qualityRunnerDeps.spawn = makeSpawn(() => "ok").spawn;
+  // The fake child has a made-up pid; the exit lane's group probe must not reach a real group.
+  _qualityRunnerDeps.killProcessGroup = withEmptyGroupProbe(originalDeps.killProcessGroup);
 });
 afterEach(() => {
-  _qualityRunnerDeps.spawn = originalSpawn;
+  Object.assign(_qualityRunnerDeps, originalDeps);
 });
 
 const run = () => runQualityCommand({ commandName: "lint", command: "bun run lint", workdir: "/tmp/project" });

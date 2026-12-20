@@ -103,13 +103,15 @@ describe("runQualityCommand — SIGKILL after a timeout", () => {
     expect(kills.some((k) => k.signal === "SIGKILL")).toBe(false);
   });
 
-  test("the normal path arms nothing and sends no signal", async () => {
+  test("the normal path arms nothing and sends no signal to an empty group", async () => {
+    groupAlive = false;
     const { pending } = await startRun();
     resolveExited(0);
     const result = await pending;
 
     expect(result.timedOut).toBe(false);
-    expect(kills).toEqual([]);
+    // The exit lane's group probe (#3184) is the only call, and it is not a signal.
+    expect(kills).toEqual([{ pid: PID, signal: 0, fallback: false }]);
     expect(clock.pending()).toBe(0);
   });
 });

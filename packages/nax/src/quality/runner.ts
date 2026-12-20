@@ -31,6 +31,7 @@ import { qualityLogsAreQuiet } from "./log-scope";
 import {
   cancelledOutput,
   createTerminalLatch,
+  reapSurvivingGroup,
   stopLogFields,
   stopProcessGroup,
   stoppedOutput,
@@ -274,6 +275,19 @@ async function drainOutputStreams(opts: {
 }
 
 /**
+ * Stop whatever a command that exited on its own left running in its process
+ * group, and record it: a run's log then shows which command leaked (#3184).
+ */
+async function reapLeftovers(
+  pid: number,
+  fields: { storyId?: string; commandName: string; command: string; workdir: string; exitCode: number },
+): Promise<void> {
+  const reaped = await reapSurvivingGroup(_qualityRunnerDeps, { pid, gracePeriodMs: SIGKILL_GRACE_PERIOD_MS });
+  if (!reaped) return;
+  getSafeLogger()?.warn("quality", `${fields.commandName} left processes running in its group; stopped them`, fields);
+}
+
+/**
  * Spawn a quality-check command, collect its output, and enforce a hard
  * timeout with SIGTERM → SIGKILL escalation.
  *
@@ -405,6 +419,9 @@ async function runSingleCommand(
     if (terminal.kind === "error") throw terminal.error;
 
     if (terminal.kind === "exit") {
+      // Before the drain: a survivor holding the pipe would otherwise cost the
+      // whole drain timeout first, and one that does not hold it is never seen.
+      await reapLeftovers(proc.pid, { storyId, commandName, command, workdir, exitCode: terminal.exitCode });
       const [stdout, stderr] = await drainOutputStreams({
         stdout: collectors.stdout,
         stderr: collectors.stderr,

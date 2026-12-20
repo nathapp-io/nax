@@ -541,7 +541,8 @@ describe("runQualityCommand — stream errors (AC-14)", () => {
     expect(result.success).toBe(true);
     expect(result.output).toContain("collected before the failure");
     expect("stopReason" in result).toBe(false);
-    expect(kills).toEqual([]);
+    // The exit lane probes the group (#3184); it delivers no signal to an empty one.
+    expect(kills.filter((call) => call.signal !== 0)).toEqual([]);
   });
 });
 
@@ -713,7 +714,7 @@ describe("runQualityCommand with a list — fresh detector state (AC-1)", () => 
     expect(result.output).toContain("=== step-a (exit -1) ===");
     expect(result.output).toContain("=== step-b (exit 0) ===");
     expect(kills.filter((call) => call.pid === LIST_PIDS[0] && call.signal === "SIGTERM")).toHaveLength(1);
-    expect(kills.filter((call) => call.pid === LIST_PIDS[1])).toEqual([]);
+    expect(kills.filter((call) => call.pid === LIST_PIDS[1] && call.signal !== 0)).toEqual([]);
   });
 
   test("AC-1: every entry arms its own silence deadline", async () => {
@@ -732,7 +733,7 @@ describe("runQualityCommand with a list — fresh detector state (AC-1)", () => 
     expect(result.output).toContain("=== step-a (exit -1) ===");
     expect(result.output).toContain("=== step-b (exit 0) ===");
     // A shared (already-fired) deadline would have signalled entry 2 too.
-    expect(kills.filter((call) => call.pid === LIST_PIDS[1])).toEqual([]);
+    expect(kills.filter((call) => call.pid === LIST_PIDS[1] && call.signal !== 0)).toEqual([]);
   });
 });
 
