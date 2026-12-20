@@ -30,7 +30,7 @@ import type {
 import type { AuthConfig } from "./schemas-auth";
 import type { CommandSafetyConfig } from "./schemas-command-safety";
 import type { AgentRoutingConfig } from "./schemas-infra";
-import type { StoryRouterConfig } from "./schemas-router";
+import type { StoryClassifierConfig, StoryRouterConfig } from "./schemas-router";
 
 export interface EscalationEntry {
   from: string;
@@ -330,6 +330,8 @@ export interface RoutingConfig {
   agents?: AgentRoutingConfig;
   /** Opt-in story router settings */
   router?: StoryRouterConfig;
+  /** Built-in story classifier (shadow mode records decisions only) */
+  classifier?: StoryClassifierConfig;
 }
 
 export type { FinishConfig, FinishTimeoutsConfig } from "./runtime-types-finish";

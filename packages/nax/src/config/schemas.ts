@@ -154,6 +154,13 @@ export const NaxConfigSchema = z
       },
       agents: { enabled: true, profiles: [] },
       router: { mode: "off", precedence: "router", timeoutMs: 5_000 },
+      classifier: {
+        mode: "off",
+        timeoutMs: 5_000,
+        minConfidence: 0.5,
+        fallbackLevel: 2,
+        thresholds: { level2At: 1, level3At: 2 },
+      },
     }),
     execution: ExecutionConfigSchema.default({
       mode: "workflow",

@@ -1,0 +1,48 @@
+import { describe, expect, test } from "bun:test";
+import { DEFAULT_CONFIG } from "@/config";
+import { RoutingConfigSchema } from "@/config/schemas-infra";
+import { StoryClassifierConfigSchema } from "@/config/schemas-router";
+
+describe("story classifier configuration", () => {
+  test("parsing {} yields the documented defaults", () => {
+    expect(StoryClassifierConfigSchema.parse({})).toEqual({
+      mode: "off",
+      timeoutMs: 5000,
+      minConfidence: 0.5,
+      fallbackLevel: 2,
+      thresholds: { level2At: 1, level3At: 2 },
+    });
+  });
+
+  test('mode "apply" parses', () => {
+    expect(StoryClassifierConfigSchema.parse({ mode: "apply" }).mode).toBe("apply");
+  });
+
+  test("model is optional and accepted", () => {
+    expect(StoryClassifierConfigSchema.parse({ model: "provider/model" }).model).toBe("provider/model");
+  });
+
+  test("minConfidence 1.5 is rejected", () => {
+    expect(StoryClassifierConfigSchema.safeParse({ minConfidence: 1.5 }).success).toBe(false);
+  });
+
+  test("fallbackLevel 4 is rejected", () => {
+    expect(StoryClassifierConfigSchema.safeParse({ fallbackLevel: 4 }).success).toBe(false);
+  });
+
+  test("thresholds with level3At < level2At is rejected", () => {
+    const result = StoryClassifierConfigSchema.safeParse({ thresholds: { level2At: 2, level3At: 1 } });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues[0]?.message).toBe("thresholds.level3At must be >= level2At");
+    }
+  });
+
+  test("RoutingConfigSchema defaults classifier mode to off", () => {
+    expect(RoutingConfigSchema.parse({ strategy: "keyword" }).classifier.mode).toBe("off");
+  });
+
+  test("root default config includes the classifier", () => {
+    expect(DEFAULT_CONFIG.routing.classifier?.mode).toBe("off");
+  });
+});
