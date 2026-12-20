@@ -1,30 +1,23 @@
 import { describe, expect, test } from "bun:test";
-import type { Classifier } from "@nathapp/nax-ai";
+import type { createNativeClassify } from "@nathapp/nax-agent";
 import { makeStory } from "@test/helpers";
 import { _storyClassifierDeps, createStoryClassify } from "@/routing/classifier/client";
 import { STORY_QUESTIONS } from "@/routing/classifier/questions";
 
 type Result = { status: string; answers?: Record<string, unknown> };
 
-function install(opts: { result: Result; modelError?: boolean }) {
-  const calls = { create: 0, model: [] as string[], requests: [] as Array<Record<string, unknown>> };
+function install(opts: { result: Result; unavailable?: "unknown_model" | "provider" }) {
+  const calls = { create: 0, models: [] as string[], requests: [] as Array<Record<string, unknown>> };
   const orig = { ..._storyClassifierDeps };
-  const fake = {
-    model: async (provider: string, id: string) => {
-      calls.model.push(`${provider}|${id}`);
-      if (opts.modelError) throw new Error("nope");
-      return { id };
-    },
-    classify: async (_m: unknown, req: Record<string, unknown>) => {
-      calls.requests.push(req);
-      return opts.result;
-    },
-  };
-  _storyClassifierDeps.createClassifier = () => {
+  _storyClassifierDeps.createClassify = (o) => {
     calls.create++;
-    return fake as unknown as Classifier;
+    calls.models.push(o.model);
+    return async (req) => {
+      calls.requests.push({ ...req });
+      if (opts.unavailable) return { status: "unavailable", error: opts.unavailable };
+      return opts.result as Awaited<ReturnType<ReturnType<typeof createNativeClassify>>>;
+    };
   };
-  _storyClassifierDeps.timeoutSignal = () => new AbortController().signal;
   return { calls, restore: () => Object.assign(_storyClassifierDeps, orig) };
 }
 
@@ -50,7 +43,7 @@ describe("createStoryClassify", () => {
       confidence: 0.7,
       answers: { difficulty: 2, config_or_rename: 0.1, convention_heavy: 0.5 },
     });
-    expect(h.calls.model).toEqual(["openrouter|a/b"]);
+    expect(h.calls.models).toEqual(["openrouter/a/b"]);
   });
   test("undefined model is no-model and never creates", async () => {
     const h = install({ result: { status: "ok", answers: full } });
@@ -60,7 +53,7 @@ describe("createStoryClassify", () => {
     expect(h.calls.create).toBe(0);
   });
   test("model rejection is unknown_model", async () => {
-    const h = install({ result: { status: "ok" }, modelError: true });
+    const h = install({ result: { status: "ok" }, unavailable: "unknown_model" });
     const out = await createStoryClassify({ model: "p/m", timeoutMs: 1 })(story);
     h.restore();
     expect(out).toMatchObject({ status: "unavailable", error: "unknown_model" });

@@ -4,7 +4,7 @@
  * Fails if @nathapp/nax-ai is imported outside the allow-listed sites of the
  * package being scanned (read from its package.json name).
  * Default-deny: a package with no allow-list entry fails the gate (#2323).
- * - packages/nax: src/agents/catalog/ and src/routing/classifier/ (the story classifier client). nax reaches the R3 usage and rate
+ * - packages/nax: src/agents/catalog/ only. nax reaches the R3 usage and rate
  *   types through @nathapp/nax-agent's re-export (S1 spec section 7).
  * - packages/nax-agent: src/native/ and the R3 re-export src/cost/standard-types.ts.
  *
@@ -27,10 +27,7 @@ interface AllowList {
   readonly files: readonly string[];
 }
 
-const NAX: AllowList = {
-  prefixes: [join("src", "agents", "catalog") + sep, join("src", "routing", "classifier") + sep],
-  files: [],
-};
+const NAX: AllowList = { prefixes: [join("src", "agents", "catalog") + sep], files: [] };
 const NAX_AGENT: AllowList = {
   prefixes: [join("src", "native") + sep],
   files: [join("src", "cost", "standard-types.ts")],

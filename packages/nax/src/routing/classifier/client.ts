@@ -1,17 +1,10 @@
 /**
- * Story classifier client on nax-ai `classify`.
+ * Story classifier client on the nax-agent native classify factory.
  *
  * Total by construction: every failure maps to an `unavailable` result, so the
  * returned function never rejects and nothing retries.
  */
-import { naxCredentialStore } from "@nathapp/nax-agent";
-import {
-  type Classifier,
-  type ClassifierModel,
-  type ClassifierOptions,
-  type ClassifyAnswer,
-  createClassifier,
-} from "@nathapp/nax-ai";
+import { type ClassifyResult, createNativeClassify } from "@nathapp/nax-agent";
 import type { UserStory } from "@/prd";
 import { clampAnswers, type StoryAnswers } from "./decide";
 import { STORY_QUESTIONS, storyState } from "./questions";
@@ -24,21 +17,15 @@ export type StoryClassification =
       latencyMs: number;
     };
 
+type ClassifyAnswer = Extract<ClassifyResult, { status: "answered" }>["answers"][string];
+type NativeClassify = ReturnType<typeof createNativeClassify>;
 type UnavailableError = Extract<StoryClassification, { status: "unavailable" }>["error"];
-type Ready = { classifier: Classifier; model: ClassifierModel } | { error: UnavailableError };
 
-/** Injectable seams: tests supply the classifier and drive the timeout by hand. */
+/** Injectable seams: tests supply the classify factory and the clock. */
 export const _storyClassifierDeps = {
-  createClassifier: (options: ClassifierOptions): Classifier => createClassifier(options),
-  timeoutSignal: (ms: number): AbortSignal => AbortSignal.timeout(ms),
+  createClassify: (opts: Parameters<typeof createNativeClassify>[0]): NativeClassify => createNativeClassify(opts),
   now: (): number => performance.now(),
 };
-
-function splitModel(ref: string): { provider: string; model: string } | undefined {
-  const i = ref.indexOf("/");
-  if (i <= 0 || i === ref.length - 1) return undefined;
-  return { provider: ref.slice(0, i), model: ref.slice(i + 1) };
-}
 
 /** Map nax-ai answers to plain numbers: bool to probability, score to score. */
 function toPlain(answers: Readonly<Record<string, ClassifyAnswer>>): {
@@ -65,24 +52,7 @@ export function createStoryClassify(opts: {
   model?: string;
   timeoutMs: number;
 }): (story: UserStory) => Promise<StoryClassification> {
-  let init: Promise<Ready> | undefined;
-
-  const initialise = async (ref: { provider: string; model: string }): Promise<Ready> => {
-    let classifier: Classifier;
-    try {
-      classifier = _storyClassifierDeps.createClassifier({
-        clientApp: { name: "nax" },
-        credentials: naxCredentialStore(),
-      });
-    } catch {
-      return { error: "provider" };
-    }
-    try {
-      return { classifier, model: await classifier.model(ref.provider, ref.model) };
-    } catch {
-      return { error: "unknown_model" };
-    }
-  };
+  let classify: NativeClassify | undefined;
 
   return async (story) => {
     const started = _storyClassifierDeps.now();
@@ -93,16 +63,10 @@ export function createStoryClassify(opts: {
       latencyMs: elapsed(),
     });
     try {
-      const ref = opts.model === undefined ? undefined : splitModel(opts.model);
-      if (ref === undefined) return unavailable("no-model");
-      init ??= initialise(ref);
-      const ready = await init;
-      if ("error" in ready) return unavailable(ready.error);
-      const result = await ready.classifier.classify(ready.model, {
-        state: storyState(story),
-        questions: STORY_QUESTIONS,
-        signal: _storyClassifierDeps.timeoutSignal(opts.timeoutMs),
-      });
+      if (opts.model === undefined) return unavailable("no-model");
+      classify ??= _storyClassifierDeps.createClassify({ model: opts.model, timeoutMs: opts.timeoutMs });
+      const result = await classify({ state: storyState(story), questions: STORY_QUESTIONS });
+      if (result.status === "unavailable") return unavailable(result.error);
       if (result.status === "aborted") return unavailable("timeout");
       if (result.status === "error") return unavailable("error");
       const { raw, confidence } = toPlain(result.answers);

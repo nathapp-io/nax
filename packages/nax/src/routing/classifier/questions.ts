@@ -3,7 +3,7 @@
  * classify call itself lives elsewhere.
  */
 
-import type { ClassifyQuestion } from "@nathapp/nax-ai";
+import type { ClassifyQuestion } from "@nathapp/nax-agent";
 import type { UserStory } from "@/prd";
 
 export type StoryQuestionId =
