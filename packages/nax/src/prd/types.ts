@@ -155,8 +155,6 @@ export interface StoryRouting {
   initialAgent?: string;
   /** Audit of the story router's decision, when consulted */
   routerDecision?: StoryRouterDecision;
-  /** Audit of the built-in story classifier's decision, when it ran */
-  classifierDecision?: ClassifierDecision;
   /** Profile id that produced the current agent assignment */
   agentProfileId?: string;
   /** Model tier from the matched agent profile's target — set at plan time, used to bias routing tier selection */
@@ -233,6 +231,8 @@ export interface UserStory {
   passes: boolean;
   /** Routing metadata (set during analyze phase) */
   routing?: StoryRouting;
+  /** Audit of the built-in story classifier's decision, when it ran (kept outside routing on purpose) */
+  classifierDecision?: ClassifierDecision;
   /** Escalation history */
   escalations: EscalationAttempt[];
   /** Number of attempts */

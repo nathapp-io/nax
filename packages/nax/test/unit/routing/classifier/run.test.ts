@@ -89,7 +89,7 @@ describe("classifyPendingStories", () => {
       logger: logger().log,
     });
     expect(prd).toEqual(before);
-    const d = out.userStories[0].routing?.classifierDecision;
+    const d = out.userStories[0].classifierDecision;
     expect(d).toMatchObject({
       mode: "shadow",
       model: "m",
@@ -104,7 +104,7 @@ describe("classifyPendingStories", () => {
 
   test("existing decision and escalated stories are skipped", async () => {
     const decision = { mode: "shadow", level: 3, complexity: "complex", decidedAt: "x" } as const;
-    const s1 = routed({ id: "A", routing: { ...(routed().routing as StoryRouting), classifierDecision: decision } });
+    const s1 = routed({ id: "A", classifierDecision: decision });
     const s2 = routed({
       id: "B",
       escalations: [{ fromTier: "fast", toTier: "balanced", reason: "r", timestamp: "t" }],
@@ -113,8 +113,8 @@ describe("classifyPendingStories", () => {
     const classify = mock(async () => answered());
     const out = await classifyPendingStories(prd, prd.userStories, cfg({ model: "m" }), { classify, now: () => NOW });
     expect(classify).not.toHaveBeenCalled();
-    expect(out.userStories[0].routing?.classifierDecision).toEqual(decision);
-    expect(out.userStories[1].routing?.classifierDecision).toBeUndefined();
+    expect(out.userStories[0].classifierDecision).toEqual(decision);
+    expect(out.userStories[1].classifierDecision).toBeUndefined();
   });
 
   test("a timeout falls back to the fallback level and later stories still run", async () => {
@@ -123,9 +123,9 @@ describe("classifyPendingStories", () => {
     const classify = async (): Promise<StoryClassification> =>
       n++ === 0 ? { status: "unavailable", error: "timeout", latencyMs: 1 } : answered(0.9, { difficulty: 2.5 });
     const out = await classifyPendingStories(prd, prd.userStories, cfg({ model: "m" }), { classify, now: () => NOW });
-    expect(out.userStories[0].routing?.classifierDecision).toMatchObject({ level: 2, fallback: "timeout" });
-    expect(out.userStories[1].routing?.classifierDecision).toMatchObject({ level: 3 });
-    expect(out.userStories[1].routing?.classifierDecision?.fallback).toBeUndefined();
+    expect(out.userStories[0].classifierDecision).toMatchObject({ level: 2, fallback: "timeout" });
+    expect(out.userStories[1].classifierDecision).toMatchObject({ level: 3 });
+    expect(out.userStories[1].classifierDecision?.fallback).toBeUndefined();
   });
 
   test("low confidence uses fallback level and keeps answers", async () => {
@@ -134,7 +134,7 @@ describe("classifyPendingStories", () => {
       classify: async () => answered(0.3, { difficulty: 2.8 }),
       now: () => NOW,
     });
-    const d = out.userStories[0].routing?.classifierDecision;
+    const d = out.userStories[0].classifierDecision;
     expect(d).toMatchObject({ level: 2, fallback: "low-confidence", confidence: 0.3 });
     expect(d?.answers?.difficulty).toBe(2.8);
   });
@@ -145,7 +145,7 @@ describe("classifyPendingStories", () => {
     const out = await classifyPendingStories(prd, prd.userStories, cfg(), { now: () => NOW, logger: l.log });
     expect(l.warn).toHaveBeenCalledTimes(1);
     expect(String(l.warn.mock.calls[0][1])).toContain("routing.classifier.model is not set");
-    for (const s of out.userStories) expect(s.routing?.classifierDecision?.fallback).toBe("no-model");
+    for (const s of out.userStories) expect(s.classifierDecision?.fallback).toBe("no-model");
   });
 
   test("empty ladder omits rung and records empty-ladder", async () => {
@@ -154,7 +154,7 @@ describe("classifyPendingStories", () => {
       classify: async () => answered(),
       now: () => NOW,
     });
-    const d = out.userStories[0].routing?.classifierDecision;
+    const d = out.userStories[0].classifierDecision;
     expect(d?.fallback).toBe("empty-ladder");
     expect(d && "rung" in d).toBe(false);
   });
@@ -165,7 +165,7 @@ describe("classifyPendingStories", () => {
       classify: async () => ({ status: "unavailable", error: "provider", latencyMs: 1 }),
       now: () => NOW,
     });
-    expect(out.userStories[0].routing?.classifierDecision?.fallback).toBe("provider");
+    expect(out.userStories[0].classifierDecision?.fallback).toBe("provider");
   });
 
   test("logs planned fields and agreesWithPlan; planned routing is untouched", async () => {
@@ -186,8 +186,7 @@ describe("classifyPendingStories", () => {
       plannedProfileId: "p1",
       agreesWithPlan: true,
     });
-    const { classifierDecision: _d, ...rest } = out.userStories[0].routing as StoryRouting;
-    expect(rest).toEqual(story.routing as StoryRouting);
+    expect(out.userStories[0].routing).toEqual(story.routing);
   });
 
   test("expert planned complexity counts as level 3", async () => {
@@ -203,13 +202,14 @@ describe("classifyPendingStories", () => {
     expect((l.info.mock.calls[0][2] as Record<string, unknown>).agreesWithPlan).toBe(true);
   });
 
-  test("a story with no routing gets only classifierDecision", async () => {
+  test("a story with no routing keeps routing undefined", async () => {
     const prd = makePRD({ userStories: [makeStory()] });
     const out = await classifyPendingStories(prd, prd.userStories, cfg({ model: "m" }), {
       classify: async () => answered(),
       now: () => NOW,
     });
-    expect(Object.keys(out.userStories[0].routing ?? {})).toEqual(["classifierDecision"]);
+    expect(out.userStories[0].routing).toBeUndefined();
+    expect(out.userStories[0].classifierDecision).toBeDefined();
   });
 
   test("classifierDecision survives savePRD and loadPRD", async () => {
@@ -223,7 +223,7 @@ describe("classifyPendingStories", () => {
       const path = join(dir, "prd.json");
       await savePRD(out, path);
       const loaded = await loadPRD(path);
-      expect(loaded.userStories[0].routing?.classifierDecision).toEqual(out.userStories[0].routing?.classifierDecision);
+      expect(loaded.userStories[0].classifierDecision).toEqual(out.userStories[0].classifierDecision);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

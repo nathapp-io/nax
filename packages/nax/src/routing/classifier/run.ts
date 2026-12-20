@@ -4,7 +4,7 @@
  */
 import type { NaxConfig } from "@/config";
 import { getSafeLogger, type Logger } from "@/logger";
-import type { ClassifierDecision, PRD, StoryRouting, UserStory } from "@/prd";
+import type { ClassifierDecision, PRD, UserStory } from "@/prd";
 import { buildLadder, type Level, pickRung } from "../ladder";
 import { createStoryClassify, type StoryClassification } from "./client";
 import { levelToComplexity, requiredLevel, type StoryAnswers } from "./decide";
@@ -41,6 +41,7 @@ function chooseLevel(result: StoryClassification, cc: ClassifierConfig): LevelCh
 }
 
 function decide(
+  mode: ClassifierDecision["mode"],
   result: StoryClassification,
   cc: ClassifierConfig,
   config: NaxConfig,
@@ -52,7 +53,7 @@ function decide(
   const fallback = choice.fallback ?? (rung === undefined ? "empty-ladder" : undefined);
 
   return {
-    mode: cc.mode as "shadow" | "apply",
+    mode,
     ...(cc.model !== undefined ? { model: cc.model } : {}),
     level,
     complexity: levelToComplexity(level),
@@ -112,9 +113,9 @@ export async function classifyPendingStories(
 
   const decisions = new Map<string, ClassifierDecision>();
   for (const story of stories) {
-    if (story.routing?.classifierDecision || story.escalations.length > 0) continue;
+    if (story.classifierDecision || story.escalations.length > 0) continue;
     const result = await classify(story);
-    const decision = decide(result, cc, config, now().toISOString());
+    const decision = decide(cc.mode, result, cc, config, now().toISOString());
     decisions.set(story.id, decision);
     logger?.info("routing", "Classifier decision", {
       storyId: story.id,
@@ -134,7 +135,7 @@ export async function classifyPendingStories(
     userStories: prd.userStories.map((s) => {
       const classifierDecision = decisions.get(s.id);
       if (!classifierDecision) return s;
-      return { ...s, routing: { ...s.routing, classifierDecision } as StoryRouting };
+      return { ...s, classifierDecision };
     }),
   };
 }
