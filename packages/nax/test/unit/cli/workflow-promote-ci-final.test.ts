@@ -1,0 +1,135 @@
+/**
+ * US-005 (spec ci-final-head): `nax workflow promote` judges the current head against the final CI
+ * run the record's `ciFinal` names, and keeps the per-push wait for every record without one.
+ */
+import { describe, expect, mock, test } from "bun:test";
+import { join } from "node:path";
+import {
+  checkOf,
+  emittedJson,
+  makePromoteFixture,
+  PROMOTE_FEATURE,
+  PROMOTE_HEAD,
+  type PromoteFixture,
+  withTempDir,
+} from "@test/helpers";
+import { workflowPromoteCommand } from "@/cli";
+import type { FinalCiRead, FinalCiTarget } from "@/workflow/ci-final";
+
+const FINAL_REF = { forge: "github", host: "github.com", repo: "o/r", number: 7 } as const;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Write `ciFinal` onto the newest run's feature record, as a final-mode publish would. */
+async function recordCiFinal(runDir: string, ciFinal: Record<string, unknown>): Promise<void> {
+  const path = join(runDir, "result.json");
+  const parsed: unknown = JSON.parse(await Bun.file(path).text());
+  if (!isRecord(parsed) || !isRecord(parsed.featureWorkflow))
+    throw new Error("the fixture's result carries no feature record");
+  await Bun.write(path, JSON.stringify({ ...parsed, featureWorkflow: { ...parsed.featureWorkflow, ciFinal } }));
+}
+
+/** Run `workflowPromoteCommand` against the fixture with `readFinalCiOnce` stubbed. */
+async function promoteWith(
+  fx: PromoteFixture,
+  dir: string,
+  read?: FinalCiRead,
+): Promise<{ readonly code: number; readonly report: Record<string, unknown> }> {
+  const readFinalCi = mock(
+    async (_target: FinalCiTarget): Promise<FinalCiRead> =>
+      read ?? {
+        result: { outcome: "green", detail: "final CI run passed: https://x/run/1" },
+        run: { id: "1", url: "https://x/run/1" },
+      },
+  );
+  Object.assign(fx.forgeDeps, { readFinalCiOnce: readFinalCi });
+  const code = await workflowPromoteCommand(
+    { dir, feature: PROMOTE_FEATURE, yes: false, json: true },
+    fx.deps,
+    fx.forgeDeps,
+  );
+  return { code, report: emittedJson(fx.out) };
+}
+
+describe("workflowPromoteCommand with a recorded final CI run (US-005)", () => {
+  test("AC-10 a ciFinal record reads the final run on the current head and never waits for per-push checks", async () => {
+    await withTempDir(async (dir) => {
+      const fx = await makePromoteFixture(dir);
+      await recordCiFinal(fx.runDir, { workflow: "ci.yml" });
+      const readFinalCi = mock(
+        async (_target: FinalCiTarget): Promise<FinalCiRead> => ({
+          result: { outcome: "green", detail: "final CI run passed: https://x/run/1" },
+          run: { id: "1", url: "https://x/run/1" },
+        }),
+      );
+      Object.assign(fx.forgeDeps, { readFinalCiOnce: readFinalCi });
+
+      const code = await workflowPromoteCommand(
+        { dir, feature: PROMOTE_FEATURE, yes: false, json: true },
+        fx.deps,
+        fx.forgeDeps,
+      );
+
+      expect(readFinalCi).toHaveBeenCalledTimes(1);
+      expect(readFinalCi).toHaveBeenCalledWith({
+        ref: FINAL_REF,
+        head: PROMOTE_HEAD,
+        workflow: "ci.yml",
+        cwd: dir,
+      });
+      expect(fx.checkCalls).toEqual([]);
+      expect(fx.checkOptions).toEqual([]);
+      expect(checkOf(emittedJson(fx.out), "ci-green")).toEqual({ passed: true, detail: "" });
+      expect(code).toBe(0);
+    });
+  });
+
+  test("AC-11 a deferred final read fails ci-green with a ci deferred detail, a green read passes it", async () => {
+    await withTempDir(async (dir) => {
+      const fx = await makePromoteFixture(dir);
+      await recordCiFinal(fx.runDir, { workflow: "ci.yml" });
+      const { code, report } = await promoteWith(fx, dir, {
+        result: { outcome: "deferred", detail: "no final CI run on e5f6a7b8c9d0" },
+      });
+      const check = checkOf(report, "ci-green");
+      expect(check.passed).toBe(false);
+      expect(check.detail.startsWith("ci deferred:")).toBe(true);
+      expect(code).toBe(2);
+    });
+    await withTempDir(async (dir) => {
+      const fx = await makePromoteFixture(dir);
+      await recordCiFinal(fx.runDir, { workflow: "ci.yml" });
+      const { code, report } = await promoteWith(fx, dir);
+      expect(checkOf(report, "ci-green")).toEqual({ passed: true, detail: "" });
+      expect(code).toBe(0);
+    });
+  });
+
+  test("AC-12 a record without ciFinal waits for per-push checks and never reads a final run", async () => {
+    await withTempDir(async (dir) => {
+      const fx = await makePromoteFixture(dir);
+      expect(typeof fx.forgeDeps.readFinalCiOnce).toBe("function");
+      const readFinalCi = mock(
+        async (_target: FinalCiTarget): Promise<FinalCiRead> => ({
+          result: { outcome: "green", detail: "final CI run passed: https://x/run/1" },
+          run: { id: "1", url: "https://x/run/1" },
+        }),
+      );
+      Object.assign(fx.forgeDeps, { readFinalCiOnce: readFinalCi });
+
+      const code = await workflowPromoteCommand(
+        { dir, feature: PROMOTE_FEATURE, yes: false, json: true },
+        fx.deps,
+        fx.forgeDeps,
+      );
+
+      expect(fx.checkCalls).toHaveLength(1);
+      expect(fx.checkCalls[0]).toMatchObject({ expectedSha: PROMOTE_HEAD });
+      expect(readFinalCi).not.toHaveBeenCalled();
+      expect(checkOf(emittedJson(fx.out), "ci-green")).toEqual({ passed: true, detail: "" });
+      expect(code).toBe(0);
+    });
+  });
+});

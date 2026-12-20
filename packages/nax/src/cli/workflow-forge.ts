@@ -20,6 +20,7 @@ import {
   DEFAULT_BLOCKING_TRIGGERS,
   type FindingTrigger,
 } from "../workflow/blocking-findings";
+import { readFinalCiOnce } from "../workflow/ci-final";
 import { waitForChecks } from "../workflow/ci-wait";
 
 export interface WorkflowForgeDeps {
@@ -34,6 +35,11 @@ export interface WorkflowForgeDeps {
    * poll loop.
    */
   readonly waitForChecks: typeof waitForChecks;
+  /**
+   * US-005: the final-mode CI read `promote` uses when the run's record carries `ciFinal`; a
+   * per-push record never calls it. It arrives here so a test stubs the read instead of a forge call.
+   */
+  readonly readFinalCiOnce: typeof readFinalCiOnce;
   /**
    * The project's output directory, where the advisor's audit artifacts live (#2578): a ledger
    * decision counts only when its artifact there records it. Resolved as `nax advisor` resolves it.
@@ -51,6 +57,7 @@ export const _workflowForgeDeps: WorkflowForgeDeps = {
   forge: defaultForgeDeps,
   now: () => new Date(),
   waitForChecks,
+  readFinalCiOnce,
   resolveOutputDir: async (dir) => {
     const config = await loadConfig(dir).catch(() => null);
     return projectOutputDir(config?.name?.trim() || basename(dir), config?.outputDir);
