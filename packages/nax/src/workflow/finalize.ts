@@ -504,11 +504,14 @@ async function prMode(plan: PublishPlan, input: PublishInput): Promise<PublishOu
   getSafeLogger()?.info("workflow", `Publish: draft PR${draft?.url ? ` ${draft.url}` : ""}`, { storyId: "_run" });
   // US-004 (ci-final-head): final mode reads CI once, on the head about to be marked ready — only
   // when nothing else keeps the PR a draft, and not at all otherwise (`deferred` keeps the draft).
+  // B5: a ledger commit that failed leaves its reason behind, which already keeps the PR a draft,
+  // so CI is not the last blocker and is deferred like any other deterministic reason.
   const finalCi = finalCiMode(fc)
     ? await finalModeCi({
         fc,
+        forge: plan.forge,
         ...(draft?.url ? { draftUrl: draft.url } : {}),
-        blocked: plan.base.length > 0,
+        blocked: plan.base.length > 0 || ledgerReason.length > 0,
         approval,
       })
     : undefined;

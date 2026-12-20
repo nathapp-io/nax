@@ -139,12 +139,61 @@ interface RunVerdict {
   readonly pending: boolean;
 }
 
-/** A run object's id and URL as its forge names them; a partial reply keeps the run a wait knows. */
-function runIdentity(object: Record<string, unknown>, urlKey: string, known?: FinalCiRun): FinalCiRun {
-  const id = object.id === undefined || object.id === null ? "" : String(object.id);
+/**
+ * A run id as the forge names it: a positive integer, or the digits of one. The id is used to build
+ * an authenticated API path, so any other value — a missing id, `"1/../2"`, `"77; rm -rf"` — is not
+ * a run identity at all and never reaches `runArgv`.
+ */
+function runIdOf(value: unknown): string | undefined {
+  if (typeof value === "number") return Number.isSafeInteger(value) && value > 0 ? String(value) : undefined;
+  return typeof value === "string" && /^[1-9][0-9]*$/.test(value) ? value : undefined;
+}
+
+/**
+ * A run object's id and URL as its forge names them; a partial reply keeps the run a wait knows.
+ * `undefined` when the reply names no usable id and none is known: a run nax cannot name is a run
+ * nax cannot follow.
+ */
+function runIdentity(object: Record<string, unknown>, urlKey: string, known?: FinalCiRun): FinalCiRun | undefined {
+  const rawId = object.id;
+  const id = rawId === undefined || rawId === null ? known?.id : runIdOf(rawId);
+  if (id === undefined) return undefined;
+  const rawUrl = object[urlKey];
+  const url = typeof rawUrl === "string" ? rawUrl : "";
+  return { id, url: url || known?.url || "" };
+}
+
+/** One run's verdict, or the reason a reply whose identity cannot be trusted has none (B4). */
+type RunClass = RunVerdict | { readonly malformed: string };
+
+/** A reply naming no usable run id: nothing in it is trusted, and no path is built from its fields. */
+function malformedIdentity(object: Record<string, unknown>, urlKey: string): RunClass {
   const raw = object[urlKey];
-  const url = typeof raw === "string" ? raw : "";
-  return { id: id || known?.id || "", url: url || known?.url || "" };
+  const where = typeof raw === "string" && raw !== "" ? raw : JSON.stringify(object).slice(0, 200);
+  return { malformed: `final CI run reply names no valid run id: ${where}` };
+}
+
+/** A poll reply naming another run is not the run that was polled, so it says nothing about it. */
+function otherRun(named: FinalCiRun, known: FinalCiRun): RunClass {
+  const where = named.url || known.url;
+  return {
+    malformed: `final CI run reply names run ${named.id} but ${known.id} was polled${where === "" ? "" : `: ${where}`}`,
+  };
+}
+
+/** A run that names no head sha is never this head's verdict: exact-head green cannot be shown. */
+function missingSha(run: FinalCiRun): RunVerdict {
+  return {
+    result: unavailable(`final CI run names no head sha${run.url === "" ? "" : `: ${run.url}`}`),
+    run,
+    pending: false,
+  };
+}
+
+/** A run's head sha, when the reply names one; an absent or non-string value is no sha at all. */
+function shaOf(object: Record<string, unknown>, key: string): string | undefined {
+  const value = object[key];
+  return typeof value === "string" && value !== "" ? value : undefined;
 }
 
 /** A run on another head is never this head's verdict: it names both shas. */
@@ -165,13 +214,18 @@ function completedVerdict(conclusion: string, run: FinalCiRun): CiWaitResult {
 }
 
 /**
- * One run object as the API returned it, classified; a run on another head is never this head's
- * verdict. `known` is the run a wait is polling, standing in for the fields a partial reply omits.
+ * One run object as the API returned it, classified; a run on another head — or one that names no
+ * head at all — is never this head's verdict. `known` is the run a wait is polling, standing in for
+ * the fields a partial reply omits, and a reply naming a different run is rejected outright.
  */
-function classifyGithubRun(object: Record<string, unknown>, head: string, known?: FinalCiRun): RunVerdict {
-  const run = runIdentity(object, "html_url", known);
-  const sha = typeof object.head_sha === "string" ? object.head_sha : undefined;
-  if (sha !== undefined && sha !== head) return { result: mismatchRead(sha, head, run), run, pending: false };
+function classifyGithubRun(object: Record<string, unknown>, head: string, known?: FinalCiRun): RunClass {
+  const identity = runIdentity(object, "html_url", known);
+  if (identity === undefined) return malformedIdentity(object, "html_url");
+  if (known !== undefined && identity.id !== known.id) return otherRun(identity, known);
+  const run = identity;
+  const sha = shaOf(object, "head_sha");
+  if (sha === undefined) return missingSha(run);
+  if (sha !== head) return { result: mismatchRead(sha, head, run), run, pending: false };
   const status = typeof object.status === "string" ? object.status : "";
   if (status !== "completed") {
     return {
@@ -206,16 +260,20 @@ function gitlabStatusVerdict(status: string, run: FinalCiRun): RunVerdict {
   };
 }
 
-/** One GitLab pipeline, classified: a pipeline on another head is never this head's verdict. */
-function classifyGitlabRun(object: Record<string, unknown>, head: string, known?: FinalCiRun): RunVerdict {
-  const run = runIdentity(object, "web_url", known);
-  const sha = typeof object.sha === "string" ? object.sha : undefined;
-  if (sha !== undefined && sha !== head) return { result: mismatchRead(sha, head, run), run, pending: false };
+/** One GitLab pipeline, classified: a pipeline on another head — or with no head — is no verdict. */
+function classifyGitlabRun(object: Record<string, unknown>, head: string, known?: FinalCiRun): RunClass {
+  const identity = runIdentity(object, "web_url", known);
+  if (identity === undefined) return malformedIdentity(object, "web_url");
+  if (known !== undefined && identity.id !== known.id) return otherRun(identity, known);
+  const run = identity;
+  const sha = shaOf(object, "sha");
+  if (sha === undefined) return missingSha(run);
+  if (sha !== head) return { result: mismatchRead(sha, head, run), run, pending: false };
   return gitlabStatusVerdict(typeof object.status === "string" ? object.status : "", run);
 }
 
 /** One run object as its forge's API returned it, classified. */
-function classifyRun(forge: RunForge, object: Record<string, unknown>, head: string, known?: FinalCiRun): RunVerdict {
+function classifyRun(forge: RunForge, object: Record<string, unknown>, head: string, known?: FinalCiRun): RunClass {
   if (forge.kind === "gitlab") return classifyGitlabRun(object, head, known);
   return classifyGithubRun(object, head, known);
 }
@@ -250,7 +308,9 @@ function newestFromListing(reply: unknown, head: string, forge: RunForge): Newes
   if (first === undefined) return { kind: "none" };
   if (!isRecord(first))
     return unreadable(`unparseable ${cliName(forge)} output: ${JSON.stringify(first).slice(0, 200)}`);
-  return { kind: "run", verdict: classifyRun(forge, first, head) };
+  const classified = classifyRun(forge, first, head);
+  if ("malformed" in classified) return unreadable(classified.malformed);
+  return { kind: "run", verdict: classified };
 }
 
 /** One read of the newest final run on the head — the listing call, never a wait. */
@@ -379,7 +439,9 @@ async function pollRunOnce(w: Waiter, run: FinalCiRun): Promise<RunPoll> {
   if (!parsed.ok || !isRecord(parsed.value)) {
     return { kind: "unreadable", detail: `unparseable ${cliName(w.forge)} output: ${raw.stdout.trim().slice(0, 200)}` };
   }
-  return { kind: "verdict", verdict: classifyRun(w.forge, parsed.value, w.target.head, run) };
+  const classified = classifyRun(w.forge, parsed.value, w.target.head, run);
+  if ("malformed" in classified) return { kind: "unreadable", detail: classified.malformed };
+  return { kind: "verdict", verdict: classified };
 }
 
 /** The deadline's verdict: the last error, else the last readable pending verdict. */
@@ -394,6 +456,8 @@ async function awaitRun(w: Waiter, run: FinalCiRun): Promise<FinalCiRead> {
   for (;;) {
     if (w.target.signal?.aborted) return { result: aborted(), run };
     const poll = await pollRunOnce(w, run);
+    // A cancellation that lands during the read wins over its answer: the caller has cancelled.
+    if (w.target.signal?.aborted) return { result: aborted(), run };
     if (poll.kind === "unreadable") {
       const stopped = noteUnreadable(w, poll.detail, run);
       if (stopped) return { ...stopped, run };
@@ -430,14 +494,15 @@ async function startRun(w: Waiter): Promise<StartAttempt> {
 /**
  * The run a GitLab start reply names, waited on. A reply that names no run (no id, or a body that
  * is not a pipeline object) leaves nothing to poll, so the head's pipelines are listed for it, as
- * they are after a GitHub dispatch.
+ * they are after a GitHub dispatch. An id that is not a run id is refused rather than followed: no
+ * request path is ever built from it.
  */
 async function awaitStarted(w: Waiter, reply: Record<string, unknown>): Promise<FinalCiRead> {
-  const run = runIdentity(reply, "web_url");
-  if (run.id === "") return awaitAppearance(w);
-  const verdict = classifyGitlabRun(reply, w.target.head, run);
-  if (!verdict.pending) return { result: verdict.result, run: verdict.run };
-  return awaitRun(w, verdict.run);
+  if (reply.id === undefined || reply.id === null) return awaitAppearance(w);
+  const classified = classifyGitlabRun(reply, w.target.head);
+  if ("malformed" in classified) return { result: unavailable(classified.malformed) };
+  if (!classified.pending) return { result: classified.result, run: classified.run };
+  return awaitRun(w, classified.run);
 }
 
 /**
@@ -459,6 +524,7 @@ async function awaitAppearance(w: Waiter): Promise<FinalCiRead> {
   for (;;) {
     if (w.target.signal?.aborted) return { result: aborted() };
     const newest = await readNewest(w.target, w.forge);
+    if (w.target.signal?.aborted) return { result: aborted() };
     if (newest.kind === "unreadable") {
       const stopped = noteUnreadable(w, newest.detail);
       if (stopped) return stopped;
@@ -474,6 +540,14 @@ async function awaitAppearance(w: Waiter): Promise<FinalCiRead> {
 }
 
 /**
+ * A cancellation that has not reached the dispatch yet spends no CI: nax starts nothing and reports
+ * the wait as `aborted`, which blocks readiness exactly as a cancelled wait does.
+ */
+function cancelledBeforeStart(target: RunFinalTarget): FinalCiOutcome | undefined {
+  return target.signal?.aborted ? { result: aborted(), started: false } : undefined;
+}
+
+/**
  * `runFinalCi`'s own order (spec): (1) GitHub with no `workflow` is refused with no forge call —
  * GitLab needs none; (2) read the newest final run on the head — a finished run is returned as it
  * is and an unfinished one is waited on, both `started: false`, and a read that exits non-zero is
@@ -481,12 +555,22 @@ async function awaitAppearance(w: Waiter): Promise<FinalCiRead> {
  * dispatched run appears, while GitLab takes the run from the start reply; (5) poll that run until
  * it is classified or the deadline passes. A failed final run is therefore never re-started on the
  * same head: only a head with no run at all is started.
+ *
+ * A cancelled call is checked before the listing, after it, and again immediately before the
+ * dispatch (US-002 AC-20): a signal that is already aborted must neither start a run nor turn the
+ * listing's verdict into a terminal answer.
  */
 async function runFinalCiInner(target: RunFinalTarget): Promise<FinalCiOutcome> {
   const gate = forgeOrRefusal(target);
   if ("refusal" in gate) return { result: gate.refusal, started: false };
   const w: Waiter = { target, forge: gate, deadline: _ciFinalDeps.now() + target.timeoutMs, errors: 0, lastError: "" };
+  const early = cancelledBeforeStart(target);
+  if (early) return early;
   const newest = await readNewest(target, gate);
+  // The listing is the last thing awaited before the dispatch: a cancellation that landed while it
+  // ran stops here, whichever verdict it brought back.
+  const cancelled = cancelledBeforeStart(target);
+  if (cancelled) return cancelled;
   if (newest.kind === "unreadable") return { result: unavailable(newest.detail), started: false };
   if (newest.kind === "run") {
     const read = newest.verdict.pending ? await awaitRun(w, newest.verdict.run) : newestRead(newest, target.head);

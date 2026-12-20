@@ -172,8 +172,9 @@ jobs:
 Do not add `ready_for_review` to the `pull_request` event types. nax marks the PR ready after the
 green final run, so that event would start a second full run.
 
-For GitLab CI, allow API-created pipelines (the source nax uses) and stop merge-request pipelines
-for draft MRs. Keep any project-specific rules after these examples as appropriate:
+For GitLab CI, allow API-created pipelines (the source nax uses), stop merge-request pipelines for
+draft MRs, and stop ordinary push pipelines on feature branches — a push pipeline on the branch runs
+for every intermediate nax push, which is the CI budget this mode exists to save:
 
 ```yaml
 workflow:
@@ -182,8 +183,17 @@ workflow:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TITLE =~ /^Draft:|^\[Draft\]|^\(Draft\)/'
       when: never
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-    - when: always
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - when: never
 ```
+
+These rules create a pipeline only for an API call, a non-draft merge request, and a push to the
+default branch; any other push to a feature branch matches the final `when: never`. Repository-specific
+exceptions — tag pipelines, scheduled runs, a protected release branch — belong **above** that final
+`when: never` as their own `if:` rule, so the rule order stays "what runs, then everything else does
+not". Keep the two `api` and `merge_request_event` rules first: `"api"` is how nax starts the final
+pipeline, and a pushing rule placed above it would start a full pipeline on every intermediate push
+again.
 
 On GitHub, `workflow.ci.dispatchWorkflow` must name the workflow file (for example, `ci.yml`) to
 dispatch. If final mode is enabled without it, nax reports CI unavailable with detail

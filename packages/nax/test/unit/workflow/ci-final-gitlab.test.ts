@@ -350,3 +350,81 @@ describe("runFinalCi (gitlab)", () => {
     expect(out.started).toBe(true);
   });
 });
+
+// B4: exact-head green needs a head, and a pipeline nax follows needs a pipeline id. A reply that
+// names neither is refused rather than read as green, and an id that is not a run id never reaches a
+// request path.
+describe("malformed pipeline replies (gitlab)", () => {
+  test("a pipeline that names no sha is unavailable, never green", async () => {
+    wire(() => listing(pipelineOf({ sha: undefined, status: "success" })));
+    const read = await readFinalCiOnce(TARGET);
+    expect(read.result.outcome).toBe("unavailable");
+    expect(read.result.detail).toContain("no head sha");
+    expect(read.result.detail).toContain(WEB_URL);
+  });
+
+  test("a pipeline whose sha is not a string is unavailable, never green", async () => {
+    wire(() => listing(pipelineOf({ sha: 42, status: "success" })));
+    const read = await readFinalCiOnce(TARGET);
+    expect(read.result.outcome).toBe("unavailable");
+    expect(read.result.detail).toContain("no head sha");
+  });
+
+  test("a listing whose pipeline id is not a positive integer is unavailable and polls nothing", async () => {
+    const { calls } = wire(() => listing(pipelineOf({ id: "9/../../admin", status: "success" })));
+    const out = await runFinalCi(RUN_TARGET);
+    expect(out.result.outcome).toBe("unavailable");
+    expect(out.result.detail).toContain("no valid run id");
+    expect(out.started).toBe(false);
+    expect(calls).toEqual([LISTING_ARGV]);
+  });
+
+  test("a start reply naming a malformed pipeline id is refused and never polled", async () => {
+    const { calls } = wire((cmd) =>
+      callKind(cmd) === "start" ? ok(JSON.stringify({ ...CREATED, id: "9/../../admin" })) : listing(),
+    );
+    const out = await runFinalCi(RUN_TARGET);
+    expect(out.result.outcome).toBe("unavailable");
+    expect(out.result.detail).toContain("no valid run id");
+    expect(calls.some((cmd) => callKind(cmd) === "run")).toBe(false);
+    expect(calls.filter((cmd) => callKind(cmd) === "listing")).toEqual([LISTING_ARGV]);
+  });
+
+  test("a poll that names another pipeline id is rejected, and three of them end the wait", async () => {
+    const { calls } = wire((cmd) => {
+      const kind = callKind(cmd);
+      if (kind === "start") return ok(JSON.stringify(CREATED));
+      if (kind === "run") return ok(JSON.stringify(pipelineOf({ id: 10 })));
+      return listing();
+    });
+    const out = await runFinalCi({ ...RUN_TARGET, ...WAIT_LONG });
+    expect(out.result.outcome).toBe("unavailable");
+    expect(out.result.detail).toContain("run 10");
+    expect(out.result.detail).toContain("9");
+    expect(out.result.detail).toContain(WEB_URL);
+    expect(calls.filter((cmd) => callKind(cmd) === "run")).toEqual([RUN_ARGV, RUN_ARGV, RUN_ARGV]);
+  });
+});
+
+// B6 (US-003 AC-20): a cancellation that precedes the dispatch spends no pipeline and answers aborted.
+describe("cancellation before the start (gitlab)", () => {
+  test("an already-aborted signal starts no pipeline and reads nothing", async () => {
+    const { calls } = wire(() => listing());
+    const out = await runFinalCi({ ...RUN_TARGET, signal: AbortSignal.abort() });
+    expect(out.result).toEqual({ outcome: "pending", detail: "aborted" });
+    expect(out.started).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  test("an abort during the listing starts no pipeline", async () => {
+    const controller = new AbortController();
+    const { calls } = wire(() => {
+      controller.abort();
+      return listing();
+    });
+    const out = await runFinalCi({ ...RUN_TARGET, signal: controller.signal });
+    expect(out.result).toEqual({ outcome: "pending", detail: "aborted" });
+    expect(out.started).toBe(false);
+    expect(calls).toEqual([LISTING_ARGV]);
+  });
+});

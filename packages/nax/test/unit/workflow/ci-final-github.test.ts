@@ -359,3 +359,107 @@ describe("runFinalCi (github)", () => {
     expect(read.result.detail).toContain("mystery");
   });
 });
+
+// B4: exact-head green needs a head, and a run nax follows needs an id. A reply that names neither
+// is refused rather than read as green, and an id that is not a run id never reaches a request path.
+describe("malformed run replies (github)", () => {
+  test("a run that names no head sha is unavailable, never green", async () => {
+    wire(() => listing(runOf({ head_sha: undefined })));
+    const read = await readFinalCiOnce(TARGET);
+    expect(read.result.outcome).toBe("unavailable");
+    expect(read.result.detail).toContain("no head sha");
+    expect(read.result.detail).toContain(RUN_URL);
+  });
+
+  test("a run whose head sha is not a string is unavailable, never green", async () => {
+    wire(() => listing(runOf({ head_sha: 12345 })));
+    const read = await readFinalCiOnce(TARGET);
+    expect(read.result.outcome).toBe("unavailable");
+    expect(read.result.detail).toContain("no head sha");
+  });
+
+  test("a listing whose run id is not a positive integer is unavailable and polls nothing", async () => {
+    const { calls } = wire(() => listing(runOf({ id: "77; rm -rf /" })));
+    const out = await runFinalCi(RUN_TARGET);
+    expect(out.result.outcome).toBe("unavailable");
+    expect(out.result.detail).toContain("no valid run id");
+    expect(out.started).toBe(false);
+    expect(calls).toEqual([LISTING_ARGV]);
+  });
+
+  test("a listing with no run id at all is unavailable", async () => {
+    wire(() => listing(runOf({ id: undefined })));
+    const read = await readFinalCiOnce(TARGET);
+    expect(read.result.outcome).toBe("unavailable");
+    expect(read.result.detail).toContain("no valid run id");
+  });
+
+  test("a run counter other than a positive integer is not a run id", async () => {
+    wire(() => listing(runOf({ id: 0 })));
+    const read = await readFinalCiOnce(TARGET);
+    expect(read.result.outcome).toBe("unavailable");
+    expect(read.result.detail).toContain("no valid run id");
+  });
+
+  test("a poll that names a different run id is rejected, and three of them end the wait", async () => {
+    const { calls } = wire((cmd) =>
+      callKind(cmd) === "run" ? ok(JSON.stringify(runOf({ id: 78, ...IN_PROGRESS }))) : listing(runOf(IN_PROGRESS)),
+    );
+    const out = await runFinalCi({ ...TARGET, ...WAIT_LONG });
+    expect(out.result.outcome).toBe("unavailable");
+    expect(out.result.detail).toContain("run 78");
+    expect(out.result.detail).toContain("77");
+    expect(out.result.detail).toContain(RUN_URL);
+    // The poll asked for the run the listing named, never for the id the reply claimed.
+    expect(calls.filter((cmd) => callKind(cmd) === "run")).toEqual([RUN_ARGV, RUN_ARGV, RUN_ARGV]);
+  });
+
+  test("a poll reply with a malformed id is unreadable, not a verdict", async () => {
+    let reads = 0;
+    const { calls } = wire((cmd) => {
+      if (callKind(cmd) !== "run") return listing(runOf(IN_PROGRESS));
+      reads += 1;
+      return reads <= 2 ? ok(JSON.stringify(runOf({ id: "../other" }))) : ok(JSON.stringify(runOf()));
+    });
+    const out = await runFinalCi({ ...TARGET, ...WAIT_LONG });
+    expect(out.result.outcome).toBe("green");
+    expect(reads).toBe(3);
+    expect(calls.every((cmd) => callKind(cmd) !== "run" || cmd.join(" ") === RUN_ARGV.join(" "))).toBe(true);
+  });
+});
+
+// B6 (US-002 AC-20): a cancellation that precedes the dispatch spends no CI and answers aborted.
+describe("cancellation before the dispatch (github)", () => {
+  test("an already-aborted signal starts no run and reads nothing", async () => {
+    const { calls } = wire((cmd) => (callKind(cmd) === "dispatch" ? ok("") : listing()));
+    const out = await runFinalCi({ ...RUN_TARGET, signal: AbortSignal.abort() });
+    expect(out.result).toEqual({ outcome: "pending", detail: "aborted" });
+    expect(out.started).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  test("an abort during the listing dispatches nothing, even when the head has no run", async () => {
+    const controller = new AbortController();
+    const { calls } = wire((cmd) => {
+      const kind = callKind(cmd);
+      if (kind === "dispatch") return ok("");
+      controller.abort();
+      return listing();
+    });
+    const out = await runFinalCi({ ...RUN_TARGET, signal: controller.signal });
+    expect(out.result).toEqual({ outcome: "pending", detail: "aborted" });
+    expect(out.started).toBe(false);
+    expect(calls).toEqual([LISTING_ARGV]);
+  });
+
+  test("an abort during the listing is aborted, not the terminal verdict it brought back", async () => {
+    const controller = new AbortController();
+    wire(() => {
+      controller.abort();
+      return listing(runOf());
+    });
+    const out = await runFinalCi({ ...RUN_TARGET, signal: controller.signal });
+    expect(out.result).toEqual({ outcome: "pending", detail: "aborted" });
+    expect(out.started).toBe(false);
+  });
+});

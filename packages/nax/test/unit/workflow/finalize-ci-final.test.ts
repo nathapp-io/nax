@@ -8,16 +8,18 @@
  * node (AC-15, AC-18).
  */
 import { afterEach, describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import {
   assertDefined,
   makeAdviceDecision,
   makeFeatureContext,
   makeFeatureMachineHarness,
+  withTempDir,
   withWarnSpy,
 } from "@test/helpers";
 import type { Advisor } from "@/advisor";
 import type { OpenOrPromoteArgs } from "@/finish/pr/open";
-import type { FailedCheck, ForgeDeps, PrRef } from "@/forge";
+import type { FailedCheck, ForgeDeps, ForgeRunResult, PrRef } from "@/forge";
 import { ciReason } from "@/workflow/approval";
 import type { FeatureLimits } from "@/workflow/branch-fix-rounds";
 import { _ciFailuresDeps, readCiFailuresFor } from "@/workflow/ci-failures";
@@ -47,9 +49,15 @@ afterEach(() => {
 
 const PR_URL = "https://github.com/o/r/pull/7";
 const HEAD = "0123456789abcdef0123456789abcdef01234567";
+/** The head another push leaves on the PR: the final run tested `HEAD`, not this. */
+const OTHER_HEAD = "fedcba9876543210fedcba9876543210fedcba98";
+/** The PR head read that fails: the forge CLI refuses it, so no head is known. */
+const UNREADABLE_HEAD = "!unreadable";
 const RUN_URL = "https://github.com/o/r/actions/runs/77";
 const RUN: FinalCiRun = { id: "77", url: RUN_URL };
 const FINAL_RUN: CiFinalRecord = { workflow: "ci.yml", run: { id: "9", url: RUN_URL } };
+/** The real draft opener, kept before a `wire()` replaces it: B3's test runs the opener itself. */
+const REAL_OPEN_DRAFT = _featureDeps.openDraftFinishPr;
 
 const GREEN_RUN: FinalCiOutcome = {
   result: { outcome: "green", detail: `final CI run passed: ${RUN_URL}` },
@@ -80,6 +88,33 @@ interface WireOpts {
   readonly waitOutcome?: CiWaitResult;
   readonly timeouts?: { readonly ciWaitMs: number; readonly ciPollMs: number };
   readonly commentThrows?: boolean;
+  /** The sha `git rev-parse HEAD` answers. Default `HEAD`. */
+  readonly head?: string;
+  /** What the live PR head read answers: a sha, or `UNREADABLE_HEAD` for a forge refusal. */
+  readonly prHead?: string;
+  /** True when the branch already has an open PR, so the draft opener names no URL (B3). */
+  readonly existingDraft?: boolean;
+  /** The project directory the publish runs against. Default `"/project"`. */
+  readonly projectDir?: string;
+  /** True when the ledger commit throws, leaving the rulings it wrote off the branch (B5). */
+  readonly ledgerFails?: boolean;
+}
+
+/**
+ * What `gh pr view` answers: the live PR head for a head read (`readPrHeadSha`), the PR's URL for
+ * the branch read that resolves an already-open draft. A refused head read is exit 1, so the head
+ * is unknown rather than invented.
+ */
+function prView(cmd: string[], prHead: string): ForgeRunResult {
+  if (prHead === UNREADABLE_HEAD) {
+    return { exitCode: 1, stdout: "", stderr: "gh: HTTP 403: Resource not accessible by integration" };
+  }
+  const fields = cmd.at(-1) ?? "";
+  return {
+    exitCode: 0,
+    stdout: JSON.stringify(fields === "headRefOid" ? { headRefOid: prHead } : { url: PR_URL }),
+    stderr: "",
+  };
 }
 
 /** A publish with every seam stubbed: the forge, git, the advisor and both CI paths. */
@@ -89,16 +124,22 @@ function wire(opts: WireOpts = {}) {
   const comments: { ref: PrRef; body: string }[] = [];
   const promote: { keepDraft?: boolean }[] = [];
   const asked: string[] = [];
+  const head = opts.head ?? HEAD;
+  const prHead = opts.prHead ?? head;
   _workflowDeps.git = async (args) =>
     args[0] === "rev-parse" && args[1] === "HEAD"
-      ? { exitCode: 0, stdout: HEAD, stderr: "" }
+      ? { exitCode: 0, stdout: head, stderr: "" }
       : { exitCode: 0, stdout: "", stderr: "" };
   _workflowDeps.readTrustedDecisions = async () => [];
   _workflowDeps.resolveFeatureSpec = async () => ({ specSource: null });
   _featureDeps.detectForge = async () => "github";
-  _featureDeps.commitLedger = async () => false;
+  _featureDeps.commitLedger = async () => {
+    if (opts.ledgerFails === true) throw new Error("git: Unable to create index.lock");
+    return false;
+  };
   _featureDeps.commitAndPush = async () => ({ committed: false, pushed: true });
-  _featureDeps.openDraftFinishPr = async () => ({ url: PR_URL });
+  // B3: an existing draft PR is what the real opener reports with `null` — its PR is resolved by branch.
+  _featureDeps.openDraftFinishPr = opts.existingDraft === true ? REAL_OPEN_DRAFT : async () => ({ url: PR_URL });
   type Kept = { status: "draft"; url: string };
   type Ready = { status: "promoted"; url: string };
   async function promotePr(args: OpenOrPromoteArgs & { keepDraft: true }, deps: ForgeDeps): Promise<Kept>;
@@ -114,6 +155,10 @@ function wire(opts: WireOpts = {}) {
     run: async (cmd) => {
       if (cmd[0] === "git" && cmd[1] === "remote" && cmd[2] === "get-url") {
         return { exitCode: 0, stdout: "git@github.com:o/r.git\n", stderr: "" };
+      }
+      if (cmd[0] === "gh" && cmd[1] === "pr" && cmd[2] === "view") return prView(cmd, prHead);
+      if (cmd[0] === "gh" && cmd[1] === "pr" && cmd[2] === "list") {
+        return { exitCode: 0, stdout: JSON.stringify(opts.existingDraft === true ? [{ number: 7 }] : []), stderr: "" };
       }
       return { exitCode: 1, stdout: "", stderr: "unexpected forge call" };
     },
@@ -132,7 +177,7 @@ function wire(opts: WireOpts = {}) {
     comments.push({ ref, body });
     return { id: "1" };
   };
-  const base = makeFeatureContext({ projectDir: "/project", branch: "feat/x" });
+  const base = makeFeatureContext({ projectDir: opts.projectDir ?? "/project", branch: "feat/x" });
   const fc: FeatureContext = {
     ...base,
     workflow: {
@@ -287,6 +332,72 @@ describe("publish in final CI mode (US-004)", () => {
     const w = wire({ timeouts: { ciWaitMs: 1234, ciPollMs: 56 } });
     await publish(w.fc, w.input);
     expect(w.finalCalls[0]).toMatchObject({ timeoutMs: 1234, pollMs: 56 });
+  });
+
+  // B2: the run was started on the pushed HEAD, but the PR is promoted by branch. Another push
+  // during the final CI wait moves the PR off that HEAD, so a green run is refused for it.
+  test("B2: a PR head that moved during the final CI wait keeps the PR a draft", async () => {
+    const w = wire({ prHead: OTHER_HEAD });
+    const out = await publish(w.fc, w.input);
+    expect(out.outcome).toBe("draft");
+    expect(out.ci).toBe("unavailable");
+    expect(out.ciDetail).toContain(OTHER_HEAD.slice(0, 12));
+    expect(out.ciDetail).toContain(HEAD.slice(0, 12));
+    expect(w.promote).toEqual([{ keepDraft: true }]);
+  });
+
+  test("B2: a PR head that cannot be read after a green final run keeps the PR a draft", async () => {
+    const w = wire({ prHead: UNREADABLE_HEAD });
+    const out = await publish(w.fc, w.input);
+    expect(out.outcome).toBe("draft");
+    expect(out.ci).toBe("unavailable");
+    expect(out.ciDetail).toContain("could not be read");
+    expect(w.promote).toEqual([{ keepDraft: true }]);
+  });
+
+  // B2 does not touch a head the PR still holds: the same read answers HEAD and the run promotes.
+  test("B2: a PR head that still holds the tested HEAD promotes as before", async () => {
+    const w = wire();
+    const out = await publish(w.fc, w.input);
+    expect(out.outcome).toBe("ready");
+    expect(w.promote).toEqual([{ keepDraft: false }]);
+  });
+
+  // B3: the normal second publish — a CI repair pushed a new head onto a PR that is already open.
+  // `openDraftFinishPr` opens nothing for a branch that has a PR and names no URL; the PR is then
+  // resolved by branch, so the repaired head gets its own final run instead of "no URL".
+  test("B3: a repair push's second publish gets its final run on the PR that is already open", async () => {
+    const failed = wire({ existingDraft: true, finalOutcome: FAILED_RUN });
+    const first = await publish(failed.fc, failed.input);
+    expect(first.outcome).toBe("draft");
+    expect(first.ci).toBe("failed");
+    expect(failed.finalCalls).toHaveLength(1);
+    expect(failed.finalCalls[0]?.head).toBe(HEAD);
+
+    const repaired = wire({ existingDraft: true, head: OTHER_HEAD });
+    const second = await publish(repaired.fc, repaired.input);
+    expect(repaired.finalCalls).toHaveLength(1);
+    expect(repaired.finalCalls[0]?.head).toBe(OTHER_HEAD);
+    expect(repaired.finalCalls[0]?.ref).toEqual(failed.finalCalls[0]?.ref);
+    expect(second.outcome).toBe("ready");
+    expect(second.ciFinal).toEqual({ workflow: "ci.yml", run: RUN });
+  });
+
+  // B5: the advisor approved, but the ledger commit failed and the branch is missing rulings, so the
+  // PR is already a draft on its own reasons. CI is not the last blocker: it is deferred, not started.
+  test("B5: a failed ledger commit with missing rulings defers CI and starts no final run", async () => {
+    await withTempDir(async (dir) => {
+      await Bun.write(join(dir, ".nax", "features", "f", "decisions.jsonl"), '{"decisionId":"D-1"}\n');
+      const w = wire({ ledgerFails: true, projectDir: dir });
+      const out = await publish(w.fc, w.input);
+      expect(out.outcome).toBe("draft");
+      expect(out.ci).toBe("deferred");
+      const reason = ciReason("deferred");
+      assertDefined(reason, "the deferred CI reason");
+      expect(out.reasons).toContain(reason);
+      expect(w.finalCalls).toEqual([]);
+      expect(w.waitCalls).toEqual([]);
+    });
   });
 });
 
