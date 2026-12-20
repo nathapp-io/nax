@@ -35,7 +35,10 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-/** Returns clamped answers, or undefined when any field is missing or not a finite number. */
+/**
+ * Returns clamped answers. A missing bool answer defaults to 0; undefined when
+ * difficulty is missing or any present field is not a finite number.
+ */
 export function clampAnswers(raw: Record<string, unknown>): StoryAnswers | undefined {
   const num = (k: string): number | undefined => {
     const v = raw[k];
@@ -45,7 +48,7 @@ export function clampAnswers(raw: Record<string, unknown>): StoryAnswers | undef
   if (difficulty === undefined) return undefined;
   const bools: Partial<Record<(typeof BOOL_KEYS)[number], number>> = {};
   for (const key of BOOL_KEYS) {
-    const v = num(key);
+    const v = raw[key] === undefined ? 0 : num(key);
     if (v === undefined) return undefined;
     bools[key] = clamp(v, 0, 1);
   }

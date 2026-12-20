@@ -45,7 +45,11 @@ describe("clampAnswers", () => {
     expect(out?.new_subsystem).toBe(1);
     expect(raw.difficulty).toBe(7);
   });
-  test("undefined when a field is missing or non-numeric", () => {
+  test("a missing bool answer defaults to 0", () => {
+    const { security_critical: _omit, ...rest } = base;
+    expect(clampAnswers({ ...rest, difficulty: 2 })).toEqual({ ...base, difficulty: 2 });
+  });
+  test("undefined when difficulty is missing or a bool is non-numeric", () => {
     expect(clampAnswers({ ...base, difficulty: undefined })).toBeUndefined();
     expect(clampAnswers({ ...base, novel_algorithm: Number.NaN })).toBeUndefined();
   });
