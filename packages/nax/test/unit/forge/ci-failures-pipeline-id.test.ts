@@ -7,6 +7,7 @@
  * No test touches a real forge: every call goes through a fake `ForgeDeps`.
  */
 import { describe, expect, test } from "bun:test";
+import { NaxError } from "@/errors";
 import type { ForgeDeps, PrRef } from "@/forge";
 import { readFailedChecks } from "@/forge";
 
@@ -132,6 +133,22 @@ describe("readFailedChecks on a named GitLab pipeline", () => {
     const { deps } = forgeFixture(replies);
     const checks = await readFailedChecks(gl, HEAD, deps, "/repo", { pipelineId: "9" });
     expect(checks.map((check) => check.name)).toEqual(["job 1", "job 2", "job 3", "job 4", "job 5"]);
+  });
+
+  test.each([
+    ["a path traversal", "9/../../other"],
+    ["a query string", "9?scope[]=success"],
+    ["a fragment", "9#x"],
+    ["an empty id", ""],
+    ["a non-numeric id", "nine"],
+  ])("AC-11: refuses %s as a pipeline id, with no forge call", async (_case, pipelineId) => {
+    // The id is interpolated into the API path: a value the API never reports must not reach a request.
+    const { deps, calls } = forgeFixture({ [GL_PIPELINE_JOBS]: ok([]) });
+    const promise = readFailedChecks(gl, HEAD, deps, "/repo", { pipelineId });
+    await expect(promise).rejects.toBeInstanceOf(NaxError);
+    await expect(promise).rejects.toMatchObject({ code: "FORGE_CI_READ_FAILED", context: { stage: "forge" } });
+    await expect(promise).rejects.toThrow("Invalid GitLab pipeline id");
+    expect(calls).toHaveLength(0);
   });
 
   test("without a pipelineId the merge request's pipelines are still listed first", async () => {

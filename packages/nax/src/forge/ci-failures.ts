@@ -475,6 +475,25 @@ interface GitlabPipelineTarget {
 }
 
 /**
+ * The id a GitLab pipeline endpoint accepts: the decimal id the API itself reports. The id goes
+ * into the request path, so any other value — a `../` segment, `?` or `#` — would redirect the
+ * authenticated call instead of naming one pipeline.
+ */
+const GITLAB_PIPELINE_ID = /^\d+$/;
+
+/** The pipeline a caller named by id, refused before any forge call when that id is not a pipeline id. */
+function namedPipelineTarget(pipelineId: string, context: CiReadContext): GitlabPipelineTarget {
+  if (!GITLAB_PIPELINE_ID.test(pipelineId)) {
+    throw new NaxError(`[forge] Invalid GitLab pipeline id: ${pipelineId}`, "FORGE_CI_READ_FAILED", {
+      stage: "forge",
+      ...context,
+      pipelineId,
+    });
+  }
+  return { id: pipelineId, siblings: [] };
+}
+
+/**
  * The pipeline a GitLab read reports the failed jobs of.
  *
  * Without a `pipelineId` the merge request's pipelines are read first, and the
@@ -490,8 +509,8 @@ async function gitlabPipelineTarget(
   cwd: string,
   pipelineId: string | undefined,
 ): Promise<GitlabPipelineTarget | null> {
-  if (pipelineId !== undefined) return { id: pipelineId, siblings: [] };
   const context = { ref, headSha };
+  if (pipelineId !== undefined) return namedPipelineTarget(pipelineId, context);
   const project = encodeProjectPath(ref.repo);
   const pipelinesReply = await readCiListing(
     ["glab", "api", "--hostname", ref.host, `projects/${project}/merge_requests/${ref.number}/pipelines?per_page=20`],
