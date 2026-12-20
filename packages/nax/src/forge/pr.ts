@@ -26,6 +26,49 @@ export function viewArgv(forge: ForgeKind, branch: string, githubFields: string)
     : ["glab", "mr", "view", branch, "--output", "json"];
 }
 
+/** The field `gh pr view` reports the head sha in; `readPrHeadSha` asks for it alone. */
+const GITHUB_HEAD_FIELD = "headRefOid";
+/** GitLab's MR object carries its head sha as `sha`, the field `readPrInfo` reads too. */
+const GITLAB_HEAD_FIELD = "sha";
+
+/** A parsed JSON object: the only shape a `view` answer's head can be read from. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The head sha a forge's `view` answer carries, when it carries one. */
+function headOf(forge: ForgeKind, fields: Record<string, unknown>): string | undefined {
+  const value = fields[forge === "github" ? GITHUB_HEAD_FIELD : GITLAB_HEAD_FIELD];
+  return typeof value === "string" ? value : undefined;
+}
+
+/**
+ * The PR/MR's head sha as the forge reports it now, read with the same view command a `view` of the
+ * PR's state uses. `undefined` on a non-zero exit, an unusable answer or no sha at all — never a
+ * guess: a caller about to release a head it has not checked must read an unknown head as a hold.
+ *
+ * It lives in the forge layer because every layer above reads the head the same way — `nax workflow
+ * promote` before its checks and again before the ready write, and a final-mode publish before
+ * promoting the draft PR its CI just passed.
+ */
+export async function readPrHeadSha(
+  forge: ForgeKind,
+  prRef: string,
+  deps: ForgeDeps,
+  cwd: string,
+): Promise<string | undefined> {
+  try {
+    const result = await deps.run(viewArgv(forge, prRef, GITHUB_HEAD_FIELD), { cwd });
+    if (result.exitCode !== 0) return undefined;
+    const out = result.stdout.trim();
+    const parsed: unknown = out === "" ? undefined : JSON.parse(out);
+    return isRecord(parsed) ? headOf(forge, parsed) : undefined;
+  } catch {
+    // An unreadable or unparseable answer is an unknown head, exactly as a missing one is.
+    return undefined;
+  }
+}
+
 /**
  * The argv that lists a branch's open PRs/MRs. GitHub names the repository explicitly when the caller
  * supplies one: the CLI otherwise resolves it from its own environment — `GH_REPO`, else the working

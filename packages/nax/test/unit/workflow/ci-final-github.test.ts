@@ -414,6 +414,40 @@ describe("malformed run replies (github)", () => {
     expect(calls.filter((cmd) => callKind(cmd) === "run")).toEqual([RUN_ARGV, RUN_ARGV, RUN_ARGV]);
   });
 
+  // B4: the poll asked for run 77, and a reply that omits its id (or sends null) is no proof it is
+  // run 77 — so it is unreadable, never the green it claims to be.
+  test.each([
+    ["missing", undefined],
+    ["null", null],
+  ])("a poll whose id is %s is unreadable, never green", async (_case, id) => {
+    let reads = 0;
+    const { calls } = wire((cmd) => {
+      if (callKind(cmd) !== "run") return listing(runOf(IN_PROGRESS));
+      reads += 1;
+      return reads <= 2
+        ? ok(JSON.stringify(runOf({ id, status: "completed", conclusion: "success" })))
+        : ok(JSON.stringify(runOf()));
+    });
+    const out = await runFinalCi({ ...TARGET, ...WAIT_LONG });
+    expect(out.result.outcome).toBe("green");
+    expect(reads).toBe(3);
+    expect(calls.filter((cmd) => callKind(cmd) === "run")).toEqual([RUN_ARGV, RUN_ARGV, RUN_ARGV]);
+  });
+
+  test.each([
+    ["missing", undefined],
+    ["null", null],
+  ])("three polls whose id is %s end the wait unavailable, naming the polled run", async (_case, id) => {
+    wire((cmd) =>
+      callKind(cmd) === "run"
+        ? ok(JSON.stringify(runOf({ id, status: "completed", conclusion: "success" })))
+        : listing(runOf(IN_PROGRESS)),
+    );
+    const out = await runFinalCi({ ...TARGET, ...WAIT_LONG });
+    expect(out.result.outcome).toBe("unavailable");
+    expect(out.result.detail).toContain("no valid run id");
+  });
+
   test("a poll reply with a malformed id is unreadable, not a verdict", async () => {
     let reads = 0;
     const { calls } = wire((cmd) => {
@@ -457,6 +491,36 @@ describe("cancellation before the dispatch (github)", () => {
     wire(() => {
       controller.abort();
       return listing(runOf());
+    });
+    const out = await runFinalCi({ ...RUN_TARGET, signal: controller.signal });
+    expect(out.result).toEqual({ outcome: "pending", detail: "aborted" });
+    expect(out.started).toBe(false);
+  });
+
+  // B6: a cancellation that lands while the dispatch itself is awaited is checked as soon as it
+  // resolves, so neither a dispatched run nor a refused dispatch is turned into a verdict.
+  test("an abort during a successful dispatch is aborted and reports the run as started", async () => {
+    const controller = new AbortController();
+    wire((cmd) => {
+      if (callKind(cmd) === "dispatch") {
+        controller.abort();
+        return ok("");
+      }
+      return listing();
+    });
+    const out = await runFinalCi({ ...RUN_TARGET, signal: controller.signal });
+    expect(out.result).toEqual({ outcome: "pending", detail: "aborted" });
+    expect(out.started).toBe(true);
+  });
+
+  test("an abort during a refused dispatch is aborted, not unavailable", async () => {
+    const controller = new AbortController();
+    wire((cmd) => {
+      if (callKind(cmd) === "dispatch") {
+        controller.abort();
+        return failed("gh: workflow does not have a workflow_dispatch trigger");
+      }
+      return listing();
     });
     const out = await runFinalCi({ ...RUN_TARGET, signal: controller.signal });
     expect(out.result).toEqual({ outcome: "pending", detail: "aborted" });

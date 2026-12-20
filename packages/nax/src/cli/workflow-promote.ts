@@ -37,6 +37,7 @@ import {
   type ForgeRunResult,
   type PrRef,
   prNumberFromUrl,
+  readPrHeadSha,
   resolvePrRef,
 } from "@/forge";
 import { validateFeatureName } from "@/utils/feature-name";
@@ -52,7 +53,7 @@ import {
   sidecarFileName,
   writeSidecar,
 } from "../workflow/decisions-sidecar";
-import { readPrHeadSha, readPrState } from "../workflow/pr-state";
+import { readPrState } from "../workflow/pr-state";
 import { commentArgv, editBodyArgv, evidenceComment, markReadyArgv, tickChecklist } from "../workflow/promote";
 import { type PrRulingsReport, readPromoteRulings } from "../workflow/promote-rulings";
 import { type LoadedRun, loadRunVerdict } from "../workflow/run-verdict";

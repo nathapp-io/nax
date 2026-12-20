@@ -92,8 +92,19 @@ interface WireOpts {
   readonly head?: string;
   /** What the live PR head read answers: a sha, or `UNREADABLE_HEAD` for a forge refusal. */
   readonly prHead?: string;
+  /**
+   * Successive answers to the live PR head read, for a push between two reads (B2): the last one
+   * repeats. Takes precedence over `prHead`.
+   */
+  readonly prHeads?: readonly string[];
   /** True when the branch already has an open PR, so the draft opener names no URL (B3). */
   readonly existingDraft?: boolean;
+  /** True when no PR exists and the draft creation fails, so the opener names no URL (B8). */
+  readonly draftCreationFails?: boolean;
+  /** What the branch's PR lookup reports as its `state`, when a case varies it (B8). */
+  readonly branchState?: string;
+  /** True to run the real promote read-and-write path instead of the stub (B2, B8). */
+  readonly realPromote?: boolean;
   /** The project directory the publish runs against. Default `"/project"`. */
   readonly projectDir?: string;
   /** True when the ledger commit throws, leaving the rulings it wrote off the branch (B5). */
@@ -101,20 +112,24 @@ interface WireOpts {
 }
 
 /**
- * What `gh pr view` answers: the live PR head for a head read (`readPrHeadSha`), the PR's URL for
- * the branch read that resolves an already-open draft. A refused head read is exit 1, so the head
- * is unknown rather than invented.
+ * What `gh pr view` answers: the live PR head for a head read (`readPrHeadSha`), the branch PR's
+ * draft state for the real promotion's view, and the PR's URL for the branch read that resolves an
+ * already-open draft. A refused head read is exit 1, so the head is unknown rather than invented.
  */
-function prView(cmd: string[], prHead: string): ForgeRunResult {
-  if (prHead === UNREADABLE_HEAD) {
-    return { exitCode: 1, stdout: "", stderr: "gh: HTTP 403: Resource not accessible by integration" };
-  }
+function prView(cmd: string[], nextHead: () => string, branchState: string | undefined): ForgeRunResult {
   const fields = cmd.at(-1) ?? "";
-  return {
-    exitCode: 0,
-    stdout: JSON.stringify(fields === "headRefOid" ? { headRefOid: prHead } : { url: PR_URL }),
-    stderr: "",
-  };
+  if (fields === "headRefOid") {
+    const prHead = nextHead();
+    if (prHead === UNREADABLE_HEAD) {
+      return { exitCode: 1, stdout: "", stderr: "gh: HTTP 403: Resource not accessible by integration" };
+    }
+    return { exitCode: 0, stdout: JSON.stringify({ headRefOid: prHead }), stderr: "" };
+  }
+  if (fields === "isDraft,url,state") {
+    return { exitCode: 0, stdout: JSON.stringify({ isDraft: true, url: PR_URL, state: "OPEN" }), stderr: "" };
+  }
+  const state = branchState === undefined ? {} : { state: branchState };
+  return { exitCode: 0, stdout: JSON.stringify({ url: PR_URL, ...state }), stderr: "" };
 }
 
 /** A publish with every seam stubbed: the forge, git, the advisor and both CI paths. */
@@ -123,9 +138,16 @@ function wire(opts: WireOpts = {}) {
   const waitCalls: Parameters<typeof _featureDeps.waitForChecks>[2][] = [];
   const comments: { ref: PrRef; body: string }[] = [];
   const promote: { keepDraft?: boolean }[] = [];
+  const forgeCalls: string[][] = [];
   const asked: string[] = [];
   const head = opts.head ?? HEAD;
-  const prHead = opts.prHead ?? head;
+  const heads = opts.prHeads ?? [opts.prHead ?? head];
+  let headIndex = 0;
+  const nextHead = (): string => {
+    const value = heads[Math.min(headIndex, heads.length - 1)] ?? head;
+    headIndex += 1;
+    return value;
+  };
   _workflowDeps.git = async (args) =>
     args[0] === "rev-parse" && args[1] === "HEAD"
       ? { exitCode: 0, stdout: head, stderr: "" }
@@ -139,7 +161,9 @@ function wire(opts: WireOpts = {}) {
   };
   _featureDeps.commitAndPush = async () => ({ committed: false, pushed: true });
   // B3: an existing draft PR is what the real opener reports with `null` — its PR is resolved by branch.
-  _featureDeps.openDraftFinishPr = opts.existingDraft === true ? REAL_OPEN_DRAFT : async () => ({ url: PR_URL });
+  // B8: a draft creation that failed is the same `null`, with no PR on the branch at all.
+  const realOpener = opts.existingDraft === true || opts.draftCreationFails === true;
+  _featureDeps.openDraftFinishPr = realOpener ? REAL_OPEN_DRAFT : async () => ({ url: PR_URL });
   type Kept = { status: "draft"; url: string };
   type Ready = { status: "promoted"; url: string };
   async function promotePr(args: OpenOrPromoteArgs & { keepDraft: true }, deps: ForgeDeps): Promise<Kept>;
@@ -149,16 +173,21 @@ function wire(opts: WireOpts = {}) {
     promote.push({ keepDraft: args.keepDraft });
     return args.keepDraft === true ? { status: "draft", url: PR_URL } : { status: "promoted", url: PR_URL };
   }
-  _featureDeps.openOrPromotePr = promotePr;
+  if (opts.realPromote !== true) _featureDeps.openOrPromotePr = promotePr;
   _featureDeps.forge = {
     explicitKind: async () => "github",
     run: async (cmd) => {
+      forgeCalls.push(cmd);
       if (cmd[0] === "git" && cmd[1] === "remote" && cmd[2] === "get-url") {
         return { exitCode: 0, stdout: "git@github.com:o/r.git\n", stderr: "" };
       }
-      if (cmd[0] === "gh" && cmd[1] === "pr" && cmd[2] === "view") return prView(cmd, prHead);
+      if (cmd[0] === "gh" && cmd[1] === "pr" && cmd[2] === "view") return prView(cmd, nextHead, opts.branchState);
       if (cmd[0] === "gh" && cmd[1] === "pr" && cmd[2] === "list") {
         return { exitCode: 0, stdout: JSON.stringify(opts.existingDraft === true ? [{ number: 7 }] : []), stderr: "" };
+      }
+      // The real promotion's two writes: the ready flip and the body edit it performs after it.
+      if (cmd[0] === "gh" && cmd[1] === "pr" && (cmd[2] === "ready" || cmd[2] === "edit")) {
+        return { exitCode: 0, stdout: "", stderr: "" };
       }
       return { exitCode: 1, stdout: "", stderr: "unexpected forge call" };
     },
@@ -214,7 +243,7 @@ function wire(opts: WireOpts = {}) {
     preflight: null,
     advisor,
   };
-  return { fc, input, finalCalls, waitCalls, comments, promote, asked };
+  return { fc, input, finalCalls, waitCalls, comments, promote, forgeCalls, asked };
 }
 
 describe("publish in final CI mode (US-004)", () => {
@@ -382,6 +411,45 @@ describe("publish in final CI mode (US-004)", () => {
     expect(second.outcome).toBe("ready");
     expect(second.ciFinal).toEqual({ workflow: "ci.yml", run: RUN });
   });
+
+  // B2: the post-CI head check passed, then a push moved the PR before the promotion's own head read.
+  // `openOrPromotePr` promotes by branch, so the tested sha rides into it and the ready write is
+  // refused for the moved head: the PR stays a draft and no `gh pr ready` runs.
+  test("B2: a push after the post-CI head check never marks the PR ready", async () => {
+    const w = wire({ realPromote: true, prHeads: [HEAD, OTHER_HEAD] });
+    const out = await publish(w.fc, w.input);
+    expect(out.outcome).toBe("draft");
+    expect(out.ci).toBe("green");
+    const reasons = out.reasons.join(" ");
+    expect(reasons).toContain(OTHER_HEAD.slice(0, 12));
+    expect(reasons).toContain(HEAD.slice(0, 12));
+    expect(w.forgeCalls.some((cmd) => cmd[2] === "ready")).toBe(false);
+    expect(w.forgeCalls.some((cmd) => cmd[2] === "edit")).toBe(false);
+  });
+
+  // B2 carries the tested sha into the same promotion: while the PR still holds that head, the real
+  // `openOrPromotePr` promotes exactly as it did before.
+  test("B2: a promotion whose live head is still the tested HEAD marks the PR ready", async () => {
+    const w = wire({ realPromote: true, prHeads: [HEAD, HEAD] });
+    const out = await publish(w.fc, w.input);
+    expect(out.outcome).toBe("ready");
+    expect(w.forgeCalls.some((cmd) => cmd[2] === "ready")).toBe(true);
+  });
+
+  // B8: the draft opener failed and named no URL, and the branch lookup answers a PR the forge has
+  // already closed (or merged). There is no open draft to run final CI for, and nothing to comment on.
+  test.each(["CLOSED", "MERGED"])(
+    "B8: a %s branch lookup after a failed draft creation starts no final CI and posts no comment",
+    async (state) => {
+      const w = wire({ draftCreationFails: true, branchState: state });
+      const out = await publish(w.fc, w.input);
+      expect(out.outcome).toBe("draft");
+      expect(out.ci).toBe("unavailable");
+      expect(out.ciDetail).toContain("no URL");
+      expect(w.finalCalls).toEqual([]);
+      expect(w.comments).toEqual([]);
+    },
+  );
 
   // B5: the advisor approved, but the ledger commit failed and the branch is missing rulings, so the
   // PR is already a draft on its own reasons. CI is not the last blocker: it is deferred, not started.

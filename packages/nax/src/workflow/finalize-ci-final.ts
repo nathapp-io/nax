@@ -11,14 +11,22 @@
  * and the shared `forge` deps — so no test touches a real forge.
  */
 import { errorMessage } from "@nathapp/nax-agent/internal";
-import { extractUrl, type ForgeKind, type PrRef, prNumberFromUrl, resolvePrRef, viewArgv } from "@/forge";
+import { parseView } from "@/finish";
+import {
+  extractUrl,
+  type ForgeKind,
+  type PrRef,
+  prNumberFromUrl,
+  readPrHeadSha,
+  resolvePrRef,
+  viewArgv,
+} from "@/forge";
 import { getSafeLogger } from "@/logger";
 import type { FinalCiOutcome, FinalCiRun, FinalCiTarget } from "./ci-final";
 import type { CiWaitResult } from "./ci-wait";
 import type { FeatureContext } from "./feature-context";
 import { _featureDeps } from "./feature-deps";
 import { readHead } from "./git";
-import { readPrHeadSha } from "./pr-state";
 import type { ApprovalOutcome, CiFinalRecord } from "./types";
 
 /** The run scope, first in every log line's data (the logger convention). */
@@ -45,6 +53,11 @@ export function finalCiMode(fc: FeatureContext): boolean {
 export interface FinalModeCi {
   readonly ci: CiWaitResult;
   readonly ciFinal: CiFinalRecord;
+  /**
+   * B2: the exact head the green run tested. `finishPr` carries it into the promotion, which reads
+   * the live PR head immediately before the ready write and refuses a head that has moved.
+   */
+  readonly testedHead?: string;
 }
 
 /** What a final-mode publish hands the final-run step. */
@@ -92,11 +105,17 @@ async function pushedHead(fc: FeatureContext): Promise<{ readonly head: string }
  * draft this publish is about is that existing PR, and without its URL the repaired head would
  * never get its final run. A forge call that fails, throws or names no URL is `undefined`: the
  * caller reports the missing draft exactly as before.
+ *
+ * B8: the opener also names no URL when the draft creation itself failed, so the branch's PR is
+ * accepted only while the forge reports it open. A closed or merged PR is the branch's history, not
+ * a draft to run CI for: its URL would make the final run and its comment land on a dead PR.
  */
 async function branchPrUrl(fc: FeatureContext, forge: ForgeKind): Promise<string | undefined> {
   try {
     const result = await _featureDeps.forge.run(viewArgv(forge, fc.branch, "url,state"), { cwd: fc.projectDir });
-    return result.exitCode === 0 ? extractUrl(result.stdout) : undefined;
+    if (result.exitCode !== 0) return undefined;
+    if (parseView(result.stdout, forge).closed) return undefined;
+    return extractUrl(result.stdout);
   } catch (err) {
     // A forge CLI that cannot run leaves no URL to resolve, exactly as a failed exit does. The
     // unresolvable draft is reported by the caller's own "the draft PR has no URL".
@@ -216,7 +235,9 @@ async function runOnHead(
   if (moved !== undefined) {
     return { ci: { outcome: "unavailable", detail: moved }, ciFinal: ciFinalOf(workflow, out.run) };
   }
-  return { ci: out.result, ciFinal: ciFinalOf(workflow, out.run) };
+  // B2: a green verdict is accepted for one commit only, and that commit rides into the promotion.
+  const tested = out.result.outcome === "green" ? { testedHead: head.head } : {};
+  return { ci: out.result, ciFinal: ciFinalOf(workflow, out.run), ...tested };
 }
 
 /**

@@ -279,6 +279,8 @@ interface PrParts {
   readonly stories: readonly StorySummary[];
   /** US-004: the final-mode CI identity the outcome carries; absent on a per-push publish. */
   readonly ciFinal?: CiFinalRecord;
+  /** B2: the exact head a green final CI run tested; the promotion is bound to it when present. */
+  readonly testedHead?: string;
 }
 
 /** US-002: the record the final body's open items read: `publish` holds no reasons (`publishStep`
@@ -336,7 +338,15 @@ async function finishPr(
   });
   try {
     const res = await _featureDeps.openOrPromotePr(
-      { ...parts.pr, body: finalBody, committedThisRun: true, keepDraft: !ready },
+      {
+        ...parts.pr,
+        body: finalBody,
+        committedThisRun: true,
+        keepDraft: !ready,
+        // B2: the tested sha rides into the promotion, which re-checks it against the live PR head
+        // immediately before the ready write — `finishPr`'s own check is minutes older by then.
+        ...(parts.testedHead === undefined ? {} : { expectedHeadSha: parts.testedHead }),
+      },
       _featureDeps.forge,
     );
     const url = res.url ?? parts.draftUrl;
@@ -534,6 +544,7 @@ async function prMode(plan: PublishPlan, input: PublishInput): Promise<PublishOu
     stories: input.stories,
     ...(draft?.url ? { draftUrl: draft.url } : {}),
     ...(finalCi ? { ciFinal: finalCi.ciFinal } : {}),
+    ...(finalCi?.testedHead === undefined ? {} : { testedHead: finalCi.testedHead }),
   };
   // Nothing is committed after this: the advisory ruling already rode the ledger commit above.
   return finishPr(fc, parts, ci, reasons, approval);

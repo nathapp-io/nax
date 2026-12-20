@@ -150,13 +150,12 @@ function runIdOf(value: unknown): string | undefined {
 }
 
 /**
- * A run object's id and URL as its forge names them; a partial reply keeps the run a wait knows.
- * `undefined` when the reply names no usable id and none is known: a run nax cannot name is a run
- * nax cannot follow.
+ * A run object's id and URL as its forge names them. The id is the reply's own and nothing else
+ * (B4): a reply that omits it — or sends null — names no run, so a poll is never attributed to the
+ * run it happened to ask about, and a partial reply only keeps the run's URL a wait already knows.
  */
 function runIdentity(object: Record<string, unknown>, urlKey: string, known?: FinalCiRun): FinalCiRun | undefined {
-  const rawId = object.id;
-  const id = rawId === undefined || rawId === null ? known?.id : runIdOf(rawId);
+  const id = runIdOf(object.id);
   if (id === undefined) return undefined;
   const rawUrl = object[urlKey];
   const url = typeof rawUrl === "string" ? rawUrl : "";
@@ -166,11 +165,15 @@ function runIdentity(object: Record<string, unknown>, urlKey: string, known?: Fi
 /** One run's verdict, or the reason a reply whose identity cannot be trusted has none (B4). */
 type RunClass = RunVerdict | { readonly malformed: string };
 
-/** A reply naming no usable run id: nothing in it is trusted, and no path is built from its fields. */
-function malformedIdentity(object: Record<string, unknown>, urlKey: string): RunClass {
+/**
+ * A reply naming no usable run id: nothing in it is trusted, and no path is built from its fields.
+ * A poll names the run it asked about, so the detail says which one went unconfirmed.
+ */
+function malformedIdentity(object: Record<string, unknown>, urlKey: string, known?: FinalCiRun): RunClass {
   const raw = object[urlKey];
   const where = typeof raw === "string" && raw !== "" ? raw : JSON.stringify(object).slice(0, 200);
-  return { malformed: `final CI run reply names no valid run id: ${where}` };
+  const polled = known === undefined ? "" : ` (run ${known.id} was polled)`;
+  return { malformed: `final CI run reply names no valid run id${polled}: ${where}` };
 }
 
 /** A poll reply naming another run is not the run that was polled, so it says nothing about it. */
@@ -220,7 +223,7 @@ function completedVerdict(conclusion: string, run: FinalCiRun): CiWaitResult {
  */
 function classifyGithubRun(object: Record<string, unknown>, head: string, known?: FinalCiRun): RunClass {
   const identity = runIdentity(object, "html_url", known);
-  if (identity === undefined) return malformedIdentity(object, "html_url");
+  if (identity === undefined) return malformedIdentity(object, "html_url", known);
   if (known !== undefined && identity.id !== known.id) return otherRun(identity, known);
   const run = identity;
   const sha = shaOf(object, "head_sha");
@@ -263,7 +266,7 @@ function gitlabStatusVerdict(status: string, run: FinalCiRun): RunVerdict {
 /** One GitLab pipeline, classified: a pipeline on another head — or with no head — is no verdict. */
 function classifyGitlabRun(object: Record<string, unknown>, head: string, known?: FinalCiRun): RunClass {
   const identity = runIdentity(object, "web_url", known);
-  if (identity === undefined) return malformedIdentity(object, "web_url");
+  if (identity === undefined) return malformedIdentity(object, "web_url", known);
   if (known !== undefined && identity.id !== known.id) return otherRun(identity, known);
   const run = identity;
   const sha = shaOf(object, "sha");
@@ -556,9 +559,9 @@ function cancelledBeforeStart(target: RunFinalTarget): FinalCiOutcome | undefine
  * it is classified or the deadline passes. A failed final run is therefore never re-started on the
  * same head: only a head with no run at all is started.
  *
- * A cancelled call is checked before the listing, after it, and again immediately before the
- * dispatch (US-002 AC-20): a signal that is already aborted must neither start a run nor turn the
- * listing's verdict into a terminal answer.
+ * A cancelled call is checked before the listing, after it, immediately before the dispatch, and
+ * again when the dispatch resolves (US-002 AC-20, B6): a signal that is already aborted must
+ * neither start a run nor turn the listing's or the start's answer into a terminal verdict.
  */
 async function runFinalCiInner(target: RunFinalTarget): Promise<FinalCiOutcome> {
   const gate = forgeOrRefusal(target);
@@ -577,6 +580,9 @@ async function runFinalCiInner(target: RunFinalTarget): Promise<FinalCiOutcome> 
     return { ...read, started: false };
   }
   const start = await startRun(w);
+  // B6: a cancellation that lands while the dispatch is awaited wins over its answer, and the answer
+  // still says whether a run was started — a refused dispatch is aborted, not unavailable.
+  if (target.signal?.aborted) return { result: aborted(), started: start.kind === "started" };
   if (start.kind === "refused") {
     return { result: unavailable(`could not start the final CI run: ${start.detail}`), started: false };
   }

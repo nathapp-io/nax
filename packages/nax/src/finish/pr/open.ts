@@ -12,7 +12,7 @@
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import { NaxError } from "@/errors";
 import type { ForgeDeps, ForgeKind } from "@/forge";
-import { baseArgv, extractUrl, hasOpenPr, openPr, viewArgv } from "@/forge";
+import { baseArgv, extractUrl, hasOpenPr, openPr, readPrHeadSha, viewArgv } from "@/forge";
 import { getSafeLogger } from "@/logger";
 
 /** `ForgeDeps` carries no `warn` — this is `updatePrBody`'s own injectable seam, so its
@@ -22,6 +22,9 @@ export const _openDeps = {
     process.emitWarning(message, { detail: JSON.stringify(details) });
   },
 };
+
+/** How much of a head sha a hold message names it by — the same 12 the publish's own hold uses. */
+const SHORT_SHA_LENGTH = 12;
 
 /**
  * Parse `gh pr view --json isDraft,url,state` / `glab mr view --output json` stdout.
@@ -63,6 +66,37 @@ export interface OpenOrPromoteArgs {
    * base: this only ever rides a create argv.
    */
   base?: string;
+  /**
+   * B2 (ci-final-head): the one commit the caller's CI passed on, when the promotion is bound to it.
+   * The PR's live head is read immediately before the ready write and must still be that sha; a head
+   * that moved — or that cannot be read — refuses the promotion instead of releasing it. Absent
+   * leaves the promote exactly as it was.
+   */
+  expectedHeadSha?: string;
+}
+
+/**
+ * B2: the live PR head read right before the ready write, when the caller bound the promotion to a
+ * tested sha. `openOrPromotePr` promotes by branch, so without this a push landing between the
+ * caller's CI verdict and this write would mark a head ready that no run ever tested.
+ */
+async function confirmPromoteHead(args: OpenOrPromoteArgs, deps: ForgeDeps): Promise<void> {
+  const expected = args.expectedHeadSha;
+  if (expected === undefined) return;
+  const live = await readPrHeadSha(args.forge, args.branch, deps, args.workdir);
+  if (live === undefined) {
+    throw new NaxError(
+      `Cannot confirm the PR head of "${args.branch}" before marking it ready`,
+      "FINISH_PR_HEAD_UNREADABLE",
+      { stage: "finish-pr", branch: args.branch },
+    );
+  }
+  if (live === expected) return;
+  throw new NaxError(
+    `PR/MR "${args.branch}" head is ${live.slice(0, SHORT_SHA_LENGTH)} but CI passed on ${expected.slice(0, SHORT_SHA_LENGTH)}`,
+    "FINISH_PR_HEAD_MOVED",
+    { stage: "finish-pr", branch: args.branch, live, expected },
+  );
 }
 
 /**
@@ -162,6 +196,9 @@ export async function openOrPromotePr(
 
   const { isDraft, url } = parsedView;
   if (isDraft) {
+    // B2: the last read before the ready write — a head that moved since the caller's CI verdict
+    // keeps the PR a draft (the throw leaves no write behind at all).
+    await confirmPromoteHead(args, deps);
     const readyCmd =
       args.forge === "github" ? ["gh", "pr", "ready", args.branch] : ["glab", "mr", "update", args.branch, "--ready"];
     const ready = await deps.run(readyCmd, { cwd: args.workdir });

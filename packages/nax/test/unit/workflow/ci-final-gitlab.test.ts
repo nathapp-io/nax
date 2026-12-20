@@ -390,6 +390,45 @@ describe("malformed pipeline replies (gitlab)", () => {
     expect(calls.filter((cmd) => callKind(cmd) === "listing")).toEqual([LISTING_ARGV]);
   });
 
+  // B4: the poll asked for pipeline 9, and a reply that omits its id (or sends null) is no proof it
+  // is pipeline 9 — so it is unreadable, never the green it claims to be.
+  test.each([
+    ["missing", undefined],
+    ["null", null],
+  ])("a poll whose id is %s is unreadable, never green", async (_case, id) => {
+    let reads = 0;
+    const { calls } = wire((cmd) => {
+      const kind = callKind(cmd);
+      if (kind === "start") return ok(JSON.stringify(CREATED));
+      if (kind === "run") {
+        reads += 1;
+        return reads <= 2
+          ? ok(JSON.stringify(pipelineOf({ id, status: "success" })))
+          : ok(JSON.stringify(pipelineOf({ status: "success" })));
+      }
+      return listing();
+    });
+    const out = await runFinalCi({ ...RUN_TARGET, ...WAIT_LONG });
+    expect(out.result.outcome).toBe("green");
+    expect(reads).toBe(3);
+    expect(calls.filter((cmd) => callKind(cmd) === "run")).toEqual([RUN_ARGV, RUN_ARGV, RUN_ARGV]);
+  });
+
+  test.each([
+    ["missing", undefined],
+    ["null", null],
+  ])("three polls whose id is %s end the wait unavailable", async (_case, id) => {
+    wire((cmd) => {
+      const kind = callKind(cmd);
+      if (kind === "start") return ok(JSON.stringify(CREATED));
+      if (kind === "run") return ok(JSON.stringify(pipelineOf({ id, status: "success" })));
+      return listing();
+    });
+    const out = await runFinalCi({ ...RUN_TARGET, ...WAIT_LONG });
+    expect(out.result.outcome).toBe("unavailable");
+    expect(out.result.detail).toContain("no valid run id");
+  });
+
   test("a poll that names another pipeline id is rejected, and three of them end the wait", async () => {
     const { calls } = wire((cmd) => {
       const kind = callKind(cmd);
@@ -426,5 +465,37 @@ describe("cancellation before the start (gitlab)", () => {
     expect(out.result).toEqual({ outcome: "pending", detail: "aborted" });
     expect(out.started).toBe(false);
     expect(calls).toEqual([LISTING_ARGV]);
+  });
+
+  // B6: a cancellation that lands while the start request is awaited is checked as soon as it
+  // resolves, so a finished pipeline's verdict — and a refused start — are neither reported.
+  test("an abort during the start is aborted, not the started pipeline's verdict", async () => {
+    const controller = new AbortController();
+    const { calls } = wire((cmd) => {
+      const kind = callKind(cmd);
+      if (kind === "start") {
+        controller.abort();
+        return ok(JSON.stringify({ ...CREATED, status: "success" }));
+      }
+      return listing();
+    });
+    const out = await runFinalCi({ ...RUN_TARGET, signal: controller.signal });
+    expect(out.result).toEqual({ outcome: "pending", detail: "aborted" });
+    expect(out.started).toBe(true);
+    expect(calls.filter((cmd) => callKind(cmd) === "run")).toEqual([]);
+  });
+
+  test("an abort during a refused start is aborted, not unavailable", async () => {
+    const controller = new AbortController();
+    wire((cmd) => {
+      if (callKind(cmd) === "start") {
+        controller.abort();
+        return failed("glab: HTTP 400: ref not found");
+      }
+      return listing();
+    });
+    const out = await runFinalCi({ ...RUN_TARGET, signal: controller.signal });
+    expect(out.result).toEqual({ outcome: "pending", detail: "aborted" });
+    expect(out.started).toBe(false);
   });
 });
