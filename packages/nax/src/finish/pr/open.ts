@@ -69,8 +69,8 @@ export interface OpenOrPromoteArgs {
   /**
    * B2 (ci-final-head): the one commit the caller's CI passed on, when the promotion is bound to it.
    * The PR's live head is read immediately before the ready write and must still be that sha; a head
-   * that moved — or that cannot be read — refuses the promotion instead of releasing it. Absent
-   * leaves the promote exactly as it was.
+   * that moved — or that cannot be read — refuses the promotion instead of releasing it. If the
+   * existing PR cannot be found, ready creation is refused too. Absent preserves the create fallback.
    */
   expectedHeadSha?: string;
 }
@@ -179,6 +179,13 @@ export async function openOrPromotePr(
 
   const parsedView = view.exitCode === 0 ? parseView(view.stdout, args.forge) : undefined;
   if (!parsedView || parsedView.closed) {
+    if (args.expectedHeadSha !== undefined) {
+      throw new NaxError(
+        `Cannot confirm the existing PR/MR for "${args.branch}" before marking it ready`,
+        "FINISH_PR_HEAD_UNREADABLE",
+        { stage: "finish-pr", branch: args.branch },
+      );
+    }
     const createCmd =
       args.forge === "github"
         ? ["gh", "pr", "create", "--title", args.title, "--body", args.body, "--head", args.branch]

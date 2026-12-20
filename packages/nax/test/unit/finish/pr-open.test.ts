@@ -354,6 +354,23 @@ describe("openOrPromotePr expectedHeadSha (B2)", () => {
   const readyWrites = (calls: string[][]): string[][] =>
     calls.filter((c) => c.includes("ready") || c.includes("--ready"));
 
+  test.each(["github", "gitlab"] as const)(
+    "%s: a disappeared draft or failed lookup cannot fall back to ready creation for a tested head",
+    async (forge) => {
+      for (const state of ["closed", "merged", "lookup-failed"]) {
+        const { deps, calls } = depsFor((cmd) => {
+          if (!cmd.includes("view")) return { exitCode: 0, stdout: "https://x/new-pr" };
+          if (state === "lookup-failed") return { exitCode: 1, stderr: "HTTP 403" };
+          return { exitCode: 0, stdout: JSON.stringify({ state: forge === "github" ? state.toUpperCase() : state }) };
+        });
+        await expect(openOrPromotePr({ ...args, forge, expectedHeadSha: TESTED }, deps)).rejects.toMatchObject({
+          code: "FINISH_PR_HEAD_UNREADABLE",
+        });
+        expect(calls.map((cmd) => cmd[2])).toEqual(["view"]);
+      }
+    },
+  );
+
   test("promotes when the live head is still the tested sha, reading it just before the write", async () => {
     const { deps, calls } = headDeps("github", TESTED);
     await expect(openOrPromotePr({ ...args, expectedHeadSha: TESTED }, deps)).resolves.toEqual({
