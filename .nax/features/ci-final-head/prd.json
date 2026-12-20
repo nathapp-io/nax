@@ -3,7 +3,7 @@
   "feature": "ci-final-head",
   "branchName": "feat/ci-final-head",
   "createdAt": "2026-12-20T03:54:02.329Z",
-  "updatedAt": "2026-12-20T04:36:11.364Z",
+  "updatedAt": "2026-12-20T04:54:51.351Z",
   "userStories": [
     {
       "id": "US-001",
@@ -164,14 +164,17 @@
       "dependencies": [
         "US-002"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Extends the upstream run lifecycle with a second forge's known endpoints and a bounded optional pipeline-specific reader path in two existing modules."
+        "reasoning": "Extends the upstream run lifecycle with a second forge's known endpoints and a bounded optional pipeline-specific reader path in two existing modules.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/workflow/ci-final.ts",
@@ -194,7 +197,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "24157eda4229091107cab4b4bf0e25a605ff7528"
     },
     {
       "id": "US-004",
