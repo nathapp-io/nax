@@ -100,6 +100,11 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
   "workflow.publish":
     'What publishing does after the final gates: "pr" (default) pushes, opens or promotes the PR and waits for CI; "push" pushes and waits for CI but opens no PR (the caller owns the PR); "none" pushes nothing and stays local. Root-only',
   "workflow.prBase": "Branch new pull requests target; unset leaves the forge default branch unchanged",
+  "workflow.ci": "When CI runs, and the workflow a final-mode run dispatches",
+  "workflow.ci.mode":
+    'When CI runs: "per-push" (default) waits for the checks of every push; "final" starts one CI run on the head that is about to be marked ready, so a draft PR spends no CI. A head with no final run reads as deferred and keeps the PR a draft',
+  "workflow.ci.dispatchWorkflow":
+    "GitHub only: the workflow file name or id that final mode dispatches with workflow_dispatch (for example ci.yml); unset leaves a GitHub final run unavailable, and GitLab never needs it",
   "workflow.timeouts": "Timeouts for workflow mode phases",
   "workflow.timeouts.implementMs": "Timeout for the implement phase in milliseconds (default 3600000)",
   "workflow.timeouts.fixMs": "Timeout for each fix phase in milliseconds (default 3600000)",

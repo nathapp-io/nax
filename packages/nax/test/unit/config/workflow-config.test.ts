@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { makeNaxConfig } from "@test/helpers";
 import { FIELD_DESCRIPTIONS } from "@/cli/config-descriptions";
 import {
+  isValidDispatchWorkflow,
   isValidPrBase,
   NaxConfigSchema,
   resolveWorkflowConfig,
@@ -63,6 +64,7 @@ describe("workflow config", () => {
       ciRepairRounds: 1,
       preflight: true,
       publish: "pr",
+      ci: { mode: "per-push" },
       review: { coverageRetries: 3, parallelWithSuite: false },
       itemPublish: { writeGapMs: 1000, retryBackoffMs: 60000, maxRetries: 2, maxWaitMs: 300000 },
       interruptRetry: { maxAttempts: 1, budgetMultiplier: 0.5 },
@@ -200,6 +202,42 @@ describe("workflow.itemPublish", () => {
       "workflow.itemPublish.maxRetries",
       "workflow.itemPublish.maxWaitMs",
     ]) {
+      expect(FIELD_DESCRIPTIONS[key]).toBeString();
+      expect(FIELD_DESCRIPTIONS[key].trim().length).toBeGreaterThan(0);
+    }
+  });
+});
+
+// US-001 (ci-final-head): the opt-in final-head CI mode, and the GitHub workflow a final run
+// dispatches. `per-push` is the default, so nothing changes unless a repository opts in.
+describe("workflow.ci", () => {
+  test("AC-1: an absent block parses to per-push and no dispatch workflow", () => {
+    expect(NaxConfigSchema.parse({}).workflow.ci).toEqual({ mode: "per-push" });
+  });
+
+  test("AC-2: a final-mode block keeps its dispatch workflow", () => {
+    const parsed = NaxConfigSchema.parse({ workflow: { ci: { mode: "final", dispatchWorkflow: "ci.yml" } } });
+    expect(parsed.workflow.ci).toEqual({ mode: "final", dispatchWorkflow: "ci.yml" });
+  });
+
+  test("AC-3: an unknown ci mode fails validation", () => {
+    expect(NaxConfigSchema.safeParse({ workflow: { ci: { mode: "nightly" } } }).success).toBe(false);
+  });
+
+  test("AC-6: an unsafe dispatch workflow fails validation", () => {
+    expect(NaxConfigSchema.safeParse({ workflow: { ci: { dispatchWorkflow: "-x" } } }).success).toBe(false);
+  });
+
+  test.each(["ci.yml", ".github/workflows/ci.yml", "123456"])("AC-4: isValidDispatchWorkflow accepts %j", (value) =>
+    expect(isValidDispatchWorkflow(value)).toBe(true),
+  );
+
+  test.each(["", "-ci.yml", "ci.yml; rm -rf"])("AC-5: isValidDispatchWorkflow rejects %j", (value) =>
+    expect(isValidDispatchWorkflow(value)).toBe(false),
+  );
+
+  test("AC-7: both ci keys have a non-empty CLI description", () => {
+    for (const key of ["workflow.ci.mode", "workflow.ci.dispatchWorkflow"]) {
       expect(FIELD_DESCRIPTIONS[key]).toBeString();
       expect(FIELD_DESCRIPTIONS[key].trim().length).toBeGreaterThan(0);
     }

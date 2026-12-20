@@ -193,7 +193,8 @@ export interface RepoGateSummary {
 
 /**
  * The CI states a feature record can carry. `starved` (US-002) is a check whose job never got a
- * runner: `CiWaitOutcome` is assigned into this type, so the two must agree.
+ * runner, and `deferred` (US-001 ci-final-head) a head with no final CI run in final mode:
+ * `CiWaitOutcome` is assigned into this type, so the two must agree.
  */
 export type FeatureCiState =
   | "green"
@@ -203,7 +204,8 @@ export type FeatureCiState =
   | "conflicting"
   | "no-checks"
   | "unavailable"
-  | "starved";
+  | "starved"
+  | "deferred";
 export type FeatureOutcome = "ready" | "draft" | "local-only" | "pushed";
 
 /** A story loop's deferred minor, numbered for the branch review's triage (P4-R7, P4-R8). */

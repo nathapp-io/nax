@@ -73,6 +73,8 @@ export type { ForgeConfig } from "./runtime-types-forge";
 export type { MemoryConfig, MemoryKodaConfig, MemoryMcpConfig } from "./runtime-types-memory";
 export type {
   ExecutionMode,
+  WorkflowCiConfig,
+  WorkflowCiMode,
   WorkflowConfig,
   WorkflowItemPublishConfig,
   WorkflowModelsConfig,
@@ -194,6 +196,7 @@ export { AdversarialReviewConfigSchema, ReviewConfigSchema, SemanticReviewConfig
 export { StoryRouterConfigSchema } from "./schemas-router";
 export {
   ExecutionModeSchema,
+  isValidDispatchWorkflow,
   isValidPrBase,
   resolveWorkflowConfig,
   WORKFLOW_DEFAULTS,

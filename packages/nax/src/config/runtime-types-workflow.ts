@@ -52,6 +52,19 @@ export interface WorkflowItemPublishConfig {
   readonly maxWaitMs: number;
 }
 
+/** What `workflow.ci.mode` accepts: wait for every push's checks, or run CI once on the final head. */
+export type WorkflowCiMode = "per-push" | "final";
+
+/**
+ * US-001 (ci-final-head): the CI mode. `per-push` waits for the checks of every push; `final` starts
+ * one run on the head that is about to be marked ready, and a head with no run reads `deferred`.
+ */
+export interface WorkflowCiConfig {
+  readonly mode: WorkflowCiMode;
+  /** GitHub only: the workflow a final-mode run dispatches (`workflow_dispatch`). */
+  readonly dispatchWorkflow?: string;
+}
+
 /** `workflow` block. Read only when `execution.mode === "workflow"`. */
 export interface WorkflowConfig {
   models: WorkflowModelsConfig;
@@ -73,6 +86,11 @@ export interface WorkflowConfig {
   publish?: WorkflowPublishMode;
   /** Optional branch that newly opened PRs target. */
   prBase?: string;
+  /**
+   * US-001 (ci-final-head): the CI mode. Optional so a hand-built config reads as the `per-push`
+   * default — nothing changes unless a repository opts in.
+   */
+  ci?: WorkflowCiConfig;
   /** US-003: the continue budget for an implementer turn that hit its step limit. */
   interruptRetry: WorkflowInterruptRetryConfig;
   timeouts: WorkflowTimeoutsConfig;
