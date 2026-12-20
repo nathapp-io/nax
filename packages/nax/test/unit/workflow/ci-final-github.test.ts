@@ -255,6 +255,21 @@ describe("runFinalCi (github)", () => {
     expect(runReads).toHaveLength(3);
     expect(out.result.outcome).toBe("unavailable");
     expect(out.result.detail).toContain("gh: HTTP 502 bad gateway");
+    // The run is known, so its URL belongs in the detail (brief: "Every outcome's detail").
+    expect(out.result.detail).toContain(RUN_URL);
+  });
+
+  test("a deadline reached on an unreadable poll is unavailable with the error and the run URL", async () => {
+    let reads = 0;
+    wire((cmd) => {
+      if (callKind(cmd) !== "run") return listing(runOf(IN_PROGRESS));
+      reads += 1;
+      return reads === 1 ? ok(JSON.stringify(runOf(IN_PROGRESS))) : failed("gh: HTTP 502 bad gateway");
+    });
+    const out = await runFinalCi({ ...TARGET, branch: "feat/x", timeoutMs: 40, pollMs: 30 });
+    expect(out.result.outcome).toBe("unavailable");
+    expect(out.result.detail).toContain("gh: HTTP 502 bad gateway");
+    expect(out.result.detail).toContain(RUN_URL);
   });
 
   test("AC-19: two unreadable run reads are retried and the third green settles the wait", async () => {

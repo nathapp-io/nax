@@ -253,8 +253,17 @@ function logStart(url: string, timeoutMs: number): void {
   getSafeLogger()?.info("workflow", `CI final run: ${url} (timeout ${timeoutMs}ms)`, { storyId: RUN_SCOPE });
 }
 
+/**
+ * An unreadable read as an `unavailable` result, naming the run it could not read when the wait
+ * knows one: every outcome's detail carries the run URL when a run is known.
+ */
+function unavailableDetail(detail: string, run?: FinalCiRun): string {
+  const message = `final CI run unavailable: ${detail}`;
+  return run === undefined ? message : `${message} (${run.url})`;
+}
+
 /** One unreadable poll; at `CI_ERROR_POLL_LIMIT` in a row the wait ends `unavailable` with that error. */
-function noteUnreadable(w: Waiter, detail: string): FinalCiRead | undefined {
+function noteUnreadable(w: Waiter, detail: string, run?: FinalCiRun): FinalCiRead | undefined {
   w.errors += 1;
   w.lastError = detail;
   getSafeLogger()?.warn("workflow", "CI final run unavailable", {
@@ -264,7 +273,7 @@ function noteUnreadable(w: Waiter, detail: string): FinalCiRead | undefined {
     attempt: w.errors,
     limit: CI_ERROR_POLL_LIMIT,
   });
-  return w.errors >= CI_ERROR_POLL_LIMIT ? { result: unavailable(`final CI run unavailable: ${detail}`) } : undefined;
+  return w.errors >= CI_ERROR_POLL_LIMIT ? { result: unavailable(unavailableDetail(detail, run)) } : undefined;
 }
 
 /** A readable poll resets the error run, so one blip never accumulates with a later one. */
@@ -291,7 +300,7 @@ async function pollRunOnce(w: Waiter, run: FinalCiRun): Promise<RunPoll> {
 
 /** The deadline's verdict: the last error, else the last readable pending verdict. */
 function deadlineRead(w: Waiter, run: FinalCiRun): FinalCiRead {
-  if (w.lastError !== "") return { result: unavailable(`final CI run unavailable: ${w.lastError}`), run };
+  if (w.lastError !== "") return { result: unavailable(unavailableDetail(w.lastError, run)), run };
   return { result: w.lastPending ?? { outcome: "pending", detail: `final CI run is not finished: ${run.url}` }, run };
 }
 
@@ -302,7 +311,7 @@ async function awaitRun(w: Waiter, run: FinalCiRun): Promise<FinalCiRead> {
     if (w.target.signal?.aborted) return { result: aborted(), run };
     const poll = await pollRunOnce(w, run);
     if (poll.kind === "unreadable") {
-      const stopped = noteUnreadable(w, poll.detail);
+      const stopped = noteUnreadable(w, poll.detail, run);
       if (stopped) return { ...stopped, run };
     } else {
       noteReadable(w);
@@ -325,9 +334,12 @@ async function dispatchRun(w: Waiter): Promise<string | undefined> {
   return raw.exitCode === 0 ? undefined : stderrDetail(raw);
 }
 
-/** The deadline's verdict for a dispatched run that never appeared on the head. */
+/**
+ * The deadline's verdict for a dispatched run that never appeared on the head. No run is known
+ * here — the dispatch reply carries no id and the listing named none — so the detail names no URL.
+ */
 function absenceRead(w: Waiter): FinalCiRead {
-  if (w.lastError !== "") return { result: unavailable(`final CI run unavailable: ${w.lastError}`) };
+  if (w.lastError !== "") return { result: unavailable(unavailableDetail(w.lastError)) };
   const detail = `the dispatched final CI run did not appear on ${shortHead(w.target.head)} within ${w.target.timeoutMs}ms`;
   return { result: unavailable(detail) };
 }
