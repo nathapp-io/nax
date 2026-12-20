@@ -21,16 +21,22 @@ import type { CiWaitResult } from "./ci-wait";
 import { parseClosingIssues } from "./closing-issues";
 import type { FeatureContext } from "./feature-context";
 import { _featureDeps } from "./feature-deps";
+import { finalCiMode, finalModeCi } from "./finalize-ci-final";
 import { changedFilesSince, listUncommitted, readHead } from "./git";
 import { buildOpenItems } from "./open-items";
 import { workflowStoryDir } from "./paths";
 import { buildWorkflowPrBody, extractAssumptions, type WorkflowPrBodyFacts } from "./pr-body";
 import type { PreflightFile } from "./preflight";
 import { ledgerCommit, ledgerReasons } from "./publish-ledger";
+import { ciDetailFields, DETAILED_CI_STATES, type PublishOutcome } from "./publish-outcome";
 import { publishTarget } from "./publish-target";
 import { repairEvidence } from "./repair-evidence";
 import { _workflowDeps } from "./step-context";
-import type { ApprovalOutcome, FeatureCiState, FeatureOutcome, StorySummary, WorkflowFeatureRecord } from "./types";
+import type { ApprovalOutcome, CiFinalRecord, StorySummary, WorkflowFeatureRecord } from "./types";
+
+// US-004 (ci-final-head): the outcome types moved to `publish-outcome.ts` so this module stays within
+// its 600-line limit; re-exported here under the same names for every existing importer.
+export { ciDetailFields, DETAILED_CI_STATES, type PublishOutcome };
 
 export interface PublishInput {
   readonly record: WorkflowFeatureRecord;
@@ -38,52 +44,6 @@ export interface PublishInput {
   readonly flagged: number;
   readonly advisor: Advisor;
   readonly preflight: PreflightFile | null;
-}
-
-export interface PublishOutcome {
-  readonly outcome: FeatureOutcome;
-  readonly pushFailed?: true;
-  readonly ci: FeatureCiState;
-  readonly url?: string;
-  readonly reasons: readonly string[];
-  /**
-   * US-001 (nax#2569): the advisor's own outcome, with the decision id, present only when the advisor
-   * was asked. A deterministic reason means it never was, so the key is absent rather than null.
-   */
-  readonly approval?: ApprovalOutcome;
-  /**
-   * US-001 (nax#2569): the CI wait's `detail` for `conflicting`, `no-checks`, `unavailable` and
-   * (US-003) `starved` — the states whose reason is built from it. Absent for every other state.
-   */
-  readonly ciDetail?: string;
-  /**
-   * US-003: the checks this publish's CI wait re-ran because they passed on another pipeline for the
-   * same commit. Present exactly when the wait re-ran something, so a publish that re-ran nothing
-   * clears what an earlier publish recorded.
-   */
-  readonly ciReruns?: readonly string[];
-}
-
-/** The CI states whose readiness reason is the wait's own `detail` rather than a fixed sentence. */
-const DETAILED_CI_STATES: ReadonlySet<FeatureCiState> = new Set<FeatureCiState>([
-  "conflicting",
-  "no-checks",
-  "unavailable",
-  // US-003: a starved CI keeps the wait's detail, which names the checks that never ran and the two
-  // ways out (`--waive-starved <reason>`); a fixed sentence would drop both.
-  "starved",
-]);
-
-/**
- * US-001: the `ciDetail` a result carries, so the verdict keeps the text the draft marker used. An
- * absent key (not an empty one) for `green`, `pending`, `skipped` and `failed` — `pending` keeps
- * none (US-003), so its open item uses the fallback text, not the wait's own detail. US-003: the
- * wait's same-head re-runs ride along, present exactly when it re-ran a check.
- */
-function ciDetailFields(ci: CiWaitResult): Pick<PublishOutcome, "ciDetail" | "ciReruns"> {
-  const detail = DETAILED_CI_STATES.has(ci.outcome) ? { ciDetail: ci.detail } : {};
-  const reruns = ci.sameHeadReruns?.length ? { ciReruns: ci.sameHeadReruns } : {};
-  return { ...detail, ...reruns };
 }
 
 /**
@@ -317,6 +277,10 @@ interface PrParts {
   /** US-002: the record and the stories `publish` holds, for the body's open items. */
   readonly record: WorkflowFeatureRecord;
   readonly stories: readonly StorySummary[];
+  /** US-004: the final-mode CI identity the outcome carries; absent on a per-push publish. */
+  readonly ciFinal?: CiFinalRecord;
+  /** B2: the exact head a green final CI run tested; the promotion is bound to it when present. */
+  readonly testedHead?: string;
 }
 
 /** US-002: the record the final body's open items read: `publish` holds no reasons (`publishStep`
@@ -346,6 +310,11 @@ function holdReasons(approval: ApprovalOutcome | null): string[] {
   return approval?.approved === false ? [approval.rationale] : [];
 }
 
+/** US-004 (ci-final-head): the final-mode CI identity on an outcome — present exactly in final mode. */
+function ciFinalField(parts: PrParts): Pick<PublishOutcome, "ciFinal"> {
+  return parts.ciFinal ? { ciFinal: parts.ciFinal } : {};
+}
+
 async function finishPr(
   fc: FeatureContext,
   parts: PrParts,
@@ -369,7 +338,15 @@ async function finishPr(
   });
   try {
     const res = await _featureDeps.openOrPromotePr(
-      { ...parts.pr, body: finalBody, committedThisRun: true, keepDraft: !ready },
+      {
+        ...parts.pr,
+        body: finalBody,
+        committedThisRun: true,
+        keepDraft: !ready,
+        // B2: the tested sha rides into the promotion, which re-checks it against the live PR head
+        // immediately before the ready write — `finishPr`'s own check is minutes older by then.
+        ...(parts.testedHead === undefined ? {} : { expectedHeadSha: parts.testedHead }),
+      },
       _featureDeps.forge,
     );
     const url = res.url ?? parts.draftUrl;
@@ -381,6 +358,7 @@ async function finishPr(
       ...(url ? { url } : {}),
       reasons: kept,
       ...(approval ? { approval } : {}),
+      ...ciFinalField(parts),
       ...ciDetailFields(ci),
     };
   } catch (err) {
@@ -391,6 +369,7 @@ async function finishPr(
       ...(parts.draftUrl ? { url: parts.draftUrl } : {}),
       reasons: [...finalReasons, `PR update failed: ${errorMessage(err)}`],
       ...(approval ? { approval } : {}),
+      ...ciFinalField(parts),
       ...ciDetailFields(ci),
     };
   }
@@ -533,7 +512,23 @@ async function prMode(plan: PublishPlan, input: PublishInput): Promise<PublishOu
   );
   // US-005: a URL the forge did not return is left out rather than invented; the step is still named.
   getSafeLogger()?.info("workflow", `Publish: draft PR${draft?.url ? ` ${draft.url}` : ""}`, { storyId: "_run" });
-  const ci = await waitForCi(fc, plan.forge, { ...(draft?.url ? { prUrl: draft.url } : {}) });
+  // US-004 (ci-final-head): final mode reads CI once, on the head about to be marked ready — only
+  // when nothing else keeps the PR a draft, and not at all otherwise (`deferred` keeps the draft).
+  // B5: a ledger commit that failed leaves its reason behind, which already keeps the PR a draft,
+  // so CI is not the last blocker and is deferred like any other deterministic reason.
+  const finalCi = finalCiMode(fc)
+    ? await finalModeCi({
+        fc,
+        forge: plan.forge,
+        ...(draft?.url ? { draftUrl: draft.url } : {}),
+        blocked: plan.base.length > 0 || ledgerReason.length > 0,
+        approval,
+      })
+    : undefined;
+  const ci =
+    finalCi === undefined
+      ? await waitForCi(fc, plan.forge, { ...(draft?.url ? { prUrl: draft.url } : {}) })
+      : finalCi.ci;
   // An aborted wait reports `pending`, which blocks readiness (US-003): stop before promotion.
   if (fc.runSignal?.aborted) throw abortedError();
   // US-007: a ledger the branch lacks is a readiness reason like any other.
@@ -548,6 +543,8 @@ async function prMode(plan: PublishPlan, input: PublishInput): Promise<PublishOu
     record: input.record,
     stories: input.stories,
     ...(draft?.url ? { draftUrl: draft.url } : {}),
+    ...(finalCi ? { ciFinal: finalCi.ciFinal } : {}),
+    ...(finalCi?.testedHead === undefined ? {} : { testedHead: finalCi.testedHead }),
   };
   // Nothing is committed after this: the advisory ruling already rode the ledger commit above.
   return finishPr(fc, parts, ci, reasons, approval);

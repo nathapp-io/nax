@@ -12,6 +12,11 @@ import type { FeatureContext } from "./feature-context";
 export interface CiFailuresInput {
   readonly url: string;
   readonly head: string;
+  /**
+   * US-004 (ci-final-head): the final CI run's pipeline to read. Present only when the publish ran
+   * in final mode and named a run, so a per-push read is the same call it always was.
+   */
+  readonly pipelineId?: string;
 }
 
 /** Every forge call the reader makes, injected so a test can fake it. */
@@ -37,5 +42,11 @@ export async function readCiFailuresFor(fc: FeatureContext, input: CiFailuresInp
     });
   }
   const ref = await _ciFailuresDeps.resolvePrRef(number, _ciFailuresDeps.forge, fc.projectDir);
-  return _ciFailuresDeps.readFailedChecks(ref, input.head, _ciFailuresDeps.forge, fc.projectDir);
+  // US-004: the pipeline id reaches the reader only when one was named, so an absent one leaves the
+  // upstream call exactly as it was.
+  return input.pipelineId === undefined
+    ? _ciFailuresDeps.readFailedChecks(ref, input.head, _ciFailuresDeps.forge, fc.projectDir)
+    : _ciFailuresDeps.readFailedChecks(ref, input.head, _ciFailuresDeps.forge, fc.projectDir, {
+        pipelineId: input.pipelineId,
+      });
 }

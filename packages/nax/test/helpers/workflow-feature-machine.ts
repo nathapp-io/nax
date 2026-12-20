@@ -85,7 +85,7 @@ export function makeFeatureMachineHarness(script: FeatureMachineScript, over: Fe
   const reviewFacts: BranchReviewFacts[] = [];
   const reReviewInputs: (readonly WorkflowFinding[])[] = [];
   const adjudicated: (readonly WorkflowFinding[])[] = [];
-  const ciFailureInputs: { url: string; head: string }[] = [];
+  const ciFailureInputs: { url: string; head: string; pipelineId?: string }[] = [];
   const gates = [...(script.gates ?? [])];
   const reReviewQueue = [...(script.reReviews ?? [])];
   const publishQueue = [...(script.publishedSeq ?? [])];
@@ -146,7 +146,7 @@ export function makeFeatureMachineHarness(script: FeatureMachineScript, over: Fe
     },
     ...(ciFailures !== undefined
       ? {
-          readCiFailures: async (input: { url: string; head: string }) => {
+          readCiFailures: async (input: { url: string; head: string; pipelineId?: string }) => {
             calls.push("readCiFailures");
             ciFailureInputs.push(input);
             if (ciFailures instanceof Error) throw ciFailures;

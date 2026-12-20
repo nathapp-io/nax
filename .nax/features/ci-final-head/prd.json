@@ -1,0 +1,416 @@
+{
+  "project": "nax-monorepo",
+  "feature": "ci-final-head",
+  "branchName": "feat/ci-final-head",
+  "createdAt": "2026-12-20T03:54:02.329Z",
+  "updatedAt": "2026-12-20T05:44:49.739Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Add workflow.ci configuration and deferred CI readiness",
+      "description": "**Goal** — Add opt-in final-head CI configuration and a non-ready deferred CI state while preserving per-push defaults.\n\n**Motivation** — On a repository with a limited CI budget, one nax feature spends several full CI runs: every push starts one, and nax pushes at publish, at each CI repair and at each `nax bot fix` push.\n\n**Approach** — Add the `workflow.ci` object (`mode`, `dispatchWorkflow`) with `isValidDispatchWorkflow`, its runtime type and its two `FIELD_DESCRIPTIONS` entries; add `\"deferred\"` to `CiWaitOutcome` and `FeatureCiState`; give `ciReason` the `deferred` reason. `ciAllowsReady` is unchanged and must keep `deferred` blocked.\n\n`WorkflowConfigObjectSchema` (`packages/nax/src/config/schemas-workflow.ts`)\n- Baseline: no `ci` key.\n- Target: `ci: z.object({ mode: z.enum([\"per-push\", \"final\"]).default(\"per-push\"), dispatchWorkflow: z.string().refine(isValidDispatchWorkflow).optional() }).prefault({})`, with `isValidDispatchWorkflow(value)` true exactly for a non-empty string of `[A-Za-z0-9._/-]` that does not start with `-`. The runtime type `WorkflowConfig[\"ci\"]` in `packages/nax/src/config/runtime-types-workflow.ts` mirrors it.\n\n`CiWaitOutcome` (`ci-wait.ts`) and `FeatureCiState` (`packages/nax/src/workflow/types.ts`)\n- Baseline: no `\"deferred\"`.\n- Target: both include `\"deferred\"`.\n\n`ciReason(ci, detail?)` (`packages/nax/src/workflow/approval.ts`)\n- Target: `\"deferred\"` returns `CI deferred: ${detail}` when a detail is given, else `CI deferred: the final CI run starts once nothing else keeps the PR a draft`.\n\nA head with no final run reads as the new CI state `deferred`, which blocks readiness like every other non-green state (`ciAllowsReady` stays green-only). Preserve the existing explicit starved waiver behavior without widening it to deferred.\n\n**Scope** — In: schema, runtime type, config descriptions, CI state unions, reason formatting and existing unit tests. `packages/nax/test/unit/config/workflow-config.test.ts` — the `defaults` test pins the whole parsed `workflow` object with `toEqual`; US-001 adds `ci: { mode: \"per-push\" }` to that expected object and changes nothing else in it. Out: final-run transport (US-002/003), publish/record/repair wiring (US-004), bot/promote wiring (US-005), guides (US-006). In `\"per-push\"` mode a head whose every check is skipped still reads as `green`; whether that should change is a separate issue.\n\n**Interface** — `isValidDispatchWorkflow(value)`; `WorkflowConfig[\"ci\"]`; `CiWaitOutcome`; `FeatureCiState`; `ciReason(ci, detail?)`; `ciAllowsReady(outcome, options?)` is unchanged.",
+      "acceptanceCriteria": [
+        "[unit] NaxConfigSchema.parse({}).workflow.ci equals { mode: \"per-push\" }.",
+        "[unit] Parsing workflow: { ci: { mode: \"final\", dispatchWorkflow: \"ci.yml\" } } yields workflow.ci equal to { mode: \"final\", dispatchWorkflow: \"ci.yml\" }.",
+        "[unit] NaxConfigSchema.safeParse of workflow: { ci: { mode: \"nightly\" } } reports success: false.",
+        "[unit] isValidDispatchWorkflow returns true for \"ci.yml\", \".github/workflows/ci.yml\" and \"123456\".",
+        "[unit] isValidDispatchWorkflow returns false for \"\", \"-ci.yml\" and \"ci.yml; rm -rf\".",
+        "[unit] NaxConfigSchema.safeParse of workflow: { ci: { dispatchWorkflow: \"-x\" } } reports success: false.",
+        "[unit] FIELD_DESCRIPTIONS[\"workflow.ci.mode\"] and FIELD_DESCRIPTIONS[\"workflow.ci.dispatchWorkflow\"] are non-empty strings.",
+        "[unit] ciAllowsReady(\"deferred\") returns false, and ciAllowsReady(\"deferred\", { waiveStarved: true }) returns false.",
+        "[unit] ciReason(\"deferred\") returns \"CI deferred: the final CI run starts once nothing else keeps the PR a draft\".",
+        "[unit] ciReason(\"deferred\", \"no final run on abc\") returns \"CI deferred: no final run on abc\".",
+        "[unit] readinessReasons given facts with every other condition clear and ci: \"deferred\" returns exactly the one ciReason(\"deferred\") string."
+      ],
+      "tags": [
+        "feature",
+        "config",
+        "workflow",
+        "ci"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Additive schema, type and reason changes across existing standard patterns; no transport or new orchestration abstraction.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/config/schemas-workflow.ts",
+        "packages/nax/src/config/runtime-types-workflow.ts",
+        "packages/nax/src/cli/config-descriptions.ts",
+        "packages/nax/src/workflow/approval.ts",
+        "packages/nax/src/workflow/ci-wait.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/config/workflow-config.test.ts",
+          "reason": "the `defaults` test pins the whole parsed `workflow` object with `toEqual`; US-001 adds `ci: { mode: \"per-push\" }` to that expected object and changes nothing else in it."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "ebedd36d06178fa543f3976593c56f939098c551"
+    },
+    {
+      "id": "US-002",
+      "title": "Read, dispatch and wait for GitHub final-head CI runs",
+      "description": "**Goal** — Implement the shared final-CI module and its GitHub exact-head run lifecycle with deterministic injectable I/O.\n\n**Motivation** — Observed on a private repository with a 12 to 20 minute pipeline: 3 to 5 runs and 30 to 67 CI minutes per feature, and every run but the last tested a head the next round changed (nax#3185).\n\n**Approach** — One new module, `packages/nax/src/workflow/ci-final.ts`, owns the final run on both forges and exposes two functions: `readFinalCiOnce` (one read, never a wait) and `runFinalCi` (reuse, or start, then wait). Every consumer in final mode calls one of the two instead of `waitForChecks` / `readChecksOnce`; in final mode nax never reads the PR's own checks, so a skipped draft check can never be read as green.\n\n`runFinalCi` keeps at most one final run per head: it first reads the newest final run on the head and reuses it (a finished one is returned as it is, an unfinished one is waited on); it starts a new run only when the head has none. A failed final run is therefore never re-started on the same head; a CI repair or a bot fix push makes a new head, which gets its own run.\n\nForge calls (`<repo>` is `ref.repo`):\n| Call | GitHub argv |\n|:---|:---|\n| newest final run on the head | `gh api --hostname <host> repos/<repo>/actions/workflows/<workflow>/runs?head_sha=<head>&event=workflow_dispatch&per_page=1` |\n| start | `gh api --hostname <host> -X POST repos/<repo>/actions/workflows/<workflow>/dispatches -f ref=<branch>` |\n| one run | `gh api --hostname <host> repos/<repo>/actions/runs/<id>` |\n\nClassification of one run (GitHub fields `id`, `html_url`, `head_sha`, `status`, `conclusion`):\n| Run state | Outcome |\n|:---|:---|\n| GitHub `status` not `completed` | `pending` (wait keeps polling) |\n| GitHub `conclusion` `success` | `green` |\n| GitHub `failure`, `timed_out`, `startup_failure`, `action_required`, `cancelled` | `failed` |\n| GitHub `skipped`, `neutral`, `stale` | `unavailable`, detail names the state |\n| the run's sha differs from `head` | `unavailable`, detail names both shas |\n\nEvery outcome's `detail` contains the run URL when a run is known. A `deferred` read (no final run on the head) has the detail `no final CI run on <first 12 chars of head>`. The explicit abort AC takes precedence: return detail exactly `aborted` on abort.\n\n`readFinalCiOnce` for GitHub with no `workflow` returns `unavailable`, detail `workflow.ci.dispatchWorkflow is not set`, and runs no command; GitLab never needs a `workflow`.\n\n`runFinalCi` order: (1) GitHub with no `workflow` → `unavailable`, no forge call; (2) read the newest final run on the head — `green`/`failed`/`unavailable` from a finished run are returned with `started: false`, an unfinished run is waited on (`started: false`), a read that exits non-zero returns `unavailable`; (3) start a run; (4) GitHub only: re-read the newest final run on the head each poll until one appears (the dispatch call returns no id); GitLab takes `id`/`web_url`/`sha` from the start reply; (5) poll the run until it is classified or the deadline. `CI_ERROR_POLL_LIMIT` consecutive unreadable polls end the wait `unavailable`. It logs `CI final run: <url> (timeout <ms>ms)` at start and `CI final run done: <outcome>` at the end, stage `workflow`, `storyId: \"_run\"` first.\n\nFailure behavior: non-zero start returns `unavailable`, detail `could not start the final CI run: <stderr>`; a dispatched run never appearing before deadline returns `unavailable` naming that absence; an unfinished run at deadline returns `pending`; abort returns `pending`, detail `aborted`; consecutive unreadable polls return `unavailable` with the last error. These outcomes never permit readiness.\n\n**Scope** — In: GitHub implementation of the shared exported contract, `_ciFinalDeps` and new `test/unit/workflow/ci-final-github.test.ts` using stubbed run/sleep/now. Out: GitLab transport/failure reader (US-003), publish (US-004), bot/promote callers (US-005), docs (US-006). A failed final run is never re-started on the same head; only a new head gets a new run. A final run that never gets a runner is not classed as `starved` and is not re-run; it reads `pending` at the deadline, and `--waive-starved` has no effect on it. Two callers starting a final run on the same head at the same moment (for example a publish and a `nax bot fix` ready pass) are not serialised: the read-then-start in `runFinalCi` is not atomic, so both may start a run. On GitHub, a branch that moves between the dispatch and the run's start produces a run on another head; nax reports `unavailable` at the deadline and does not detect it sooner. No `workflow_dispatch` inputs and no GitLab pipeline variables are passed to the final run.\n\n**Interface** —\n```ts\nexport interface FinalCiRun { readonly id: string; readonly url: string }\nexport interface FinalCiTarget {\n  readonly ref: PrRef;          // forge, host, repo of the PR\n  readonly head: string;        // the exact head the run must test\n  readonly workflow?: string;   // GitHub only: workflow.ci.dispatchWorkflow\n  readonly cwd: string;\n}\nexport interface FinalCiRead { readonly result: CiWaitResult; readonly run?: FinalCiRun }\nexport interface FinalCiOutcome extends FinalCiRead { readonly started: boolean }\n\nexport const _ciFinalDeps = { run, sleep, now };   // same shape and defaults as `_ciWaitDeps`\nexport function readFinalCiOnce(target: FinalCiTarget): Promise<FinalCiRead>;\nexport function runFinalCi(\n  target: FinalCiTarget & {\n    readonly branch: string;\n    readonly timeoutMs: number;\n    readonly pollMs: number;\n    readonly signal?: AbortSignal;\n  },\n): Promise<FinalCiOutcome>;\n```\n\nReturn-shape convention: `outcome` and `detail` in the algorithm and classification table are `result.outcome` and `result.detail` inside `FinalCiRead`/`FinalCiOutcome`. `run` and `started` remain top-level fields; consumer stubs must return this wrapper rather than a bare `CiWaitResult`. The push-only publish exception retains the existing per-push wait and is not a final-mode consumer.",
+      "acceptanceCriteria": [
+        "[unit] readFinalCiOnce for a GitHub target with workflow: \"ci.yml\" runs [\"gh\", \"api\", \"--hostname\", \"github.com\", \"repos/o/r/actions/workflows/ci.yml/runs?head_sha=<head>&event=workflow_dispatch&per_page=1\"] through _ciFinalDeps.run.",
+        "[unit] readFinalCiOnce for a GitHub target with no workflow returns result.outcome unavailable with result.detail \"workflow.ci.dispatchWorkflow is not set\" and runs no command.",
+        "[unit] readFinalCiOnce returns result.outcome deferred and no run when the reply is {\"workflow_runs\": []}.",
+        "[unit] readFinalCiOnce returns result.outcome pending and run { id: \"77\", url: \"<html_url>\" } when the newest run has status in_progress.",
+        "[unit] readFinalCiOnce returns result.outcome green, with the run URL in result.detail, for a run with status completed and conclusion success.",
+        "[unit] readFinalCiOnce returns result.outcome failed for a completed run with conclusion failure, and also for conclusion cancelled.",
+        "[unit] readFinalCiOnce returns result.outcome unavailable for a completed run with conclusion skipped.",
+        "[unit] readFinalCiOnce returns result.outcome unavailable with the stub's stderr in result.detail when the read exits 1.",
+        "[unit] runFinalCi for a GitHub target with no workflow returns result.outcome unavailable, result.detail \"workflow.ci.dispatchWorkflow is not set\", started: false, and runs no command.",
+        "[unit] runFinalCi returns result.outcome green with started: false and never runs the dispatches argv when the first read finds a completed successful run on the head.",
+        "[unit] runFinalCi returns result.outcome failed with started: false and never runs the dispatches argv when the first read finds a completed failed run on the head.",
+        "[unit] runFinalCi waits on an in_progress run found by the first read, polling repos/o/r/actions/runs/77, returns result.outcome green once that read reports success, started: false, and never runs the dispatches argv.",
+        "[unit] runFinalCi runs [\"gh\", \"api\", \"--hostname\", \"github.com\", \"-X\", \"POST\", \"repos/o/r/actions/workflows/ci.yml/dispatches\", \"-f\", \"ref=feat/x\"] exactly once when the first read finds no run, for branch: \"feat/x\".",
+        "[unit] After that dispatch, when the next read lists run 77 and its run read reports success, runFinalCi returns result.outcome green, started: true and run.id \"77\".",
+        "[unit] runFinalCi returns result.outcome unavailable with result.detail starting \"could not start the final CI run:\" and started: false when the dispatches call exits 1.",
+        "[unit] runFinalCi returns result.outcome unavailable with result.detail saying the dispatched run did not appear when every read after the dispatch lists no run until the stubbed clock passes timeoutMs.",
+        "[unit] runFinalCi returns result.outcome pending when the run read still reports in_progress once the stubbed clock passes timeoutMs.",
+        "[unit] runFinalCi returns result.outcome unavailable with the last error in result.detail after three consecutive run reads exit 1.",
+        "[unit] runFinalCi returns result.outcome green when two run reads exit 1 and the third reports success.",
+        "[unit] runFinalCi returns result.outcome pending with result.detail \"aborted\" when its signal is already aborted after the dispatch.",
+        "[unit] runFinalCi returns result.outcome unavailable with both shas in result.detail when the run read reports a head_sha other than the target's head."
+      ],
+      "tags": [
+        "feature",
+        "ci",
+        "github",
+        "workflow"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "New forge integration and reusable asynchronous polling abstraction with dispatch discovery, run reuse, head binding, aborts and deadlines.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/workflow/ci-wait.ts",
+        "packages/nax/src/workflow/ci-same-head.ts",
+        "packages/nax/src/workflow/ci-starved.ts",
+        "packages/nax/test/unit/workflow/ci-wait.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/workflow/ci-final.ts",
+        "packages/nax/test/unit/workflow/ci-final-github.test.ts"
+      ],
+      "suggestedCriteria": [
+        "readFinalCiOnce returns result.detail \"no final CI run on \" followed by the first 12 characters of head when GitHub workflow_runs is empty.",
+        "runFinalCi returns result.outcome unavailable without dispatching when the initial newest-run listing exits non-zero.",
+        "runFinalCi returns result.outcome unavailable with started: false without dispatching a replacement when the existing run on the head is completed and skipped.",
+        "readFinalCiOnce returns result.outcome unavailable with the reported state in result.detail for completed neutral and stale GitHub runs.",
+        "readFinalCiOnce returns result.outcome failed for completed GitHub timed_out, startup_failure and action_required conclusions.",
+        "runFinalCi continues polling rather than returning unavailable after three nonconsecutive unreadable polls separated by readable pending polls.",
+        "runFinalCi emits the start and done messages through the workflow logger with storyId '_run' first and names the known run URL in the start message."
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "932e95212322a23bdcb98a7a9b2b287086c0c0e7"
+    },
+    {
+      "id": "US-003",
+      "title": "Support GitLab final pipelines and pipeline-specific failed jobs",
+      "description": "**Goal** — Extend final CI to GitLab API pipelines and read failed jobs from the exact final pipeline for repair.\n\n**Motivation** — Observed on a private repository with a 12 to 20 minute pipeline: 3 to 5 runs and 30 to 67 CI minutes per feature, and every run but the last tested a head the next round changed (nax#3185).\n\n**Approach** — Add the GitLab column to `readFinalCiOnce` and `runFinalCi` in `ci-final.ts` (GitLab needs no `workflow`), and the `pipelineId` option to `readFailedChecks`. Tests go in the new `packages/nax/test/unit/workflow/ci-final-gitlab.test.ts` and `packages/nax/test/unit/forge/ci-failures-pipeline-id.test.ts`.\n\nForge calls (`<p>` is `encodeProjectPath(ref.repo)`; `<b>` is `encodeURIComponent(branch)`):\n| Call | GitLab argv |\n|:---|:---|\n| newest final run on the head | `glab api --hostname <host> projects/<p>/pipelines?sha=<head>&source=api&per_page=1` |\n| start | `glab api --hostname <host> -X POST projects/<p>/pipeline?ref=<b>` |\n| one run | `glab api --hostname <host> projects/<p>/pipelines/<id>` |\n\nClassification of one run (GitLab fields `id`, `web_url`, `sha`, `status`):\n| Run state | Outcome |\n|:---|:---|\n| GitLab `created`, `waiting_for_resource`, `preparing`, `pending`, `running` | `pending` (wait keeps polling) |\n| GitLab `success` | `green` |\n| GitLab `failed`, `canceled` | `failed` |\n| GitLab `skipped`, `manual`, `scheduled` | `unavailable`, detail names the state |\n| the run's sha differs from `head` | `unavailable`, detail names both shas |\n\nEvery outcome's `detail` contains the run URL when a run is known. A `deferred` read (no final run on the head) has the detail `no final CI run on <first 12 chars of head>`. Preserve the shared explicit abort result detail `aborted`.\n\n`runFinalCi` order: (1) GitHub with no `workflow` → `unavailable`, no forge call; (2) read the newest final run on the head — `green`/`failed`/`unavailable` from a finished run are returned with `started: false`, an unfinished run is waited on (`started: false`), a read that exits non-zero returns `unavailable`; (3) start a run; (4) GitHub only: re-read the newest final run on the head each poll until one appears (the dispatch call returns no id); GitLab takes `id`/`web_url`/`sha` from the start reply; (5) poll the run until it is classified or the deadline. `CI_ERROR_POLL_LIMIT` consecutive unreadable polls end the wait `unavailable`. It logs `CI final run: <url> (timeout <ms>ms)` at start and `CI final run done: <outcome>` at the end, stage `workflow`, `storyId: \"_run\"` first.\n\n`readFailedChecks(ref, headSha, deps, cwd)` (`packages/nax/src/forge/ci-failures.ts`)\n- Target: `readFailedChecks(ref, headSha, deps, cwd, options?: { readonly pipelineId?: string })`. On GitLab with a `pipelineId`, the MR pipelines listing is skipped and that pipeline's failed jobs are read. GitHub ignores the option.\n\nGitLab CI repair after a red final pipeline — the failed jobs are read from the final pipeline by id; the sibling-pipeline success read is skipped, because the final pipeline is the only pipeline nax judges. Preserve existing filtering, bounded log excerpts, job facts and MAX_FAILED_CHECKS behavior.\n\n**Scope** — In: GitLab extension to the US-002 module and optional forge reader argument, with two new test files. Without a `pipelineId` the GitLab and GitHub failed-check reads are today's; the existing `ci-failures` tests pin that path. Out: forwarding pipelineId through publish/repair steps (US-004), bot/promote wiring (US-005), docs (US-006). No `workflow_dispatch` inputs and no GitLab pipeline variables are passed to the final run. The GitLab path is not verified against a live GitLab instance before this run; a live check after merge is a manual follow-up.\n\n**Interface** — Reuse the US-002 `FinalCiTarget`, `FinalCiRead`, `FinalCiOutcome`, `readFinalCiOnce` and `runFinalCi` unchanged. Forge target signature: `readFailedChecks(ref, headSha, deps, cwd, options?: { readonly pipelineId?: string })`.",
+      "acceptanceCriteria": [
+        "[unit] readFinalCiOnce for a GitLab target (host gitlab.example.com, repo g/p) runs [\"glab\", \"api\", \"--hostname\", \"gitlab.example.com\", \"projects/g%2Fp/pipelines?sha=<head>&source=api&per_page=1\"].",
+        "[unit] readFinalCiOnce for a GitLab target returns result.outcome deferred and no run when the reply is [].",
+        "[unit] readFinalCiOnce for a GitLab target returns result.outcome pending and run { id: \"9\", url: \"<web_url>\" } for [{\"id\": 9, \"status\": \"running\", \"web_url\": \"<web_url>\", \"sha\": \"<head>\"}].",
+        "[unit] readFinalCiOnce for a GitLab target returns result.outcome green for pipeline status success.",
+        "[unit] readFinalCiOnce for a GitLab target returns result.outcome failed for pipeline status failed, and also for canceled.",
+        "[unit] readFinalCiOnce for a GitLab target returns result.outcome unavailable for pipeline status skipped, and also for manual.",
+        "[unit] runFinalCi for a GitLab target with no workflow does not return the dispatchWorkflow is not set refusal; when the first read is [] it runs [\"glab\", \"api\", \"--hostname\", \"gitlab.example.com\", \"-X\", \"POST\", \"projects/g%2Fp/pipeline?ref=feat%2Fx\"] for branch: \"feat/x\".",
+        "[unit] When that start reply is {\"id\": 9, \"web_url\": \"<web_url>\", \"sha\": \"<head>\", \"status\": \"created\"} and the read of projects/g%2Fp/pipelines/9 then reports success, runFinalCi returns result.outcome green, started: true, run.id \"9\", and runs no pipelines?sha= read after the start.",
+        "[unit] runFinalCi for a GitLab target returns result.outcome unavailable with both shas in result.detail, and runs no pipelines/9 read, when the start reply's sha is not the target's head.",
+        "[unit] runFinalCi for a GitLab target returns result.outcome unavailable with result.detail starting \"could not start the final CI run:\" when the start call exits 1.",
+        "[unit] readFailedChecks for a GitLab ref with { pipelineId: \"9\" } reads projects/g%2Fp/pipelines/9/jobs?scope[]=failed&per_page=100 and never reads merge_requests/<n>/pipelines.",
+        "[unit] readFailedChecks for a GitLab ref with { pipelineId: \"9\" } returns one FailedCheck per failed job of that reply that is not allow_failure.",
+        "[unit] readFailedChecks for a GitHub ref with { pipelineId: \"9\" } reads repos/o/r/commits/<head>/check-runs?per_page=100&filter=latest, as without the option.",
+        "[unit] readFailedChecks for a GitLab ref with pipelineId set skips sibling-pipeline success-job reads, because the final pipeline is the only pipeline nax judges."
+      ],
+      "tags": [
+        "feature",
+        "ci",
+        "gitlab",
+        "forge"
+      ],
+      "dependencies": [
+        "US-002"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Extends the upstream run lifecycle with a second forge's known endpoints and a bounded optional pipeline-specific reader path in two existing modules.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/workflow/ci-final.ts",
+        "packages/nax/src/forge/ci-failures.ts",
+        "packages/nax/src/forge/pr-read.ts",
+        "packages/nax/test/unit/forge/ci-failures-gitlab.test.ts",
+        "packages/nax/test/unit/forge/ci-failures.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/workflow/ci-final-gitlab.test.ts",
+        "packages/nax/test/unit/forge/ci-failures-pipeline-id.test.ts"
+      ],
+      "suggestedCriteria": [
+        "runFinalCi reuses an existing successful or failed GitLab final pipeline with started: false without posting a new pipeline on the same head.",
+        "readFinalCiOnce returns result.outcome unavailable with scheduled in result.detail for a GitLab pipeline in scheduled status.",
+        "readFinalCiOnce returns result.outcome pending for GitLab created, waiting_for_resource, preparing and pending pipeline states.",
+        "readFailedChecks with no pipelineId retains its existing GitLab MR-pipeline listing and sibling success-job observations."
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "24157eda4229091107cab4b4bf0e25a605ff7528"
+    },
+    {
+      "id": "US-004",
+      "title": "Run final-head CI at publish readiness and retain repair identity",
+      "description": "**Goal** — Wire final CI into PR publishing only after non-CI readiness and advisor approval, persist its identity and forward its pipeline to CI repair.\n\n**Motivation** — On a repository with a limited CI budget, one nax feature spends several full CI runs: every push starts one, and nax pushes at publish, at each CI repair and at each `nax bot fix` push.\n\n**Approach** — Publish in final mode (`packages/nax/src/workflow/finalize-ci-final.ts`, new; `finalize.ts` is at its 600-line limit and gains only the branch that calls it): in `prMode`, after the draft is opened, when `plan.base` is empty and `approval?.approved === true`, it calls `runFinalCi` for the pushed HEAD, with `timeoutMs` `fc.workflow.timeouts.ciWaitMs` and `pollMs` `fc.workflow.timeouts.ciPollMs`, and hands its `result` to `readinessReasons` and `finishPr` exactly as the per-push wait result is handed today. Otherwise it calls no CI read and uses the `CiWaitResult` `{ outcome: \"deferred\", detail: \"the final CI run starts once nothing else keeps the PR a draft\" }` in the same place, so `readinessReasons` adds `ciReason(\"deferred\")` and `finishPr` keeps the PR a `draft` (`PublishOutcome.outcome` stays a `FeatureOutcome`; `deferred` appears only in `ci`). The publish outcome carries `ciFinal`. When `runFinalCi` returned `started: true` with `green` or `failed`, publish posts one PR comment: `nax final CI run on <first 12 chars of head>: <outcome> - <run url>`. The publish step writes `ciFinal: out.ciFinal` into the record unconditionally, as it writes `ciReruns`, so a per-push publish after a final-mode one clears the stale value.\n\nThe final mode's readiness rule is \"CI runs only when it is the last blocker\". Publish asks the advisor before the push (`prMode` in `finalize.ts`). `finishPr(fc, parts, ci, reasons, approval)` promotes when `approval?.approved === true && reasons.length === 0`. Keep the existing order and decision, replacing only the CI source. Resolve the PR's `PrRef` from its draft URL using `prNumberFromUrl`/`resolvePrRef`, following `ci-same-head.ts` and the existing dependency seams. Pass branch, cwd and optional run signal along with pushed head, workflow and timeouts to the final-run function.\n\n`PublishOutcome`, `DETAILED_CI_STATES`, `ciDetailFields` (`packages/nax/src/workflow/finalize.ts`)\n- Target: moved to the new `packages/nax/src/workflow/publish-outcome.ts` and re-exported from `finalize.ts` under the same names, so `finalize.ts` stays within the 600-line source limit (`packages/repo-tooling/scripts/check-file-sizes.ts`) after it gains the final-mode branch. `\"deferred\"` is not added to `DETAILED_CI_STATES`: its reason is the fixed `ciReason(\"deferred\")`.\n\n`WorkflowFeatureRecord` (`types.ts`) and `PublishOutcome` (`finalize.ts`)\n- Target: both gain `ciFinal?: CiFinalRecord`, `CiFinalRecord = { readonly workflow?: string; readonly run?: FinalCiRun }`. Present exactly when the publish ran in final mode. The push-only path remains explicitly per-push and does not attach final-run metadata.\n\n`readCiFailuresFor(fc, input)` (`packages/nax/src/workflow/ci-failures.ts`), `FeatureSteps.readCiFailures` (`packages/nax/src/workflow/feature-machine.ts`)\n- Target: `input` gains `pipelineId?: string`, forwarded to `readFailedChecks`.\n\n`CiRepairRead` and its two reader calls (`packages/nax/src/workflow/ci-repair-steps.ts`)\n- Baseline: `reader({ url: input.url, head })` in `readCiFailuresForRepair` and `reader({ url: out.url, head })` in `ciRemainingAfterRepair`; `CiRepairRead` has no `pipelineId`.\n- Target: `CiRepairRead` gains `pipelineId?: string`, set by `ciRepairPlan` from `out.ciFinal?.run?.id`; both reader calls add `pipelineId` only when it is set, so an input without one has no `pipelineId` key. `ciRemainingAfterRepair` takes it from `out.ciFinal?.run?.id` too.\n\nAdd `runFinalCi` and `postPrComment` to `_featureDeps`; add `ciFinal` to `PublishOutcome`, `WorkflowFeatureRecord`, the publish step's record patch (written unconditionally) and the `publish` node's `produces`. The PR comment cannot be posted — a `warn` line; the outcome and the readiness decision are unchanged. Preserve failure-to-draft semantics and existing repair budgets.\n\n**Scope** — In: two new publish modules, dependency seam additions, PR-mode branch, types/record/graph patch, optional pipelineId forwarding and new publish tests. `packages/nax/test/unit/workflow/feature-graph.test.ts` — `expectedProduces.publish` pins the `publish` node's produced keys; US-004 adds `\"ciFinal\"` to that list and changes no other node's list. Out: final-run transport/classification (US-002/003), bot/promote (US-005), docs (US-006). `workflow.publish: \"push\"` keeps the per-push CI wait in final mode: it opens no draft, so there is nothing to defer. The final-run PR comment is never edited or de-duplicated; each started run posts at most one.\n\n**Interface** — `ciFinal?: CiFinalRecord`, `CiFinalRecord = { readonly workflow?: string; readonly run?: FinalCiRun }`; `readCiFailuresFor(fc, input)` and `FeatureSteps.readCiFailures` input gains `pipelineId?: string`; the upstream `readFailedChecks(ref, headSha, deps, cwd, options?: { readonly pipelineId?: string })` receives it. `runFinalCi` is consumed through `_featureDeps.runFinalCi`. Retain `finishPr(fc, parts, ci, reasons, approval)` and the public `PublishOutcome`, `DETAILED_CI_STATES`, `ciDetailFields` names.",
+      "acceptanceCriteria": [
+        "[unit] With workflow.ci.mode \"per-push\", publish in pr mode calls _featureDeps.waitForChecks and never calls _featureDeps.runFinalCi.",
+        "[unit] With workflow.ci { mode: \"final\", dispatchWorkflow: \"ci.yml\" }, no readiness reason and an approving advisor, publish calls _featureDeps.runFinalCi once with head equal to the pushed HEAD, branch equal to the feature branch and workflow \"ci.yml\", and never calls _featureDeps.waitForChecks.",
+        "[unit] In that case, when runFinalCi returns result.outcome green, publish returns outcome ready.",
+        "[unit] In that case, when runFinalCi returns result.outcome failed, publish returns outcome draft with ci failed.",
+        "[unit] In final mode with a red final-gates record (a readiness reason), publish returns outcome draft, ci deferred and the ciReason(\"deferred\") text in reasons, and calls neither runFinalCi nor waitForChecks.",
+        "[unit] In final mode with every condition clear and an advisor that does not approve, publish returns outcome draft and ci deferred, and calls neither runFinalCi nor waitForChecks.",
+        "[unit] In final mode the publish outcome's ciFinal is { workflow: \"ci.yml\", run: { id: \"77\", url: \"<url>\" } } when runFinalCi returned that run, and { workflow: \"ci.yml\" } when CI was deferred.",
+        "[unit] In \"per-push\" mode the publish outcome has no ciFinal key.",
+        "[unit] In final mode, when runFinalCi returns started: true and result.outcome green, publish calls _featureDeps.postPrComment once with a body containing the first 12 characters of the head, green and the run URL.",
+        "[unit] In final mode, when runFinalCi returns started: false, publish never calls _featureDeps.postPrComment.",
+        "[unit] In final mode, when _featureDeps.postPrComment throws, publish still returns outcome ready for a green final run and logs a warn line.",
+        "[unit] ciRepairPlan given a publish outcome with ciFinal.run.id \"9\" and ci failed calls the readCiFailures step with { url, head, pipelineId: \"9\" }.",
+        "[unit] ciRepairPlan given a publish outcome with no ciFinal calls the readCiFailures step with an input that has no pipelineId key.",
+        "[unit] readCiFailuresFor(fc, { url, head, pipelineId: \"9\" }) calls _ciFailuresDeps.readFailedChecks with options { pipelineId: \"9\" }.",
+        "[unit] The publish step's record patch carries the outcome's ciFinal, and the publish node's produces contains \"ciFinal\".",
+        "[unit] With workflow.publish \"push\" and final mode, publish calls _featureDeps.waitForChecks and never calls _featureDeps.runFinalCi.",
+        "[unit] ciRemainingAfterRepair given a publish outcome with ciFinal.run.id \"9\", ci failed and the repair rounds spent calls the readCiFailures step with { url, head, pipelineId: \"9\" }.",
+        "[unit] The publish step run with a per-push outcome (no ciFinal) on a record that holds ciFinal: { workflow: \"ci.yml\" } returns a record patch in which ciFinal is not that earlier value.",
+        "[unit] In final mode publish passes timeoutMs equal to workflow.timeouts.ciWaitMs and pollMs equal to workflow.timeouts.ciPollMs to runFinalCi."
+      ],
+      "tags": [
+        "feature",
+        "ci",
+        "publish",
+        "workflow",
+        "repair"
+      ],
+      "dependencies": [
+        "US-001",
+        "US-002",
+        "US-003"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "Cross-module readiness integration, size-constrained extraction, persisted run identity, graph outputs and two repair-reader paths with strict backward-compatibility requirements.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/workflow/finalize.ts",
+        "packages/nax/src/workflow/feature-deps.ts",
+        "packages/nax/src/workflow/feature-steps.ts",
+        "packages/nax/src/workflow/ci-repair-steps.ts",
+        "packages/nax/src/workflow/ci-final.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/workflow/finalize-ci-final.ts",
+        "packages/nax/src/workflow/publish-outcome.ts",
+        "packages/nax/test/unit/workflow/finalize-ci-final.test.ts"
+      ],
+      "suggestedCriteria": [
+        "publish posts the exact final-run comment once when runFinalCi returns started: true and result.outcome failed, while keeping outcome draft and ci failed.",
+        "publish leaves a final-mode PR draft when runFinalCi reports result.outcome unavailable, including missing GitHub dispatchWorkflow or a refused start.",
+        "publish never posts a final-run result comment when runFinalCi returns started: true and result.outcome pending or unavailable.",
+        "ciRemainingAfterRepair calls its reader without a pipelineId key when the publish outcome has no ciFinal run.",
+        "readCiFailuresFor with no pipelineId preserves the existing readFailedChecks call without pipeline-specific options."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/workflow/feature-graph.test.ts",
+          "reason": "`expectedProduces.publish` pins the `publish` node's produced keys; US-004 adds `\"ciFinal\"` to that list and changes no other node's list."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "4345b22b90c9c8c72a333eb3b9fa766b0f460d56"
+    },
+    {
+      "id": "US-005",
+      "title": "Use final-head CI in bot readiness, review baselines and promotion",
+      "description": "**Goal** — Start final CI only in the bot fix ready pass and make bot review, red-gate baselines and workflow promotion read the final run rather than draft checks.\n\n**Motivation** — Turning CI off for drafts in the repository's workflow does not work today, and is unsafe.\n\n**Approach** — Bot in final mode (`packages/nax/src/bot/ci-final-ready.ts`, new): the bot fix CI wait (`waitForCi` in `fix-report.ts`) calls `runFinalCi` for `expectedSha` on `env.info.headRef`, and posts the same comment under the same condition, with `timeoutMs`/`pollMs` from `resolveWorkflowConfig(env.config).timeouts`. `readHeadCi` callers add the final-mode part `{ ciMode: \"final\", ref, workflow }` only when the loaded config's `workflow.ci.mode` is `\"final\"` (in `runBotReview`'s env build, `ctx.config` from `const { ctx, stateDir } = context` and the `ref` from `prepared`, both in scope at `review-run.ts:306`; `env.config` and `env.ref` in `classifyRedGates`). `review-run.ts` is at the 600-line limit, so both callers build the input with one helper exported from `ci-final-ready.ts`, `headCiInput(config, ref, base)`, which returns `base` unchanged in per-push mode and `base` plus the final-mode part in final mode; the call at `review-run.ts:306` becomes `readHeadCi(headCiInput(ctx.config, ref, { forge: ref.forge, url: info.url, repoRoot, headSha: info.headSha }))` and the file gains no line. `nax workflow promote` reads `record.ciFinal`: when present, its `ci-green` check uses `forgeDeps.readFinalCiOnce` with `record.ciFinal.workflow`, with the `PrRef` resolved from the draft URL as `ci-same-head.ts` does.\n\nThe final mode's readiness rule is \"CI runs only when it is the last blocker\". Both callers already evaluate every other condition before CI, so the rule needs no new ordering, only a branch at the existing CI call: publish asks the advisor before the push (`prMode` in `finalize.ts`); the bot fix `readyStep` returns the `openFindingHold(env)` hold (`fix-report.ts:449`) and the head-gate hold before it reaches `workflowReadyHold` / `plainReadyHold`, and `workflowReadyHold` runs its item preflight before its CI wait. The finding reads inside those two functions after the CI wait are re-checks for rulings that changed while CI ran, and stay as they are.\n\nWhen `runFinalCi` returned `started: true` with `green` or `failed`, post one PR comment: `nax final CI run on <first 12 chars of head>: <outcome> - <run url>`. The PR comment cannot be posted — a `warn` line; the outcome and the readiness decision are unchanged. Inject the final-run and comment calls through the deps of `ci-final-ready.ts`. Resolve expectedSha from the pushed head or the reviewed head, preserve the run signal and retain all existing post-wait head/ruling/finding checks.\n\n`readHeadCi(input)` (`packages/nax/src/bot/gate-baseline.ts`)\n- Baseline: `input` is `{ forge, url, repoRoot, headSha }`.\n- Target: `input` gains an optional final-mode part `{ ciMode: \"final\", ref: PrRef, workflow?: string }`. With it, `readHeadCi` returns `readFinalCiOnce({ ref, head: headSha, workflow, cwd: repoRoot }).result` instead of `readChecksOnce`. Callers add the part only in final mode, so a per-push call passes exactly today's `{ forge, url, repoRoot, headSha }`.\n\n`_gateBaselineDeps` (`gate-baseline.ts`)\n- Target: gains `readFinalCiOnce`.\n\n`WorkflowForgeDeps` (`packages/nax/src/cli/workflow-forge.ts`)\n- Target: gains `readFinalCiOnce`.\n\nNo new command or flag. `nax workflow status` and `nax workflow promote` print the `deferred` reason through `ciReason`, for example `ci deferred: CI deferred: the final CI run starts once nothing else keeps the PR a draft` as the failed `ci-green` check detail. Promote judges the current head against recorded final-mode workflow metadata, not stale checks or a previous head's run.\n\n**Scope** — In: new bot helper and tests, fix wait branching, optional baseline input, shared headCiInput at review-run/classifyRedGates, WorkflowForgeDeps and record-driven promote read with new CLI tests. Preserve existing per-push call shapes and behavior. Out: final transport (US-002/003), publish and repair persistence (US-004), guides (US-006). `nax workflow promote` and `nax bot review` never start a final run; they only read one. The final-run PR comment is never edited or de-duplicated; each started run posts at most one. A final run that never gets a runner is not classed as `starved` and is not re-run; it reads `pending` at the deadline, and `--waive-starved` has no effect on it.\n\n**Interface** — `headCiInput(config, ref, base)`; `readHeadCi(input)` with optional final-mode part `{ ciMode: \"final\", ref: PrRef, workflow?: string }`; `_gateBaselineDeps.readFinalCiOnce`; `WorkflowForgeDeps.readFinalCiOnce`. Consume the upstream `runFinalCi`/`readFinalCiOnce` return types unchanged. Consumer tests must trigger `runBotFix`'s ready pass, `runBotReview`, the red-gate baseline through `runBotFix`, and `workflowPromoteCommand`, not only the new helper.",
+      "acceptanceCriteria": [
+        "[unit] With workflow.ci.mode \"per-push\", runBotFix's ready pass on a draft workflow PR calls _fixReportDeps.waitForChecks and never calls runFinalCi.",
+        "[unit] With workflow.ci { mode: \"final\", dispatchWorkflow: \"ci.yml\" }, runBotFix's ready pass on a draft workflow PR with every item ruled and no open finding calls runFinalCi once with head equal to the expected PR head, branch equal to env.info.headRef and workflow \"ci.yml\", and never calls _fixReportDeps.waitForChecks.",
+        "[unit] In that case a green final run marks the PR ready (the mark-ready argv runs) and a failed one leaves markedReady false with a readyHeld naming failed.",
+        "[unit] In final mode the ready pass on a draft PR without the nax workflow marker also calls runFinalCi instead of _fixReportDeps.waitForChecks.",
+        "[unit] In final mode the ready pass with an open blocking finding returns that finding hold and never calls runFinalCi.",
+        "[unit] In final mode the ready pass posts one final-run PR comment naming the head, the outcome and the run URL when runFinalCi returns started: true with result.outcome green or failed, and posts no final-run PR comment when it returns started: false.",
+        "[unit] readHeadCi with the final-mode part { ciMode: \"final\", ref, workflow: \"ci.yml\" } and repoRoot \"/repo\" returns the CiWaitResult in the result property of _gateBaselineDeps.readFinalCiOnce's resolved FinalCiRead, called with { ref, head: headSha, workflow: \"ci.yml\", cwd: \"/repo\" }, and never calls _gateBaselineDeps.readChecksOnce.",
+        "[unit] runBotReview with workflow.ci { mode: \"final\", dispatchWorkflow: \"ci.yml\" } in its config calls _botReviewDeps.readHeadCi with an input carrying ciMode: \"final\", the review's ref and workflow: \"ci.yml\".",
+        "[unit] The bot fix gate baseline (classifyRedGates, reached from a red gate run in runBotFix) with workflow.ci.mode \"final\" calls readHeadCi with an input carrying ciMode: \"final\" and env.ref, and its ciOutcome is the outcome that read returned.",
+        "[unit] workflowPromoteCommand for a run whose record carries ciFinal: { workflow: \"ci.yml\" } calls forgeDeps.readFinalCiOnce with workflow \"ci.yml\" and the current head, and never calls forgeDeps.waitForChecks.",
+        "[unit] In that case a read with result.outcome deferred fails the ci-green check with a detail starting \"ci deferred:\", and a read with result.outcome green passes it.",
+        "[unit] workflowPromoteCommand for a run whose record has no ciFinal calls forgeDeps.waitForChecks and never calls forgeDeps.readFinalCiOnce.",
+        "[unit] When runFinalCi returns started: true, result.outcome green and a run, and posting its final-run PR comment throws during an otherwise eligible runBotFix ready pass, the pass logs a warn line and returns markedReady true, preserving the green final-CI readiness decision."
+      ],
+      "tags": [
+        "feature",
+        "ci",
+        "bot",
+        "cli",
+        "workflow"
+      ],
+      "dependencies": [
+        "US-001",
+        "US-002",
+        "US-004"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "Coordinates multiple existing bot and CLI consumers, preserves readiness ordering and exact per-push inputs, and adds read-only versus dispatch paths across injectable seams. No authentication or ruling authorization behavior changes.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "packages/nax/src/bot/fix-report.ts",
+        "packages/nax/src/bot/gate-baseline.ts",
+        "packages/nax/src/bot/fix-steps.ts",
+        "packages/nax/src/cli/workflow-promote.ts",
+        "packages/nax/src/workflow/ci-final.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/src/bot/ci-final-ready.ts",
+        "packages/nax/test/unit/bot/ci-final-ready.test.ts",
+        "packages/nax/test/unit/cli/workflow-promote-ci-final.test.ts"
+      ],
+      "suggestedCriteria": [
+        "headCiInput returns the original base object unchanged when workflow.ci.mode is per-push or ci is absent.",
+        "runBotFix's final-mode ready pass returns its item-preflight hold without calling runFinalCi when a workflow item is unsettled.",
+        "runBotFix's final-mode ready pass returns its existing head-gate hold without starting final CI when configured head gates have not all run.",
+        "runBotFix keeps the PR draft when the head or blocking findings change while a green final CI run is being awaited.",
+        "runBotFix forwards resolveWorkflowConfig(env.config).timeouts.ciWaitMs/ciPollMs and the runtime abort signal to runFinalCi.",
+        "workflowPromoteCommand does not pass its ci-green check for a pending final run even with --waive-starved supplied.",
+        "workflowPromoteCommand reports a failed ci-green detail equal to 'ci deferred: ' plus ciReason('deferred', result.detail) when readFinalCiOnce returns result.outcome deferred and result.detail names the missing final run on the head."
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "3433459fe495d7eb07c98386c6dd4604aec712cb"
+    },
+    {
+      "id": "US-006",
+      "title": "Document opt-in final-head CI and repository workflow snippets",
+      "description": "**Goal** — Document final-head CI setup, its readiness trigger and deferred state, including maintainer-owned GitHub and GitLab CI snippets.\n\n**Motivation** — On a repository with a limited CI budget, one nax feature spends several full CI runs: every push starts one, and nax pushes at publish, at each CI repair and at each `nax bot fix` push.\n\n**Approach** — Document the mode, the trigger rule, the `deferred` state and the two repository snippets in `docs/guides/workflow-mode.md`, and the two keys in `docs/guides/configuration.md`.\n\nRepository side (documented in US-006, never written by nax):\n- GitHub: the CI workflow keeps its `pull_request` trigger, adds `workflow_dispatch`, and gates its jobs with `if: github.event_name != 'pull_request' || github.event.pull_request.draft == false`. It must not add `ready_for_review` to the `pull_request` types: nax marks the PR ready after the green final run, and that event would start a second full run.\n- GitLab: `workflow:rules` let `$CI_PIPELINE_SOURCE == \"api\"` run, and stop merge-request pipelines on draft MRs.\n\nAn opt-in CI mode, `workflow.ci.mode: \"final\"`, in which nax starts CI itself, once, on the head that is about to be marked ready, and waits on that run alone. In the default mode (`\"per-push\"`) nothing changes. In `\"final\"` mode the repository's CI does not run on draft PRs/MRs, nax never waits for CI after an intermediate push, and the final run starts only when CI is the last thing that keeps the PR a draft: in `nax run`'s publish once every other readiness condition holds and the advisor approved, and in `nax bot fix`'s ready pass once every item is settled and no finding is open. On GitHub the final run is a `workflow_dispatch` of the configured workflow; on GitLab it is an API-created pipeline on the branch. Strict green is unchanged: a PR is marked ready only after a green final run on its exact head. A red final run goes to the existing CI repair.\n\n**Scope** — In: existing repository-root guides only, section headed `CI once on the final head`, two config table entries, copyable illustrative snippets and missing-workflow failure guidance. Keep workdir `packages/nax` as bound; documentation paths are repo-root relative, not `packages/nax/docs`. Out: all runtime implementation (US-001 through US-005). nax never writes or edits the repository's CI configuration; the snippets are documentation. Updating the nax-setup skill (repository `nax-toolkit-skills`) to offer the workflow snippets is a manual follow-up outside this run. `workflow.publish: \"push\"` keeps the per-push CI wait in final mode: it opens no draft, so there is nothing to defer.\n\n**Interface** — Configuration keys `workflow.ci.mode` (default `\"per-push\"`, opt-in `\"final\"`) and `workflow.ci.dispatchWorkflow` (no default, GitHub only). No new command or flag. **No-test:** documentation only; no runtime behaviour.",
+      "acceptanceCriteria": [
+        "[review] docs/guides/workflow-mode.md has a section headed \"CI once on the final head\" that names workflow.ci.mode \"final\", says the final run starts only when CI is the last thing keeping the PR a draft, and names the deferred CI state.",
+        "[review] That section has a GitHub Actions snippet with a workflow_dispatch trigger and the job condition github.event_name != 'pull_request' || github.event.pull_request.draft == false, and says not to add ready_for_review to the pull_request types.",
+        "[review] That section has a GitLab CI snippet whose workflow:rules run $CI_PIPELINE_SOURCE == \"api\" and stop merge-request pipelines on draft MRs.",
+        "[review] docs/guides/configuration.md's workflow key table lists ci.mode (default \"per-push\") and ci.dispatchWorkflow (no default, GitHub only).",
+        "[review] The final-head CI section documents that GitHub final mode without workflow.ci.dispatchWorkflow reports CI unavailable with detail 'workflow.ci.dispatchWorkflow is not set', keeps the PR draft and makes no final-CI lookup or start forge call."
+      ],
+      "tags": [
+        "documentation",
+        "ci",
+        "configuration"
+      ],
+      "dependencies": [
+        "US-005"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "simple",
+        "testStrategy": "no-test",
+        "reasoning": "Documentation-only binding story retained exactly as specified; no implementation, live forge calls or behavioral tests are needed.",
+        "noTestJustification": "Binding story US-006 changes only two existing Markdown guides and illustrative CI snippets; it adds no runtime behavior or repository CI configuration. Acceptance is by documentation review.",
+        "initialComplexity": "simple",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
+      },
+      "contextFiles": [
+        "docs/guides/workflow-mode.md",
+        "docs/guides/configuration.md"
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "storyGitRef": "8769ba9943cc1a36e5298d6f555edc39f0b254c1"
+    }
+  ],
+  "analysis": "Enhancement of the existing Bun/TypeScript CLI, not a greenfield implementation. Graph navigation tools were unavailable, so findings were verified by direct source reads, text search and existing test fixtures; citations below are repository-relative and describe the current baseline. All six binding stories run in packages/nax; documentation targets remain repository-root docs/guides even though US-006's binding workdir is packages/nax. No nax-agent, nax-agent-acp or nax-ai changes, dependencies, releases, new commands or flags are required.\n\nGoal and architecture: opt in through workflow.ci.mode=final, suppress draft CI in repository-owned configuration, and judge only a forge final run on the exact pushed head once all other readiness conditions have cleared. Keep per-push as the default and preserve push-only publishing's existing wait. Introduce ci-final.ts as the shared read/start/wait boundary: readFinalCiOnce never starts or waits; runFinalCi reads the newest matching run before starting anything, reuses both successful and failed terminal runs, waits on unfinished runs, and starts only when no final run exists. A new head is the only route to a new run after failure. Reuse the established ForgeDeps argv execution, PrRef forge/host/repo identity, injected clocks and abortable delays rather than shell strings or PR checks. GitHub dispatches are invisible to gh pr checks/statusCheckRollup; draft skipped PR checks can appear green in today's path. Consequently no final-mode consumer may fall back to the PR's checks. GitLab must use the explicit final pipeline id when repairing, not MR-pipeline discovery or successful sibling jobs.\n\nConfiguration and readiness (US-001): schemas-workflow.ts:12 defines isValidPrBase, but its extra branch-name prohibitions must NOT be copied into the less restrictive dispatch-workflow validator: exactly non-empty [A-Za-z0-9._/-] with no leading '-' is allowed. WorkflowConfigObjectSchema begins at packages/nax/src/config/schemas-workflow.ts:66; its nested objects use Zod 4 prefault to materialize field defaults. WORKFLOW_DEFAULTS and resolveWorkflowConfig are at :103-108. Mirror the new ci shape in packages/nax/src/config/runtime-types-workflow.ts:54 and add FIELD_DESCRIPTIONS in packages/nax/src/cli/config-descriptions.ts. Consumers must preserve per-push behavior when working with older hand-built configs lacking ci. The config barrel currently exports the analogous validator at packages/nax/src/config/index.ts:197-204; expose isValidDispatchWorkflow consistently if using the public config import in tests. CiWaitOutcome is at packages/nax/src/workflow/ci-wait.ts:35 and FeatureCiState at packages/nax/src/workflow/types.ts:198; extend both with deferred without adding it to FeatureOutcome (:208). ciAllowsReady at ci-wait.ts:57 already only accepts green or an explicitly waived starved result, so leave it unchanged. ciReason at packages/nax/src/workflow/approval.ts:101 and readinessReasons at :171 centralize reason text used by draft bodies, open items and verdicts. deferred needs the exact prefixed reason and remains non-waivable. The complete parsed-workflow equality in packages/nax/test/unit/config/workflow-config.test.ts:56-76 must gain ONLY ci: { mode: 'per-push' }; preserve every other default.\n\nShared final-run transport (US-002/003): packages/nax/src/workflow/ci-wait.ts:63 defines CI_ERROR_POLL_LIMIT=3; :68-71 shows run/sleep/now defaults, using cancellableDelay and ForgeRunResult. Its additional heartbeat scheduler is not part of the new _ciFinalDeps contract. Progress logging at :261-298 uses stage workflow and storyId '_run' first. Follow these conventions without importing the full per-push polling algorithm, starvation rules or rerun logic. packages/nax/src/workflow/ci-same-head.ts:29-46 demonstrates resolving PrRef from prNumberFromUrl and resolvePrRef with injected deps/cwd; :49-51 demonstrates explicit --hostname and encoded GitLab project paths. ci-final.ts receives an already resolved PrRef. GitHub discovery filters the configured workflow, head_sha and workflow_dispatch event; GitLab discovery filters sha and source=api. GitHub dispatch returns no id, requiring bounded discovery before polling actions/runs/<id>; GitLab start returns the pipeline id/URL/sha, so bind it immediately and never rediscover after starting. Preserve run ids as strings, exact-host argv and encoded GitLab branch/project paths. All readable run results must validate sha before accepting status. Classify skipped/neutral/manual/etc as unavailable, never green. Include a known run URL in detail except the explicit aborted detail required by the AC. No-run reads return deferred with the 12-character head detail. Initial unreadable discovery is unavailable and must not trigger dispatch; three consecutive unreadable wait polls end unavailable with the last error; readable polls reset that streak. Deadline on an unfinished run is pending; deadline without a discovered GitHub dispatch is unavailable. Distinguish direct id-read SHA mismatch (immediate unavailable per AC) from GitHub branch movement during dispatch: head-filtered discovery cannot see the other-head run and ends unavailable at the deadline. Do not add cross-caller locking.\n\nGitLab failure-reader extension: packages/nax/src/forge/ci-failures.ts:493-548 currently discovers the head pipeline through merge_requests/<n>/pipelines, reads failed jobs, filters allow_failure and missing job ids, caps results with MAX_FAILED_CHECKS, and then reads sibling success jobs. Add an optional fifth options argument to readFailedChecks at :540; when pipelineId is present on GitLab, bypass MR listing AND sibling success reads, retaining existing bounded excerpts, job facts, filtering and failure behavior. GitHub's check-runs endpoint at :316 remains unchanged and ignores the option. The GitHub repair already sees dispatched-run jobs through commit check-runs. Leave secret redaction, log sanitization and existing log-reader behavior untouched. Existing GitLab fixtures pin these endpoints in packages/nax/test/unit/forge/ci-failures-gitlab.test.ts:17-54 and inject a fake ForgeDeps at :75-86; use that file as the GitLab regression reference as well as ci-failures.test.ts.\n\nPublish and repair wiring (US-004): packages/nax/src/workflow/finalize.ts is 599 lines. PublishOutcome at :43-65, DETAILED_CI_STATES at :68-77 and ciDetailFields at :83-87 should move to publish-outcome.ts and be re-exported from finalize.ts under the same names. Do not add deferred to DETAILED_CI_STATES: persisted draft reasons use the fixed ciReason('deferred'). finishPr at :348 promotes only when approval.approved===true and reasons.length===0; preserve it and its body/reason semantics. waitForCi at :423-450 reads the pushed local HEAD and calls the per-push wait with timeouts, expectedSha and rerun options; pushMode at :467-487 must continue doing exactly that in final mode. prMode at :495-556 already asks the advisor before the ledger commit/push, opens a draft, then waits. Insert only the final-mode branch at the existing CI boundary and place new behavior in finalize-ci-final.ts to respect the 600-line limit. Run only with empty plan.base and approved advisor; otherwise use deferred without any CI read. Pass exact pushed head, feature branch, configured workflow, workflow timeouts and run signal through _featureDeps.runFinalCi. Resolve the draft URL's PrRef as ci-same-head does. Reuse readinessReasons and finishPr, then attach ciFinal only for final-mode PR publishes. _featureDeps is packages/nax/src/workflow/feature-deps.ts:7-17 and needs runFinalCi/postPrComment. The comment is best-effort, exact-format, only for newly started green/failed results, and cannot affect readiness.\n\nRecord/state seams: packages/nax/src/workflow/feature-steps.ts:477-537 calls env.steps.publish, reads the pushed head, makes CI repair decisions, and writes approval, ciDetail and ciReruns unconditionally to clear stale facts (:519-527). Add the same unconditional ciFinal patch, including undefined on subsequent per-push outcomes; avoid conditional spreading that preserves stale records. Declare CiFinalRecord and optional ciFinal on WorkflowFeatureRecord (packages/nax/src/workflow/types.ts:390-435) and PublishOutcome; avoid runtime cycles by using type-only imports for FinalCiRun. Add ciFinal to the publish node's produces list in packages/nax/src/workflow/feature-graph.ts:111-140 and only to expectedProduces.publish in packages/nax/test/unit/workflow/feature-graph.test.ts:80-103. packages/nax/src/workflow/ci-repair-steps.ts:116-124 and :245-263 contain the two failure-reader calls; CiRepairRead is :146-152 and ciRepairPlan :170-190. Both paths must conditionally add pipelineId from out.ciFinal?.run?.id; absence means no key. Extend FeatureSteps.readCiFailures at packages/nax/src/workflow/feature-machine.ts:62, CiFailuresInput/readCiFailuresFor at packages/nax/src/workflow/ci-failures.ts:12-41, and forward options through _ciFailuresDeps.readFailedChecks. feature-env.ts:121 already delegates input and should require no new orchestration path. The repair node must still run only for failed draft CI, with existing budgets/log-read behavior, and a repair push must be judged on its new head.\n\nBot and CLI (US-005): packages/nax/src/bot/fix-report.ts:162-172 is the shared CI wait; branch it in final mode through new ci-final-ready.ts with injectable runFinalCi/comment deps, expectedSha=state.pushedSha ?? env.info.headSha, branch=env.info.headRef, workflow timeouts and runtime signal. readyStep at :438-456 already applies pushed-head, open-finding and head-gate holds before choosing workflowReadyHold/plainReadyHold. workflowReadyHold at :232-260 performs item preflight before waiting and re-reads rulings/head/findings afterward; plainReadyHold at :415-434 similarly rechecks head/findings. Preserve all ordering and post-wait rechecks rather than moving CI earlier or removing safety reads. Existing authorizations/ruling logic is consumed unchanged; this feature does not modify authentication or access-control decisions. A plain draft without the workflow marker also uses final mode. Gate-baseline readHeadCi at packages/nax/src/bot/gate-baseline.ts:24-31 and _gateBaselineDeps at :14-21 gain the read-only final path, with no dispatch/wait. reviewEnvironment at packages/nax/src/bot/review-run.ts:288-307 already has prepared.ref and ctx.config; the file is exactly 600 lines. Use the specified headCiInput one-line wrapper at :306 and import it without increasing that file's line count. classifyRedGates at packages/nax/src/bot/fix-steps.ts:365-389 has env.config/ref and should use the same helper; per-push returns the original base input unchanged, preserving exact mock-call shapes. _botReviewDeps already exposes readHeadCi via packages/nax/src/bot/review-deps.ts:73.\n\nPromotion currently makes a one-poll waitForChecks call through WorkflowForgeDeps: packages/nax/src/cli/workflow-promote.ts:180-196, with strict-green/waiver reporting at :201-209. Extend packages/nax/src/cli/workflow-forge.ts:24-64 with readFinalCiOnce. Select final reads by persisted record.ciFinal presence, NOT current config or a stored run id alone, and resolve PrRef from the draft URL. Read the newest final run for the current head and recorded workflow; do not start one. Preserve per-push argv and timings and all ruling/write ordering when no ciFinal exists. ci deferred failures must format through ciReason so status/promote preserve the specified explanation. CLI imports must remain workflow-leaf imports: workflow-forge.ts:9-12 and workflow-promote.ts:18-23 warn that importing workflow/git or the orchestration barrel creates @/cli cycles. New publish/helper modules must likewise avoid feature-steps/import cycles.\n\nTests and implementation order: exactly US-001 -> US-002 -> US-003; US-004 depends on 001/002/003; US-005 on 001/002/004; US-006 on 005. Use bun:test with restored mutable _deps, virtual clocks and scripted argv responses, not live CLIs or real waits. packages/nax/test/unit/workflow/ci-wait.test.ts:13-38 provides a virtual clock and afterEach restoration; finalize-ci-gate.test.ts:16-77 demonstrates _featureDeps/_workflowDeps stubbing, makeFeatureContext and preserving publish behavior. Existing regression suites include workflow-config.test.ts, workflow/ci-wait*.test.ts, workflow/finalize*.test.ts, workflow/ci-failures.test.ts, workflow/ci-repair-steps-remaining.test.ts, workflow/feature-steps-ci-repair*.test.ts, workflow/feature-graph.test.ts, forge/ci-failures*.test.ts, bot/workflow-ready*.test.ts and cli/workflow-promote*.test.ts. CLI fixtures should reuse @test/helpers makePromoteFixture/checkOf/emittedJson rather than duplicate setup (packages/nax/test/unit/cli/workflow-promote.test.ts:10-28); those tests pin the exact per-push wait input at :79-90. Consumer tests must enter publish, ciRepairPlan/ciRemainingAfterRepair, runBotFix ready pass, runBotReview, classifyRedGates via runBotFix and workflowPromoteCommand, stubbing the specified seam: helper-only tests would not prove the consumer switched away from PR checks. Add the new files listed in expectedFiles; US-001 uses existing tests, US-004 updates only publish's expectedProduces keys, and default-path assertions stay intact. Follow docs/architecture/ARCHITECTURE.md:149-160 (600-line source hard limit, injected external deps, constants, type safety) and scoped test rules. Pipeline handles lint/typecheck/tests; no quality-gate ACs or test-only stories.\n\nMigration, docs and operational risks: unchanged config defaults mean no user migration is necessary. Opt-in requires a repository maintainer to change CI triggers/job rules themselves and supply GitHub dispatchWorkflow; never edit user CI files. docs/guides/workflow-mode.md:108-137 currently explains publish modes and the per-push wait; its table describes older advisor ordering, so the new section must accurately say advisor approval precedes the push/final wait without changing unrelated behavior. docs/guides/configuration.md:1269-1291 is the workflow key table. Add runnable illustrative GitHub/GitLab snippets, exact heading, deferred explanation and defaults; avoid ready_for_review because promotion would spend a duplicate full run. Missing workflow/permissions, unreadable APIs, dispatch discovery delay, SHA mismatch, CI timeout/abort and comment failures all keep strict readiness rather than falling back to skipped PR checks. Preserve all nine failure-handling rows in criteria; the explicit sibling-success skip and best-effort bot comment failure are included in their owning stories. Final mode does not guarantee atomic once-per-head across simultaneous callers. It deliberately does not rerun failed runs, classify starvation, pass workflow inputs/variables or verify live GitLab. Existing per-push skipped-check behavior and human waiver semantics remain unchanged. Documentation-only US-006 is retained as required by the binding story list, with no-test justification. No implementation files were changed during analysis.\n\nRefine-pass audit: compared all 80 numbered spec ACs in their original stories (US-001: 11; US-002: 21; US-003: 13; US-004: 19; US-005: 12; US-006: 4); none were dropped or reassigned, including the GitHub failed-reader 'as without the option' qualifier and consumer-level parenthetical triggers. Corrected transport assertions to name nested result.outcome/result.detail and clarified that readHeadCi unwraps FinalCiRead.result, whereas run/started stay top-level. Preserved all 13 feature exclusions verbatim and all binding ids/workdirs/dependencies. Added an explicit documentation failure criterion for missing GitHub workflow; US-003's sibling-read exclusion and US-005's best-effort comment failure remain explicit failure-table criteria. There are nine failure-table rows; each has a corresponding acceptance assertion. US-003's context now includes the spec-recommended ci-failures.test.ts alongside the codebase's split GitLab test fixture. Removed the draft-added bounded-reader qualifier from spec AC US-003/12 without changing its original assertion; existing cap/filter implementation remains baseline context. Clarified final-run comments versus unrelated bot evidence comments, and corrected the optional promote detail assertion: a live no-run read carries 'no final CI run on <12-char head>', so formatting may use ciReason('deferred', result.detail); do not overwrite it with the publish-only fixed deferred detail. Existing per-push acceptance assertions continue to protect publish, bot and CLI call shapes. Documentation still uses no-test; the additional failure criterion is a guide-content review, not new runtime scope. Complexity/strategy classifications remain justified by additive changes versus new polling and cross-consumer readiness integration.",
+  "outOfScope": [
+    "The cancel-then-rerun fallback for repositories whose CI workflow cannot change (nax#3185) is not built.",
+    "In `\"per-push\"` mode a head whose every check is skipped still reads as `green`; whether that should change is a separate issue.",
+    "`workflow.publish: \"push\"` keeps the per-push CI wait in final mode: it opens no draft, so there is nothing to defer.",
+    "nax never writes or edits the repository's CI configuration; the snippets are documentation.",
+    "Updating the nax-setup skill (repository `nax-toolkit-skills`) to offer the workflow snippets is a manual follow-up outside this run.",
+    "A final run that never gets a runner is not classed as `starved` and is not re-run; it reads `pending` at the deadline, and `--waive-starved` has no effect on it.",
+    "On GitHub, a branch that moves between the dispatch and the run's start produces a run on another head; nax reports `unavailable` at the deadline and does not detect it sooner.",
+    "A failed final run is never re-started on the same head; only a new head gets a new run.",
+    "Two callers starting a final run on the same head at the same moment (for example a publish and a `nax bot fix` ready pass) are not serialised: the read-then-start in `runFinalCi` is not atomic, so both may start a run.",
+    "`nax workflow promote` and `nax bot review` never start a final run; they only read one.",
+    "No `workflow_dispatch` inputs and no GitLab pipeline variables are passed to the final run.",
+    "The final-run PR comment is never edited or de-duplicated; each started run posts at most one.",
+    "The GitLab path is not verified against a live GitLab instance before this run; a live check after merge is a manual follow-up."
+  ],
+  "routingProfile": "native-codex-ds"
+}

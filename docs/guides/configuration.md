@@ -1282,6 +1282,8 @@ The `workflow` block configures workflow mode, the only execution mode. It is ro
 | `itemPublish.maxRetries` | `2` | Retries per item-thread write after such a rejection (minimum 0); `0` retries nothing |
 | `itemPublish.maxWaitMs` | `300000` | Total milliseconds of pacing one publish may spend on gaps and back-offs (minimum 0). A paced write whose wait would exceed it is refused; the item index write is always still tried |
 | `publish` | `"pr"` | `pr`: push, open or promote the PR, and wait for CI. `push`: push and wait for CI, but open no PR. `none`: push nothing and stay local. nax never merges |
+| `ci.mode` | `"per-push"` | CI behavior: `per-push` keeps the existing wait after pushes; `final` starts and waits for CI once on the final PR/MR head when CI is the last readiness blocker. See [CI once on the final head](workflow-mode.md#ci-once-on-the-final-head). |
+| `ci.dispatchWorkflow` | unset | GitHub only. Workflow file to dispatch for final-head CI (for example, `ci.yml`); required when `ci.mode` is `final` on GitHub. |
 | `prBase` | unset | PR/MR target branch instead of the forge default. Must already exist locally as `origin/<branch>`; nax does not fetch it. |
 | `timeouts.implementMs` | `3600000` | Timeout for the implement phase |
 | `timeouts.fixMs` | `3600000` | Timeout for each fix phase |

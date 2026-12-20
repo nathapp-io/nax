@@ -108,6 +108,20 @@ export interface CiRepairPlan {
 }
 
 /**
+ * US-004 (ci-final-head): the read input of a repair check — `pipelineId` only when the publish's
+ * final run named one, so a per-push publish hands the reader a two-key input as it always did.
+ */
+function repairReadInput(url: string, head: string, pipelineId: string | undefined): CiRepairReadInput {
+  return { url, head, ...(pipelineId === undefined ? {} : { pipelineId }) };
+}
+
+/** US-004: the string the repair read hands the forge, from the outcome's final run. */
+function pipelineIdOf(out: PublishOutcome): string | undefined {
+  const id = out.ciFinal?.run?.id;
+  return id === undefined || id === "" ? undefined : id;
+}
+
+/**
  * US-006: read the failed checks of the published PR and turn them into repair findings. An empty
  * list and a failed read are both "no repair": the ledger says which, and the publish outcome
  * stands. US-005: the same single read yields the checks the repair targets, so the publish step
@@ -117,7 +131,7 @@ async function readCiFailuresForRepair(env: FeatureEnv, input: CiRepairRead): Pr
   const { reader, head, facts } = input;
   let checks: readonly FailedCheck[];
   try {
-    checks = await reader({ url: input.url, head });
+    checks = await reader(repairReadInput(input.url, input.head, input.pipelineId));
   } catch (err) {
     await env.sink.ledger(ledgerText.note(`CI logs unavailable: ${errorMessage(err)}`), NO_MIRROR);
     return undefined;
@@ -142,12 +156,21 @@ async function readCiFailuresForRepair(env: FeatureEnv, input: CiRepairRead): Pr
   return { findings: ciRepairFindingsOf(checks, facts), targets: ciRepairTargetsOf(checks) };
 }
 
+/** US-004: the input one repair check's reader is called with — `pipelineId` absent when none was named. */
+interface CiRepairReadInput {
+  readonly url: string;
+  readonly head: string;
+  readonly pipelineId?: string;
+}
+
 /** US-004: the one CI read of a repair, with the facts its findings may cite. */
 interface CiRepairRead {
   readonly reader: NonNullable<FeatureSteps["readCiFailures"]>;
   readonly url: string;
   readonly head: string;
   readonly facts: CiRepairFacts;
+  /** US-004: the final CI run's pipeline, present only when the publish ran in final mode with a run. */
+  readonly pipelineId?: string;
 }
 
 /**
@@ -180,11 +203,13 @@ export async function ciRepairPlan(
   if (!out.url || !head) return undefined;
   if ((rec.ciRepairRounds ?? 0) >= (limitsOf(env).ciRepairRounds ?? 0)) return undefined;
   if (costExceeded(env)) return undefined;
+  const pipelineId = pipelineIdOf(out);
   return await readCiFailuresForRepair(env, {
     reader,
     url: out.url,
     head,
     facts: ciRepairFactsOf(out, rec),
+    ...(pipelineId === undefined ? {} : { pipelineId }),
   });
 }
 
@@ -256,7 +281,7 @@ export async function ciRemainingAfterRepair(
   if (!repairRoundsSpent(env, rounds)) return undefined;
   let checks: readonly FailedCheck[];
   try {
-    checks = await reader({ url: out.url, head });
+    checks = await reader(repairReadInput(out.url, head, pipelineIdOf(out)));
   } catch (err) {
     await env.sink.ledger(ledgerText.note(`CI logs unavailable: ${errorMessage(err)}`), NO_MIRROR);
     return undefined;

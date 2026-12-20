@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { ciAllowsReady } from "@/workflow/ci-wait";
 
 const WAIVED = { waiveStarved: true };
-const STILL_BLOCKED = ["failed", "pending", "conflicting", "no-checks", "unavailable"] as const;
+const STILL_BLOCKED = ["failed", "pending", "conflicting", "no-checks", "unavailable", "deferred"] as const;
 
 describe("ciAllowsReady with a starved-only waiver (US-004)", () => {
   test("AC-1: starved without the waiver does not allow readiness", () => {
@@ -29,5 +29,12 @@ describe("ciAllowsReady with a starved-only waiver (US-004)", () => {
   test("AC-7: without the option only green allows readiness", () => {
     expect(ciAllowsReady("green")).toBe(true);
     for (const outcome of STILL_BLOCKED) expect(ciAllowsReady(outcome)).toBe(false);
+  });
+
+  // US-001 (ci-final-head): a head with no final CI run reads `deferred`. The starved waiver does
+  // not reach it — a run that has not started has no verdict to waive.
+  test("AC-8: deferred is blocked with and without the waiver", () => {
+    expect(ciAllowsReady("deferred")).toBe(false);
+    expect(ciAllowsReady("deferred", WAIVED)).toBe(false);
   });
 });

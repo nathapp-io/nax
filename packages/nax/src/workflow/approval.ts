@@ -59,6 +59,8 @@ const UNAVAILABLE_DEFAULT = "CI status unavailable";
 const PENDING_DEFAULT = "CI still pending after the wait";
 /** US-002: a check whose job never got a runner, when the wait reported no detail of its own. */
 const STARVED_DEFAULT = "CI checks never got a runner";
+/** US-001 (ci-final-head): a head with no final CI run — what is still owed, and when it happens. */
+const DEFERRED_DEFAULT = "the final CI run starts once nothing else keeps the PR a draft";
 
 /**
  * US-009: the ledger line each verdict-mismatch kind contributes. A mismatch is not a finding — the
@@ -106,6 +108,9 @@ export function ciReason(ci: FeatureCiState | undefined, detail?: string): strin
   if (ci === "unavailable") return detail ?? UNAVAILABLE_DEFAULT;
   // Strict green: a starved CI never passed, so it blocks readiness like every other non-green state.
   if (ci === "starved") return detail === undefined ? STARVED_DEFAULT : `CI starved: ${detail}`;
+  // US-001 (ci-final-head): final mode — the head has no final run yet, so the PR stays a draft. The
+  // prefix holds in both forms, so a reader can tell a deferred CI from the run's own report.
+  if (ci === "deferred") return `CI deferred: ${detail ?? DEFERRED_DEFAULT}`;
   return undefined;
 }
 

@@ -133,6 +133,8 @@ export const FEATURE_GRAPH: StepGraph<WorkflowFeatureRecord, FeatureEnv, Feature
         "itemIndexMissing",
         // US-003: the checks its CI wait re-ran, which the patch always states and so must declare.
         "ciReruns",
+        // US-004 (ci-final-head): the final-mode CI identity, which the patch always states too.
+        "ciFinal",
         "endedAt",
       ],
       exits: ["ci-repair"],

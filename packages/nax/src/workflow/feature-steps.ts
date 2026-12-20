@@ -525,6 +525,9 @@ export async function publishStep(
       // US-003: `ciReruns` is this publish's fact too, so it is written unconditionally: a wait
       // that re-ran nothing clears what an earlier publish recorded.
       ciReruns: out.ciReruns,
+      // US-004 (ci-final-head): the final-mode CI identity, written unconditionally for the same
+      // reason — a per-push publish clears what an earlier final-mode one recorded.
+      ciFinal: out.ciFinal,
       storyStates: env.facts.stories.map((s) => ({
         id: s.id,
         state: s.state,

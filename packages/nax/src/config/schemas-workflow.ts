@@ -24,6 +24,15 @@ export function isValidPrBase(value: string): boolean {
 }
 
 /**
+ * US-001 (ci-final-head): validate the GitHub workflow a final-mode CI run dispatches. It is spliced
+ * into `repos/<repo>/actions/workflows/<workflow>/runs`, so it stays a plain workflow file name or
+ * numeric id: no whitespace, no shell metacharacter, and no leading `-` (which would read as a flag).
+ */
+export function isValidDispatchWorkflow(value: string): boolean {
+  return value.length > 0 && /^[A-Za-z0-9._/-]+$/.test(value) && !value.startsWith("-");
+}
+
+/**
  * The modes `workflow.publish` accepts (US-001). SSOT for the schema default, `nax run
  * --publish`, a chat run's `publish` field and the `nax-jobs__run` tool's enum — a fourth
  * copy of the list would let the flag accept a mode the config refuses.
@@ -78,6 +87,14 @@ export const WorkflowConfigObjectSchema = z.object({
   preflight: z.boolean().default(true),
   publish: z.enum(WORKFLOW_PUBLISH_MODES).default("pr"),
   prBase: z.string().refine(isValidPrBase).optional(),
+  // US-001 (ci-final-head): `per-push` (default) waits for the checks of every push; `final` starts
+  // one run on the head that is about to be marked ready. `dispatchWorkflow` is GitHub only.
+  ci: z
+    .object({
+      mode: z.enum(["per-push", "final"]).default("per-push"),
+      dispatchWorkflow: z.string().refine(isValidDispatchWorkflow).optional(),
+    })
+    .prefault({}),
   review: WorkflowReviewConfigSchema,
   itemPublish: WorkflowItemPublishConfigSchema,
   // US-003: an implementer turn that hits its step limit gets a continue turn on the same warm

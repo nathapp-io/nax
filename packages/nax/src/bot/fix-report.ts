@@ -28,6 +28,7 @@ import { type DecisionEntry, sidecarKindFor } from "../workflow/decisions-sideca
 import { isOpenItemKind, parseItemOpener } from "../workflow/item-threads";
 import { evidenceComment, markReadyArgv } from "../workflow/promote";
 import { carriedReadiness } from "./carried-hold";
+import { isFinalCiMode, waitForFinalCi } from "./ci-final-ready";
 import {
   type CiWaiverReady,
   FIX_SUMMARY_KEY,
@@ -158,15 +159,30 @@ export async function replyStep(env: BotFixEnv, state: BotFixState): Promise<Ste
  * The CI wait for this PR: the head the fix pushed, or the reviewed head when nothing was pushed.
  * The wait is the workflow's own, so bot fix and `nax workflow promote` read the same CI. US-007:
  * `rerunStarved` re-runs a job no runner picked up before the wait reports it starved.
+ *
+ * US-005: in `workflow.ci.mode: "final"` this pass starts the head's one final run instead of
+ * waiting for per-push checks; every other readiness condition has already been evaluated.
  */
 async function waitForCi(env: BotFixEnv, state: Pick<BotFixState, "pushedSha">): Promise<CiWaitResult> {
+  const expectedSha = state.pushedSha ?? env.info.headSha;
+  if (isFinalCiMode(env.config)) {
+    return await waitForFinalCi({
+      config: env.config,
+      forge: env.forge,
+      ref: env.ref,
+      repoRoot: env.repoRoot,
+      head: expectedSha,
+      branch: env.info.headRef,
+      signal: env.ctx.callCtx.runtime.signal,
+    });
+  }
   const timeouts = resolveWorkflowConfig(env.config).timeouts;
   return _fixReportDeps.waitForChecks(env.ref.forge, env.info.url, {
     cwd: env.repoRoot,
     timeoutMs: timeouts.ciWaitMs,
     pollMs: timeouts.ciPollMs,
     signal: env.ctx.callCtx.runtime.signal,
-    expectedSha: state.pushedSha ?? env.info.headSha,
+    expectedSha,
     rerunStarved: true,
   });
 }

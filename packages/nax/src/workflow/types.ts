@@ -26,6 +26,7 @@ import type {
   WorkflowSeverity,
 } from "@/operations";
 import type { QualityCommandKey } from "../advisor";
+import type { FinalCiRun } from "./ci-final";
 import type { ConfigChangeRefusal } from "./config-change";
 
 export type GateState = "green" | "red" | "skipped";
@@ -193,7 +194,8 @@ export interface RepoGateSummary {
 
 /**
  * The CI states a feature record can carry. `starved` (US-002) is a check whose job never got a
- * runner: `CiWaitOutcome` is assigned into this type, so the two must agree.
+ * runner, and `deferred` (US-001 ci-final-head) a head with no final CI run in final mode:
+ * `CiWaitOutcome` is assigned into this type, so the two must agree.
  */
 export type FeatureCiState =
   | "green"
@@ -203,7 +205,8 @@ export type FeatureCiState =
   | "conflicting"
   | "no-checks"
   | "unavailable"
-  | "starved";
+  | "starved"
+  | "deferred";
 export type FeatureOutcome = "ready" | "draft" | "local-only" | "pushed";
 
 /** A story loop's deferred minor, numbered for the branch review's triage (P4-R7, P4-R8). */
@@ -279,6 +282,16 @@ export type CiRemainingCheck = CiCheckRef & { readonly newFailure: boolean };
  */
 export interface WorkflowReviewMismatch {
   readonly kinds: readonly VerdictMismatch[];
+}
+
+/**
+ * US-004 (ci-final-head): the final-mode CI a publish ran or deferred. `workflow` is the
+ * `workflow.ci.dispatchWorkflow` a GitHub run dispatches (absent on GitLab, which names none), and
+ * `run` is the run the forge named — absent when no run was observed (CI deferred, or unavailable).
+ */
+export interface CiFinalRecord {
+  readonly workflow?: string;
+  readonly run?: FinalCiRun;
 }
 
 /** The feature workflow's persisted state (spec §7, §10, P4-R1). `step` is the NEXT step to run. */
@@ -433,6 +446,12 @@ export interface WorkflowFeatureRecord {
    * commit, as the publish that waited recorded them. Absent when that publish re-ran nothing.
    */
   readonly ciReruns?: readonly string[];
+  /**
+   * US-004 (ci-final-head): the final-mode CI the last publish ran or deferred. Written by
+   * `publish` unconditionally, so a per-push publish clears what an earlier final-mode one
+   * recorded; absent on records written before the field existed and outside final mode.
+   */
+  readonly ciFinal?: CiFinalRecord;
   /** US-001 (nax#2569): each story's end state as `publish` saw it. Absent on older records. */
   readonly storyStates?: readonly StoryStateItem[];
   readonly timings: Readonly<Record<string, number>>;

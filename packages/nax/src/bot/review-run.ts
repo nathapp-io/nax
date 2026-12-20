@@ -20,6 +20,7 @@ import { initBotInteractionChain } from "./chat-asks";
 import type { PrCheckout } from "./checkout";
 import { listCiConfigFiles } from "./checkout-state";
 import { type BotCheckSource, type BotChecks, checkCommands, reviewBuildSteps } from "./checks";
+import { headCiInput } from "./ci-final-ready";
 import { type BotCostEnv, botCostEnv } from "./cost";
 import type { BotDecision } from "./decisions";
 import { canonicalChecks, runBotInstall, setupSteps, withRanSteps } from "./install";
@@ -49,7 +50,6 @@ import { answerableThreads } from "./unrecorded-pushes";
 import { hasNonWriterAuthor } from "./writers";
 
 export { _botReviewDeps } from "./review-deps";
-
 export type BotReviewResult =
   | ({
       readonly outcome: "posted";
@@ -147,11 +147,10 @@ export const BOT_REVIEW_GRAPH: StepGraph<ReviewState, ReviewEnv, ReviewStep> = d
       transitions: [{ to: "post", when: (state) => state.reviewRan === true }, { to: "done" }],
       async run(env) {
         const result = await _botReviewDeps.runPrReview(env.ctx, env.review);
-        return {
-          patch: result.ran
-            ? { reviewRan: true, verdict: result.verdict, unreadFiles: result.unreadFiles }
-            : { reviewRan: false, reason: result.why },
-        };
+        const patch = result.ran
+          ? { reviewRan: true, verdict: result.verdict, unreadFiles: result.unreadFiles }
+          : { reviewRan: false, reason: result.why };
+        return { patch };
       },
     },
     post: {
@@ -297,13 +296,14 @@ async function reviewEnvironment(
   },
 ): Promise<ReviewEnv> {
   const { repoRoot, ref, info, checkout, staticMode } = prepared;
-  const { ctx, stateDir } = context;
-  const { checks } = context;
+  const { ctx, stateDir, checks } = context;
   const [items, issues, ci] = await Promise.all([
     triage(ref, repoRoot),
     _botReviewDeps.readLinkedIssues(ref, info.body, _botReviewDeps.forge, repoRoot),
     // The agent sandbox cannot run the full checks; CI on this exact head can vouch for them (nax#2631).
-    _botReviewDeps.readHeadCi({ forge: ref.forge, url: info.url, repoRoot, headSha: info.headSha }),
+    _botReviewDeps.readHeadCi(
+      headCiInput(ctx.config, ref, { forge: ref.forge, url: info.url, repoRoot, headSha: info.headSha }),
+    ),
   ]);
   const { rawThreads, rawComments, ownFindingThreads, writerCheck, ...triaged } = items;
   const findings = await _botReviewDeps.recordFindingRulings({

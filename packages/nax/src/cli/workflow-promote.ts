@@ -30,8 +30,18 @@
 import { join } from "node:path";
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import { NaxError } from "@/errors";
-import { detectForge, type ForgeDeps, type ForgeKind, type ForgeRunResult } from "@/forge";
+import {
+  detectForge,
+  type ForgeDeps,
+  type ForgeKind,
+  type ForgeRunResult,
+  type PrRef,
+  prNumberFromUrl,
+  readPrHeadSha,
+  resolvePrRef,
+} from "@/forge";
 import { validateFeatureName } from "@/utils/feature-name";
+import { ciReason } from "../workflow/approval";
 import { type CiWaitResult, ciAllowsReady } from "../workflow/ci-wait";
 import { parseWaiverReason, renderCiWaiver } from "../workflow/ci-waiver";
 import {
@@ -43,10 +53,11 @@ import {
   sidecarFileName,
   writeSidecar,
 } from "../workflow/decisions-sidecar";
-import { readPrHeadSha, readPrState } from "../workflow/pr-state";
+import { readPrState } from "../workflow/pr-state";
 import { commentArgv, editBodyArgv, evidenceComment, markReadyArgv, tickChecklist } from "../workflow/promote";
 import { type PrRulingsReport, readPromoteRulings } from "../workflow/promote-rulings";
 import { type LoadedRun, loadRunVerdict } from "../workflow/run-verdict";
+import type { CiFinalRecord } from "../workflow/types";
 import type { WorkflowCliDeps } from "./workflow";
 import type { WorkflowForgeDeps } from "./workflow-forge";
 
@@ -160,6 +171,74 @@ function itemsRuled(loaded: LoadedRun, found: FoundSidecar | null, entries: read
     : { name: "items-ruled", passed: false, detail: `no ruling recorded for ${unruled.join(", ")}` };
 }
 
+/** The PR the recorded final mode names, from the draft URL as `ci-same-head.ts` resolves one. */
+async function finalCiRef(
+  url: string,
+  forgeDeps: WorkflowForgeDeps,
+  dir: string,
+): Promise<{ readonly ref: PrRef } | { readonly detail: string }> {
+  const number = prNumberFromUrl(url);
+  if (number === null) return { detail: `the PR URL names no pull request: ${url}` };
+  try {
+    return { ref: await resolvePrRef(number, forgeDeps.forge, dir) };
+  } catch (err) {
+    return { detail: `could not resolve the PR: ${errorMessage(err)}` };
+  }
+}
+
+/**
+ * The live PR head against the sha being judged, or the reason the two cannot be tied together.
+ * An unreadable head is a refusal too: a promotion cannot rest on a head nobody confirmed.
+ */
+async function headMoved(input: {
+  readonly forge: ForgeKind;
+  readonly url: string;
+  readonly dir: string;
+  readonly forgeDeps: WorkflowForgeDeps;
+  readonly expectedSha: string;
+}): Promise<string | undefined> {
+  const live = await readPrHeadSha(input.forge, input.url, input.forgeDeps.forge, input.dir);
+  if (live === undefined) return "the PR head could not be read, so the checks cannot be tied to it";
+  if (live === input.expectedSha) return undefined;
+  return `the PR head is ${live.slice(0, SHORT_SHA_LENGTH)} but HEAD is ${input.expectedSha.slice(0, SHORT_SHA_LENGTH)}`;
+}
+
+/**
+ * US-005: a run whose record carries `ciFinal` read its final CI in final mode. The read targets the
+ * current head and the recorded dispatch workflow, never a previous head's run.
+ *
+ * B1: `expectedSha` is the local HEAD the run is looked up for, and a green run on that sha proves
+ * nothing about a PR that has moved since — a stale checkout would promote a PR head nobody tested.
+ * The live PR head is read first and must still be that sha; a mismatch or an unreadable head
+ * refuses the check before any final-CI read.
+ */
+async function recordedFinalCi(input: {
+  readonly forge: ForgeKind;
+  readonly forgeDeps: WorkflowForgeDeps;
+  readonly url: string;
+  readonly dir: string;
+  readonly expectedSha: string;
+  readonly ciFinal: CiFinalRecord;
+}): Promise<CiWaitResult> {
+  const moved = await headMoved({
+    forge: input.forge,
+    url: input.url,
+    dir: input.dir,
+    forgeDeps: input.forgeDeps,
+    expectedSha: input.expectedSha,
+  });
+  if (moved !== undefined) return { outcome: "unavailable", detail: moved };
+  const resolved = await finalCiRef(input.url, input.forgeDeps, input.dir);
+  if ("detail" in resolved) return { outcome: "unavailable", detail: resolved.detail };
+  const read = await input.forgeDeps.readFinalCiOnce({
+    ref: resolved.ref,
+    head: input.expectedSha,
+    cwd: input.dir,
+    ...(input.ciFinal.workflow === undefined ? {} : { workflow: input.ciFinal.workflow }),
+  });
+  return read.result;
+}
+
 /**
  * `ci-green`: the pushed head's checks passed. Anything else — including a mismatch — is a refusal.
  * US-003: the decision is the one CI rule (`ciAllowsReady`), so promote cannot disagree with the
@@ -168,6 +247,8 @@ function itemsRuled(loaded: LoadedRun, found: FoundSidecar | null, entries: read
  * US-008: a `starved` CI passes when the caller gave a waiver reason, and the check's detail says
  * which checks were waived — the same reason the `waiver` action records. The wait itself is
  * returned with the check, so the action renders the result the check judged rather than guessing.
+ *
+ * US-005: a record carrying `ciFinal` reads the final-mode run instead of waiting for per-push checks.
  */
 async function ciGreen(input: {
   readonly forgeDeps: WorkflowForgeDeps;
@@ -175,15 +256,27 @@ async function ciGreen(input: {
   readonly url: string;
   readonly dir: string;
   readonly expectedSha: string;
+  readonly ciFinal?: CiFinalRecord;
   readonly waiveStarved?: string;
 }): Promise<{ readonly check: PromoteCheck; readonly result: CiWaitResult }> {
+  const ciFinal = input.ciFinal;
   // A one-poll check with no interval, and no `rerunStarved`: promote reports, it does not re-run.
-  const result = await input.forgeDeps.waitForChecks(input.forge, input.url, {
-    cwd: input.dir,
-    timeoutMs: PROMOTE_TIMEOUT_MS,
-    pollMs: PROMOTE_POLL_MS,
-    expectedSha: input.expectedSha,
-  });
+  const result =
+    ciFinal === undefined
+      ? await input.forgeDeps.waitForChecks(input.forge, input.url, {
+          cwd: input.dir,
+          timeoutMs: PROMOTE_TIMEOUT_MS,
+          pollMs: PROMOTE_POLL_MS,
+          expectedSha: input.expectedSha,
+        })
+      : await recordedFinalCi({
+          forge: input.forge,
+          forgeDeps: input.forgeDeps,
+          url: input.url,
+          dir: input.dir,
+          expectedSha: input.expectedSha,
+          ciFinal,
+        });
   return { check: ciCheck(result, input.waiveStarved), result };
 }
 
@@ -194,7 +287,9 @@ function ciCheck(result: CiWaitResult, waiveStarved: string | undefined): Promot
   const checks = result.starvedChecks ?? [];
   const waived = waiveStarved !== undefined && result.outcome === "starved" && checks.length > 0;
   if (!ciAllowsReady(result.outcome, { waiveStarved: waived })) {
-    return { name: "ci-green", passed: false, detail: `ci ${result.outcome}: ${result.detail}` };
+    // US-005: a deferred CI speaks through ciReason, as status does, so promote prints its sentence.
+    const detail = result.outcome === "deferred" ? (ciReason("deferred") ?? result.detail) : result.detail;
+    return { name: "ci-green", passed: false, detail: `ci ${result.outcome}: ${detail}` };
   }
   return { name: "ci-green", passed: true, detail: waived ? `waived: ${checks.join("; ")}` : "" };
 }
@@ -216,6 +311,11 @@ interface PromoteTarget {
   readonly ci: CiWaitResult;
   /** The pushed head that wait was bound to — the exact commit the waiver record names. */
   readonly headSha: string;
+  /**
+   * True when the record carried `ciFinal`: the head the final run tested is re-read immediately
+   * before the ready write, so a push during the promote actions cannot release an untested head.
+   */
+  readonly finalCi: boolean;
 }
 
 /** The actions that are a forge command; `record` writes to disk instead. */
@@ -253,6 +353,23 @@ async function forgeWrite(target: PromoteTarget, action: ForgeAction, argv: stri
 }
 
 /**
+ * B1: the final CI run was accepted for `target.headSha`, so the PR is readied only while it still
+ * holds that head — the write is the last moment a push can change what "ready" means. A moved head
+ * ends the promotion at `ready`, and so does an unreadable one, which cannot be tied to the run.
+ */
+async function holdFinalHead(target: PromoteTarget): Promise<void> {
+  const moved = await headMoved({
+    forge: target.forge,
+    url: target.url,
+    dir: target.opts.dir,
+    forgeDeps: target.forgeDeps,
+    expectedSha: target.headSha,
+  });
+  if (moved === undefined) return;
+  throw invalid(`promote stopped at ready: ${moved}`);
+}
+
+/**
  * `tick`: the body as the forge holds it *now* — read again immediately before the write, so an edit
  * a human made while the checks ran is not reverted — with every ruled entry's line ticked. Nothing
  * to tick is `skipped`, not a failure: a checklist line may have been edited away.
@@ -274,6 +391,8 @@ async function commentAction(target: PromoteTarget, entries: readonly DecisionEn
 
 /** `ready`: the PR itself, once its body and the evidence comment are in place. */
 async function readyAction(target: PromoteTarget): Promise<PromoteAction> {
+  // B1: a final-run promotion re-reads the PR head here, immediately before the release.
+  if (target.finalCi) await holdFinalHead(target);
   await forgeWrite(target, "ready", markReadyArgv(target.forge, target.url));
   return { name: "ready", status: "done" };
 }
@@ -392,6 +511,7 @@ async function promote(opts: WorkflowPromoteOptions, forgeDeps: WorkflowForgeDep
     url,
     dir: opts.dir,
     expectedSha,
+    ...(loaded.record.ciFinal === undefined ? {} : { ciFinal: loaded.record.ciFinal }),
     ...(waiveStarved === undefined ? {} : { waiveStarved }),
   });
   const checks = [itemsRuled(loaded, found, rulings.entries), ci.check];
@@ -405,6 +525,7 @@ async function promote(opts: WorkflowPromoteOptions, forgeDeps: WorkflowForgeDep
     ...rulings,
     ci: ci.result,
     headSha: expectedSha,
+    finalCi: loaded.record.ciFinal !== undefined,
   };
   if (!opts.yes || !allPassed(checks)) return reportOf({ target, checks, promoted: false, actions: [] });
   return reportOf({ target, checks, promoted: true, actions: await promoteActions(target, waiveStarved) });

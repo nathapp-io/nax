@@ -32,7 +32,16 @@ import { headMismatchDetail, readHeadSha, settlePoll, type WaitContext } from ".
 
 export type { SameHeadRerun };
 
-export type CiWaitOutcome = "green" | "failed" | "pending" | "conflicting" | "no-checks" | "unavailable" | "starved";
+export type CiWaitOutcome =
+  | "green"
+  | "failed"
+  | "pending"
+  | "conflicting"
+  | "no-checks"
+  | "unavailable"
+  | "starved"
+  /** US-001 (ci-final-head): final mode — the head has no final CI run yet. Blocks readiness. */
+  | "deferred";
 
 export interface CiWaitResult {
   readonly outcome: CiWaitOutcome;
@@ -51,8 +60,8 @@ export interface CiWaitResult {
  *
  * US-004: `waiveStarved` is the one explicit exception. A check that never got a runner has no
  * verdict CI can reach on its own, so a human (`--waive-starved <reason>`) may accept it. The
- * option widens the rule for `starved` alone — `failed`, `pending`, `conflicting`, `no-checks`
- * and `unavailable` stay blocked, and no run waives CI without being asked to.
+ * option widens the rule for `starved` alone — `failed`, `pending`, `conflicting`, `no-checks`,
+ * `unavailable` and `deferred` stay blocked, and no run waives CI without being asked to.
  */
 export function ciAllowsReady(outcome: CiWaitOutcome, options?: { readonly waiveStarved?: boolean }): boolean {
   if (outcome === "green") return true;

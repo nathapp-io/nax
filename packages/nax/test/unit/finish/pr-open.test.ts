@@ -317,6 +317,93 @@ describe("openOrPromotePr", () => {
   });
 });
 
+// B2 (ci-final-head): when the caller binds the promotion to a tested sha, the live head is read
+// immediately before the ready write, so a push between the caller's own check and this write
+// cannot release a head whose CI nobody ran.
+describe("openOrPromotePr expectedHeadSha (B2)", () => {
+  const TESTED = "1111111111111111111111111111111111111111";
+  const PUSHED = "2222222222222222222222222222222222222222";
+
+  /** The draft view plus the live head a real forge reports, in each forge's own field names. */
+  const draftReply = (forge: "github" | "gitlab", sha: string): string =>
+    forge === "github"
+      ? JSON.stringify({ isDraft: true, url: "https://x/20" })
+      : JSON.stringify({ draft: true, web_url: "https://x/mr/20", sha });
+
+  const headReply = (forge: "github" | "gitlab", sha: string): string =>
+    JSON.stringify(forge === "github" ? { headRefOid: sha } : { sha });
+
+  /**
+   * Answers the draft view and the head read, and nothing else with a body of its own. GitHub's two
+   * views differ by their `--json` fields; GitLab's are the same argv twice, so the second view is
+   * the head read.
+   */
+  function headDeps(forge: "github" | "gitlab", liveHead: string | undefined) {
+    let views = 0;
+    return depsFor((cmd) => {
+      if (!cmd.includes("view")) return { exitCode: 0 };
+      views += 1;
+      const isHeadRead = forge === "github" ? cmd.at(-1) === "headRefOid" : views > 1;
+      if (!isHeadRead) return { exitCode: 0, stdout: draftReply(forge, liveHead ?? TESTED) };
+      return liveHead === undefined
+        ? { exitCode: 1, stderr: "HTTP 403" }
+        : { exitCode: 0, stdout: headReply(forge, liveHead) };
+    });
+  }
+
+  const readyWrites = (calls: string[][]): string[][] =>
+    calls.filter((c) => c.includes("ready") || c.includes("--ready"));
+
+  test.each(["github", "gitlab"] as const)(
+    "%s: a disappeared draft or failed lookup cannot fall back to ready creation for a tested head",
+    async (forge) => {
+      for (const state of ["closed", "merged", "lookup-failed"]) {
+        const { deps, calls } = depsFor((cmd) => {
+          if (!cmd.includes("view")) return { exitCode: 0, stdout: "https://x/new-pr" };
+          if (state === "lookup-failed") return { exitCode: 1, stderr: "HTTP 403" };
+          return { exitCode: 0, stdout: JSON.stringify({ state: forge === "github" ? state.toUpperCase() : state }) };
+        });
+        await expect(openOrPromotePr({ ...args, forge, expectedHeadSha: TESTED }, deps)).rejects.toMatchObject({
+          code: "FINISH_PR_HEAD_UNREADABLE",
+        });
+        expect(calls.map((cmd) => cmd[2])).toEqual(["view"]);
+      }
+    },
+  );
+
+  test("promotes when the live head is still the tested sha, reading it just before the write", async () => {
+    const { deps, calls } = headDeps("github", TESTED);
+    await expect(openOrPromotePr({ ...args, expectedHeadSha: TESTED }, deps)).resolves.toEqual({
+      status: "promoted",
+      url: "https://x/20",
+    });
+    expect(calls.map((c) => c.at(-1))).toEqual(["isDraft,url,state", "headRefOid", "feat/demo", "body"]);
+  });
+
+  test.each(["github", "gitlab"] as const)(
+    "%s: a head that moved refuses the promotion and writes the ready flag nowhere",
+    async (forge) => {
+      const { deps, calls } = headDeps(forge, PUSHED);
+      const promoting = openOrPromotePr({ ...args, forge, expectedHeadSha: TESTED }, deps);
+      await expect(promoting).rejects.toThrow(/head/);
+      await expect(promoting).rejects.toThrow(PUSHED.slice(0, 12));
+      await expect(promoting).rejects.toThrow(TESTED.slice(0, 12));
+      expect(readyWrites(calls)).toEqual([]);
+    },
+  );
+
+  test.each(["github", "gitlab"] as const)(
+    "%s: an unreadable head refuses the promotion rather than resting on it",
+    async (forge) => {
+      const { deps, calls } = headDeps(forge, undefined);
+      await expect(openOrPromotePr({ ...args, forge, expectedHeadSha: TESTED }, deps)).rejects.toThrow(
+        /could not be confirmed|Cannot confirm/i,
+      );
+      expect(readyWrites(calls)).toEqual([]);
+    },
+  );
+});
+
 describe("updatePrBody", () => {
   test("never throws when the edit fails", async () => {
     const { deps } = depsFor(() => ({ exitCode: 1, stderr: "nope" }));

@@ -18,6 +18,7 @@ import { type ChainRuling, chainInstructions } from "./chain-rulings";
 import { changedPaths, type PrCheckout } from "./checkout";
 import { listCiConfigFiles } from "./checkout-state";
 import { type BotChecks, barCommands } from "./checks";
+import { headCiInput } from "./ci-final-ready";
 import { findingFactLines, type LineagePushFact, lineagePushFacts, outsideDeclaredGrowth } from "./fix-facts";
 import { toFixFindings } from "./fix-input";
 import { failingOnHead, logGateFailure, readHeadCi } from "./gate-baseline";
@@ -370,7 +371,9 @@ async function classifyRedGates(
   const { info, checkout, ref, repoRoot } = env;
   const red = gates.filter((gate) => failing.includes(gate.name));
   const [ci, baselineFailing] = await Promise.all([
-    _fixStepsDeps.readHeadCi({ forge: ref.forge, url: info.url, repoRoot, headSha: info.headSha }),
+    _fixStepsDeps.readHeadCi(
+      headCiInput(env.config, ref, { forge: ref.forge, url: info.url, repoRoot, headSha: info.headSha }),
+    ),
     // Baseline checkout detaches HEAD; never move the user's in-place branch.
     checkout.inPlace
       ? undefined

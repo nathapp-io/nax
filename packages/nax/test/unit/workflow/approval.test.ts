@@ -73,6 +73,15 @@ describe("readinessReasons (spec §7.8, P4-R6)", () => {
     ]);
   });
 
+  // US-001 (ci-final-head): a head with no final CI run reads `deferred` — the PR stays a draft and
+  // the reason says when the run starts.
+  test("AC-11: a deferred CI is the only readiness reason, in ciReason's own words", () => {
+    const ciSaid = ciReason("deferred");
+    expect(ciSaid).toBe("CI deferred: the final CI run starts once nothing else keeps the PR a draft");
+    assertDefined(ciSaid, "the deferred CI reason");
+    expect(readinessReasons({ ...READY, ci: "deferred" })).toEqual([ciSaid]);
+  });
+
   // US-001: an unreadable CI state whose wait reported its own detail carries that detail alone.
   test("AC-9: an unavailable CI with a detail is the only reason", () => {
     expect(readinessReasons({ ...READY, ci: "unavailable", ciDetail: "gh: 502" })).toEqual(["gh: 502"]);
@@ -162,6 +171,16 @@ describe("ciReason (US-001)", () => {
 
   test.each(["green", "skipped"] as const)("AC-5/AC-6: %s blocks nothing", (ci) => {
     expect(ciReason(ci)).toBeUndefined();
+  });
+
+  // US-001 (ci-final-head): a head with no final CI run is deferred. Both forms keep the PR a
+  // draft; a detail the wait reported replaces the default sentence.
+  test("AC-9: a deferred CI says the final run starts once nothing else keeps the PR a draft", () => {
+    expect(ciReason("deferred")).toBe("CI deferred: the final CI run starts once nothing else keeps the PR a draft");
+  });
+
+  test("AC-10: a deferred CI carries the detail it was given", () => {
+    expect(ciReason("deferred", "no final run on abc")).toBe("CI deferred: no final run on abc");
   });
 
   test("no CI state at all blocks nothing", () => {

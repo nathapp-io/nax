@@ -58,8 +58,10 @@ export interface FeatureSteps {
   /**
    * US-006: the failed checks of the published PR's CI, for the CI repair decision. Optional:
    * absent means the run cannot read CI logs, so it repairs no CI.
+   * US-004 (ci-final-head): `pipelineId` names the final CI run's pipeline to read — present exactly
+   * when the publish ran in final mode and its run named an id.
    */
-  readCiFailures?(input: { url: string; head: string }): Promise<readonly FailedCheck[]>;
+  readCiFailures?(input: { url: string; head: string; pipelineId?: string }): Promise<readonly FailedCheck[]>;
 }
 
 export interface FeatureSink {

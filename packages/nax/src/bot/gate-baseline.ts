@@ -4,12 +4,13 @@
  * authoritative baseline; a re-run of only the failing gates on the unmodified head catches what CI
  * cannot see: a bot checkout whose environment differs from CI. Both run only when a gate failed.
  */
-import type { ForgeKind } from "@/forge";
 import { getSafeLogger } from "@/logger";
 import { type GateCommand, type GateRunRecord, gateOutputTail, runQualityGates } from "../finish/gates/quality";
+import { readFinalCiOnce } from "../workflow/ci-final";
 import { type CiWaitResult, readChecksOnce } from "../workflow/ci-wait";
 import { readHead } from "../workflow/git";
 import { BOT_GIT_NETWORK_TIMEOUT_MS } from "./checkout";
+import type { HeadCiInput } from "./ci-final-ready";
 import { botGit } from "./git";
 
 export const _gateBaselineDeps = {
@@ -17,16 +18,24 @@ export const _gateBaselineDeps = {
   readHead,
   runQualityGates,
   readChecksOnce,
+  readFinalCiOnce,
   getLogger: getSafeLogger,
 };
 
-/** One CI read for the exact head, never a wait: checks for another head read as `unavailable`. */
-export function readHeadCi(input: {
-  readonly forge: ForgeKind;
-  readonly url: string;
-  readonly repoRoot: string;
-  readonly headSha: string;
-}): Promise<CiWaitResult> {
+/**
+ * One CI read for the exact head, never a wait: checks for another head read as `unavailable`.
+ * US-005: with the final-mode part it reads the head's final CI run instead of the per-push checks.
+ */
+export function readHeadCi(input: HeadCiInput): Promise<CiWaitResult> {
+  if (input.ciMode === "final") {
+    const target = {
+      ref: input.ref,
+      head: input.headSha,
+      cwd: input.repoRoot,
+      ...(input.workflow === undefined ? {} : { workflow: input.workflow }),
+    };
+    return _gateBaselineDeps.readFinalCiOnce(target).then((read) => read.result);
+  }
   return _gateBaselineDeps.readChecksOnce(input.forge, input.url, { cwd: input.repoRoot, expectedSha: input.headSha });
 }
 
