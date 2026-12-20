@@ -136,6 +136,61 @@ example `Closes: #12, #13`. Prose mentions of issues are not parsed.
 CI waiting uses `workflow.timeouts.ciWaitMs` (default 20 minutes) and polls every `ciPollMs` (default 30 s).
 A timeout with no checks reads as `no-checks`. Slow CI reads as `pending`. Neither counts as a failure.
 
+### CI once on the final head
+
+Set `workflow.ci.mode` to `"final"` to opt into one CI run on the head that is about to be
+marked ready. The default, `"per-push"`, keeps the existing behavior. In final mode, CI starts
+only when CI is the last thing keeping the PR a draft: `nax run` first needs all other readiness
+conditions to hold and the advisor to approve, and `nax bot fix` must have settled every item with
+no open finding. Intermediate pushes do not trigger a CI wait. The final run is started on the
+exact head, and nax marks the PR ready only after that run is green. A failed run follows the
+existing CI-repair path.
+
+Until a final run exists for the head, CI has the `deferred` state. It is not green and does not
+allow readiness; it means the final run starts when no other condition keeps the PR a draft.
+`workflow.publish: "push"` is unchanged: it opens no draft PR, so its CI wait remains per-push.
+
+This mode requires repository-owned CI configuration; nax does not create or edit these files.
+For GitHub Actions, retain the pull-request trigger and add `workflow_dispatch`. Gate the jobs so
+pull-request runs skip draft PRs while workflow dispatch can run:
+
+```yaml
+name: CI
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm test
+```
+
+Do not add `ready_for_review` to the `pull_request` event types. nax marks the PR ready after the
+green final run, so that event would start a second full run.
+
+For GitLab CI, allow API-created pipelines (the source nax uses) and stop merge-request pipelines
+for draft MRs. Keep any project-specific rules after these examples as appropriate:
+
+```yaml
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "api"'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TITLE =~ /^Draft:|^\[Draft\]|^\(Draft\)/'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - when: always
+```
+
+On GitHub, `workflow.ci.dispatchWorkflow` must name the workflow file (for example, `ci.yml`) to
+dispatch. If final mode is enabled without it, nax reports CI unavailable with detail
+`workflow.ci.dispatchWorkflow is not set`, keeps the PR draft, and makes no final-CI lookup or
+start forge call. See the [workflow configuration reference](configuration.md#workflow) for both
+CI keys.
+
 ## What workflow mode changes
 
 `applyWorkflowMode` (`src/config/workflow-mode.ts`) forces `advisor.enabled` on whatever the config says.
