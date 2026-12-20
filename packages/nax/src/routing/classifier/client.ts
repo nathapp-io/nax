@@ -19,6 +19,7 @@ export type StoryClassification =
 
 type ClassifyAnswer = Extract<ClassifyResult, { status: "answered" }>["answers"][string];
 type NativeClassify = ReturnType<typeof createNativeClassify>;
+type NativeOutcome = Awaited<ReturnType<NativeClassify>>;
 type UnavailableError = Extract<StoryClassification, { status: "unavailable" }>["error"];
 
 /** Injectable seams: tests supply the classify factory and the clock. */
@@ -65,7 +66,8 @@ export function createStoryClassify(opts: {
     try {
       if (opts.model === undefined) return unavailable("no-model");
       classify ??= _storyClassifierDeps.createClassify({ model: opts.model, timeoutMs: opts.timeoutMs });
-      const result = await classify({ state: storyState(story), questions: STORY_QUESTIONS });
+      const pending: Promise<NativeOutcome> = classify({ state: storyState(story), questions: STORY_QUESTIONS });
+      const result = await pending;
       if (result.status === "unavailable") return unavailable(result.error);
       if (result.status === "aborted") return unavailable("timeout");
       if (result.status === "error") return unavailable("error");
