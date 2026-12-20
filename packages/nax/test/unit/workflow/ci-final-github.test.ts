@@ -13,7 +13,7 @@ const REF: PrRef = { forge: "github", host: "github.com", repo: "o/r", number: 7
 const ok = (stdout: string): ForgeRunResult => ({ exitCode: 0, stdout, stderr: "" });
 const failed = (stderr: string, exitCode = 1): ForgeRunResult => ({ exitCode, stdout: "", stderr });
 
-/** One run as GitHub's runs API reports it; `over` replaces the fields a case varies. */
+/** One run object in the shape GitHub's runs API returns; `over` replaces the fields a case varies. */
 const runOf = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   id: 77,
   html_url: RUN_URL,
