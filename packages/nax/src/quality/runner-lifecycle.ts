@@ -148,6 +148,41 @@ export async function stopProcessGroup(
   deps.clearTimeout(sigkillTimer);
 }
 
+/** How often {@link reapSurvivingGroup} re-probes the group while it waits out the grace period. */
+export const REAP_POLL_MS = 50;
+
+/**
+ * After the leader exited on its own: stop whatever is still in its group
+ * (#3184). The shell's exit does not end the group, so a member the command left
+ * behind — a server its test started, a `&` job — would otherwise keep running,
+ * re-parented to pid 1, long after the run. Returns whether a member was found.
+ *
+ * An empty group costs the one signal-0 probe: no signal, no timer, no wait. A
+ * group with members gets SIGTERM, then a probe every {@link REAP_POLL_MS} so the
+ * call returns as soon as they are gone, and SIGKILL once the grace period is
+ * spent. The bare-pid fallback is never used: the leader's pid is free for reuse.
+ */
+export async function reapSurvivingGroup(
+  deps: CommandLifecycleDeps,
+  options: { pid: number; gracePeriodMs: number },
+): Promise<boolean> {
+  const { pid, gracePeriodMs } = options;
+  const groupAlive = () => deps.killProcessGroup(pid, 0, { singleProcessFallback: false });
+  if (!groupAlive()) return false;
+
+  deps.killProcessGroup(pid, "SIGTERM", { singleProcessFallback: false });
+  for (let waitedMs = 0; waitedMs < gracePeriodMs; waitedMs += REAP_POLL_MS) {
+    if (!groupAlive()) return true;
+    const stepMs = Math.min(REAP_POLL_MS, gracePeriodMs - waitedMs);
+    // setTimeout, not Bun.sleep: the step comes from the injected deps so tests drive it on a virtual clock.
+    await new Promise<void>((resolve) => {
+      deps.setTimeout(resolve, stepMs);
+    });
+  }
+  if (groupAlive()) deps.killProcessGroup(pid, "SIGKILL", { singleProcessFallback: false });
+  return true;
+}
+
 /**
  * The notice, followed by the tail of `partial` (stdout, then stderr) cut at a
  * line boundary so no truncated path reaches the reader.

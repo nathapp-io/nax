@@ -13,12 +13,23 @@ import {
   makeGroupKillRecorder,
   makeSpawn,
   makeSpawnResult,
+  withEmptyGroupProbe,
 } from "@test/helpers";
 import { DEFAULT_CONFIG } from "@/config/defaults";
 import { _qualityRunnerDeps as _runnerDeps } from "@/quality/runner";
 import { _reviewGitDeps as _deps, _reviewLintDeps as _lintDeps, runReview } from "@/review/runner";
 import type { ReviewConfig } from "@/review/types";
 import { _gitDeps } from "@/utils/git";
+
+// Most blocks below fake the spawn with a made-up pid. The exit lane's group
+// probe (#3184) must not reach a real process group through it.
+const realGroupKill = _runnerDeps.killProcessGroup;
+beforeEach(() => {
+  _runnerDeps.killProcessGroup = withEmptyGroupProbe(realGroupKill);
+});
+afterEach(() => {
+  _runnerDeps.killProcessGroup = realGroupKill;
+});
 
 /** Minimal ReviewConfig with typecheck enabled but command set to disable via executionConfig */
 const typecheckConfig: ReviewConfig = makeConfigSlice("review", {

@@ -139,7 +139,8 @@ describe("runQualityCommand — abort signal", () => {
     const result = await pending;
     controller.abort();
     expect(result.success).toBe(true);
-    expect(kills).toEqual([]);
+    // Only the exit lane's group probe (#3184): the late abort delivers no signal.
+    expect(kills.filter((call) => call.signal !== 0)).toEqual([]);
     expect(clock.pending()).toBe(0);
   });
 

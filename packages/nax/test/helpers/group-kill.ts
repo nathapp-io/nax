@@ -47,3 +47,31 @@ export function makeGroupKillRecorder(): GroupKillRecorder {
     count: () => calls.length,
   };
 }
+
+/** The signature the group-signal seams share (`_gitDeps`, `_qualityRunnerDeps`). */
+type GroupKill = typeof _gitDeps.killProcessGroup;
+
+/**
+ * Wrap a `killProcessGroup` so the signal-0 liveness probe always reports an
+ * empty group, and every real signal still goes to `inner` (#3184).
+ *
+ * The quality runner probes a command's process group when its leader exits.
+ * A test that fakes the spawn hands it a made-up pid (4242 by default), and a
+ * real probe of that pid could find an unrelated group on the machine running
+ * the tests — which the runner would then SIGTERM. Install this in a file-level
+ * `beforeEach` of any file that fakes `_qualityRunnerDeps.spawn` without
+ * replacing the seam itself:
+ *
+ * ```ts
+ * const realGroupKill = _qualityRunnerDeps.killProcessGroup;
+ * beforeEach(() => {
+ *   _qualityRunnerDeps.killProcessGroup = withEmptyGroupProbe(realGroupKill);
+ * });
+ * afterEach(() => {
+ *   _qualityRunnerDeps.killProcessGroup = realGroupKill;
+ * });
+ * ```
+ */
+export function withEmptyGroupProbe(inner: GroupKill): GroupKill {
+  return (pid, signal, opts) => (signal === 0 ? false : inner(pid, signal, opts));
+}

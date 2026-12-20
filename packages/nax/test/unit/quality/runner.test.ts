@@ -21,9 +21,20 @@ import {
   makeTempDir,
   useUntrustedRegistry,
   withDebugSpy,
+  withEmptyGroupProbe,
   withInfoSpy,
 } from "@test/helpers";
 import { _qualityRunnerDeps, runQualityCommand, TIMEOUT_OUTPUT_TAIL_CHARS } from "@/quality/runner";
+
+// Most blocks below fake the spawn with a made-up pid. The exit lane's group
+// probe (#3184) must not reach a real process group through it.
+const realGroupKill = _qualityRunnerDeps.killProcessGroup;
+beforeEach(() => {
+  _qualityRunnerDeps.killProcessGroup = withEmptyGroupProbe(realGroupKill);
+});
+afterEach(() => {
+  _qualityRunnerDeps.killProcessGroup = realGroupKill;
+});
 
 // ---------------------------------------------------------------------------
 // Mock helpers

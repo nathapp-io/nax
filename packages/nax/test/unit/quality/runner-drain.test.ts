@@ -60,7 +60,9 @@ describe("quality runner stream drains", () => {
     const result = await runQualityCommand({ commandName: "lint", command: "echo ok", workdir: import.meta.dir });
 
     expect(result.output).toBe("ok\n");
-    expect(kill).not.toHaveBeenCalled();
+    // The one call is the signal-0 probe of the exit lane (#3184), which delivers nothing.
+    expect(kill).toHaveBeenCalledTimes(1);
+    expect(kill).toHaveBeenCalledWith(expect.any(Number), 0, { singleProcessFallback: false });
   });
 
   test("AC-4: collects output larger than the operating-system pipe buffer", async () => {
