@@ -40,6 +40,7 @@ import {
   resolvePrRef,
 } from "@/forge";
 import { validateFeatureName } from "@/utils/feature-name";
+import { ciReason } from "../workflow/approval";
 import { type CiWaitResult, ciAllowsReady } from "../workflow/ci-wait";
 import { parseWaiverReason, renderCiWaiver } from "../workflow/ci-waiver";
 import {
@@ -253,7 +254,9 @@ function ciCheck(result: CiWaitResult, waiveStarved: string | undefined): Promot
   const checks = result.starvedChecks ?? [];
   const waived = waiveStarved !== undefined && result.outcome === "starved" && checks.length > 0;
   if (!ciAllowsReady(result.outcome, { waiveStarved: waived })) {
-    return { name: "ci-green", passed: false, detail: `ci ${result.outcome}: ${result.detail}` };
+    // US-005: a deferred CI speaks through ciReason, as status does, so promote prints its sentence.
+    const detail = result.outcome === "deferred" ? (ciReason("deferred") ?? result.detail) : result.detail;
+    return { name: "ci-green", passed: false, detail: `ci ${result.outcome}: ${detail}` };
   }
   return { name: "ci-green", passed: true, detail: waived ? `waived: ${checks.join("; ")}` : "" };
 }

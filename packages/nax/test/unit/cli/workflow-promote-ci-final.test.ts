@@ -95,7 +95,9 @@ describe("workflowPromoteCommand with a recorded final CI run (US-005)", () => {
       });
       const check = checkOf(report, "ci-green");
       expect(check.passed).toBe(false);
-      expect(check.detail.startsWith("ci deferred:")).toBe(true);
+      expect(check.detail).toBe(
+        "ci deferred: CI deferred: the final CI run starts once nothing else keeps the PR a draft",
+      );
       expect(code).toBe(2);
     });
     await withTempDir(async (dir) => {
