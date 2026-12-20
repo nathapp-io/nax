@@ -31,6 +31,7 @@ import { FEATURE_GRAPH } from "@/workflow/feature-graph";
 import { newFeatureRecord } from "@/workflow/feature-record";
 import { publishStep } from "@/workflow/feature-steps";
 import { type PublishInput, type PublishOutcome, publish } from "@/workflow/finalize";
+import { finalModeCi } from "@/workflow/finalize-ci-final";
 import { _workflowDeps } from "@/workflow/step-context";
 import type { CiFinalRecord, WorkflowFeatureRecord } from "@/workflow/types";
 
@@ -181,7 +182,8 @@ function wire(opts: WireOpts = {}) {
       if (cmd[0] === "git" && cmd[1] === "remote" && cmd[2] === "get-url") {
         return { exitCode: 0, stdout: "git@github.com:o/r.git\n", stderr: "" };
       }
-      if (cmd[0] === "gh" && cmd[1] === "pr" && cmd[2] === "view") return prView(cmd, nextHead, opts.branchState);
+      if (cmd[0] === "gh" && cmd[1] === "pr" && cmd[2] === "view")
+        return prView(cmd, nextHead, opts.branchState ?? "OPEN");
       if (cmd[0] === "gh" && cmd[1] === "pr" && cmd[2] === "list") {
         return { exitCode: 0, stdout: JSON.stringify(opts.existingDraft === true ? [{ number: 7 }] : []), stderr: "" };
       }
@@ -467,6 +469,70 @@ describe("publish in final CI mode (US-004)", () => {
       expect(w.waitCalls).toEqual([]);
     });
   });
+});
+
+describe("final CI branch lookup requires an explicitly open PR/MR", () => {
+  test.each(["github", "gitlab"] as const)("%s: accepts its explicit open state and PR/MR URL", async (forge) => {
+    const w = wire({ finalOutcome: FAILED_RUN });
+    const url = forge === "github" ? PR_URL : "https://gitlab.example.com/o/r/-/merge_requests/7";
+    _featureDeps.forge.explicitKind = async () => forge;
+    _featureDeps.forge.run = async (cmd) => ({
+      exitCode: 0,
+      stderr: "",
+      stdout:
+        cmd[2] === "view"
+          ? JSON.stringify(forge === "github" ? { url, state: "OPEN" } : { web_url: url, state: "opened" })
+          : forge === "github"
+            ? "git@github.com:o/r.git"
+            : "git@gitlab.example.com:o/r.git",
+    });
+    const out = await finalModeCi({
+      fc: w.fc,
+      forge,
+      blocked: false,
+      approval: { approved: true, rationale: "clean" },
+    });
+    expect(out.ci.outcome).toBe("failed");
+    expect(w.finalCalls).toHaveLength(1);
+    expect(w.finalCalls[0]?.ref).toMatchObject({ forge, repo: "o/r", number: 7 });
+    expect(w.comments).toHaveLength(1);
+  });
+
+  test.each(["github", "gitlab"] as const)(
+    "%s: rejects unverified responses without dispatch or comments",
+    async (forge) => {
+      const url = forge === "github" ? PR_URL : "https://gitlab.example.com/o/r/-/merge_requests/7";
+      const urlField = forge === "github" ? "url" : "web_url";
+      const open = forge === "github" ? "OPEN" : "opened";
+      const invalid = [
+        JSON.stringify({ [urlField]: url }),
+        JSON.stringify({ [urlField]: url, state: "unknown" }),
+        JSON.stringify({ [urlField]: url, state: forge === "github" ? "opened" : "OPEN" }),
+        `malformed JSON ${url}`,
+        JSON.stringify({ [urlField]: url, state: open }).slice(0, -1),
+        JSON.stringify({ [urlField]: 7, state: open }),
+        JSON.stringify({ [urlField]: "not a URL /pull/7", state: open }),
+        JSON.stringify({ [urlField]: "https://example.com/not-a-pr", state: open }),
+        JSON.stringify({ [urlField]: "file:///pull/7", state: open }),
+        "null",
+      ];
+      for (const stdout of invalid) {
+        const w = wire();
+        const run = _featureDeps.forge.run;
+        _featureDeps.forge.run = async (cmd, opts) =>
+          cmd[2] === "view" && cmd[3] === w.fc.branch ? { exitCode: 0, stdout, stderr: "" } : run(cmd, opts);
+        const out = await finalModeCi({
+          fc: w.fc,
+          forge,
+          blocked: false,
+          approval: { approved: true, rationale: "clean" },
+        });
+        expect(out.ci.outcome).toBe("unavailable");
+        expect(w.finalCalls).toEqual([]);
+        expect(w.comments).toEqual([]);
+      }
+    },
+  );
 });
 
 const E2E: FailedCheck = { name: "e2e", excerpt: "boom" };

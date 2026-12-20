@@ -11,16 +11,7 @@
  * and the shared `forge` deps — so no test touches a real forge.
  */
 import { errorMessage } from "@nathapp/nax-agent/internal";
-import { parseView } from "@/finish";
-import {
-  extractUrl,
-  type ForgeKind,
-  type PrRef,
-  prNumberFromUrl,
-  readPrHeadSha,
-  resolvePrRef,
-  viewArgv,
-} from "@/forge";
+import { type ForgeKind, type PrRef, prNumberFromUrl, readPrHeadSha, resolvePrRef, viewArgv } from "@/forge";
 import { getSafeLogger } from "@/logger";
 import type { FinalCiOutcome, FinalCiRun, FinalCiTarget } from "./ci-final";
 import type { CiWaitResult } from "./ci-wait";
@@ -97,6 +88,20 @@ async function pushedHead(fc: FeatureContext): Promise<{ readonly head: string }
   }
 }
 
+/** Strict final-mode lookup: only structured evidence of an open PR/MR may start CI. */
+function openBranchUrl(stdout: string, forge: ForgeKind): string | undefined {
+  const parsed: unknown = JSON.parse(stdout);
+  if (typeof parsed !== "object" || parsed === null || !("state" in parsed)) return undefined;
+  if (parsed.state !== (forge === "github" ? "OPEN" : "opened")) return undefined;
+  const value =
+    forge === "github" ? ("url" in parsed ? parsed.url : undefined) : "web_url" in parsed ? parsed.web_url : undefined;
+  if (typeof value !== "string") return undefined;
+  const url = new URL(value);
+  if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
+  const number = prNumberFromUrl(url.pathname);
+  return number !== null && number > 0 ? value : undefined;
+}
+
 /**
  * The URL of the PR the branch already has, asked of the forge by branch.
  *
@@ -114,8 +119,7 @@ async function branchPrUrl(fc: FeatureContext, forge: ForgeKind): Promise<string
   try {
     const result = await _featureDeps.forge.run(viewArgv(forge, fc.branch, "url,state"), { cwd: fc.projectDir });
     if (result.exitCode !== 0) return undefined;
-    if (parseView(result.stdout, forge).closed) return undefined;
-    return extractUrl(result.stdout);
+    return openBranchUrl(result.stdout, forge);
   } catch (err) {
     // A forge CLI that cannot run leaves no URL to resolve, exactly as a failed exit does. The
     // unresolvable draft is reported by the caller's own "the draft PR has no URL".
