@@ -468,21 +468,29 @@ async function toGitlabFailedCheck(
   return { name: job.name ?? "", ...(url === undefined ? {} : { url }), ...log };
 }
 
+/** The pipeline whose failed jobs a GitLab read reports, plus the head's other pipelines to compare with. */
+interface GitlabPipelineTarget {
+  readonly id: string;
+  readonly siblings: readonly (GitlabPipeline & { readonly id: number })[];
+}
+
 /**
- * The failed jobs of the pipeline of the head commit.
+ * The pipeline a GitLab read reports the failed jobs of.
  *
- * The merge request's pipelines are read first, and the first one whose sha is
- * the head is the pipeline of this commit. A merge request without a pipeline
- * for the head has no failed check to report. When that pipeline has failed
- * jobs, the success jobs of the commit's other pipelines are read afterwards, so
- * a check that passed elsewhere on the same commit can say so.
+ * Without a `pipelineId` the merge request's pipelines are read first, and the
+ * first one whose sha is the head is the pipeline of this commit; its siblings on
+ * the same commit are the pipelines a check may have passed in. With a
+ * `pipelineId` that listing is skipped: the final pipeline nax started is the only
+ * pipeline it judges, so there is no sibling to compare against (US-003).
  */
-async function readGitlabFailedChecks(
+async function gitlabPipelineTarget(
   ref: PrRef,
   headSha: string,
   deps: ForgeDeps,
   cwd: string,
-): Promise<readonly FailedCheck[]> {
+  pipelineId: string | undefined,
+): Promise<GitlabPipelineTarget | null> {
+  if (pipelineId !== undefined) return { id: pipelineId, siblings: [] };
   const context = { ref, headSha };
   const project = encodeProjectPath(ref.repo);
   const pipelinesReply = await readCiListing(
@@ -493,17 +501,40 @@ async function readGitlabFailedChecks(
   );
   const pipelines = parsePipelines(pipelinesReply, context);
   const pipeline = findPipeline(pipelines, headSha);
+  if (!pipeline) return null;
   // A pipeline without a numeric id cannot be read: the jobs call needs it. The reply is malformed,
   // so it fails like every other malformed reply instead of reading as "no pipeline for this head".
-  if (!pipeline) return [];
   if (pipeline.id === undefined) throw invalidReply("pipelines", context);
+  return { id: String(pipeline.id), siblings: siblingPipelines(pipelines, headSha, pipeline) };
+}
+
+/**
+ * The failed jobs of the pipeline of the head commit.
+ *
+ * A merge request without a pipeline for the head has no failed check to report.
+ * When that pipeline has failed jobs, the success jobs of the commit's other
+ * pipelines are read afterwards, so a check that passed elsewhere on the same
+ * commit can say so — unless the pipeline was named by id, which leaves no
+ * sibling to read.
+ */
+async function readGitlabFailedChecks(
+  ref: PrRef,
+  headSha: string,
+  deps: ForgeDeps,
+  cwd: string,
+  pipelineId: string | undefined,
+): Promise<readonly FailedCheck[]> {
+  const context = { ref, headSha };
+  const project = encodeProjectPath(ref.repo);
+  const target = await gitlabPipelineTarget(ref, headSha, deps, cwd, pipelineId);
+  if (!target) return [];
   const jobsReply = await readCiListing(
     [
       "glab",
       "api",
       "--hostname",
       ref.host,
-      `projects/${project}/pipelines/${pipeline.id}/jobs?scope[]=failed&per_page=100`,
+      `projects/${project}/pipelines/${target.id}/jobs?scope[]=failed&per_page=100`,
     ],
     deps,
     cwd,
@@ -514,15 +545,7 @@ async function readGitlabFailedChecks(
     .filter(hasJobId)
     .slice(0, MAX_FAILED_CHECKS);
   const passed =
-    jobs.length === 0
-      ? []
-      : await readSiblingSuccessJobs({
-          siblings: siblingPipelines(pipelines, headSha, pipeline),
-          project,
-          ref,
-          deps,
-          cwd,
-        });
+    jobs.length === 0 ? [] : await readSiblingSuccessJobs({ siblings: target.siblings, project, ref, deps, cwd });
   return Promise.all(
     jobs.map(async (job) => ({
       ...(await toGitlabFailedCheck(job, ref, deps, cwd)),
@@ -535,14 +558,16 @@ async function readGitlabFailedChecks(
  * The failed checks of one commit, with a bounded excerpt of each.
  *
  * Only the first page of check runs is read, and at most `MAX_FAILED_CHECKS`
- * failed checks are returned.
+ * failed checks are returned. `pipelineId` names the GitLab pipeline to read the
+ * failed jobs of — the final pipeline nax started — and is ignored on GitHub.
  */
 export async function readFailedChecks(
   ref: PrRef,
   headSha: string,
   deps: ForgeDeps,
   cwd: string,
+  options?: { readonly pipelineId?: string },
 ): Promise<readonly FailedCheck[]> {
   if (ref.forge === "github") return readGithubFailedChecks(ref, headSha, deps, cwd);
-  return readGitlabFailedChecks(ref, headSha, deps, cwd);
+  return readGitlabFailedChecks(ref, headSha, deps, cwd, options?.pipelineId);
 }
