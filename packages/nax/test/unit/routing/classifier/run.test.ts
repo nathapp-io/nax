@@ -130,6 +130,54 @@ describe("classifyPendingStories", () => {
     expect(out.userStories[1].classifierDecision?.fallback).toBeUndefined();
   });
 
+  test("apply mode warns once and records shadow decisions", async () => {
+    const prd = makePRD({ userStories: [makeStory({ id: "A" }), makeStory({ id: "B" })] });
+    const l = logger();
+    const out = await classifyPendingStories(prd, prd.userStories, cfg({ mode: "apply", model: "m" }), {
+      classify: async () => answered(),
+      now: () => NOW,
+      logger: l.log,
+    });
+    const applyWarns = l.warn.mock.calls.filter((c) => String(c[1]).includes("not implemented yet"));
+    expect(applyWarns).toHaveLength(1);
+    expect(String(applyWarns[0][1])).toContain('"apply" is not implemented yet; running in shadow');
+    for (const s of out.userStories) expect(s.classifierDecision?.mode).toBe("shadow");
+  });
+
+  test("at most 4 classify calls are in flight and output order matches input", async () => {
+    const stories = Array.from({ length: 10 }, (_, i) => makeStory({ id: `S${i}` }));
+    const prd = makePRD({ userStories: stories });
+    const before = structuredClone(prd);
+    let inFlight = 0;
+    let peak = 0;
+    const classify = async (s: UserStory): Promise<StoryClassification> => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      // Earlier stories finish later, so completion order differs from input order.
+      await new Promise((r) => setTimeout(r, 20 - Number(s.id.slice(1)) * 2));
+      inFlight--;
+      return answered(0.9, { difficulty: Number(s.id.slice(1)) % 2 === 0 ? 0.5 : 2.5 });
+    };
+    const out = await classifyPendingStories(prd, prd.userStories, cfg({ model: "m" }), { classify, now: () => NOW });
+    expect(peak).toBe(4);
+    expect(out.userStories.map((s) => s.id)).toEqual(stories.map((s) => s.id));
+    expect(out.userStories.map((s) => s.classifierDecision?.level)).toEqual(
+      stories.map((_, i) => (i % 2 === 0 ? 1 : 3)),
+    );
+    expect(prd).toEqual(before);
+  });
+
+  test("a rejecting classify isolates to its own story", async () => {
+    const prd = makePRD({ userStories: [makeStory({ id: "A" }), makeStory({ id: "B" })] });
+    const classify = async (s: UserStory): Promise<StoryClassification> => {
+      if (s.id === "A") throw new Error("boom");
+      return answered();
+    };
+    const out = await classifyPendingStories(prd, prd.userStories, cfg({ model: "m" }), { classify, now: () => NOW });
+    expect(out.userStories[0].classifierDecision?.fallback).toBe("error");
+    expect(out.userStories[1].classifierDecision?.fallback).toBeUndefined();
+  });
+
   test("low confidence uses fallback level and keeps answers", async () => {
     const prd = makePRD({ userStories: [makeStory()] });
     const out = await classifyPendingStories(prd, prd.userStories, cfg({ model: "m" }), {

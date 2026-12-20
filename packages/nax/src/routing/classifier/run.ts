@@ -95,6 +95,34 @@ function agreesWithPlan(story: UserStory, d: ClassifierDecision): boolean {
   return profile !== undefined && profile === d.rung?.profileId;
 }
 
+const CLASSIFY_CONCURRENCY = 4;
+
+/** Run `fn` over items with at most `limit` in flight; results keep input order. */
+async function mapBounded<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i] as T);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+/** Failure isolation: a rejecting classify becomes an `error` result for that story only. */
+async function safeClassify(
+  classify: (s: UserStory) => Promise<StoryClassification>,
+  story: UserStory,
+): Promise<StoryClassification> {
+  try {
+    return await classify(story);
+  } catch {
+    return { status: "unavailable", error: "error", latencyMs: 0 };
+  }
+}
+
 export async function classifyPendingStories(
   prd: PRD,
   stories: readonly UserStory[],
@@ -107,15 +135,18 @@ export async function classifyPendingStories(
   const logger = deps.logger ?? getSafeLogger();
   const now = deps.now ?? (() => new Date());
   const classify = deps.classify ?? createStoryClassify({ model: cc.model, timeoutMs: cc.timeoutMs });
-  if (cc.mode === "shadow" && cc.model === undefined) {
+  if (cc.mode === "apply") {
+    logger?.warn("routing", 'routing.classifier.mode "apply" is not implemented yet; running in shadow');
+  }
+  if (cc.model === undefined) {
     logger?.warn("routing", "routing.classifier.model is not set; classifier decisions will fall back");
   }
 
+  const pending = stories.filter((s) => !s.classifierDecision && s.escalations.length === 0);
+  const results = await mapBounded(pending, CLASSIFY_CONCURRENCY, (story) => safeClassify(classify, story));
   const decisions = new Map<string, ClassifierDecision>();
-  for (const story of stories) {
-    if (story.classifierDecision || story.escalations.length > 0) continue;
-    const result = await classify(story);
-    const decision = decide(cc.mode, result, cc, config, now().toISOString());
+  pending.forEach((story, i) => {
+    const decision = decide("shadow", results[i] as StoryClassification, cc, config, now().toISOString());
     decisions.set(story.id, decision);
     logger?.info("routing", "Classifier decision", {
       storyId: story.id,
@@ -127,7 +158,7 @@ export async function classifyPendingStories(
       plannedProfileId: story.routing?.agentProfileId,
       agreesWithPlan: agreesWithPlan(story, decision),
     });
-  }
+  });
   if (decisions.size === 0) return prd;
 
   return {

@@ -39,7 +39,7 @@ const story = makeStory({ title: "t", description: "d" });
 
 describe("createStoryClassify", () => {
   test("maps an answered result", async () => {
-    const h = install({ result: { status: "ok", answers: full } });
+    const h = install({ result: { status: "answered", answers: full } });
     const out = await createStoryClassify({ model: "openrouter/a/b", timeoutMs: 1000 })(story);
     h.restore();
     expect(out).toMatchObject({
@@ -50,14 +50,14 @@ describe("createStoryClassify", () => {
     expect(h.calls.models).toEqual(["openrouter/a/b"]);
   });
   test("undefined model is no-model and never creates", async () => {
-    const h = install({ result: { status: "ok", answers: full } });
+    const h = install({ result: { status: "answered", answers: full } });
     const out = await createStoryClassify({ timeoutMs: 1000 })(story);
     h.restore();
     expect(out).toMatchObject({ status: "unavailable", error: "no-model" });
     expect(h.calls.create).toBe(0);
   });
   test("model rejection is unknown_model", async () => {
-    const h = install({ result: { status: "ok" }, unavailable: "unknown_model" });
+    const h = install({ result: { status: "answered" }, unavailable: "unknown_model" });
     const out = await createStoryClassify({ model: "p/m", timeoutMs: 1 })(story);
     h.restore();
     expect(out).toMatchObject({ status: "unavailable", error: "unknown_model" });
@@ -74,24 +74,30 @@ describe("createStoryClassify", () => {
   });
   test("missing or non-score difficulty is malformed", async () => {
     const { difficulty: _d, ...noDiff } = full;
-    const h = install({ result: { status: "ok", answers: noDiff } });
+    const h = install({ result: { status: "answered", answers: noDiff } });
     const a = await createStoryClassify({ model: "p/m", timeoutMs: 1 })(story);
     h.restore();
     expect(a).toMatchObject({ error: "malformed" });
-    const h2 = install({ result: { status: "ok", answers: { ...full, difficulty: bool(0.5) } } });
+    const h2 = install({ result: { status: "answered", answers: { ...full, difficulty: bool(0.5) } } });
     const b = await createStoryClassify({ model: "p/m", timeoutMs: 1 })(story);
     h2.restore();
     expect(b).toMatchObject({ error: "malformed" });
   });
+  test("an unknown status is malformed", async () => {
+    const h = install({ result: { status: "ok", answers: full } });
+    const out = await createStoryClassify({ model: "p/m", timeoutMs: 1 })(story);
+    h.restore();
+    expect(out).toMatchObject({ status: "unavailable", error: "malformed" });
+  });
   test("a missing bool answer defaults to 0", async () => {
     const { security_critical: _s, ...rest } = full;
-    const h = install({ result: { status: "ok", answers: rest } });
+    const h = install({ result: { status: "answered", answers: rest } });
     const out = await createStoryClassify({ model: "p/m", timeoutMs: 1 })(story);
     h.restore();
     expect(out).toMatchObject({ status: "answered", answers: { security_critical: 0, difficulty: 2 } });
   });
   test("creates the classifier once and sends state and questions", async () => {
-    const h = install({ result: { status: "ok", answers: full } });
+    const h = install({ result: { status: "answered", answers: full } });
     const fn = createStoryClassify({ model: "p/m", timeoutMs: 1 });
     await fn(story);
     await fn(story);

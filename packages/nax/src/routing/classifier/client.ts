@@ -71,6 +71,7 @@ export function createStoryClassify(opts: {
       if (result.status === "unavailable") return unavailable(result.error);
       if (result.status === "aborted") return unavailable("timeout");
       if (result.status === "error") return unavailable("error");
+      if (result.status !== "answered") return unavailable("malformed");
       const { raw, confidence } = toPlain(result.answers);
       const answers = clampAnswers(raw);
       if (answers === undefined || confidence === undefined) return unavailable("malformed");
