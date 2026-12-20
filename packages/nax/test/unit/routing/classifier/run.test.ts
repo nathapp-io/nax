@@ -2,10 +2,10 @@ import { describe, expect, mock, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makePRD, makeStory } from "@test/helpers";
+import { makeNaxConfig, makePRD, makeStory } from "@test/helpers";
 import type { NaxConfig } from "@/config";
-import type { Logger } from "@/logger";
-import type { PRD, StoryRouting, UserStory } from "@/prd";
+import { Logger } from "@/logger";
+import type { PRD, UserStory } from "@/prd";
 import { loadPRD, savePRD } from "@/prd";
 import { classifyPendingStories } from "@/routing/classifier";
 import type { StoryClassification } from "@/routing/classifier/client";
@@ -27,7 +27,7 @@ const answered = (confidence = 0.9, a: Partial<StoryAnswers> = {}): StoryClassif
   latencyMs: 5,
 });
 
-function cfg(opts: { mode?: string; model?: string; empty?: boolean; profiles?: unknown[] } = {}): NaxConfig {
+function cfg(opts: { mode?: "off" | "shadow" | "apply"; model?: string; empty?: boolean } = {}): NaxConfig {
   const tierOrder = opts.empty
     ? []
     : [
@@ -35,11 +35,11 @@ function cfg(opts: { mode?: string; model?: string; empty?: boolean; profiles?: 
         { tier: "balanced", agent: "claude", attempts: 1 },
         { tier: "powerful", agent: "claude", attempts: 1 },
       ];
-  return {
+  return makeNaxConfig({
     agent: { default: "claude" },
     autoMode: { complexityRouting: {}, escalation: { enabled: true, tierOrder } },
     routing: {
-      agents: { profiles: opts.profiles ?? [] },
+      agents: { profiles: [] },
       classifier: {
         mode: opts.mode ?? "shadow",
         ...(opts.model ? { model: opts.model } : {}),
@@ -49,13 +49,15 @@ function cfg(opts: { mode?: string; model?: string; empty?: boolean; profiles?: 
         thresholds: { level2At: 1, level3At: 2 },
       },
     },
-  } as unknown as NaxConfig;
+  });
 }
 
 function logger() {
   const info = mock((..._a: unknown[]) => {});
   const warn = mock((..._a: unknown[]) => {});
-  return { info, warn, log: { info, warn, debug() {}, error() {} } as unknown as Logger };
+  // Object.create returns `any`: a Logger-shaped stub without a cast.
+  const log: Logger = Object.assign(Object.create(Logger.prototype), { info, warn, debug() {}, error() {} });
+  return { info, warn, log };
 }
 
 const routed = (over: Partial<UserStory> = {}) =>
@@ -190,8 +192,9 @@ describe("classifyPendingStories", () => {
   });
 
   test("expert planned complexity counts as level 3", async () => {
+    const base = { routing: { complexity: "medium" as const, testStrategy: "test-after" as const, reasoning: "r" } };
     const prd = makePRD({
-      userStories: [routed({ routing: { ...(routed().routing as StoryRouting), complexity: "expert" } })],
+      userStories: [routed({ routing: { ...base.routing, complexity: "expert" } })],
     });
     const l = logger();
     await classifyPendingStories(prd, prd.userStories, cfg({ model: "m" }), {
@@ -199,7 +202,7 @@ describe("classifyPendingStories", () => {
       now: () => NOW,
       logger: l.log,
     });
-    expect((l.info.mock.calls[0][2] as Record<string, unknown>).agreesWithPlan).toBe(true);
+    expect(l.info.mock.calls[0]?.[2]).toMatchObject({ agreesWithPlan: true });
   });
 
   test("a story with no routing keeps routing undefined", async () => {

@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import type { createNativeClassify } from "@nathapp/nax-agent";
 import { makeStory } from "@test/helpers";
 import { _storyClassifierDeps, createStoryClassify } from "@/routing/classifier/client";
 import { STORY_QUESTIONS } from "@/routing/classifier/questions";
@@ -7,7 +6,11 @@ import { STORY_QUESTIONS } from "@/routing/classifier/questions";
 type Result = { status: string; answers?: Record<string, unknown> };
 
 function install(opts: { result: Result; unavailable?: "unknown_model" | "provider" }) {
-  const calls = { create: 0, models: [] as string[], requests: [] as Array<Record<string, unknown>> };
+  const calls: { create: number; models: string[]; requests: Array<Record<string, unknown>> } = {
+    create: 0,
+    models: [],
+    requests: [],
+  };
   const orig = { ..._storyClassifierDeps };
   _storyClassifierDeps.createClassify = (o) => {
     calls.create++;
@@ -15,7 +18,8 @@ function install(opts: { result: Result; unavailable?: "unknown_model" | "provid
     return async (req) => {
       calls.requests.push({ ...req });
       if (opts.unavailable) return { status: "unavailable", error: opts.unavailable };
-      return opts.result as Awaited<ReturnType<ReturnType<typeof createNativeClassify>>>;
+      // Result is a loose fixture shape; Object.assign on `any` avoids a cast.
+      return Object.assign(Object.create(null), opts.result);
     };
   };
   return { calls, restore: () => Object.assign(_storyClassifierDeps, orig) };

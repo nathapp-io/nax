@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { NaxConfig } from "../../../src/config";
-import { buildLadder, pickRung } from "../../../src/routing/ladder";
+import { makeNaxConfig } from "@test/helpers";
+import type { NaxConfig } from "@/config";
+import { buildLadder, pickRung } from "@/routing/ladder";
 
 type Rung = { tier: string; agent?: string; attempts: number };
 
@@ -19,14 +20,14 @@ function cfg(opts: {
   profiles?: ReturnType<typeof profile>[];
   defaultAgent?: string;
 }): NaxConfig {
-  return {
+  return makeNaxConfig({
     agent: { default: opts.defaultAgent ?? "claude" },
     autoMode: {
       complexityRouting: opts.complexityRouting ?? {},
       escalation: { enabled: true, tierOrder: opts.tierOrder ?? [] },
     },
     routing: { agents: { profiles: opts.profiles ?? [] } },
-  } as unknown as NaxConfig;
+  });
 }
 
 const crossAgent = cfg({
@@ -137,7 +138,12 @@ describe("pickRung", () => {
 
   test("skips a missing level upward", () => {
     const noBalanced = buildLadder(
-      cfg({ tierOrder: [{ tier: "fast", attempts: 1 }, { tier: "powerful", attempts: 1 }] }),
+      cfg({
+        tierOrder: [
+          { tier: "fast", attempts: 1 },
+          { tier: "powerful", attempts: 1 },
+        ],
+      }),
     );
     expect(pickRung(noBalanced, 2)?.tier).toBe("powerful");
   });
