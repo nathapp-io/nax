@@ -100,6 +100,8 @@ const expectedProduces: Record<NodeId, string[]> = {
     "itemIndexMissing",
     // US-003: the checks the CI wait re-ran, which the patch always states (cleared when none).
     "ciReruns",
+    // US-004 (ci-final-head): the final-mode CI identity, which the patch always states too.
+    "ciFinal",
     "endedAt",
   ],
 };
