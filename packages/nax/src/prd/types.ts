@@ -95,6 +95,29 @@ export interface StoryRouterDecision {
   decidedAt: string;
 }
 
+/** Persisted record of the built-in story classifier's starting-rung decision. */
+export interface ClassifierDecision {
+  mode: "shadow" | "apply";
+  model?: string;
+  level: 1 | 2 | 3;
+  complexity: Complexity;
+  rung?: { tier: ModelTier; agent?: string; profileId?: string };
+  confidence?: number;
+  answers?: Record<string, number>;
+  override?: "ceiling" | "floor";
+  fallback?:
+    | "no-model"
+    | "provider"
+    | "unknown_model"
+    | "error"
+    | "timeout"
+    | "malformed"
+    | "low-confidence"
+    | "empty-ladder";
+  /** ISO-8601 timestamp */
+  decidedAt: string;
+}
+
 /** Routing metadata per story */
 export interface StoryRouting {
   complexity: Complexity;
@@ -132,6 +155,8 @@ export interface StoryRouting {
   initialAgent?: string;
   /** Audit of the story router's decision, when consulted */
   routerDecision?: StoryRouterDecision;
+  /** Audit of the built-in story classifier's decision, when it ran */
+  classifierDecision?: ClassifierDecision;
   /** Profile id that produced the current agent assignment */
   agentProfileId?: string;
   /** Model tier from the matched agent profile's target — set at plan time, used to bias routing tier selection */

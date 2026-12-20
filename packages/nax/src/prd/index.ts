@@ -57,6 +57,7 @@ export {
   formatSpecStructureViolation,
 } from "./spec-structure";
 export type {
+  ClassifierDecision,
   EscalationAttempt,
   PersistedRepoScopedFix,
   PRD,
