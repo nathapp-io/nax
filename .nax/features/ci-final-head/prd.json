@@ -3,7 +3,7 @@
   "feature": "ci-final-head",
   "branchName": "feat/ci-final-head",
   "createdAt": "2026-12-20T03:54:02.329Z",
-  "updatedAt": "2026-12-20T04:08:50.112Z",
+  "updatedAt": "2026-12-20T04:36:11.364Z",
   "userStories": [
     {
       "id": "US-001",
@@ -97,14 +97,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd-lite",
-        "reasoning": "New forge integration and reusable asynchronous polling abstraction with dispatch discovery, run reuse, head binding, aborts and deadlines."
+        "reasoning": "New forge integration and reusable asynchronous polling abstraction with dispatch discovery, run reuse, head binding, aborts and deadlines.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/workflow/ci-wait.ts",
@@ -129,7 +132,8 @@
       "workdirSource": "stated",
       "priorErrors": [],
       "priorFailures": [],
-      "storyPoints": 1
+      "storyPoints": 1,
+      "storyGitRef": "932e95212322a23bdcb98a7a9b2b287086c0c0e7"
     },
     {
       "id": "US-003",
