@@ -35,6 +35,7 @@ import { requestCapabilityTool } from "./request-capability.ts";
 import {
   auditLevel,
   contextPorts,
+  enforceAdvertisedCeiling,
   openCallShadowTap,
   resolveAskVerdict,
   resolveDenialOutcome,
@@ -227,8 +228,9 @@ export function createCodingToolRuntime(opts: {
 
   // What `advertised()` actually returned, so a denial can name only tools the
   // session really received. Recomputing from `granted` would be wrong: an op
-  // narrows the set by declaring fewer tools than it was granted.
-  let advertisedNames: ReadonlySet<string> = new Set();
+  // narrows the set by declaring fewer tools than it was granted. Undefined
+  // until `advertised()` runs (US-003): no advertisement, no ceiling.
+  let advertisedNames: ReadonlySet<string> | undefined;
 
   /**
    * One line per call, mirroring the pull-tool subsystem's `invoked` record.
@@ -396,7 +398,11 @@ export function createCodingToolRuntime(opts: {
         return call;
       }
 
-      const verdict = opts.policy.check(policyIdentity, tool.scope, input);
+      const verdict = enforceAdvertisedCeiling(
+        opts.policy.check(policyIdentity, tool.scope, input),
+        name,
+        advertisedNames,
+      );
 
       // P5: observe the command now (not awaited), settle from logCall below.
       tap = openCallShadowTap({
@@ -548,7 +554,7 @@ export function createCodingToolRuntime(opts: {
           context,
           verdict,
           argvField,
-          advertisedNames,
+          advertisedNames: advertisedNames ?? new Set(),
           declaredCommands: opts.declaredCommands,
           root: opts.policy.root,
           logCall,
