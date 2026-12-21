@@ -23,7 +23,16 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import type { CodingTool, ToolRunContext } from "@nathapp/nax-agent";
 import {
@@ -166,6 +175,25 @@ describe("AC4: ScratchpadWrite writes content to <root>/.nax/scratchpad/<path>",
  * only at the leaf of an existing parent.
  */
 describe("ScratchpadWrite pins its directory across policy validation", () => {
+  test("atomic overwrite keeps private scratchpad contents private under umask 022", async () => {
+    const scratchpad = join(root, SCRATCHPAD_DIR);
+    mkdirSync(scratchpad, { recursive: true });
+    const target = join(scratchpad, "private.md");
+    writeFileSync(target, "private", { mode: 0o600 });
+    const before = statSync(target);
+    const oldMask = process.umask(0o022);
+    try {
+      const result = await scratchpadWriteTool.run({ path: "private.md", content: "replacement" }, ctx(target));
+      expect(result.isError).toBeFalsy();
+      expect(readFileSync(target, "utf8")).toBe("replacement");
+      const after = statSync(target);
+      expect(after.ino).not.toBe(before.ino);
+      expect(after.mode & 0o777).toBe(0o600);
+    } finally {
+      process.umask(oldMask);
+    }
+  });
+
   test("a scratchpad replaced by a symlink after policy validation is not written through", async () => {
     const scratchpad = join(root, SCRATCHPAD_DIR);
     const redirected = join(root, "redirected-scratchpad");

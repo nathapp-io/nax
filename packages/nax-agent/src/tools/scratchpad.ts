@@ -66,7 +66,9 @@ function assertCanonicalScratchpad(root: string): void {
 
 const DIRECTORY_FLAGS: number = constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0);
 const DIRECTORY_MODE = 0o755;
-const ENTRY_MODE = 0o666;
+// Atomic replacement creates a new inode: keep staged and replacement notes
+// owner-only, regardless of the process umask.
+const ENTRY_MODE = 0o600;
 
 interface DirectoryIdentity {
   readonly dev: number;
