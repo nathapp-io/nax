@@ -45,6 +45,16 @@ export {
 export { credentialFilePath, naxCredentialStore, type StoredEntry, servedAuth } from "./credentials/index.ts";
 export { NativeSessionUnsupportedError } from "./errors.ts";
 export {
+  type ClassifyAnswer,
+  type ClassifyQuestion,
+  type ClassifyResult,
+  createNativeClassify,
+  type NativeClassifyOptions,
+  type NativeClassifyOutcome,
+  type NativeClassifyRequest,
+  type NativeClassifyUnavailable,
+} from "./model-classify.ts";
+export {
   type ResolveResult,
   type ResolveStatus,
   resolveNativeId,

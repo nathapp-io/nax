@@ -193,7 +193,8 @@ export {
 export type { ResourcesConfig } from "./schemas-resources";
 export { ResourcesConfigSchema } from "./schemas-resources";
 export { AdversarialReviewConfigSchema, ReviewConfigSchema, SemanticReviewConfigSchema } from "./schemas-review";
-export { StoryRouterConfigSchema } from "./schemas-router";
+export type { StoryClassifierConfig } from "./schemas-router";
+export { StoryClassifierConfigSchema, StoryRouterConfigSchema } from "./schemas-router";
 export {
   ExecutionModeSchema,
   isValidDispatchWorkflow,

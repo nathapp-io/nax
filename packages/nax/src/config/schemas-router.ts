@@ -8,3 +8,27 @@ export const StoryRouterConfigSchema = z.object({
 });
 
 export type StoryRouterConfig = z.infer<typeof StoryRouterConfigSchema>;
+
+/** Built-in story classifier that picks a starting rung; shadow mode records the decision only. */
+export const StoryClassifierConfigSchema = z
+  .object({
+    mode: z.enum(["off", "shadow", "apply"]).default("off"),
+    /** Classifier model as "provider/model". */
+    model: z.string().optional(),
+    timeoutMs: z.number().int().positive().default(5_000),
+    minConfidence: z.number().min(0).max(1).default(0.5),
+    fallbackLevel: z.union([z.literal(1), z.literal(2), z.literal(3)]).default(2),
+    /** Difficulty scale 0..3: at or above level2At picks level 2, at or above level3At picks level 3. */
+    thresholds: z
+      .object({
+        level2At: z.number().min(0).max(3).default(1),
+        level3At: z.number().min(0).max(3).default(2),
+      })
+      .prefault({}),
+  })
+  .refine((cfg) => cfg.thresholds.level3At >= cfg.thresholds.level2At, {
+    path: ["thresholds"],
+    message: "thresholds.level3At must be >= level2At",
+  });
+
+export type StoryClassifierConfig = z.infer<typeof StoryClassifierConfigSchema>;

@@ -95,6 +95,29 @@ export interface StoryRouterDecision {
   decidedAt: string;
 }
 
+/** Persisted record of the built-in story classifier's starting-rung decision. */
+export interface ClassifierDecision {
+  mode: "shadow" | "apply";
+  model?: string;
+  level: 1 | 2 | 3;
+  complexity: Complexity;
+  rung?: { tier: ModelTier; agent?: string; profileId?: string };
+  confidence?: number;
+  answers?: Record<string, number>;
+  override?: "ceiling" | "floor";
+  fallback?:
+    | "no-model"
+    | "provider"
+    | "unknown_model"
+    | "error"
+    | "timeout"
+    | "malformed"
+    | "low-confidence"
+    | "empty-ladder";
+  /** ISO-8601 timestamp */
+  decidedAt: string;
+}
+
 /** Routing metadata per story */
 export interface StoryRouting {
   complexity: Complexity;
@@ -208,6 +231,8 @@ export interface UserStory {
   passes: boolean;
   /** Routing metadata (set during analyze phase) */
   routing?: StoryRouting;
+  /** Audit of the built-in story classifier's decision, when it ran (kept outside routing on purpose) */
+  classifierDecision?: ClassifierDecision;
   /** Escalation history */
   escalations: EscalationAttempt[];
   /** Number of attempts */

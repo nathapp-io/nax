@@ -17,7 +17,7 @@ import {
 } from "./schemas-acp-agents";
 import { ConfiguredModelSchema, ModelTierSchema, ProviderCatalogOverrideSchema } from "./schemas-model";
 import { AcpSubagentsConfigSchema, ModelAliasesSchema } from "./schemas-model-alias";
-import { StoryRouterConfigSchema } from "./schemas-router";
+import { StoryClassifierConfigSchema, StoryRouterConfigSchema } from "./schemas-router";
 
 export const PlanConfigSchema = z.object({
   model: ConfiguredModelSchema,
@@ -99,6 +99,7 @@ export const RoutingConfigSchema = z.object({
   strategy: z.enum(["keyword", "llm"]),
   llm: LlmRoutingConfigSchema.optional(),
   router: StoryRouterConfigSchema.prefault({}),
+  classifier: StoryClassifierConfigSchema.prefault({}),
   agents: AgentRoutingConfigSchema.default({ enabled: true, profiles: [] }),
 });
 

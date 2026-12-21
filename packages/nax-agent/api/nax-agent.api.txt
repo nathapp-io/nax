@@ -100,6 +100,8 @@ type ChoiceAskResult
 type ChoiceOption
 type ChoiceQuestion
 type Classify
+type ClassifyQuestion
+type ClassifyResult
 type ClearTaintOutcome
 type CodingTool
 type CodingToolName
@@ -422,6 +424,7 @@ createLocalMemoryProvider
 createMemoryOutbox
 createMemoryStore
 createMemoryTranscriptStore
+createNativeClassify
 createNoOpToolAuditSink
 createRunCommandTool
 createSessionStorage
