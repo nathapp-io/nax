@@ -167,8 +167,9 @@ export async function connectMcpServer(
         timeoutMs: opts.timeoutMs,
       });
     },
-    // The pool's only way to learn that the stdio server exited; the reason is
-    // the shared layer's own, passed through unredacted for the pool to redact.
+    // The pool's only way to learn that the stdio process exited or the url transport
+    // closed under it; the reason is the shared layer's own, passed through unredacted
+    // for the pool to redact.
     onClose(listener) {
       return shared.onClose(listener);
     },

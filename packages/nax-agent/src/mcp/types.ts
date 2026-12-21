@@ -210,7 +210,7 @@ export interface McpConnection {
   ): Promise<McpPromptResult>;
   /** Server-side tool errors are `isError` results; transport failures throw McpCallError. */
   call(name: string, input: unknown, opts: McpCallOptions): Promise<McpCallResult>;
-  /** stdio only: called once when the process exits without close() having been called. */
+  /** Called once when the transport or process goes away without `close()` having been called. */
   onClose(listener: (reason: string) => void): void;
   /** Idempotent. Resolves when the transport, and for stdio the process, is gone. */
   close(): Promise<void>;

@@ -13,6 +13,17 @@ export const stdioServer: McpServerConfig = {
   enabled: true,
 };
 
+/** A url server: no command, a streamable-HTTP endpoint (the transport the pool sends no `transport` for). */
+export const urlServer: McpServerConfig = {
+  url: "https://mcp.example.test/mcp",
+  headers: {},
+  args: [],
+  env: {},
+  stages: ["*"],
+  timeoutMs: 1000,
+  enabled: true,
+};
+
 export const fakeTool: McpToolDescriptor = { name: "t", description: "d", inputSchema: { type: "object" } };
 
 export const okResult: McpServerCallResult = { content: "ok", isError: false, bytesPreTruncation: 2 };

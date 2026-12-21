@@ -1,20 +1,30 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { connectMcp } from "#src/mcp/connect";
 import { McpConnectError } from "#src/mcp/errors";
+import { _mcpTransportDeps } from "#src/mcp/transport";
 import { waitForCondition } from "#test/helpers/index";
-import { type SseFixture, sseServer } from "#test/helpers/mcp-servers";
+import { type SseFixture, sseServer, type TransportProbe, transportProbe } from "#test/helpers/mcp-servers";
 
 const OPTS = { signal: new AbortController().signal, timeoutMs: 5000, clientInfo: { name: "t", version: "0" } };
 const CALL = { signal: new AbortController().signal, timeoutMs: 5000, maxBytes: 10_000 };
 
 const realFetch = globalThis.fetch;
+const realTransportCreate = _mcpTransportDeps.create;
 let fixtures: SseFixture[] = [];
 
 afterEach(async () => {
   globalThis.fetch = realFetch;
+  _mcpTransportDeps.create = realTransportCreate;
   for (const fixture of fixtures) await fixture.close();
   fixtures = [];
 });
+
+/** Routes the connection's transport through a probe whose `closeUnasked` fires its `onclose`. */
+function armTransport(): TransportProbe {
+  const probe = transportProbe();
+  _mcpTransportDeps.create = probe.create;
+  return probe;
+}
 
 async function fixture(opts: Parameters<typeof sseServer>[0] = {}): Promise<SseFixture> {
   const created = await sseServer(opts);
@@ -130,5 +140,18 @@ describe("connectMcp over SSE", () => {
     await connection.close();
     await waitForCondition(() => server.openStreams() === 0, 5000);
     expect(server.requests.map((r) => r.method)).not.toContain("DELETE");
+  });
+
+  test("a transport that closes unasked reports one close, naming the connection", async () => {
+    const server = await fixture();
+    const probe = armTransport();
+    const connection = await connectMcp({ kind: "sse", url: server.url, headers: {} }, OPTS);
+    const reasons: string[] = [];
+    connection.onClose((reason) => reasons.push(reason));
+    probe.closeUnasked();
+    // The transport reports its close once; the connection must not report it a second time.
+    probe.closeUnasked();
+    expect(reasons).toEqual(["the server connection closed"]);
+    await connection.close();
   });
 });

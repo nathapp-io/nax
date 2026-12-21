@@ -17,6 +17,8 @@ import {
   type Transport,
   WebStandardStreamableHTTPServerTransport,
 } from "@modelcontextprotocol/server";
+import { _mcpTransportDeps, type TransportHandle } from "#src/mcp/transport";
+import type { McpTransportConfig } from "#src/mcp/types";
 
 export interface FixtureCtx {
   readonly signal: AbortSignal;
@@ -41,6 +43,12 @@ export interface FixtureTool {
 
 /** A `tools/list` that answers a JSON-RPC error instead of a page. */
 export interface FixtureListError {
+  readonly code: number;
+  readonly message: string;
+}
+
+/** A `tools/call` that answers a JSON-RPC error instead of a result: no HTTP failure anywhere. */
+export interface FixtureCallError {
   readonly code: number;
   readonly message: string;
 }
@@ -245,6 +253,12 @@ export interface HttpFixture {
   /** Request headers, one entry per HTTP request received. */
   readonly headers: Record<string, string>[];
   readonly deletes: () => number;
+  /**
+   * Forget every session this server issued, as a restarted server does: a request still carrying
+   * an old `mcp-session-id` is then answered HTTP 404, the streamable-HTTP answer for a session the
+   * server no longer knows, while a fresh initialize (no session id) still opens a new one.
+   */
+  invalidateSessions(): void;
   close(): Promise<void>;
 }
 
@@ -267,17 +281,25 @@ function bearerRefusal(request: Request, requireBearer: string | undefined): Res
 /**
  * A stateful streamable-HTTP MCP server with one `echo` tool. `requireBearer` makes it protected:
  * every request must carry `Authorization: Bearer <value>` or it answers 401 with an OAuth challenge.
+ * `failCalls` makes every `tools/call` answer that JSON-RPC error instead of a result.
  */
-export async function httpServer(opts: { requireBearer?: string } = {}): Promise<HttpFixture> {
+export async function httpServer(
+  opts: { requireBearer?: string; failCalls?: FixtureCallError } = {},
+): Promise<HttpFixture> {
   const headers: Record<string, string>[] = [];
   let deletes = 0;
   const transports = new Map<string, WebStandardStreamableHTTPServerTransport>();
+  /** Every transport this fixture built, kept so `close()` shuts them down after a restart. */
+  const built: WebStandardStreamableHTTPServerTransport[] = [];
   const serve = async (request: Request): Promise<Response> => {
     headers.push(Object.fromEntries(request.headers));
     const refused = bearerRefusal(request, opts.requireBearer);
     if (refused !== undefined) return refused;
     if (request.method === "DELETE") deletes += 1;
     const id = request.headers.get("mcp-session-id");
+    // A session id this server no longer knows is answered 404, as the streamable-HTTP spec says.
+    // Opening a fresh transport for it would answer the request from a session nobody initialized.
+    if (id !== null && !transports.has(id)) return new Response(null, { status: 404 });
     let transport = id !== null ? transports.get(id) : undefined;
     if (transport === undefined) {
       transport = new WebStandardStreamableHTTPServerTransport({
@@ -290,10 +312,12 @@ export async function httpServer(opts: { requireBearer?: string } = {}): Promise
       server.setRequestHandler("tools/list", async () => ({
         tools: [{ name: "echo", description: "echo", inputSchema: { type: "object", properties: {} } }],
       }));
-      server.setRequestHandler("tools/call", async (request) => ({
-        content: [{ type: "text", text: JSON.stringify(request.params.arguments ?? {}) }],
-      }));
+      server.setRequestHandler("tools/call", async (request) => {
+        if (opts.failCalls !== undefined) throw new ProtocolError(opts.failCalls.code, opts.failCalls.message);
+        return { content: [{ type: "text", text: JSON.stringify(request.params.arguments ?? {}) }] };
+      });
       await server.connect(transport);
+      built.push(transport);
     }
     return transport.handleRequest(request);
   };
@@ -303,8 +327,13 @@ export async function httpServer(opts: { requireBearer?: string } = {}): Promise
     url: `http://127.0.0.1:${http.port}/mcp`,
     headers,
     deletes: () => deletes,
+    invalidateSessions() {
+      // The transports stay in `built` for close(): a restart forgets the sessions, it does not
+      // unbuild the server objects this fixture still has to shut down.
+      transports.clear();
+    },
     async close() {
-      for (const t of transports.values()) await t.close().catch(() => undefined);
+      for (const t of built) await t.close().catch(() => undefined);
       await http.stop(true); // drop the connections the SSE streams still hold
     },
   };
@@ -447,5 +476,33 @@ export async function sseServer(
       for (const stream of [...streams.values()]) stream.end();
       await http.stop(true); // drop the connections the event streams still hold
     },
+  };
+}
+
+/** The transport seam plus the one thing it does not expose: a close nobody asked for. */
+export interface TransportProbe {
+  /** For `_mcpTransportDeps.create`: builds the real handle and keeps it. */
+  readonly create: (config: McpTransportConfig) => TransportHandle;
+  /** Fires the transport's own `onclose`, as a transport does when it closes. */
+  closeUnasked(): void;
+}
+
+/**
+ * A pass-through for `_mcpTransportDeps.create` that keeps the handle it built, so a test can fire
+ * the SDK transport's `onclose` without the connection's `close()`: the transport half of an
+ * unasked close, which `connectMcp` reports (M10). `Protocol.connect()` installs
+ * `transport.onclose` itself, so after a connect this fires the client's own `onclose` — the same
+ * thing a transport that closed under the client would fire. The caller restores
+ * `_mcpTransportDeps.create` in `afterEach`.
+ */
+export function transportProbe(): TransportProbe {
+  const original = _mcpTransportDeps.create;
+  let latest: TransportHandle | undefined;
+  return {
+    create: (config: McpTransportConfig): TransportHandle => {
+      latest = original(config);
+      return latest;
+    },
+    closeUnasked: () => latest?.transport.onclose?.(),
   };
 }

@@ -66,9 +66,9 @@ export interface McpServerConnection {
     opts: { timeoutMs: number; maxBytes: number },
   ): Promise<McpServerCallResult>;
   /**
-   * stdio only, as in the shared layer: called once when the process exits
-   * without `close()` having been called — including when the exit happened
-   * before this listener was registered.
+   * Called once when the transport or process goes away without `close()` having been
+   * called — including when that happened before this listener was registered. A stdio
+   * process exit and a url transport close both report here.
    */
   onClose(listener: (reason: string) => void): void;
   close(): Promise<void>;
