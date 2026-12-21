@@ -29,6 +29,11 @@ export interface ClassifyPendingDeps {
   classify?: (s: UserStory) => Promise<StoryClassification>;
   /** Rate card lookup for `provider`, `model`; defaults to the nax-ai classifier catalog. */
   pricing?: (provider: string, model: string) => Promise<Pricing | undefined>;
+  /**
+   * Called once per story a model was asked about this run, with the decision just made.
+   * Not called for stories kept as-is or re-derived from stored answers: no call was made.
+   */
+  onAsked?: (story: UserStory, decision: ClassifierDecision) => void;
   timers?: DeadlineTimers;
   now?: () => Date;
   logger?: Logger;
@@ -322,6 +327,7 @@ export async function classifyPendingStories(
     };
     const decision = decide(decisionMode, result, cc, config, decidedAt, spend);
     decisions.set(story.id, decision);
+    deps.onAsked?.(story, decision);
     logDecision(logger, story, decision, result, config);
   }
   if (decisions.size === 0) return prd;

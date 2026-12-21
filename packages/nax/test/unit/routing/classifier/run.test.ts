@@ -2,7 +2,7 @@ import { describe, expect, mock, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeTimers, makeFakeClock, makeNaxConfig, makePRD, makeStory } from "@test/helpers";
+import { assertDefined, fakeTimers, makeFakeClock, makeNaxConfig, makePRD, makeStory } from "@test/helpers";
 import { _catalogDeps } from "@/agents/catalog";
 import type { Complexity, FloorFlag, ModelTier, NaxConfig } from "@/config";
 import { Logger } from "@/logger";
@@ -11,6 +11,7 @@ import { loadPRD, savePRD } from "@/prd";
 import { classifyPendingStories } from "@/routing/classifier";
 import type { StoryClassification } from "@/routing/classifier/client";
 import type { StoryAnswers } from "@/routing/classifier/decide";
+import { decisionSettings } from "@/routing/classifier/settings";
 
 const NOW = new Date("2026-12-21T00:00:00.000Z");
 const answers: StoryAnswers = {
@@ -727,5 +728,34 @@ describe("classifier default pricing source", () => {
     } finally {
       Object.assign(_catalogDeps, original);
     }
+  });
+});
+
+describe("classifier onAsked", () => {
+  test("reports only stories sent to the model, not kept or recomputed ones", async () => {
+    const config = cfg({ model: "m" });
+    assertDefined(config.routing.classifier, "classifier config");
+    const settings = decisionSettings(config.routing.classifier);
+    const kept = routed({
+      id: "US-001",
+      classifierDecision: {
+        mode: "shadow",
+        level: 1,
+        complexity: "simple",
+        settings,
+        decidedAt: "2026-01-01T00:00:00.000Z",
+      },
+    });
+    const fresh = routed({ id: "US-002" });
+    const prd = makePRD({ userStories: [kept, fresh] });
+    const asked: string[] = [];
+    await classifyPendingStories(prd, prd.userStories, config, {
+      classify: async () => ({ ...answered(), usage: { inputTokens: 1, outputTokens: 1 } }),
+      pricing: async () => undefined,
+      onAsked: (story, d) => void asked.push(`${story.id}:${d.usage?.inputTokens}`),
+      now: () => NOW,
+      logger: logger().log,
+    });
+    expect(asked).toEqual(["US-002:1"]);
   });
 });
