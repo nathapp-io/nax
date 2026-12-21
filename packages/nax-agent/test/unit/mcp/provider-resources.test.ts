@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { ProtocolError } from "@modelcontextprotocol/server";
 import { type AgentLogger, setAgentLogger } from "#src/infra/agent-logger";
 import type { McpServerConfig } from "#src/mcp/config-types";
-import { type McpLockFile, schemaHash } from "#src/mcp/lock";
+import { type McpLockFile, toolHash } from "#src/mcp/lock";
 import { createMcpPool, type McpPool, type McpServerEvent } from "#src/mcp/pool";
 import { createMcpProviders, type McpWithheldEntry } from "#src/mcp/provider";
 import type { McpServerCallResult, McpToolDescriptor } from "#src/mcp/server-types";
@@ -35,10 +35,14 @@ const SERVER: McpServerConfig = {
 
 /** The stub pool's one server tool; `search` is the name every AC pins in the lock. */
 const search: McpToolDescriptor = { name: "search", description: "search", inputSchema: { type: "object" } };
-/** The schema the in-memory fixture lists for a tool that declares none of its own. */
+/**
+ * The descriptor the in-memory fixture lists for a tool that declares none of its own: the
+ * fixture server answers `description: ""` for a bare `{ name }` entry, and the lock pins the
+ * description, so the fixture's lock has to hash exactly what the server sends.
+ */
 const FIXTURE_SEARCH: McpToolDescriptor = {
   name: "search",
-  description: "search",
+  description: "",
   inputSchema: { type: "object", properties: {} },
 };
 
@@ -56,8 +60,8 @@ const READ_RESULT: McpServerCallResult = {
 };
 
 const lockOf = (...tools: readonly McpToolDescriptor[]): McpLockFile => ({
-  version: 1,
-  servers: { docs: Object.fromEntries(tools.map((tool) => [tool.name, schemaHash(tool.inputSchema)])) },
+  version: 2,
+  servers: { docs: Object.fromEntries(tools.map((tool) => [tool.name, toolHash(tool)])) },
 });
 
 const ctxWith = (maxBytes: number): ToolRunContext => ({
@@ -191,7 +195,7 @@ describe("createMcpProviders resource tools", () => {
 
   test("AC-5: a lock admitting none of the server's tools offers no built-ins, resources capability or not", async () => {
     const { pool } = stubPool({ resources: true });
-    expect(await namesOf(providerOf({ pool, lock: { version: 1, servers: { docs: {} } } }))).toEqual([]);
+    expect(await namesOf(providerOf({ pool, lock: { version: 2, servers: { docs: {} } } }))).toEqual([]);
   });
 
   test("AC-6: a pool with no resource methods is offered no built-ins", async () => {
@@ -273,7 +277,7 @@ describe("createMcpProviders resource tools", () => {
     const { pool } = stubPool({ resources: true });
     const provider = providerOf({
       pool,
-      lock: { version: 1, servers: { docs: {} } },
+      lock: { version: 2, servers: { docs: {} } },
       onWithheld: (entry) => withheld.push(entry),
     });
     await provider.tools(WORKDIR);

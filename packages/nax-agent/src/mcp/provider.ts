@@ -18,7 +18,7 @@
 
 import { getSafeLogger } from "#src/infra/agent-logger";
 import type { McpConfig, McpServerConfig } from "#src/mcp/config-types";
-import { applyLock, lockedReadOnlyTools, type McpLockFile } from "#src/mcp/lock";
+import { applyLock, instructionsHash, lockedReadOnlyTools, type McpLockFile } from "#src/mcp/lock";
 import type { McpPool } from "#src/mcp/pool";
 import type { McpServerCallResult, McpToolDescriptor } from "#src/mcp/server-types";
 import type { JSONSchema } from "#src/session/tool-descriptor";
@@ -89,12 +89,51 @@ export function createMcpProviders(args: {
 
   return servers.map(([serverId, server]): ToolProvider => {
     let checkedInstructions = false;
+    // Once per provider: a server whose own instructions the lock does not pin says so once, not
+    // once per hop — and not again once the lock is re-read and matches.
+    let warnedInstructions = false;
     // Once per colliding name for this instance: two hops of one run list the same server twice.
     const shadowWarned = new Set<ResourceToolName>();
+
+    const withholdInstructions = (reason: string): undefined => {
+      if (!warnedInstructions) {
+        warnedInstructions = true;
+        warnWithheldInstructions({
+          serverId,
+          reason,
+          storyId: args.storyId,
+          refresh: args.lockRefreshHint,
+        });
+      }
+      return undefined;
+    };
+
+    /**
+     * The server's own instructions: admitted only while the lock pins `instructionsHash` of
+     * exactly this text. The text is model-visible and the server authors it, so a locked
+     * server that rewrites it is withheld like one that widens a tool's schema.
+     */
+    const admittedInstructions = async (text: string | undefined): Promise<string | undefined> => {
+      // No text, nothing to admit: a server without instructions never consults the lock.
+      if (text === undefined || text.length === 0) return undefined;
+      let resolved: LockReadResult | undefined;
+      try {
+        resolved = await lock();
+      } catch {
+        // A read that fails admits nothing; the memo is cleared, so the next call reads again.
+        return withholdInstructions("lock-unreadable");
+      }
+      const pinned = pinnedInstructionsHash(resolved, serverId);
+      if (pinned === instructionsHash(text)) return text;
+      return withholdInstructions(pinned === undefined ? "absent-from-lock" : "instructions-changed");
+    };
+
     const instructions = async (workdir: string): Promise<string | undefined> => {
       const poolText = await args.pool.instructions?.(serverId, workdir);
+      // The operator's own text is trusted by construction: it never goes through the lock.
       const configText = server.instructions?.replaceAll("{workdir}", () => workdir);
-      return [poolText, configText].filter((text) => text !== undefined && text.length > 0).join("\n\n") || undefined;
+      const serverText = await admittedInstructions(poolText);
+      return [serverText, configText].filter((text) => text !== undefined && text.length > 0).join("\n\n") || undefined;
     };
     return {
       id: serverId,
@@ -267,6 +306,34 @@ function shadowedResourceTools(args: {
     });
   }
   return shadowed;
+}
+
+/**
+ * The pin the lock carries for a server's own instructions, or nothing. Own property only: a
+ * server id such as `constructor` is a legal id and must not reach Object.prototype.
+ */
+function pinnedInstructionsHash(lock: McpLockFile | undefined, serverId: string): string | undefined {
+  const pins = lock?.instructions;
+  if (pins === undefined || !Object.hasOwn(pins, serverId)) return undefined;
+  return pins[serverId];
+}
+
+/**
+ * One warn per server whose own instructions are withheld: the text the model sees is not
+ * what a person approved, so the host is told why it is missing.
+ */
+function warnWithheldInstructions(args: {
+  serverId: string;
+  reason: string;
+  storyId: string | undefined;
+  refresh: string;
+}): void {
+  getSafeLogger()?.warn("mcp", `[provider] ${args.serverId} server instructions withheld`, {
+    storyId: args.storyId,
+    serverId: args.serverId,
+    reason: args.reason,
+    refresh: args.refresh,
+  });
 }
 
 /** A pool answer as a tool result: text and error flag pass through, the size becomes the ledger's. */
