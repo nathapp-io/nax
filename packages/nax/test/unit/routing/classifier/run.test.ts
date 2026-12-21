@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeTimers, makeFakeClock, makeNaxConfig, makePRD, makeStory } from "@test/helpers";
+import { _catalogDeps } from "@/agents/catalog";
 import type { Complexity, FloorFlag, ModelTier, NaxConfig } from "@/config";
 import { Logger } from "@/logger";
 import type { ClassifierDecision, ClassifierDecisionSettings, PRD, UserStory } from "@/prd";
@@ -689,5 +690,42 @@ describe("step deadline", () => {
     await clock.advance(2000);
     await run;
     expect(done).toBe(true);
+  });
+});
+
+describe("classifier default pricing source", () => {
+  test("without deps.pricing, cost comes from the classifier catalog, not the chat catalog", async () => {
+    const original = { ..._catalogDeps };
+    const priced: string[] = [];
+    let chatCatalogLoads = 0;
+    _catalogDeps.classifierModel = async (provider, id) => {
+      priced.push(`${provider}|${id}`);
+      return { pricing: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } };
+    };
+    _catalogDeps.loadProviders = async () => {
+      chatCatalogLoads++;
+      return [];
+    };
+    try {
+      const prd = makePRD({ userStories: [routed()] });
+      const out = await classifyPendingStories(
+        prd,
+        prd.userStories,
+        cfg({ model: "openrouter/~typesafe/jev-latest" }),
+        {
+          classify: async () => ({
+            ...answered(0.9, {}, "openrouter/~typesafe/jev-latest"),
+            usage: { inputTokens: 100, outputTokens: 10 },
+          }),
+          now: () => NOW,
+          logger: logger().log,
+        },
+      );
+      expect(out.userStories[0].classifierDecision?.costUsd).toBeCloseTo(0.00012, 10);
+      expect(priced).toEqual(["openrouter|~typesafe/jev-latest"]);
+      expect(chatCatalogLoads).toBe(0);
+    } finally {
+      Object.assign(_catalogDeps, original);
+    }
   });
 });
