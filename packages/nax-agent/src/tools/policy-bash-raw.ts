@@ -52,7 +52,7 @@
 import { relative, resolve, sep } from "node:path";
 import { realOrRaw } from "#src/internal/realpath";
 import { type BashSegment, type BashToken, lexBashCommand } from "#src/permissions/index";
-import { cdTargetsFor, createWorkingDirectoryTracker } from "./bash-cwd.ts";
+import { cdTargetsFor, createWorkingDirectoryTracker, type WorkingDirectoryTracker } from "./bash-cwd.ts";
 import type { NaxDirIndex } from "./nax-dirs.ts";
 import { naxStateRefusalInText } from "./nax-state-guard.ts";
 import type { OwnedBashCandidate, OwnedPathsPolicy } from "./owned-paths.ts";
@@ -195,6 +195,12 @@ function earlyVerdict(args: RawScreenArgs, command: string, lexKind: "ok" | "ref
   return lexKind === "refused" ? { kind: "allow" } : undefined;
 }
 
+/** Raw's best-effort cwd update: unmodelled targets keep the last known frames. */
+function advanceRawDirectory(args: RawScreenArgs, tracker: WorkingDirectoryTracker, segment: BashSegment): void {
+  const result = cdTargetsFor(segment, tracker.frames, args.resolvePath);
+  tracker.advance(segment, result.kind === "resolved" ? result.targets : undefined);
+}
+
 export function screenRawBashCommand(args: RawScreenArgs): BashCheck {
   const { command, tool } = args;
   if (typeof command !== "string") return deny(`"command" must be a string`);
@@ -242,8 +248,10 @@ export function screenRawBashCommand(args: RawScreenArgs): BashCheck {
     // but it does not end the screen either: the frame set simply stays where
     // it was and the later segments are still checked against it. Returning
     // `allow` here instead would let `cd - ; echo ABORT > .queue.txt` through.
-    const cdResult = cdTargetsFor(segment, cwd, args.resolvePath);
-    tracker.advance(segment, cdResult.kind === "resolved" ? cdResult.targets : undefined);
+    // Once over budget, keep screening against the frozen estimate without
+    // resolving more cd targets that can no longer be incorporated.
+    if (tracker.budgetExceeded) continue;
+    advanceRawDirectory(args, tracker, segment);
   }
 
   return { kind: "allow" };

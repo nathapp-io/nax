@@ -178,6 +178,8 @@ export function cdTargetsFor(
 export interface WorkingDirectoryTracker {
   /** Frames the next segment executes under. */
   readonly frames: readonly string[];
+  /** Sticky: frames are now a bounded estimate, not a complete reachable set. */
+  readonly budgetExceeded: boolean;
   /** Advance past `segment` after its payload check produced `cdTargets` (undefined for a non-cd or unmodelled segment). */
   advance(segment: BashSegment, cdTargets: readonly string[] | undefined): void;
 }
@@ -218,7 +220,17 @@ function segmentFrames(
   }
 }
 
+/**
+ * Hard modelling ceiling, not a truncation of a supposedly complete set.
+ * Short-circuit lists can double distinct frames at each join, even when all
+ * targets are nonexistent. Bound retained state before the next payload can
+ * resolve against it. Gated must refuse on overflow; raw may keep screening
+ * against the last bounded estimate, but must never resume growing it.
+ */
+const MAX_WORKING_DIRECTORY_FRAMES = 128;
+
 export function createWorkingDirectoryTracker(initialPath: string): WorkingDirectoryTracker {
+  let fallbackFrames: readonly string[] | undefined;
   let entryFrames: readonly string[] = [initialPath];
   let successFrames: readonly string[] = [initialPath];
   let failureFrames: readonly string[] = [initialPath];
@@ -244,9 +256,13 @@ export function createWorkingDirectoryTracker(initialPath: string): WorkingDirec
 
   return {
     get frames() {
-      return framesForPending();
+      return fallbackFrames ?? framesForPending();
+    },
+    get budgetExceeded() {
+      return fallbackFrames !== undefined;
     },
     advance(segment, cdTargets) {
+      if (fallbackFrames !== undefined) return;
       const entry = segmentFrames(pending, entryFrames, successFrames, failureFrames, pipeline);
       const inPipeline = pending === "|" || segment.separator === "|";
       // A pipeline stage runs in a subshell: its cwd effect never reaches the
@@ -255,6 +271,10 @@ export function createWorkingDirectoryTracker(initialPath: string): WorkingDirec
       const segFailure = entry.executed;
       const nextSuccess = unique([...segSuccess, ...entry.skippedSuccess]);
       const nextFailure = unique([...segFailure, ...entry.skippedFailure]);
+      if (unique([...entryFrames, ...nextSuccess, ...nextFailure]).length > MAX_WORKING_DIRECTORY_FRAMES) {
+        fallbackFrames = framesForPending();
+        return;
+      }
 
       const out = segment.separator;
       if (out === "|") {

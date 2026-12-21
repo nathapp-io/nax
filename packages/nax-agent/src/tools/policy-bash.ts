@@ -427,6 +427,9 @@ function payloadRefusal(args: BashCheckArgs, segments: readonly BashSegment[]): 
       deferredCategoryA ??= result.refusal;
     }
     tracker.advance(segment, result.cdTargets);
+    // Incomplete frame sets cannot establish containment. Do not escalate a
+    // resource-limit refusal into execution with a silently narrowed set.
+    if (tracker.budgetExceeded) return deny("command exceeds the working-directory modelling budget");
   }
   return deferredCategoryA;
 }

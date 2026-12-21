@@ -87,6 +87,32 @@ describe("screenRawBashCommand", () => {
   });
 });
 
+describe("screenRawBashCommand working-directory modelling budget", () => {
+  test.each([false, true])(
+    "bounds repeated short-circuit lists and continues screening (protected redirect: %s)",
+    (protectedRedirect) => {
+      let resolutions = 0;
+      const lists = Array.from({ length: 16 }, (_, i) => `cd d${i} && true`).join("; ");
+      const command = `${lists}; echo done${protectedRedirect ? ` > ${ROOT}/.queue.txt` : ""}`;
+      const result = screenRawBashCommand({
+        tool: "Bash",
+        command,
+        initialPath: ROOT,
+        root: ROOT,
+        ownedPaths: naxOwnedPathsPolicy,
+        resolvePath: (candidate, cwd) => {
+          resolutions += 1;
+          if (resolutions > 10000) throw new Error("unbounded working-directory modelling");
+          return resolve(cwd, candidate);
+        },
+      });
+      expect(resolutions).toBeLessThan(10000);
+      expect(result.kind).toBe(protectedRedirect ? "deny" : "allow");
+      if (result.kind === "deny") expect(result.reason).toContain("queue.txt");
+    },
+  );
+});
+
 describe("screenRawBashCommand tracks a parseable cd", () => {
   test("DENIES a `cd` that walks a redirect back into the root's queue file", () => {
     // The false negative this arc exists to fix: without cwd tracking the
