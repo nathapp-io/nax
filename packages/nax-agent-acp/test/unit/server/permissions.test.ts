@@ -93,17 +93,57 @@ describe("createPermissionBroker", () => {
     expect(s.asks[1]?.toolCall.rawInput).toEqual({ command: "git status --short" });
   });
 
-  test("shared memory rejects git push origin --force after rejecting git push origin main", async () => {
+  test("reject_always repeats an exact command but asks for a different command", async () => {
     const s = setup({ permission: async () => select("reject_always") });
     s.broker.request(approval("r1", "Bash", { command: "git push origin main" }), undefined);
     await s.broker.drain();
-    s.broker.request(approval("r2", "Bash", { command: "git push origin --force" }), undefined);
+    s.broker.request(approval("r2", "Bash", { command: "git push origin main" }), undefined);
     await s.broker.drain();
-    expect(s.asks).toHaveLength(1);
+    s.broker.request(approval("r3", "Bash", { command: "git push origin --force" }), undefined);
+    await s.broker.drain();
+    expect(s.asks).toHaveLength(2);
+    expect(s.asks[1]?.toolCall.rawInput).toEqual({ command: "git push origin --force" });
     expect(s.answers).toEqual([
       { requestId: "r1", reply: { decision: "deny" } },
       { requestId: "r2", reply: { decision: "deny" } },
+      { requestId: "r3", reply: { decision: "deny" } },
     ]);
+  });
+
+  test.each([
+    ["different git remote and ref", "git push origin main", "git push evil HEAD"],
+    ["additional rm target", "rm a.txt", "rm a.txt /home/u/.bashrc"],
+    ["additional git status path", "git status", "git status src"],
+  ])("allow_always asks again for %s", async (_label, remembered, different) => {
+    const s = setup({ permission: async () => select("allow_always") });
+    s.broker.request(approval("r1", "Bash", { command: remembered }), undefined);
+    await s.broker.drain();
+    s.broker.request(approval("r2", "Bash", { command: different }), undefined);
+    await s.broker.drain();
+    expect(s.asks).toHaveLength(2);
+    expect(s.asks[1]?.toolCall.rawInput).toEqual({ command: different });
+    expect(s.answers).toEqual([
+      { requestId: "r1", reply: { decision: "allow" } },
+      { requestId: "r2", reply: { decision: "allow" } },
+    ]);
+  });
+
+  test("allow_always and reject_always apply to an exact git push command", async () => {
+    const allow = setup({ permission: async () => select("allow_always") });
+    allow.broker.request(approval("r1", "Bash", { command: "git push origin main" }), undefined);
+    await allow.broker.drain();
+    allow.broker.request(approval("r2", "Bash", { command: "git push origin main" }), undefined);
+    await allow.broker.drain();
+    expect(allow.asks).toHaveLength(1);
+    expect(allow.answers[1]?.reply).toEqual({ decision: "allow" });
+
+    const reject = setup({ permission: async () => select("reject_always") });
+    reject.broker.request(approval("r1", "Bash", { command: "git push origin main" }), undefined);
+    await reject.broker.drain();
+    reject.broker.request(approval("r2", "Bash", { command: "git push origin main" }), undefined);
+    await reject.broker.drain();
+    expect(reject.asks).toHaveLength(1);
+    expect(reject.answers[1]?.reply).toEqual({ decision: "deny" });
   });
 
   test("asks the client with the tool call and the four options, then answers", async () => {
@@ -177,15 +217,23 @@ describe("createPermissionBroker", () => {
     expect(s.answers.map((a) => a.reply)).toEqual([{ decision: "deny" }, { decision: "deny" }]);
   });
 
-  test("reject_always on a subcommand covers that subcommand only", async () => {
+  test("reject_always on git push asks for different commands but denies an exact repeat", async () => {
     const s = setup({ permission: async () => select("reject_always") });
     s.broker.request(approval("r1", "Bash", { command: "git push" }), undefined);
     await s.broker.drain();
     s.broker.request(approval("r2", "Bash", { command: "git push --force origin main" }), undefined);
+    await s.broker.drain();
     s.broker.request(approval("r3", "Bash", { command: "git status" }), undefined);
     await s.broker.drain();
-    expect(s.asks).toHaveLength(2);
-    expect(s.answers.find((a) => a.requestId === "r2")?.reply).toEqual({ decision: "deny" });
+    s.broker.request(approval("r4", "Bash", { command: "git push" }), undefined);
+    await s.broker.drain();
+    expect(s.asks).toHaveLength(3);
+    expect(s.asks.map((ask) => ask.toolCall.rawInput)).toEqual([
+      { command: "git push" },
+      { command: "git push --force origin main" },
+      { command: "git status" },
+    ]);
+    expect(s.answers.find((a) => a.requestId === "r4")?.reply).toEqual({ decision: "deny" });
   });
 
   test("always-allow on git status never approves git push --force", async () => {
@@ -213,9 +261,9 @@ describe("createPermissionBroker", () => {
     allow.broker.request(approval("r4", "Bash", { command: "git status --short" }), undefined);
     allow.broker.request(approval("r5", "Bash", { command: "git status src" }), undefined);
     await allow.broker.drain();
-    // nax#2553: a flag after the key changes what runs, so `--short` is asked again; a plain word is not.
-    expect(allow.asks).toHaveLength(4);
-    expect(allow.asks.map((a) => a.toolCall.rawInput)).not.toContainEqual({ command: "git status src" });
+    // Every distinct plain-word argv is asked, as are compound and flag-bearing commands.
+    expect(allow.asks).toHaveLength(5);
+    expect(allow.asks.map((a) => a.toolCall.rawInput)).toContainEqual({ command: "git status src" });
     const reject = setup({ permission: async () => select("reject_always") });
     reject.broker.request(approval("r1", "Bash", { command: "git push" }), undefined);
     await reject.broker.drain();
@@ -233,8 +281,13 @@ describe("createPermissionBroker", () => {
     s.broker.request(approval("r3", "Bash", { command: "git push origin main -f" }), undefined);
     s.broker.request(approval("r4", "Bash", { command: "git push origin feature" }), undefined);
     await s.broker.drain();
-    expect(s.asks).toHaveLength(3);
-    expect(s.asks.map((a) => a.toolCall.rawInput)).not.toContainEqual({ command: "git push origin feature" });
+    expect(s.asks).toHaveLength(4);
+    expect(s.asks.map((a) => a.toolCall.rawInput)).toEqual([
+      { command: "git push origin main" },
+      { command: "git push origin main --force" },
+      { command: "git push origin main -f" },
+      { command: "git push origin feature" },
+    ]);
   });
 
   test("the fallback tool call shows no control or bidi characters", async () => {
