@@ -7,8 +7,9 @@
  * capability risk rather than a theoretical one.
  *
  * Same posture as `bun.lock`: drift is visible and refreshing it is deliberate
- * (`nax mcp lock`). A tool that appears later, or whose input schema changes,
- * is withheld until a human re-locks.
+ * (`nax mcp lock`). A tool that appears later, or whose description or input schema
+ * changes, is withheld until a human re-locks; so is a server whose `initialize`
+ * instructions change (lock version 2 pins both).
  *
  * The lock has two homes. The project's `<root>/.nax/mcp-lock.json` wins
  * outright; when a project has none, `resolveMcpLock` falls back to the global
@@ -18,7 +19,13 @@
 
 import { lstat, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { lockedReadOnlyTools, type McpLockFile, readMcpLockAt, wellFormedReadOnly } from "@nathapp/nax-agent/mcp";
+import {
+  lockedReadOnlyTools,
+  MCP_LOCK_VERSION,
+  type McpLockFile,
+  readMcpLockAt,
+  wellFormedReadOnly,
+} from "@nathapp/nax-agent/mcp";
 import { globalConfigDir, PROJECT_NAX_DIR } from "@/config";
 
 /**
@@ -28,11 +35,14 @@ import { globalConfigDir, PROJECT_NAX_DIR } from "@/config";
  */
 export {
   applyLock,
+  instructionsHash,
   lockedReadOnlyTools,
+  MCP_LOCK_VERSION,
   type McpLockFile,
   parseMcpLock,
   readMcpLockAt,
   schemaHash,
+  toolHash,
   type WithheldTool,
 } from "@nathapp/nax-agent/mcp";
 
@@ -136,29 +146,36 @@ export async function resolveMcpLock(projectRoot: string, globalDir?: string): P
   return globalLock === undefined ? undefined : { ...globalLock, source: "global" };
 }
 
-/** Serialise a lock at an explicit path — the destination is the caller's choice. */
+/** Entries of a record sorted by key: a lock's maps are key-sorted so a re-run produces no diff noise. */
+function sortedEntries<T>(record: Readonly<Record<string, T>>): [string, T][] {
+  return Object.entries(record).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/**
+ * Serialise a lock at an explicit path — the destination is the caller's choice. Always the
+ * current lock version: this build reads nothing else, so writing any other version would write a
+ * lock it reads as no lock. `instructions` is omitted when the lock pins no server's text.
+ */
 export async function writeMcpLockAt(path: string, lock: McpLockFile): Promise<void> {
   const servers = Object.fromEntries(
-    Object.entries(lock.servers)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([id, tools]) => [
-        id,
-        Object.fromEntries(Object.entries(tools).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
-      ]),
+    sortedEntries(lock.servers).map(([id, tools]) => [id, Object.fromEntries(sortedEntries(tools))]),
   );
-  await mkdir(dirname(path), { recursive: true });
+  const instructions = lock.instructions === undefined ? [] : sortedEntries(lock.instructions);
   const readOnly = wellFormedReadOnly(lock.readOnly);
   const sortedReadOnly =
     readOnly === undefined
       ? {}
       : {
-          readOnly: Object.fromEntries(
-            Object.entries(readOnly)
-              .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-              .map(([id, names]) => [id, [...names].sort()]),
-          ),
+          readOnly: Object.fromEntries(sortedEntries(readOnly).map(([id, names]) => [id, [...names].sort()])),
         };
-  await writeFile(path, `${JSON.stringify({ version: 1, servers, ...sortedReadOnly }, null, 2)}\n`);
+  const file = {
+    version: MCP_LOCK_VERSION,
+    servers,
+    ...(instructions.length === 0 ? {} : { instructions: Object.fromEntries(instructions) }),
+    ...sortedReadOnly,
+  };
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, `${JSON.stringify(file, null, 2)}\n`);
 }
 
 export async function writeMcpLock(projectRoot: string, lock: McpLockFile): Promise<void> {

@@ -326,7 +326,7 @@ describe("chatCommand MCP composition", () => {
       };
       const createMcpPool = mock((_opts: Parameters<typeof _chatMcpDeps.createMcpPool>[0]) => pool);
       _chatMcpDeps.createMcpPool = createMcpPool;
-      _chatMcpDeps.readLock = async () => ({ version: 1, servers: { docs: {} } });
+      _chatMcpDeps.readLock = async () => ({ version: 2, servers: { docs: {} } });
       await chatCommand({ dir }, deps);
       const servers = createMcpPool.mock.calls[0]?.[0].servers;
       expect(servers?.docs?.stages).toEqual(["*"]);

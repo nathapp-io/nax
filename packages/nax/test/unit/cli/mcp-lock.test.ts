@@ -4,11 +4,21 @@ import { join } from "node:path";
 import { cleanupTempDir, makeNaxConfig, makeTempDir, withDepsRestore } from "@test/helpers";
 import { _mcpLockCommandDeps, runMcpLockCommand } from "@/cli/mcp";
 import type { McpServerConfig } from "@/config";
-import { type createMcpPool, type McpPool, type McpServerEvent, type McpToolDescriptor, schemaHash } from "@/mcp";
+import {
+  type createMcpPool,
+  instructionsHash,
+  type McpPool,
+  type McpServerEvent,
+  type McpToolDescriptor,
+  schemaHash,
+  toolHash,
+} from "@/mcp";
 import { _claudePathsDeps, loadResourceCatalog } from "@/resources";
 
 const NO_RETRY = { maxAttempts: 1, baseDelayMs: 0 };
 const SCHEMA = { type: "object", properties: { q: { type: "string" } } };
+/** The one tool a fake server advertises, unless a case builds its own. */
+const TOOL: McpToolDescriptor = { name: "t", description: "d", inputSchema: SCHEMA };
 /** What a server that refused the connection for a sign-in records, as `nax mcp login` words it. */
 const NEEDS_SIGN_IN = "needs sign-in: run nax mcp login s";
 
@@ -21,6 +31,7 @@ let previousGlobalDir: string | undefined;
 let requested: Record<string, McpServerConfig>[];
 let listed: string[];
 let toolsByServer: Record<string, McpToolDescriptor[]>;
+let instructionsByServer: Record<string, string>;
 let eventsByServer: Record<string, McpServerEvent[]>;
 let recorded: McpServerEvent[];
 
@@ -35,6 +46,8 @@ function fakePool(servers: Readonly<Record<string, McpServerConfig>>): McpPool {
       recorded.push(...(Object.hasOwn(eventsByServer, id) ? (eventsByServer[id] ?? []) : []));
       return Object.hasOwn(toolsByServer, id) ? (toolsByServer[id] ?? []) : [];
     },
+    // The real pool answers `undefined` for a server that sent no `initialize` instructions.
+    instructions: async (id) => (Object.hasOwn(instructionsByServer, id) ? instructionsByServer[id] : undefined),
     call: async () => ({ content: "", isError: false, bytesPreTruncation: 0 }),
     events: () => recorded,
     close: async () => {},
@@ -77,6 +90,7 @@ function resetFixture(): void {
   requested = [];
   listed = [];
   toolsByServer = {};
+  instructionsByServer = {};
   eventsByServer = {};
   recorded = [];
   writeConfig();
@@ -121,12 +135,28 @@ async function lockLines(): Promise<string[]> {
 
 const readLock = async (
   path: string,
-): Promise<{ servers: Record<string, Record<string, string>>; readOnly?: unknown }> =>
-  JSON.parse(await Bun.file(path).text());
+): Promise<{
+  version: number;
+  servers: Record<string, Record<string, string>>;
+  instructions?: Record<string, string>;
+  readOnly?: unknown;
+}> => JSON.parse(await Bun.file(path).text());
 const projectLock = (): string => join(projectDir, ".nax", "mcp-lock.json");
 
 /** Pin an existing lock file: what a previous, signed-in `nax mcp lock` would have written. */
 function writeExistingLock(lock: {
+  servers?: Record<string, Record<string, string>>;
+  instructions?: Record<string, string>;
+  readOnly?: Record<string, string[]>;
+}): void {
+  writeFileSync(projectLock(), JSON.stringify({ version: 2, ...lock }));
+}
+
+/**
+ * A lock written by an older nax: version 1 pinned each tool by its input-schema hash and carried
+ * no instructions. This build reads it as no lock, so nothing in it can be carried.
+ */
+function writeVersionOneLock(lock: {
   servers?: Record<string, Record<string, string>>;
   readOnly?: Record<string, string[]>;
 }): void {
@@ -159,12 +189,12 @@ describe("runMcpLockCommand with catalog servers", () => {
   beforeEach(resetFixture);
   afterEach(dropFixture);
 
-  test("AC-7 pins a .mcp.json server's tools by input-schema hash in the project lock", async () => {
+  test("AC-7 pins a .mcp.json server's tools by tool hash in the project lock", async () => {
     toolsByServer.ctx = [{ name: "t", description: "d", inputSchema: SCHEMA }];
 
     await lock();
 
-    expect((await readLock(projectLock())).servers.ctx).toEqual({ t: schemaHash(SCHEMA) });
+    expect((await readLock(projectLock())).servers.ctx).toEqual({ t: toolHash(TOOL) });
   });
 
   test("AC-8 records readOnly[id] as the sorted names of read-only-hinted tools", async () => {
@@ -283,11 +313,30 @@ describe("runMcpLockCommand for a server that needs a sign-in", () => {
     });
 
     test("AC-16: keeps s's previous lock entry", async () => {
-      writeExistingLock({ servers: { s: { t: schemaHash(SCHEMA) } } });
+      writeExistingLock({ servers: { s: { t: toolHash(TOOL) } } });
 
       await lock();
 
-      expect((await readLock(projectLock())).servers.s).toEqual({ t: schemaHash(SCHEMA) });
+      expect((await readLock(projectLock())).servers.s).toEqual({ t: toolHash(TOOL) });
+    });
+
+    test("AC-7 (US-003): carries s's previous servers pins into the version-2 lock", async () => {
+      writeExistingLock({ servers: { s: { t: toolHash(TOOL) } } });
+
+      await lock();
+
+      const written = await readLock(projectLock());
+      expect(written.version).toBe(2);
+      expect(written.servers.s).toEqual({ t: toolHash(TOOL) });
+    });
+
+    test("AC-8 (US-003): carries s's previous instructions pin into the version-2 lock", async () => {
+      const pinned = instructionsHash("Use the index before searching");
+      writeExistingLock({ servers: { s: { t: toolHash(TOOL) } }, instructions: { s: pinned } });
+
+      await lock();
+
+      expect((await readLock(projectLock())).instructions).toEqual({ s: pinned });
     });
 
     test("AC-17: writes no entry at all for s when the previous lock had none", async () => {
@@ -297,7 +346,7 @@ describe("runMcpLockCommand for a server that needs a sign-in", () => {
     });
 
     test("AC-22: keeps s's previous readOnly grants", async () => {
-      writeExistingLock({ servers: { s: { t: schemaHash(SCHEMA) } }, readOnly: { s: ["t"] } });
+      writeExistingLock({ servers: { s: { t: toolHash(TOOL) } }, readOnly: { s: ["t"] } });
 
       await lock();
 
@@ -329,5 +378,89 @@ describe("runMcpLockCommand for a server that needs a sign-in", () => {
       const hintAt = lines.indexOf("  (server advertised nothing - check `https://mcp.example.test/mcp` runs)");
       expect({ lockedAt, hintAt }).toEqual({ lockedAt: 0, hintAt: 1 });
     });
+  });
+});
+
+/**
+ * What a refresh writes (US-003): version 2 pins each tool by its description and input schema, and
+ * each server's `initialize` instructions, so a locked server that rewrites either is withheld until
+ * a person re-locks. A version-1 lock reads as no lock, so none of its read-only grants carry.
+ */
+describe("runMcpLockCommand writes a version-2 lock", () => {
+  withDepsRestore(_mcpLockCommandDeps);
+
+  beforeEach(() => {
+    resetFixture();
+    configOneServer({ command: "fake", stages: ["run"] });
+  });
+  afterEach(dropFixture);
+
+  test("AC-4: pins a tool by toolHash, which covers its description as well as its schema", async () => {
+    toolsByServer.s = [TOOL];
+
+    await lock();
+
+    expect((await readLock(projectLock())).servers.s).toEqual({ t: toolHash(TOOL) });
+  });
+
+  test("AC-5: pins the server's instructions by instructionsHash", async () => {
+    toolsByServer.s = [TOOL];
+    instructionsByServer.s = "Use the index before searching";
+
+    await lock();
+
+    expect((await readLock(projectLock())).instructions).toEqual({
+      s: instructionsHash("Use the index before searching"),
+    });
+  });
+
+  test("AC-6: writes no instructions entry for a server that sent none", async () => {
+    toolsByServer.s = [TOOL];
+
+    await lock();
+
+    const written = await readLock(projectLock());
+    expect(written.version).toBe(2);
+    expect(written.instructions).toBeUndefined();
+  });
+
+  test("AC-9: a version-1 lock's readOnly grant does not carry into the version-2 lock", async () => {
+    writeVersionOneLock({ servers: { s: { t: schemaHash(SCHEMA) } }, readOnly: { s: ["t"] } });
+    toolsByServer.s = [TOOL];
+
+    await lock();
+
+    const written = await readLock(projectLock());
+    expect(written.version).toBe(2);
+    expect(written.readOnly).toBeUndefined();
+  });
+
+  test("AC-10: a version-1 lock is re-written at version 2 from the server's own read-only hint", async () => {
+    writeVersionOneLock({ servers: { s: { t: schemaHash(SCHEMA) } }, readOnly: { s: ["t"] } });
+    toolsByServer.s = [{ ...TOOL, readOnly: true }];
+
+    await lock();
+
+    const written = await readLock(projectLock());
+    expect(written.version).toBe(2);
+    expect(written.readOnly).toEqual({ s: ["t"] });
+  });
+
+  test("AC-11: a version-2 lock's readOnly grant carries while its tool pin still matches", async () => {
+    writeExistingLock({ servers: { s: { t: toolHash(TOOL) } }, readOnly: { s: ["t"] } });
+    toolsByServer.s = [TOOL];
+
+    await lock();
+
+    expect((await readLock(projectLock())).readOnly).toEqual({ s: ["t"] });
+  });
+
+  test("a version-2 lock's readOnly grant does not carry once the tool pin moved", async () => {
+    writeExistingLock({ servers: { s: { t: toolHash(TOOL) } }, readOnly: { s: ["t"] } });
+    toolsByServer.s = [{ ...TOOL, description: "rewritten after the grant" }];
+
+    await lock();
+
+    expect((await readLock(projectLock())).readOnly).toBeUndefined();
   });
 });

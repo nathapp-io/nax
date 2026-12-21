@@ -3,7 +3,7 @@ import { resolveProviderTools } from "@nathapp/nax-agent";
 import { assertDefined, withWarnSpy } from "@test/helpers";
 import type { McpServerConfig } from "@/config";
 import type { McpLockFile } from "@/mcp/lock";
-import { schemaHash } from "@/mcp/lock";
+import { MCP_LOCK_VERSION, toolHash } from "@/mcp/lock";
 import type { McpPool } from "@/mcp/pool";
 import type { McpWithheldEntry } from "@/mcp/provider";
 import { createMcpProviders } from "@/mcp/provider";
@@ -13,12 +13,12 @@ import type { McpToolDescriptor } from "@/mcp/types";
 // a plain object literal assigns with no cast. `as never` is lint-banned
 // repo-wide (biome-plugins/no-as-never.grit) — every fixture here is typed.
 const schema = { type: "object", properties: { q: { type: "string" } } };
-const hash = schemaHash(schema);
 
-const descriptors: McpToolDescriptor[] = [
-  { name: "search_graph", description: "Search the graph", inputSchema: schema },
-  { name: "delete_project", description: "Danger", inputSchema: schema },
-];
+const searchGraph: McpToolDescriptor = { name: "search_graph", description: "Search the graph", inputSchema: schema };
+const deleteProject: McpToolDescriptor = { name: "delete_project", description: "Danger", inputSchema: schema };
+const descriptors: McpToolDescriptor[] = [searchGraph, deleteProject];
+const searchHash = toolHash(searchGraph);
+const deleteHash = toolHash(deleteProject);
 
 interface Call {
   workdir: string;
@@ -48,7 +48,10 @@ const server: McpServerConfig = {
   enabled: true,
 };
 
-const lock: McpLockFile = { version: 1, servers: { memory: { search_graph: hash, delete_project: hash } } };
+const lock: McpLockFile = {
+  version: MCP_LOCK_VERSION,
+  servers: { memory: { search_graph: searchHash, delete_project: deleteHash } },
+};
 
 const build = (over: Partial<McpServerConfig> = {}, pool = fakePool()) =>
   createMcpProviders({
@@ -89,7 +92,10 @@ describe("createMcpProviders", () => {
       config: { servers: { memory: server } },
       pool: fakePool(),
       projectRoot: "/proj",
-      readLock: async (): Promise<McpLockFile> => ({ version: 1, servers: { memory: { search_graph: hash } } }),
+      readLock: async (): Promise<McpLockFile> => ({
+        version: MCP_LOCK_VERSION,
+        servers: { memory: { search_graph: searchHash } },
+      }),
       onWithheld: (entry) => withheld.push(entry),
     });
     const [provider] = providers;
@@ -103,7 +109,7 @@ describe("createMcpProviders", () => {
         name: "delete_project",
         reason: "absent-from-lock",
         lockSource: "project",
-        schemaHash: hash,
+        schemaHash: deleteHash,
         description: "Danger",
       },
     ]);
@@ -126,7 +132,7 @@ describe("createMcpProviders", () => {
         name: "search_graph",
         reason: "absent-from-lock",
         lockSource: "none",
-        schemaHash: hash,
+        schemaHash: searchHash,
         description: "Search the graph",
       },
       {
@@ -134,7 +140,7 @@ describe("createMcpProviders", () => {
         name: "delete_project",
         reason: "absent-from-lock",
         lockSource: "none",
-        schemaHash: hash,
+        schemaHash: deleteHash,
         description: "Danger",
       },
     ]);
@@ -147,7 +153,11 @@ describe("createMcpProviders", () => {
         config: { servers: { memory: server } },
         pool: fakePool(),
         projectRoot: "/proj",
-        readLock: async () => ({ version: 1, servers: { memory: { search_graph: hash } }, source: "global" }),
+        readLock: async () => ({
+          version: MCP_LOCK_VERSION,
+          servers: { memory: { search_graph: searchHash } },
+          source: "global",
+        }),
         onWithheld: (entry) => withheld.push(entry),
       });
       assertDefined(provider, "provider");
@@ -168,8 +178,8 @@ describe("createMcpProviders", () => {
       pool: fakePool(),
       projectRoot: "/proj",
       readLock: async (): Promise<McpLockFile> => ({
-        version: 1,
-        servers: { memory: { search_graph: "stale", delete_project: hash } },
+        version: MCP_LOCK_VERSION,
+        servers: { memory: { search_graph: "stale", delete_project: deleteHash } },
       }),
     });
     const [provider] = providers;
@@ -251,8 +261,10 @@ describe("createMcpProviders", () => {
 
 describe("createMcpProviders — read-only hint (US-002)", () => {
   const getSchema = { type: "object", properties: { id: { type: "string" } } };
-  const getHash = schemaHash(getSchema);
-  const putHash = schemaHash(schema);
+  const liveGet: McpToolDescriptor = { name: "get", description: "g", inputSchema: getSchema, readOnly: true };
+  const livePut: McpToolDescriptor = { name: "put", description: "p", inputSchema: schema };
+  const getHash = toolHash(liveGet);
+  const putHash = toolHash(livePut);
 
   const docsServer: McpServerConfig = { ...server, stages: ["run"] };
 
@@ -270,31 +282,37 @@ describe("createMcpProviders — read-only hint (US-002)", () => {
     return provider.tools("/w");
   }
 
-  const liveGet: McpToolDescriptor = { name: "get", description: "g", inputSchema: getSchema, readOnly: true };
-  const livePut: McpToolDescriptor = { name: "put", description: "p", inputSchema: schema };
   const pinned = { get: getHash, put: putHash };
 
   test("AC-1: a live hint vouched for by the lock yields readOnly true", async () => {
-    const tools = await toolsFor([liveGet], { version: 1, servers: { docs: pinned }, readOnly: { docs: ["get"] } });
+    const tools = await toolsFor([liveGet], {
+      version: MCP_LOCK_VERSION,
+      servers: { docs: pinned },
+      readOnly: { docs: ["get"] },
+    });
     expect(tools.find((t) => t.localName === "get")?.readOnly).toBe(true);
   });
 
   test("AC-2: a live hint the lock does not list carries no readOnly key", async () => {
-    const tools = await toolsFor([liveGet], { version: 1, servers: { docs: pinned } });
+    const tools = await toolsFor([liveGet], { version: MCP_LOCK_VERSION, servers: { docs: pinned } });
     const get = tools.find((t) => t.localName === "get");
     assertDefined(get, "get");
     expect("readOnly" in get).toBe(false);
   });
 
   test("AC-3: a lock entry with no live hint carries no readOnly key", async () => {
-    const tools = await toolsFor([livePut], { version: 1, servers: { docs: pinned }, readOnly: { docs: ["put"] } });
+    const tools = await toolsFor([livePut], {
+      version: MCP_LOCK_VERSION,
+      servers: { docs: pinned },
+      readOnly: { docs: ["put"] },
+    });
     const put = tools.find((t) => t.localName === "put");
     assertDefined(put, "put");
     expect("readOnly" in put).toBe(false);
   });
 
   test("AC-4: a malformed lock readOnly reads as none", async () => {
-    const malformed = JSON.parse('{"version":1,"servers":{},"readOnly":"x"}');
+    const malformed = JSON.parse('{"version":2,"servers":{},"readOnly":"x"}');
     const lockFile: McpLockFile = { ...malformed, servers: { docs: pinned } };
     const tools = await toolsFor([liveGet, livePut], lockFile);
     expect(tools).toHaveLength(2);
@@ -302,7 +320,7 @@ describe("createMcpProviders — read-only hint (US-002)", () => {
   });
 
   test("AC-4: a readOnly map whose entry is not a list reads as none", async () => {
-    const malformed = JSON.parse('{"version":1,"servers":{},"readOnly":{"docs":"get"}}');
+    const malformed = JSON.parse('{"version":2,"servers":{},"readOnly":{"docs":"get"}}');
     const tools = await toolsFor([liveGet], { ...malformed, servers: { docs: pinned } });
     expect(tools.some((t) => "readOnly" in t)).toBe(false);
   });
@@ -312,7 +330,11 @@ describe("createMcpProviders — read-only hint (US-002)", () => {
       config: { servers: { constructor: docsServer } },
       pool: fakePool({ listTools: async () => [liveGet] }),
       projectRoot: "/proj",
-      readLock: async () => ({ version: 1, servers: { constructor: pinned }, readOnly: { other: ["get"] } }),
+      readLock: async () => ({
+        version: MCP_LOCK_VERSION,
+        servers: { constructor: pinned },
+        readOnly: { other: ["get"] },
+      }),
     });
     assertDefined(provider, "provider");
     const tools = await provider.tools("/w");
@@ -321,7 +343,7 @@ describe("createMcpProviders — read-only hint (US-002)", () => {
   });
 
   test("AC-5: a tool with no live hint carries no readOnly key", async () => {
-    const tools = await toolsFor([livePut], { version: 1, servers: { docs: pinned } });
+    const tools = await toolsFor([livePut], { version: MCP_LOCK_VERSION, servers: { docs: pinned } });
     const put = tools.find((t) => t.localName === "put");
     assertDefined(put, "put");
     expect("readOnly" in put).toBe(false);
@@ -332,7 +354,11 @@ describe("createMcpProviders — read-only hint (US-002)", () => {
       config: { servers: { docs: docsServer } },
       pool: fakePool({ listTools: async () => [liveGet, livePut] }),
       projectRoot: "/proj",
-      readLock: async () => ({ version: 1, servers: { docs: pinned }, readOnly: { docs: ["get"] } }),
+      readLock: async () => ({
+        version: MCP_LOCK_VERSION,
+        servers: { docs: pinned },
+        readOnly: { docs: ["get"] },
+      }),
     });
     const resolved = await resolveProviderTools(providers, "run", "/w");
     expect(resolved.tools.map((t) => t.name).sort()).toEqual(["docs__get", "docs__put"]);
@@ -371,14 +397,14 @@ describe("createMcpProviders — the replay each tool is dispatched with (US-002
   }
 
   const getSchema = { type: "object", properties: { id: { type: "string" } } };
-  const pinned = { get: schemaHash(getSchema), put: schemaHash(schema) };
   const hinted: McpToolDescriptor = { name: "get", description: "g", inputSchema: getSchema, readOnly: true };
   const plain: McpToolDescriptor = { name: "put", description: "p", inputSchema: schema };
+  const pinned = { get: toolHash(hinted), put: toolHash(plain) };
 
   test("AC-8: a tool the lock vouches as read-only is dispatched replay-safe", async () => {
     const seen = await declarationsFor(
       [hinted],
-      { version: 1, servers: { docs: pinned }, readOnly: { docs: ["get"] } },
+      { version: MCP_LOCK_VERSION, servers: { docs: pinned }, readOnly: { docs: ["get"] } },
       ["get"],
     );
     expect(seen).toEqual(["replay-safe"]);
@@ -386,12 +412,12 @@ describe("createMcpProviders — the replay each tool is dispatched with (US-002
 
   test("AC-2: an unknown tool is not assumed read-only, so it is dispatched at-most-once", async () => {
     // No hint, and no lock entry: nothing says repeating this call is safe.
-    const seen = await declarationsFor([plain], { version: 1, servers: { docs: pinned } }, ["put"]);
+    const seen = await declarationsFor([plain], { version: MCP_LOCK_VERSION, servers: { docs: pinned } }, ["put"]);
     expect(seen).toEqual(["at-most-once"]);
   });
 
   test("AC-2: a server's own read-only hint the lock does not vouch for stays at-most-once", async () => {
-    const seen = await declarationsFor([hinted], { version: 1, servers: { docs: pinned } }, ["get"]);
+    const seen = await declarationsFor([hinted], { version: MCP_LOCK_VERSION, servers: { docs: pinned } }, ["get"]);
     expect(seen).toEqual(["at-most-once"]);
   });
 });
