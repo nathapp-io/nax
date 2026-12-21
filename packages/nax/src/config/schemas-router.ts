@@ -20,10 +20,16 @@ export const StoryRouterConfigSchema = z.object({
 
 export type StoryRouterConfig = z.infer<typeof StoryRouterConfigSchema>;
 
-/** Built-in story classifier that picks a starting rung; shadow mode records the decision only. */
+/** Built-in story classifier that picks a starting rung; shadow mode records the decision only, apply mode starts stories on it. */
 export const StoryClassifierConfigSchema = z
   .object({
     mode: z.enum(["off", "shadow", "apply"]).default("off"),
+    /**
+     * In apply mode, which starting tier wins when the PRD has a planner profile pick: "classifier"
+     * starts every story on the classifier's rung; "plan" keeps the planner's pick
+     * (`routing.profileModelTier`) over the classifier.
+     */
+    precedence: z.enum(["classifier", "plan"]).default("classifier"),
     /**
      * Classifier model as "provider/model", or an ordered fallback list of them: the next model is
      * tried only when the previous one gives no usable answer.

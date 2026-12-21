@@ -157,6 +157,7 @@ export const NaxConfigSchema = z
       router: { mode: "off", precedence: "router", timeoutMs: 5_000 },
       classifier: {
         mode: "off",
+        precedence: "classifier",
         timeoutMs: 5_000,
         minConfidence: 0.5,
         fallbackLevel: 2,

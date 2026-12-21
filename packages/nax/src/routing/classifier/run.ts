@@ -70,6 +70,11 @@ interface Spend {
   costUsd?: number;
 }
 
+/** The mode a decision records: "apply" only while the config is in apply mode. */
+function modeOf(cc: ClassifierConfig): ClassifierDecision["mode"] {
+  return cc.mode === "apply" ? "apply" : "shadow";
+}
+
 function decide(
   mode: ClassifierDecision["mode"],
   result: StoryClassification,
@@ -233,6 +238,7 @@ function planStories(
   logger: Logger | null | undefined,
 ): { toAsk: UserStory[]; decisions: Map<string, ClassifierDecision> } {
   const current = decisionSettings(cc);
+  const decisionMode = modeOf(cc);
   const toAsk: UserStory[] = [];
   const decisions = new Map<string, ClassifierDecision>();
   for (const story of stories) {
@@ -249,7 +255,7 @@ function planStories(
       ...(stored.usage ? { usage: stored.usage } : {}),
       ...(stored.costUsd !== undefined ? { costUsd: stored.costUsd } : {}),
     };
-    const decision = decide("shadow", result, cc, config, decidedAt, spend);
+    const decision = decide(decisionMode, result, cc, config, decidedAt, spend);
     decisions.set(story.id, decision);
     logger?.info("routing", "Classifier decision recomputed from stored answers", {
       storyId: story.id,
@@ -296,14 +302,12 @@ export async function classifyPendingStories(
   const logger = deps.logger ?? getSafeLogger();
   const now = deps.now ?? (() => new Date());
   const classify = deps.classify ?? createStoryClassify({ model: cc.model, timeoutMs: cc.timeoutMs });
-  if (cc.mode === "apply") {
-    logger?.warn("routing", 'routing.classifier.mode "apply" is not implemented yet; running in shadow');
-  }
   if (cc.model === undefined) {
     logger?.warn("routing", "routing.classifier.model is not set; classifier decisions will fall back");
   }
 
   const decidedAt = now().toISOString();
+  const decisionMode = modeOf(cc);
   const { toAsk, decisions } = planStories(stories, cc, config, decidedAt, logger);
   const results = await classifyWithDeadline(toAsk, classify, cc, deps.timers ?? realTimers, logger);
   const pricing = deps.pricing ?? lookupPricing;
@@ -315,7 +319,7 @@ export async function classifyPendingStories(
       ...(result.usage ? { usage: result.usage } : {}),
       ...(costUsd !== undefined ? { costUsd } : {}),
     };
-    const decision = decide("shadow", result, cc, config, decidedAt, spend);
+    const decision = decide(decisionMode, result, cc, config, decidedAt, spend);
     decisions.set(story.id, decision);
     logDecision(logger, story, decision, result, config);
   }

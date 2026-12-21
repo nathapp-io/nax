@@ -57,7 +57,9 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
   "routing.classifier":
     "Story classifier (phase 1 is shadow-only: it records a starting-rung decision in the PRD and does not change routing, the model, or escalation). When enabled, story title and description are sent to the models named in routing.classifier.model.",
   "routing.classifier.mode":
-    'Classifier mode: off (default, nothing runs), shadow (record a decision only), apply (not implemented yet; runs as shadow and records "shadow")',
+    "Classifier mode: off (default, nothing runs), shadow (record a decision only), apply (the decision's rung sets each story's starting tier; fallbacks keep today's routing)",
+  "routing.classifier.precedence":
+    'In apply mode, "classifier" (default) starts every story on the classifier\'s rung; "plan" keeps a planner profile pick (profileModelTier) when the PRD has one',
   "routing.classifier.model":
     'Model used to classify stories, as "provider/model", or an ordered fallback list tried in turn when a model gives no usable answer. Unset means every decision falls back. Story text is sent to these models.',
   "routing.classifier.timeoutMs": "Positive integer timeout for one classify call in milliseconds",
