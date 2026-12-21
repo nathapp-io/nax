@@ -27,6 +27,7 @@ export {
 } from "./ask-controller";
 export { _askFallbackDeps, type AskFallback, type AskFallbackOptions, createAskFallback } from "./ask-fallback";
 export {
+  agentNamed,
   EXPLORE_AGENT_DESCRIPTION,
   EXPLORE_AGENT_NAME,
   exploreAgent,
