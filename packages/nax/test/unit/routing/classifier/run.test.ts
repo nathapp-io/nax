@@ -2,10 +2,10 @@ import { describe, expect, mock, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeNaxConfig, makePRD, makeStory } from "@test/helpers";
+import { fakeTimers, makeFakeClock, makeNaxConfig, makePRD, makeStory } from "@test/helpers";
 import type { FloorFlag, NaxConfig } from "@/config";
 import { Logger } from "@/logger";
-import type { PRD, UserStory } from "@/prd";
+import type { ClassifierDecision, ClassifierDecisionSettings, PRD, UserStory } from "@/prd";
 import { loadPRD, savePRD } from "@/prd";
 import { classifyPendingStories } from "@/routing/classifier";
 import type { StoryClassification } from "@/routing/classifier/client";
@@ -34,6 +34,9 @@ function cfg(
     model?: string | string[];
     empty?: boolean;
     floorFlags?: FloorFlag[];
+    minConfidence?: number;
+    fallbackLevel?: 1 | 2 | 3;
+    thresholds?: { level2At: number; level3At: number };
   } = {},
 ): NaxConfig {
   const tierOrder = opts.empty
@@ -52,10 +55,10 @@ function cfg(
         mode: opts.mode ?? "shadow",
         ...(opts.model ? { model: opts.model } : {}),
         timeoutMs: 1000,
-        minConfidence: 0.5,
-        fallbackLevel: 2,
+        minConfidence: opts.minConfidence ?? 0.5,
+        fallbackLevel: opts.fallbackLevel ?? 2,
         floorFlags: opts.floorFlags ?? ["novel_algorithm"],
-        thresholds: { level2At: 1, level3At: 2 },
+        thresholds: opts.thresholds ?? { level2At: 1, level3At: 2 },
       },
     },
   });
@@ -163,11 +166,19 @@ describe("classifyPendingStories", () => {
     });
   });
 
-  test("existing decision and escalated stories are skipped", async () => {
-    const decision = { mode: "shadow", level: 3, complexity: "complex", decidedAt: "x" } as const;
+  test("existing decision made under the current settings, and escalated stories, are skipped", async () => {
+    const settings: ClassifierDecisionSettings = {
+      thresholds: { level2At: 1, level3At: 2 },
+      floorFlags: ["novel_algorithm"],
+      minConfidence: 0.5,
+      fallbackLevel: 2,
+      models: ["m"],
+    };
+    const decision: ClassifierDecision = { mode: "shadow", level: 3, complexity: "complex", decidedAt: "x", settings };
     const s1 = routed({ id: "A", classifierDecision: decision });
     const s2 = routed({
       id: "B",
+      classifierDecision: { ...decision, settings: { ...settings, fallbackLevel: 1 } },
       escalations: [{ fromTier: "fast", toTier: "balanced", reason: "r", timestamp: "t" }],
     });
     const prd = makePRD({ userStories: [s1, s2] });
@@ -175,7 +186,7 @@ describe("classifyPendingStories", () => {
     const out = await classifyPendingStories(prd, prd.userStories, cfg({ model: "m" }), { classify, now: () => NOW });
     expect(classify).not.toHaveBeenCalled();
     expect(out.userStories[0].classifierDecision).toEqual(decision);
-    expect(out.userStories[1].classifierDecision).toBeUndefined();
+    expect(out.userStories[1].classifierDecision?.settings?.fallbackLevel).toBe(1);
   });
 
   test("a timeout falls back to the fallback level and later stories still run", async () => {
@@ -337,5 +348,300 @@ describe("classifyPendingStories", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+const SETTINGS_BASE: ClassifierDecisionSettings = {
+  thresholds: { level2At: 1, level3At: 2 },
+  floorFlags: ["novel_algorithm"],
+  minConfidence: 0.5,
+  fallbackLevel: 2,
+  models: ["m"],
+};
+
+/** Classify one story under `first`, then run again under `second`; returns both decisions and the calls made. */
+async function twoRuns(first: NaxConfig, second: NaxConfig, first_answer: StoryClassification, strip = false) {
+  const prd = makePRD({ userStories: [routed({ id: "A" })] });
+  const one = await classifyPendingStories(prd, prd.userStories, first, {
+    classify: async () => first_answer,
+    now: () => NOW,
+    logger: logger().log,
+  });
+  const decided = one.userStories[0].classifierDecision;
+  const stored = strip && decided ? { ...decided, settings: undefined } : decided;
+  const input = { ...one, userStories: [{ ...one.userStories[0], classifierDecision: stored }] };
+  const calls: string[] = [];
+  const later = new Date("2026-12-22T00:00:00.000Z");
+  const two = await classifyPendingStories(input, input.userStories, second, {
+    classify: async (s) => {
+      calls.push(s.id);
+      return answered(0.9, { difficulty: 2.5 }, "m");
+    },
+    now: () => later,
+    logger: logger().log,
+  });
+  return { before: decided, after: two.userStories[0].classifierDecision, calls, later, same: two === input };
+}
+
+describe("decisions after a config change", () => {
+  test("a decision records the settings that shaped its level", async () => {
+    const prd = makePRD({ userStories: [routed()] });
+    const out = await classifyPendingStories(prd, prd.userStories, cfg({ model: "m" }), {
+      classify: async () => answered(),
+      now: () => NOW,
+      logger: logger().log,
+    });
+    expect(out.userStories[0].classifierDecision?.settings).toEqual(SETTINGS_BASE);
+  });
+
+  test("unchanged settings: the decision stays and nothing is asked", async () => {
+    const r = await twoRuns(cfg({ model: "m" }), cfg({ model: "m" }), answered());
+    expect(r.calls).toEqual([]);
+    expect(r.same).toBe(true);
+  });
+
+  test("changed floorFlags: the level is recomputed from stored answers with no model call", async () => {
+    const easy = answered(0.9, { difficulty: 0.3, security_critical: 0.9 });
+    const r = await twoRuns(cfg({ model: "m" }), cfg({ model: "m", floorFlags: ["security_critical"] }), easy);
+    expect(r.before).toMatchObject({ level: 1 });
+    expect(r.after).toMatchObject({
+      level: 2,
+      complexity: "medium",
+      override: "floor",
+      model: "m",
+      confidence: 0.9,
+      decidedAt: r.later.toISOString(),
+      settings: { ...SETTINGS_BASE, floorFlags: ["security_critical"] },
+    });
+    expect(r.after?.answers).toEqual(r.before?.answers);
+    expect(r.calls).toEqual([]);
+  });
+
+  test("changed thresholds recompute the level and the rung", async () => {
+    const r = await twoRuns(
+      cfg({ model: "m" }),
+      cfg({ model: "m", thresholds: { level2At: 0.5, level3At: 1.2 } }),
+      answered(0.9, { difficulty: 1.5 }),
+    );
+    expect(r.before).toMatchObject({ level: 2, rung: { tier: "balanced" } });
+    expect(r.after).toMatchObject({ level: 3, complexity: "complex", rung: { tier: "powerful" } });
+    expect(r.calls).toEqual([]);
+  });
+
+  test("a raised minConfidence turns a stored answer into a low-confidence fallback, with no call", async () => {
+    const r = await twoRuns(
+      cfg({ model: "m" }),
+      cfg({ model: "m", minConfidence: 0.95 }),
+      answered(0.9, { difficulty: 2.8 }),
+    );
+    expect(r.after).toMatchObject({ level: 2, fallback: "low-confidence", confidence: 0.9 });
+    expect(r.calls).toEqual([]);
+  });
+
+  test("a changed model list re-asks the model", async () => {
+    const r = await twoRuns(cfg({ model: "m" }), cfg({ model: ["m", "n"] }), answered(0.9, { difficulty: 0.3 }));
+    expect(r.calls).toEqual(["A"]);
+    expect(r.after).toMatchObject({ level: 3, settings: { ...SETTINGS_BASE, models: ["m", "n"] } });
+  });
+
+  test("changed level settings with no stored answers re-ask the model", async () => {
+    const r = await twoRuns(cfg({ model: "m" }), cfg({ model: "m", fallbackLevel: 3 }), {
+      status: "unavailable",
+      error: "timeout",
+      latencyMs: 1,
+    });
+    expect(r.before).toMatchObject({ fallback: "timeout" });
+    expect(r.calls).toEqual(["A"]);
+    expect(r.after).toMatchObject({ level: 3 });
+  });
+
+  test("a decision from before settings were recorded is recomputed from its answers", async () => {
+    const r = await twoRuns(cfg({ model: "m" }), cfg({ model: "m" }), answered(0.9, { difficulty: 0.3 }), true);
+    expect(r.calls).toEqual([]);
+    expect(r.after?.settings).toEqual(SETTINGS_BASE);
+    expect(r.after).toMatchObject({ level: 1, confidence: 0.9 });
+  });
+
+  test("a decision from before settings were recorded and without answers is re-asked", async () => {
+    const r = await twoRuns(
+      cfg({ model: "m" }),
+      cfg({ model: "m" }),
+      { status: "unavailable", error: "timeout", latencyMs: 1 },
+      true,
+    );
+    expect(r.calls).toEqual(["A"]);
+    expect(r.after?.settings).toEqual(SETTINGS_BASE);
+  });
+
+  test("an escalated story keeps its stale decision", async () => {
+    const prd = makePRD({ userStories: [routed({ id: "A" })] });
+    const one = await classifyPendingStories(prd, prd.userStories, cfg({ model: "m" }), {
+      classify: async () => answered(),
+      now: () => NOW,
+      logger: logger().log,
+    });
+    const escalated = makePRD({
+      userStories: [
+        {
+          ...one.userStories[0],
+          escalations: [{ fromTier: "fast", toTier: "balanced", reason: "r", timestamp: "t" }],
+        },
+      ],
+    });
+    const out = await classifyPendingStories(escalated, escalated.userStories, cfg({ model: "m", fallbackLevel: 3 }), {
+      classify: async () => answered(),
+      logger: logger().log,
+    });
+    expect(out).toBe(escalated);
+  });
+});
+
+describe("classifier usage and cost", () => {
+  const usage = { inputTokens: 100, outputTokens: 10 };
+  const rates = { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 };
+
+  test("usage is recorded on the decision and logged; cost is priced from the answering model", async () => {
+    const prd = makePRD({ userStories: [routed()] });
+    const l = logger();
+    const priced: string[] = [];
+    const out = await classifyPendingStories(prd, prd.userStories, cfg({ model: ["p/one", "p/two/x"] }), {
+      classify: async () => ({ ...answered(0.9, {}, "p/two/x"), usage }),
+      pricing: async (provider, model) => {
+        priced.push(`${provider}|${model}`);
+        return rates;
+      },
+      now: () => NOW,
+      logger: l.log,
+    });
+    const d = out.userStories[0].classifierDecision;
+    expect(d?.usage).toEqual(usage);
+    expect(d?.costUsd).toBeCloseTo(0.00012, 10);
+    expect(priced).toEqual(["p|two/x"]);
+    expect(l.info.mock.calls[0]?.[2]).toMatchObject({ usage, costUsd: d?.costUsd });
+  });
+
+  test("no pricing available: usage is kept, cost is absent", async () => {
+    const prd = makePRD({ userStories: [routed()] });
+    const out = await classifyPendingStories(prd, prd.userStories, cfg({ model: "p/m" }), {
+      classify: async () => ({ ...answered(), usage }),
+      pricing: async () => undefined,
+      now: () => NOW,
+      logger: logger().log,
+    });
+    const d = out.userStories[0].classifierDecision;
+    expect(d?.usage).toEqual(usage);
+    expect(d).not.toHaveProperty("costUsd");
+  });
+
+  test("a throwing pricing lookup never fails the run", async () => {
+    const prd = makePRD({ userStories: [routed()] });
+    const out = await classifyPendingStories(prd, prd.userStories, cfg({ model: "p/m" }), {
+      classify: async () => ({ ...answered(), usage }),
+      pricing: async () => {
+        throw new Error("catalog down");
+      },
+      now: () => NOW,
+      logger: logger().log,
+    });
+    expect(out.userStories[0].classifierDecision?.usage).toEqual(usage);
+  });
+
+  test("a story with no reported usage records neither field", async () => {
+    const prd = makePRD({ userStories: [routed()] });
+    const out = await classifyPendingStories(prd, prd.userStories, cfg({ model: "p/m" }), {
+      classify: async () => answered(),
+      now: () => NOW,
+      logger: logger().log,
+    });
+    const d = out.userStories[0].classifierDecision;
+    expect(d).not.toHaveProperty("usage");
+    expect(d).not.toHaveProperty("costUsd");
+  });
+
+  test("a recomputed decision keeps the usage and cost of the call that produced its answers", async () => {
+    const prd = makePRD({ userStories: [routed({ id: "A" })] });
+    const one = await classifyPendingStories(prd, prd.userStories, cfg({ model: "p/m" }), {
+      classify: async () => ({ ...answered(0.9, { difficulty: 0.3 }, "p/m"), usage }),
+      pricing: async () => rates,
+      now: () => NOW,
+      logger: logger().log,
+    });
+    const two = await classifyPendingStories(one, one.userStories, cfg({ model: "p/m", fallbackLevel: 3 }), {
+      classify: async () => {
+        throw new Error("must not be called");
+      },
+      pricing: async () => undefined,
+      now: () => NOW,
+      logger: logger().log,
+    });
+    expect(two.userStories[0].classifierDecision).toMatchObject({ usage, costUsd: expect.any(Number) });
+  });
+});
+
+describe("step deadline", () => {
+  /** timeoutMs 1000 x 1 model x 2 + 30s margin */
+  const DEADLINE_MS = 32_000;
+  const stories = (n: number) => Array.from({ length: n }, (_, i) => makeStory({ id: `S${i}` }));
+
+  test("stories not finished at the deadline get no decision; finished ones keep theirs", async () => {
+    const clock = makeFakeClock();
+    const prd = makePRD({ userStories: stories(6) });
+    const l = logger();
+    const classify = (s: UserStory): Promise<StoryClassification> =>
+      s.id === "S0" || s.id === "S1" ? Promise.resolve(answered()) : new Promise(() => {});
+    let done = false;
+    const run = classifyPendingStories(prd, prd.userStories, cfg({ model: "m" }), {
+      classify,
+      timers: fakeTimers(clock),
+      now: () => NOW,
+      logger: l.log,
+    }).then((out) => {
+      done = true;
+      return out;
+    });
+    await clock.advance(DEADLINE_MS - 1);
+    expect(done).toBe(false);
+    await clock.advance(1);
+    const out = await run;
+    expect(out.userStories.map((s) => s.classifierDecision !== undefined)).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+    ]);
+    expect(l.warn.mock.calls.some((c) => String(c[1]).includes("deadline"))).toBe(true);
+  });
+
+  test("the deadline timer is cleared when classification finishes in time", async () => {
+    const clock = makeFakeClock();
+    const prd = makePRD({ userStories: stories(3) });
+    await classifyPendingStories(prd, prd.userStories, cfg({ model: "m" }), {
+      classify: async () => answered(),
+      timers: fakeTimers(clock),
+      now: () => NOW,
+      logger: logger().log,
+    });
+    expect(clock.pending()).toBe(0);
+  });
+
+  test("the deadline grows with the configured model list", async () => {
+    const clock = makeFakeClock();
+    const prd = makePRD({ userStories: stories(1) });
+    let done = false;
+    const run = classifyPendingStories(prd, prd.userStories, cfg({ model: ["a/1", "a/2"] }), {
+      classify: () => new Promise(() => {}),
+      timers: fakeTimers(clock),
+      now: () => NOW,
+      logger: logger().log,
+    }).then(() => {
+      done = true;
+    });
+    await clock.advance(DEADLINE_MS);
+    expect(done).toBe(false);
+    await clock.advance(2000);
+    await run;
+    expect(done).toBe(true);
   });
 });

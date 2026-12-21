@@ -44,6 +44,12 @@ export const STORY_QUESTIONS: Readonly<Record<StoryQuestionId, ClassifyQuestion>
   ),
 };
 
+/**
+ * @design The model sees the story title and description only, not the acceptance criteria. An
+ * offline eval over 1,523 story runs found that adding acceptance criteria raised the levels
+ * without improving how well they separated easy from hard stories. Do not add them without
+ * new data.
+ */
 export function storyState(story: UserStory): { story: { title: string; description: string } } {
   return { story: { title: story.title, description: story.description } };
 }
