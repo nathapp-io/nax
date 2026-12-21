@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { makeStory } from "@test/helpers";
+import { DEFAULT_FLOOR_FLAGS } from "@/config";
 import type { StoryAnswers } from "@/routing/classifier/decide";
 import { clampAnswers, levelToComplexity, requiredLevel } from "@/routing/classifier/decide";
 import { STORY_QUESTIONS, storyState } from "@/routing/classifier/questions";
@@ -22,17 +23,22 @@ describe("requiredLevel", () => {
     [a({ difficulty: 1.4 }), { level: 2, override: null }],
     [a({ difficulty: 2.6 }), { level: 3, override: null }],
     [a({ difficulty: 1.2, config_or_rename: 0.9 }), { level: 1, override: "ceiling" }],
-    [a({ difficulty: 0.3, security_critical: 0.8 }), { level: 1, override: null }],
     [a({ difficulty: 0.3, config_or_rename: 0.9, novel_algorithm: 0.7 }), { level: 2, override: "floor" }],
     [a({ difficulty: 2.6, config_or_rename: 0.9 }), { level: 3, override: null }],
   ];
   test.each(cases)("%j -> %j", (answers, expected) => {
-    expect(requiredLevel(answers, T)).toEqual(expected);
+    expect(requiredLevel(answers, T, DEFAULT_FLOOR_FLAGS)).toEqual(expected);
   });
 
   test("the default floor is novel_algorithm only: a security flag no longer forces level 2", () => {
-    expect(requiredLevel(a({ difficulty: 0.3, security_critical: 0.9 }), T)).toEqual({ level: 1, override: null });
-    expect(requiredLevel(a({ difficulty: 0.3, novel_algorithm: 0.9 }), T)).toEqual({ level: 2, override: "floor" });
+    expect(requiredLevel(a({ difficulty: 0.3, security_critical: 0.9 }), T, DEFAULT_FLOOR_FLAGS)).toEqual({
+      level: 1,
+      override: null,
+    });
+    expect(requiredLevel(a({ difficulty: 0.3, novel_algorithm: 0.9 }), T, DEFAULT_FLOOR_FLAGS)).toEqual({
+      level: 2,
+      override: "floor",
+    });
   });
 
   test("floorFlags chooses which flags lift level 1 to level 2", () => {
@@ -47,8 +53,8 @@ describe("requiredLevel", () => {
   });
 
   test("clamps out-of-range values", () => {
-    expect(requiredLevel(a({ difficulty: 9 }), T).level).toBe(3);
-    expect(requiredLevel(a({ difficulty: -4 }), T).level).toBe(1);
+    expect(requiredLevel(a({ difficulty: 9 }), T, DEFAULT_FLOOR_FLAGS).level).toBe(3);
+    expect(requiredLevel(a({ difficulty: -4 }), T, DEFAULT_FLOOR_FLAGS).level).toBe(1);
   });
 });
 

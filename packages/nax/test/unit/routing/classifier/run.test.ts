@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeNaxConfig, makePRD, makeStory } from "@test/helpers";
-import type { NaxConfig } from "@/config";
+import type { FloorFlag, NaxConfig } from "@/config";
 import { Logger } from "@/logger";
 import type { PRD, UserStory } from "@/prd";
 import { loadPRD, savePRD } from "@/prd";
@@ -33,7 +33,7 @@ function cfg(
     mode?: "off" | "shadow" | "apply";
     model?: string | string[];
     empty?: boolean;
-    floorFlags?: Array<"security_critical" | "novel_algorithm">;
+    floorFlags?: FloorFlag[];
   } = {},
 ): NaxConfig {
   const tierOrder = opts.empty
@@ -150,7 +150,7 @@ describe("classifyPendingStories", () => {
   test("routing.classifier.floorFlags decides which flags lift an easy story off level 1", async () => {
     const prd = makePRD({ userStories: [routed()] });
     const easySecurity = async () => answered(0.9, { difficulty: 0.3, security_critical: 0.9 });
-    const run = (floorFlags: Array<"security_critical" | "novel_algorithm">) =>
+    const run = (floorFlags: FloorFlag[]) =>
       classifyPendingStories(prd, prd.userStories, cfg({ model: "m", floorFlags }), {
         classify: easySecurity,
         now: () => NOW,

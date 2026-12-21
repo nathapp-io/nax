@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_CONFIG } from "@/config";
+import { DEFAULT_CONFIG, type FloorFlag } from "@/config";
 import { RoutingConfigSchema } from "@/config/schemas-infra";
 import { StoryClassifierConfigSchema } from "@/config/schemas-router";
 
@@ -17,7 +17,7 @@ describe("story classifier configuration", () => {
 
   test("floorFlags accepts the floor flags, an empty list, and rejects anything else", () => {
     expect(StoryClassifierConfigSchema.parse({ floorFlags: [] }).floorFlags).toEqual([]);
-    const both: Array<"security_critical" | "novel_algorithm"> = ["security_critical", "novel_algorithm"];
+    const both: FloorFlag[] = ["security_critical", "novel_algorithm"];
     expect(StoryClassifierConfigSchema.parse({ floorFlags: both }).floorFlags).toEqual(both);
     expect(StoryClassifierConfigSchema.safeParse({ floorFlags: ["new_subsystem"] }).success).toBe(false);
     expect(StoryClassifierConfigSchema.safeParse({ floorFlags: ["novel_algorithm", "novel_algorithm"] }).success).toBe(

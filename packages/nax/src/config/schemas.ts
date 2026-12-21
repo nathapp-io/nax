@@ -64,6 +64,7 @@ import {
   ReviewConfigSchema,
   SemanticReviewConfigSchema,
 } from "./schemas-review";
+import { DEFAULT_FLOOR_FLAGS } from "./schemas-router";
 import { WorkflowConfigObjectSchema } from "./schemas-workflow";
 
 export type { AuthConfig } from "./schemas-auth";
@@ -159,7 +160,7 @@ export const NaxConfigSchema = z
         timeoutMs: 5_000,
         minConfidence: 0.5,
         fallbackLevel: 2,
-        floorFlags: ["novel_algorithm"],
+        floorFlags: [...DEFAULT_FLOOR_FLAGS],
         thresholds: { level2At: 1, level3At: 2 },
       },
     }),
