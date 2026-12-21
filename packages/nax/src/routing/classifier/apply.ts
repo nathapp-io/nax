@@ -29,3 +29,32 @@ export function classifierStartingRung(story: UserStory, config: NaxConfig): Cla
   if (cc.precedence === "plan" && story.routing?.profileModelTier !== undefined) return undefined;
   return { ...decision.rung };
 }
+
+export interface ClassifierOperatingInput {
+  /** The decision's rung, when apply mode sets the starting rung. */
+  start: ClassifierStart | undefined;
+  profileTier: string | undefined;
+  profileAgent: string | undefined;
+  derivedTier: string;
+  derivedAgent: string | undefined;
+}
+
+/**
+ * Profile and derived inputs for `resolveOperatingTier`, with the classifier's rung substituted when
+ * it applies. Shared by the routing stage and the tier preview so both announce the same tier (#1575).
+ */
+export function classifierOperatingInput(
+  story: UserStory,
+  config: NaxConfig,
+  derived: { tier: string; agent: string | undefined },
+): ClassifierOperatingInput {
+  const start = classifierStartingRung(story, config);
+  const routing = story.routing;
+  return {
+    start,
+    profileTier: start ? undefined : routing?.profileModelTier,
+    profileAgent: start ? undefined : (routing?.initialAgent ?? routing?.agent),
+    derivedTier: start?.tier ?? derived.tier,
+    derivedAgent: start ? start.agent : derived.agent,
+  };
+}

@@ -12,6 +12,7 @@
  */
 
 import { errorMessage } from "@nathapp/nax-agent/internal";
+import { resolveDefaultAgent } from "@/agents";
 import { isGreenfieldStory } from "@/context";
 import { getLogger } from "@/logger";
 import { savePRD } from "@/prd";
@@ -23,6 +24,7 @@ import {
   resolveOperatingTier,
   resolveRouting,
 } from "@/routing";
+import { type ClassifierStart, classifierOperatingInput } from "@/routing/classifier";
 import { resolveTestFilePatterns } from "@/test-runners";
 import { packageDirRelative } from "@/utils/paths";
 import type { PipelineContext, PipelineStage, RoutingResult, StageResult } from "../types";
@@ -56,37 +58,42 @@ export const routingStage: PipelineStage = {
     // Spec §6: an unprofiled story starts on the rung complexityRouting names.
     // Precedence: PRD-assigned agent (plan-time profile) > run-time classifier > complexity rung.
     const rungAgent = complexityToRungAgent(decision.complexity, ctx.config);
+    // Apply mode: the classifier's rung replaces the profile and derived inputs (starting rung only).
+    const { start, profileTier, profileAgent, derivedTier, derivedAgent } = classifierOperatingInput(
+      ctx.story,
+      ctx.config,
+      { tier: decision.modelTier, agent: rungAgent },
+    );
     const operating = resolveOperatingTier({
       previousTier: ctx.story.routing?.modelTier,
       // Escalation persists agent alongside modelTier (tier-escalation.ts) — they travel as a rung.
       previousAgent: ctx.story.routing?.agent,
-      profileTier: ctx.story.routing?.profileModelTier,
+      profileTier,
       // initialAgent is the profile-time agent (written once, never moved by escalation);
       // routing.agent may already be a post-escalation agent.
-      profileAgent: ctx.story.routing?.initialAgent ?? ctx.story.routing?.agent,
-      derivedTier: decision.modelTier,
-      derivedAgent: rungAgent,
+      profileAgent,
+      derivedTier,
+      derivedAgent,
       hasEscalationRecords,
       tierOrder: ctx.config.autoMode?.escalation?.tierOrder,
     });
     const ladder = ctx.config.autoMode?.escalation?.tierOrder ?? [];
-    const profileAgent = ctx.story.routing?.initialAgent ?? ctx.story.routing?.agent;
     const hasAgentRungs = ladder.some((rung) => rung.agent !== undefined);
     const profileRungExists = ladder.some((rung) =>
       hasAgentRungs && profileAgent !== undefined
-        ? rung.tier === ctx.story.routing?.profileModelTier && rung.agent === profileAgent
-        : rung.tier === ctx.story.routing?.profileModelTier,
+        ? rung.tier === profileTier && rung.agent === profileAgent
+        : rung.tier === profileTier,
     );
     if (
-      ctx.story.routing?.profileModelTier !== undefined &&
+      profileTier !== undefined &&
       ladder.length > 0 &&
       !operating.isEscalated &&
-      operating.tier === ctx.story.routing.profileModelTier &&
+      operating.tier === profileTier &&
       !profileRungExists
     ) {
       logger?.warn("routing", "Profile targets a rung not on tierOrder — this story will never escalate", {
         storyId: ctx.story.id,
-        profileTier: ctx.story.routing.profileModelTier,
+        profileTier,
         agent: profileAgent,
       });
     }
@@ -102,7 +109,11 @@ export const routingStage: PipelineStage = {
     // PRD-assigned agent wins (plan-time selection, Delta C3). decision.agent is
     // the Part A run-time classifier's choice and applies only when the PRD
     // leaves agent unset — do NOT clobber it unconditionally.
-    const routing = { ...decision, modelTier, agent: ctx.story.routing?.agent ?? decision.agent ?? rungAgent };
+    const routing = {
+      ...decision,
+      modelTier,
+      agent: resolveStartAgent(ctx, decision.agent, rungAgent, start, operating),
+    };
 
     // Write routing back to story (for escalation tracking).
     // initialAgent / initialProfileId use the first-write idiom AND require that
@@ -128,6 +139,7 @@ export const routingStage: PipelineStage = {
       ...(initialAgent !== undefined && { initialAgent }),
       ...(initialProfileId !== undefined && { initialProfileId }),
       ...(initialModelTier !== undefined && { initialModelTier }),
+      ...(start !== undefined ? { tierSource: "classifier" as const } : {}),
       ...routerAuditPatch,
     };
     // Persist the classification so prd.json carries the story's routing.
@@ -215,6 +227,21 @@ export const routingStage: PipelineStage = {
     return { action: "continue" };
   },
 };
+
+/**
+ * Agent the story runs as. PRD agent wins; in apply mode the classifier's rung agent (else the default
+ * agent) replaces it, except for an escalated story, which keeps the agent escalation persisted.
+ */
+function resolveStartAgent(
+  ctx: PipelineContext,
+  decisionAgent: string | undefined,
+  rungAgent: string | undefined,
+  start: ClassifierStart | undefined,
+  operating: { isEscalated: boolean },
+): string | undefined {
+  if (start !== undefined && !operating.isEscalated) return start.agent ?? resolveDefaultAgent(ctx.config);
+  return ctx.story.routing?.agent ?? decisionAgent ?? rungAgent;
+}
 
 /** A literal-pin origin must not also acquire a derived tier during write-back. */
 function canSeedInitialModelTier(routing: PipelineContext["story"]["routing"], neverEscalated: boolean): boolean {

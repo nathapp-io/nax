@@ -1,6 +1,7 @@
 /**
- * Shadow story classification: records a starting-rung decision per pending
- * story. Never changes planned routing and never throws a classifier failure.
+ * Story classification (shadow and apply modes): records a starting-rung decision per pending
+ * story and never throws a classifier failure. The record itself does not change routing; in
+ * apply mode its effect lives in the routing stage.
  */
 
 import { lookupPricing } from "@/agents/catalog";

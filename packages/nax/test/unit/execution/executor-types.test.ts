@@ -8,10 +8,12 @@
  * stale/default tier and executed at the profile's tier.
  */
 
-import { describe, expect, test } from "bun:test";
-import { makeNaxConfig, makeStory } from "@test/helpers";
+import { afterEach, describe, expect, test } from "bun:test";
+import { assertDefined, makeNaxConfig, makeStory, makeTestContext } from "@test/helpers";
 import { buildPreviewRouting } from "@/execution";
+import { _routingDeps, routingStage } from "@/pipeline/stages/routing";
 import type { UserStory } from "@/prd";
+import { decisionSettings } from "@/routing/classifier/settings";
 
 const config = makeNaxConfig({
   autoMode: {
@@ -100,5 +102,79 @@ describe("buildPreviewRouting: passthrough fields", () => {
     const preview = buildPreviewRouting(makeStory({ routing: undefined }), config);
 
     expect(preview.reasoning).toContain("preview");
+  });
+});
+
+describe("buildPreviewRouting: classifier apply mode", () => {
+  const orig = { ..._routingDeps };
+
+  afterEach(() => {
+    Object.assign(_routingDeps, orig);
+  });
+
+  const applyConfig = makeNaxConfig({
+    tdd: { greenfieldDetection: false },
+    routing: { agents: { profiles: [] }, classifier: { mode: "apply", model: "m-a" } },
+    autoMode: {
+      complexityRouting: { simple: "fast", medium: "fast", complex: "powerful", expert: "powerful" },
+      escalation: {
+        enabled: true,
+        tierOrder: [
+          { tier: "fast", attempts: 2, agent: "claude" },
+          { tier: "balanced", attempts: 2, agent: "claude" },
+          { tier: "powerful", attempts: 1, agent: "claude" },
+        ],
+      },
+    },
+  });
+
+  function applyStory(routing: Partial<NonNullable<UserStory["routing"]>> = {}): UserStory {
+    const cc = applyConfig.routing.classifier;
+    assertDefined(cc, "classifier config");
+    return makeStory({
+      routing: { complexity: "medium", testStrategy: "test-after", reasoning: "", ...routing },
+      classifierDecision: {
+        mode: "apply",
+        model: "m-a",
+        level: 2,
+        complexity: "medium",
+        rung: { tier: "balanced", agent: "claude" },
+        settings: decisionSettings(cc),
+        decidedAt: "2026-01-01T00:00:00.000Z",
+      },
+    });
+  }
+
+  async function stageTier(story: UserStory): Promise<string | undefined> {
+    _routingDeps.resolveRouting = () =>
+      Promise.resolve({
+        complexity: "medium" as const,
+        modelTier: "fast" as const,
+        testStrategy: "test-after" as const,
+        reasoning: "keyword",
+      });
+    _routingDeps.isGreenfieldStory = () => Promise.resolve(false);
+    _routingDeps.savePRD = () => Promise.resolve();
+    const ctx = makeTestContext({
+      config: applyConfig,
+      story,
+      stories: [story],
+      workdir: "/tmp/nax-executor-types-apply",
+      projectDir: "/tmp/nax-executor-types-apply",
+    });
+    await routingStage.execute(ctx);
+    return ctx.story.routing?.modelTier;
+  }
+
+  test("buildPreviewRouting matches the routing stage in apply mode", async () => {
+    const plain = applyStory();
+    const withProfile = applyStory({ profileModelTier: "powerful" });
+
+    const previewPlain = buildPreviewRouting(plain, applyConfig).modelTier;
+    const previewProfile = buildPreviewRouting(withProfile, applyConfig).modelTier;
+
+    expect(previewPlain).toBe("balanced");
+    expect(await stageTier(plain)).toBe(previewPlain);
+    expect(await stageTier(withProfile)).toBe(previewProfile);
   });
 });
