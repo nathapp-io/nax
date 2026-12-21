@@ -72,11 +72,17 @@ type CommandHead =
  */
 function commandHead(tokens: readonly BashToken[]): CommandHead {
   let index = 0;
+  let atCommandStart = true;
   for (;;) {
     const head = tokens[index];
     if (head === undefined) return { kind: "none" };
-    if (head.text === "builtin" || (!head.quoted && SHELL_KEYWORDS.has(head.text))) {
+    if (atCommandStart && !head.quoted && SHELL_KEYWORDS.has(head.text)) {
       index += 1;
+      continue;
+    }
+    if (head.text === "builtin") {
+      index += 1;
+      atCommandStart = false;
       continue;
     }
     if (head.text !== "command") return { kind: "head", index, token: head };
@@ -84,7 +90,8 @@ function commandHead(tokens: readonly BashToken[]): CommandHead {
     if (option === undefined) return { kind: "none" };
     if (option.text === "-v" || option.text === "-V") return { kind: "none" };
     if (option.text.startsWith("-")) return { kind: "unmodelled", text: option.text };
-    return { kind: "head", index: index + 1, token: option };
+    index += 1;
+    atCommandStart = false;
   }
 }
 
@@ -93,11 +100,11 @@ function commandHead(tokens: readonly BashToken[]): CommandHead {
  * frame in `cwd` via the caller-supplied `resolvePath` (the same containment
  * callback both policy modules already receive from `policy.ts`).
  *
- * Resolves against ALL frames, not just the first, for the same reason
- * `checkPayload`'s old `resolveAll` did: after a `;`-joined `cd`, more than
- * one frame can be live at once (see `nextWorkingDirectories` below), and a
- * target that is safe from one frame but escapes from another must not be
- * silently narrowed to the safe one.
+ * Resolves against ALL reachable frames, not just the first, for the same
+ * reason `checkPayload`'s `resolveAll` did: after a short-circuit join more
+ * than one frame can be live at once (see `createWorkingDirectoryTracker`),
+ * and a target that is safe from one frame but escapes from another must not
+ * be silently narrowed to the safe one.
  */
 export function cdTargetsFor(
   segment: BashSegment,
@@ -129,28 +136,104 @@ export function cdTargetsFor(
 }
 
 /**
- * Folds a segment's `cd` targets (if any) into the running set of candidate
- * working directories, per the separator that FOLLOWS it:
+ * Folds a segment's `cd` targets (if any) into the running set of reachable
+ * working directories.
  *
- * - `&&`: the shell only reaches the next segment if this one succeeded, and
- *   a successful `cd` REPLACES the working directory outright.
- * - `;`: the next segment runs regardless of whether the `cd` succeeded, so
- *   both the old and new frames stay live -- the command might still be
- *   sitting in the OLD directory when the next segment runs.
- * - anything else (`||`, `|`, `&`, or no separator / the last segment): a
- *   `cd`'s effect on a LATER segment is not modelled, so the frame set is
- *   left unchanged.
+ * The shell runs a command list left to right, and a simple command can end in
+ * success OR failure (an unmodelled failure, or a `cd` whose target does not
+ * exist). A short-circuit then keeps the non-executing paths alive: they rejoin
+ * at the next `;`, and a conditional branch (`if ... then ... fi`) may never
+ * execute at all. Tracking the reachable frames per exit status keeps every
+ * such path's working directory live, so a later relative path is judged
+ * against ALL of them — the previous separator's target-only replacement
+ * dropped the frames a failed `cd` or a skipped branch leaves behind.
  *
- * `cdTargets` is `undefined` for a non-`cd` segment (or one this reader could
- * not resolve, per `cdTargetsFor`), in which case the frame set never changes.
+ * `|` runs each stage in a subshell, so a `cd` in it never moves the parent and
+ * every later stage sees the cwd the pipeline started in. `&` backgrounds the
+ * whole and-or list: the parent resumes at the list's entry directory.
  */
-export function nextWorkingDirectories(
-  segment: BashSegment,
-  current: readonly string[],
-  cdTargets: readonly string[] | undefined,
-): readonly string[] {
-  if (cdTargets === undefined) return current;
-  if (segment.separator === "&&") return cdTargets;
-  if (segment.separator === ";") return [...new Set([...current, ...cdTargets])];
-  return current;
+export interface WorkingDirectoryTracker {
+  /** Frames the next segment executes under. */
+  readonly frames: readonly string[];
+  /** Advance past `segment` after its payload check produced `cdTargets` (undefined for a non-cd or unmodelled segment). */
+  advance(segment: BashSegment, cdTargets: readonly string[] | undefined): void;
+}
+
+function unique(paths: readonly string[]): readonly string[] {
+  return [...new Set(paths)];
+}
+
+export function createWorkingDirectoryTracker(initialPath: string): WorkingDirectoryTracker {
+  let entryFrames: readonly string[] = [initialPath];
+  let successFrames: readonly string[] = [initialPath];
+  let failureFrames: readonly string[] = [initialPath];
+  let pipelineFrames: readonly string[] | undefined;
+  let pending: BashSegment["separator"];
+
+  const framesForPending = (): readonly string[] => {
+    switch (pending) {
+      case "&&":
+        return successFrames;
+      case "||":
+        return failureFrames;
+      case ";":
+        return unique([...successFrames, ...failureFrames]);
+      case "|":
+        return pipelineFrames ?? unique([...successFrames, ...failureFrames]);
+      case "&":
+        return entryFrames;
+      case undefined:
+        return entryFrames;
+    }
+  };
+
+  return {
+    get frames() {
+      return framesForPending();
+    },
+    advance(segment, cdTargets) {
+      const executed = framesForPending();
+      const segSuccess = unique(cdTargets ?? executed);
+      const segFailure = unique(executed);
+
+      let nextSuccess: readonly string[];
+      let nextFailure: readonly string[];
+      if (pending === "&&") {
+        nextSuccess = segSuccess;
+        nextFailure = unique([...segFailure, ...failureFrames]);
+      } else if (pending === "||") {
+        nextSuccess = unique([...segSuccess, ...successFrames]);
+        nextFailure = segFailure;
+      } else if (pending === "|") {
+        // A pipeline stage runs in a subshell: its cwd effect never reaches
+        // the parent, and the pipeline status is not determinable here.
+        nextSuccess = executed;
+        nextFailure = executed;
+      } else {
+        nextSuccess = segSuccess;
+        nextFailure = segFailure;
+      }
+
+      const out = segment.separator;
+      if (out === ";") {
+        entryFrames = unique([...nextSuccess, ...nextFailure]);
+        pipelineFrames = undefined;
+      } else if (out === "&") {
+        // The whole and-or list is backgrounded: the parent stays in the
+        // directory the list started in.
+        nextSuccess = entryFrames;
+        nextFailure = entryFrames;
+        pipelineFrames = undefined;
+      } else if (out === "|") {
+        pipelineFrames = pipelineFrames ?? executed;
+        nextSuccess = pipelineFrames;
+        nextFailure = pipelineFrames;
+      } else {
+        pipelineFrames = undefined;
+      }
+      successFrames = nextSuccess;
+      failureFrames = nextFailure;
+      pending = out;
+    },
+  };
 }

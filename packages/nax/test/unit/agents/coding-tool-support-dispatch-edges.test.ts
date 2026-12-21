@@ -103,7 +103,10 @@ describe("resolveCodingToolSupport — characterised dispatch edges (pre-A7)", (
         },
       });
       const support = await resolveCodingToolSupport({
-        declaredTools: ["RunCommand"],
+        // Include a file-write tool so this is not the reviewer-shaped
+        // command-only declaration that `withheldReviewerCommands` strips
+        // when no sandbox launcher is available.
+        declaredTools: ["RunCommand", "Write"],
         codingToolRoot: process.cwd(),
         pipelineStage: "run",
         config,

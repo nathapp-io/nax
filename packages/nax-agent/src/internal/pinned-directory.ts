@@ -167,6 +167,39 @@ export interface PinnedRead {
   close(): Promise<void>;
 }
 
+/** One directory component of the pinned directory, created if missing; `null` outside a pinned session. */
+export function makePinnedDirectory(name: string, mode: number): Promise<void> | null {
+  const directory = activeDirectory.getStore();
+  if (!directory) return null;
+  return directory.request<void>("mkdir", [name, mode]);
+}
+
+/**
+ * Enter a child directory of the pinned cwd and bind the worker to its inode.
+ * The worker opens it without following links, chdirs, and verifies the
+ * landed identity matches — so a replacement during the transition fails and
+ * every later relative operation stays inside the verified directory.
+ * `null` outside a pinned session.
+ */
+export function enterPinnedDirectory(name: string, flags: number): Promise<void> | null {
+  const directory = activeDirectory.getStore();
+  if (!directory) return null;
+  return directory.request<Identity>("enter", [name, flags]).then(() => undefined);
+}
+
+/** Write one file entry relative to the pinned cwd, through the given flags; `null` outside a pinned session. */
+export function writePinnedEntry(
+  name: string,
+  flags: number,
+  mode: number,
+  content: string | Uint8Array,
+): Promise<void> | null {
+  const directory = activeDirectory.getStore();
+  if (!directory) return null;
+  const encoded = Buffer.from(content).toString("base64");
+  return directory.request<void>("writeEntry", [name, flags, mode, encoded]);
+}
+
 /**
  * Open one entry of the pinned directory and read it through the descriptor.
  *

@@ -23,7 +23,7 @@
  *
  * A parseable `cd` moves every LATER segment's frame of reference, exactly as
  * it does for `checkBashCommand`, so this screen tracks it too via the shared
- * `cdTargetsFor` / `nextWorkingDirectories` (bash-cwd.ts) -- otherwise
+ * `cdTargetsFor` / `createWorkingDirectoryTracker` (bash-cwd.ts) -- otherwise
  * `cd child && echo ABORT > ../.queue.txt` would be screened against the
  * wrong directory and let a run-control write through unnoticed.
  *
@@ -52,7 +52,7 @@
 import { relative, resolve, sep } from "node:path";
 import { realOrRaw } from "#src/internal/realpath";
 import { type BashSegment, type BashToken, lexBashCommand } from "#src/permissions/index";
-import { cdTargetsFor, nextWorkingDirectories } from "./bash-cwd.ts";
+import { cdTargetsFor, createWorkingDirectoryTracker } from "./bash-cwd.ts";
 import type { NaxDirIndex } from "./nax-dirs.ts";
 import { naxStateRefusalInText } from "./nax-state-guard.ts";
 import type { OwnedBashCandidate, OwnedPathsPolicy } from "./owned-paths.ts";
@@ -134,9 +134,9 @@ function deny(reason: string): BashCheck {
  * function only supplies the evidence, one candidate per frame.
  *
  * Built against EVERY frame in `cwd`, mirroring the conservatism of gated
- * mode's own `resolveAll`: a `;`-joined `cd` can leave more than one frame
- * live at once (see `nextWorkingDirectories`), and a candidate that is safe
- * from one frame but hits an owned path from another must still be seen.
+ * mode's own `resolveAll`: short-circuit joins can leave more than one frame
+ * live at once (see `createWorkingDirectoryTracker`), and a candidate that is
+ * safe from one frame but hits an owned path from another must still be seen.
  *
  * Per frame, the candidate carries both halves of today's two-pass order:
  *
@@ -206,9 +206,10 @@ export function screenRawBashCommand(args: RawScreenArgs): BashCheck {
   // Reaching here means the lexer succeeded: `earlyVerdict` allows a refused command.
   const { segments = [] } = lexed as { readonly segments?: readonly BashSegment[] };
 
-  let cwd: readonly string[] = [args.initialPath];
+  const tracker = createWorkingDirectoryTracker(args.initialPath);
   const sandboxWrapped = args.sandboxWrapped === true;
   for (const segment of segments) {
+    const cwd = tracker.frames;
     // US-002 COST GUARD (see the file header) and the #2490 nax-run-state
     // rules (revert, index-hiding, stash), applied to every segment.
     const segmentDeny = segmentGuard(args, segment);
@@ -242,9 +243,7 @@ export function screenRawBashCommand(args: RawScreenArgs): BashCheck {
     // it was and the later segments are still checked against it. Returning
     // `allow` here instead would let `cd - ; echo ABORT > .queue.txt` through.
     const cdResult = cdTargetsFor(segment, cwd, args.resolvePath);
-    if (cdResult.kind === "resolved") {
-      cwd = nextWorkingDirectories(segment, cwd, cdResult.targets);
-    }
+    tracker.advance(segment, cdResult.kind === "resolved" ? cdResult.targets : undefined);
   }
 
   return { kind: "allow" };

@@ -156,6 +156,12 @@ describe("nestedDenyPaths (srt's own match mapping)", () => {
     writeFileSync(join(root, "pkg", ".mcp.json"), "{}\n");
     expect(nestedDenyPaths(root, ["pkg/.mcp.json"])).toEqual([join(root, "pkg", ".mcp.json")]);
   });
+
+  test("B7: a glob-named match resolving to a plain target is still dropped by the lexical filter", () => {
+    mkdirSync(join(root, "plain"), { recursive: true });
+    symlinkSync(join(root, "plain"), join(root, "we*ird"));
+    expect(nestedDenyPaths(root, ["we*ird/.mcp.json"])).toEqual([]);
+  });
 });
 
 describe("listNestedMandatoryDenies", () => {

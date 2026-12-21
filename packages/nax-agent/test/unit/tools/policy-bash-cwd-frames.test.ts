@@ -125,6 +125,51 @@ describe("gated Bash tracks wrapped, pushd and keyword-prefixed directory change
     const verdict = check(policyFor(), "cd a && 'command' cd .. && cat ../secret.txt");
     expect(verdict.allowed).toBe(false);
   });
+
+  test("B3: nested wrapper chains resolve to the wrapped cd", () => {
+    for (const command of [
+      "cd a && command builtin cd .. && cat ../secret.txt",
+      "cd a && builtin command cd .. && cat ../secret.txt",
+      "cd a && command command cd .. && cat ../secret.txt",
+      "cd a && builtin builtin cd .. && cat ../secret.txt",
+    ]) {
+      expect(check(policyFor(), command).allowed).toBe(false);
+    }
+  });
+
+  test("B3: nested wrappers around an in-root cd keep it allowed", () => {
+    writeFileSync(join(root, "a", "inner.txt"), "x");
+    expect(check(policyFor(), "command builtin cd a && cat inner.txt").allowed).toBe(true);
+    expect(check(policyFor(), "builtin command cd a && cat inner.txt").allowed).toBe(true);
+  });
+
+  test("B3: an unsupported option at a nested wrapper is refused as escalatable", () => {
+    const verdict = check(policyFor(), "cd a && builtin command -p cd .. && cat ../secret.txt");
+    expect(verdict.allowed).toBe(false);
+    if (!verdict.allowed) {
+      expect(verdict.breach).toBe(false);
+      expect(verdict.escalatable).toBe(true);
+    }
+  });
+
+  test("B4: a skipped conditional branch's cd does not discard the actual cwd", () => {
+    // `if false` skips the branch: the shell stays in the root, so
+    // `../secret.txt` is outside the root.
+    const verdict = check(policyFor(), "if false; then cd a && echo done; fi; cat ../secret.txt");
+    expect(verdict.allowed).toBe(false);
+  });
+
+  test("B4: a successful wrapped cd before || leaves the post-|| cwd reachable", () => {
+    mkdirSync(join(root, "a", "a"));
+    const verdict = check(policyFor(), "cd a && pushd a && builtin cd .. || echo fail; cat ../../secret.txt");
+    expect(verdict.allowed).toBe(false);
+  });
+
+  test("B4: a cd under && still resolves a relative path from the target frame", () => {
+    // The success path of `&&` runs in the target directory; `../secret.txt`
+    // resolves inside the root there, and the failure path never reaches cat.
+    expect(check(policyFor(), "cd a && cat ../secret.txt").allowed).toBe(true);
+  });
 });
 
 describe("unmodelled directory-stack forms take the Category A deny", () => {
@@ -165,6 +210,48 @@ describe("cdTargetsFor resolves the command head before reading a directory targ
   test("AC-13: `command -p cd a` is unmodelled", () => {
     const result = cdTargetsFor(bashSegment("command", "-p", "cd", "a"), [root], joinAgainstFrame);
     expect(result.kind).toBe("unmodelled");
+  });
+
+  test("B3: cdTargetsFor resolves nested wrappers to the wrapped cd", () => {
+    for (const words of [
+      ["command", "builtin", "cd", "a"],
+      ["builtin", "command", "cd", "a"],
+      ["command", "command", "cd", "a"],
+    ]) {
+      expect(cdTargetsFor(bashSegment(...words), [root], joinAgainstFrame)).toEqual({
+        kind: "resolved",
+        targets: [join(root, "a")],
+      });
+    }
+  });
+
+  test("B3: cdTargetsFor refuses a nested wrapper option as unmodelled", () => {
+    expect(cdTargetsFor(bashSegment("builtin", "command", "-p", "cd", "a"), [root], joinAgainstFrame)).toEqual({
+      kind: "unmodelled",
+      text: "-p",
+    });
+  });
+
+  test("B2: a definitive later read or flag denial beats the unmodelled cd refusal in escalate mode", () => {
+    const policy = policyFor({ bashApproval: "escalate" });
+    const read = check(policy, "pushd +1 && cat ../secret.txt");
+    expect(read.allowed).toBe(false);
+    if (!read.allowed) {
+      expect(read.outcome).toBe("denied");
+      expect(read.breach).toBe(true);
+    }
+    const flag = check(policy, "command -p cd a && npm i -g left-pad");
+    expect(flag.allowed).toBe(false);
+    if (!flag.allowed) {
+      expect(flag.outcome).toBe("denied");
+      expect(flag.reason).toContain("flag -g is not permitted");
+    }
+  });
+
+  test("B2: an unmodelled cd with no definitive later violation still escalates", () => {
+    const verdict = check(policyFor({ bashApproval: "escalate" }), "pushd +1 && cat x.txt");
+    expect(verdict.allowed).toBe(false);
+    if (!verdict.allowed) expect(verdict.outcome).toBe("ask");
   });
 
   test("F1: a quoted keyword token is not shell syntax", () => {

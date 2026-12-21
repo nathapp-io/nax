@@ -59,6 +59,22 @@ describe("normalizeExec — positional path candidates are containment-checked",
     expect(result).toHaveProperty("error");
     expect(errorOf(result)).toContain('"file:~/x"');
   });
+
+  test("pip install --requirement=file:///outside/x is denied, naming the whole token", () => {
+    const result = normalizeExec({
+      ...base,
+      argv: ["pip", "install", "--requirement=file:///outside/x"],
+      target: "package",
+    });
+    expect(result).toHaveProperty("error");
+    expect(errorOf(result)).toContain('"--requirement=file:///outside/x"');
+  });
+
+  test("pip install -rfile:///outside/x is denied, naming the whole token", () => {
+    const result = normalizeExec({ ...base, argv: ["pip", "install", "-rfile:///outside/x"], target: "package" });
+    expect(result).toHaveProperty("error");
+    expect(errorOf(result)).toContain('"-rfile:///outside/x"');
+  });
 });
 
 describe("normalizeExec — in-root candidates still normalize", () => {

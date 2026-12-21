@@ -81,7 +81,7 @@ export async function pinnedDirectoryWorker(
   const lines = io.createInterface({ input: io.input });
   for await (const line of lines) {
     try {
-      const { op, args } = JSON.parse(line) as { op: string; args: [string, string, number] };
+      const { op, args } = JSON.parse(line) as { op: string; args: [string, string, number, string] };
       let value: unknown;
       switch (op) {
         case "entries":
@@ -121,6 +121,37 @@ export async function pinnedDirectoryWorker(
         case "stage":
           await fs.mkdir(args[0], { mode: Number(args[1]) });
           break;
+        case "mkdir":
+          await fs.mkdir(args[0], { mode: Number(args[1]) });
+          break;
+        case "enter": {
+          // Open the directory without following a link at its name, then
+          // chdir and prove the process landed on that same inode. A swap
+          // between open and chdir therefore fails closed; once cwd is the
+          // verified inode, later relative operations stay bound to it.
+          const handle = await fs.open(args[0], Number(args[1]), 0o700);
+          try {
+            const expected = identity(await handle.stat());
+            process.chdir(args[0]);
+            const actual = identity(await fs.stat("."));
+            if (expected.dev !== actual.dev || expected.ino !== actual.ino) {
+              throw new Error("Pinned directory identity changed while entering it"); // nax-lint-allow: plain-error — isolated wire protocol, reconstructed as NaxError by caller
+            }
+            value = actual;
+          } finally {
+            await handle.close();
+          }
+          break;
+        }
+        case "writeEntry": {
+          const handle = await fs.open(args[0], Number(args[1]), Number(args[2]));
+          try {
+            await handle.writeFile(Buffer.from(args[3], "base64"));
+          } finally {
+            await handle.close();
+          }
+          break;
+        }
         case "close": {
           await fileAt(args[0]).close();
           files.delete(Number(args[0]));

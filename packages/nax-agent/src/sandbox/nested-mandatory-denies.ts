@@ -24,6 +24,7 @@ import { errorMessage } from "#src/infra/errors";
 import { getSafeLogger } from "#src/infra/index";
 import { runArgv } from "#src/internal/argv-exec";
 import { realOrRaw } from "#src/internal/realpath";
+import { SANDBOX_GLOB_CHARS } from "../config/schemas-sandbox.ts";
 import { SRT_MANDATORY_DENY_DIRS, SRT_MANDATORY_DENY_FILES } from "./defaults.ts";
 import { isLiteralPath } from "./literal-path.ts";
 
@@ -99,7 +100,7 @@ export function nestedDenyPaths(root: string, matches: readonly string[]): strin
       }
       break;
     }
-    if (insideRoot(root, denied) && isLiteralPath(denied)) out.add(denied);
+    if (insideRoot(root, denied) && !SANDBOX_GLOB_CHARS.test(denied) && isLiteralPath(denied)) out.add(denied);
   }
   return [...out];
 }

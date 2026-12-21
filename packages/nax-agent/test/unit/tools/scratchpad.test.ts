@@ -29,6 +29,7 @@ import type { CodingTool, ToolRunContext } from "@nathapp/nax-agent";
 import {
   _resetBuiltinsForTest,
   _resetRegistryForTest,
+  _scratchpadWriteDeps,
   compileToolPolicy,
   createCodingToolRuntime,
   DEFAULT_TOOL_MAX_BYTES,
@@ -184,6 +185,52 @@ describe("ScratchpadWrite pins its directory across policy validation", () => {
 
     expect(result.isError).toBe(true);
     expect(existsSync(join(redirected, "late.md"))).toBe(false);
+  });
+
+  test("B6: a scratchpad swapped for an outside symlink at the effect boundary cannot redirect the write", async () => {
+    const scratchpad = join(root, SCRATCHPAD_DIR);
+    const redirected = join(root, "redirected-at-effect");
+    mkdirSync(scratchpad, { recursive: true });
+    mkdirSync(redirected);
+    const original = _scratchpadWriteDeps.beforeEffect;
+    let swapped = false;
+    _scratchpadWriteDeps.beforeEffect = async () => {
+      renameSync(scratchpad, join(root, "scratchpad-before-effect"));
+      symlinkSync(redirected, scratchpad);
+      swapped = true;
+    };
+    try {
+      await scratchpadWriteTool.run({ path: "late.md", content: "unsafe" }, ctx(join(scratchpad, "late.md")));
+      expect(swapped).toBe(true);
+      expect(existsSync(join(redirected, "late.md"))).toBe(false);
+      // The write landed in the directory the pin bound, never the replacement.
+      expect(readFileSync(join(root, "scratchpad-before-effect", "late.md"), "utf8")).toBe("unsafe");
+    } finally {
+      _scratchpadWriteDeps.beforeEffect = original;
+    }
+  });
+
+  test("B6: an intermediate directory swapped for an outside symlink at the effect boundary cannot redirect the write", async () => {
+    const scratchpad = join(root, SCRATCHPAD_DIR);
+    const intermediate = join(scratchpad, "notes");
+    const redirected = join(root, "redirected-intermediate");
+    mkdirSync(intermediate, { recursive: true });
+    mkdirSync(redirected);
+    const original = _scratchpadWriteDeps.beforeEffect;
+    let swapped = false;
+    _scratchpadWriteDeps.beforeEffect = async () => {
+      renameSync(intermediate, join(scratchpad, "notes-before-effect"));
+      symlinkSync(redirected, intermediate);
+      swapped = true;
+    };
+    try {
+      await scratchpadWriteTool.run({ path: "notes/late.md", content: "unsafe" }, ctx(join(intermediate, "late.md")));
+      expect(swapped).toBe(true);
+      expect(existsSync(join(redirected, "late.md"))).toBe(false);
+      expect(readFileSync(join(scratchpad, "notes-before-effect", "late.md"), "utf8")).toBe("unsafe");
+    } finally {
+      _scratchpadWriteDeps.beforeEffect = original;
+    }
   });
 });
 

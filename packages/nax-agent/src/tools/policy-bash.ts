@@ -29,7 +29,7 @@
 import type { BashSegment, BashToken } from "#src/permissions/index";
 import { lexBashCommand } from "#src/permissions/index";
 import { type CanonicalResult, canonicalSegments } from "./bash-canonical.ts";
-import { cdTargetsFor, nextWorkingDirectories } from "./bash-cwd.ts";
+import { cdTargetsFor, createWorkingDirectoryTracker } from "./bash-cwd.ts";
 import { deniedFlag } from "./exec-guard.ts";
 import { hasManagerWord } from "./manager-words.ts";
 import type { NaxDirIndex } from "./nax-dirs.ts";
@@ -400,6 +400,28 @@ function ruleSegments(
   return { kind: "ok", segments: views };
 }
 
+/**
+ * Runs the per-segment payload checks in order, carrying reachable cwd frames.
+ * A Category A refusal (an unmodelled directory change) is deferred while
+ * later segments are still checked: an affirmative payload violation anywhere
+ * in the command -- an out-of-root read, a denied flag -- is a definitive
+ * denial and must win over escalation (ADR-030). Only the first Category A
+ * refusal is kept so the reason stays the earliest one.
+ */
+function payloadRefusal(args: BashCheckArgs, segments: readonly BashSegment[]): BashCheck | undefined {
+  const tracker = createWorkingDirectoryTracker(args.initialPath);
+  let deferredCategoryA: BashCheck | undefined;
+  for (const segment of segments) {
+    const result = checkPayload(args, segment, tracker.frames);
+    if (result.refusal !== undefined) {
+      if (result.refusal.kind !== "deny" || !result.refusal.escalatable) return result.refusal;
+      deferredCategoryA ??= result.refusal;
+    }
+    tracker.advance(segment, result.cdTargets);
+  }
+  return deferredCategoryA;
+}
+
 export function checkBashCommand(args: BashCheckArgs): BashCheck {
   const { command, tool } = args;
   const invalid = invalidCommandDenial(command);
@@ -426,12 +448,8 @@ export function checkBashCommand(args: BashCheckArgs): BashCheck {
   const denied = matchingDenial(args, matchingSegments);
   if (denied !== undefined) return denied;
 
-  let cwd: readonly string[] = [args.initialPath];
-  for (const segment of segments) {
-    const result = checkPayload(args, segment, cwd);
-    if (result.refusal !== undefined) return result.refusal;
-    cwd = nextWorkingDirectories(segment, cwd, result.cdTargets);
-  }
+  const payload = payloadRefusal(args, segments);
+  if (payload !== undefined) return payload;
 
   const lexical = lexicalDenial(lexed);
   if (lexical !== undefined) return lexical;

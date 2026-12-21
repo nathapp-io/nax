@@ -24,11 +24,17 @@
  */
 const PATH_SPECIFIER_SCHEMES: readonly string[] = ["git+file:", "file:", "link:", "portal:"];
 
-export function installPathCandidate(token: string): string | undefined {
-  const lowered = token.toLowerCase();
+/** Strip a supported path-specifier scheme prefix, case-insensitively. */
+function stripPathScheme(value: string): string {
+  const lowered = value.toLowerCase();
   for (const scheme of PATH_SPECIFIER_SCHEMES) {
-    if (lowered.startsWith(scheme)) return token.slice(scheme.length);
+    if (lowered.startsWith(scheme)) return value.slice(scheme.length);
   }
+  return value;
+}
+
+/** The value a token carries after its flag prefix, or the token itself when unflagged. */
+function flagValue(token: string): string | undefined {
   if (token.startsWith("--")) {
     const equals = token.indexOf("=");
     return equals === -1 ? undefined : token.slice(equals + 1);
@@ -37,4 +43,9 @@ export function installPathCandidate(token: string): string | undefined {
     return token.length > 2 ? token.slice(2) : undefined;
   }
   return token;
+}
+
+export function installPathCandidate(token: string): string | undefined {
+  const value = flagValue(token);
+  return value === undefined ? undefined : stripPathScheme(value);
 }

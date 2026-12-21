@@ -40,6 +40,16 @@ describe("installPathCandidate", () => {
     expect(installPathCandidate("git+file:///etc/x")).toBe("///etc/x");
   });
 
+  test("applies scheme normalization to a long flag's attached value", () => {
+    expect(installPathCandidate("--requirement=file:///outside/x")).toBe("///outside/x");
+    expect(installPathCandidate("--requirement=FILE:../x")).toBe("../x");
+  });
+
+  test("applies scheme normalization to a short flag's attached value", () => {
+    expect(installPathCandidate("-rfile:///outside/x")).toBe("///outside/x");
+    expect(installPathCandidate("-rfile:../x")).toBe("../x");
+  });
+
   test("matches specifier schemes case-insensitively", () => {
     expect(installPathCandidate("FILE:../x")).toBe("../x");
     expect(installPathCandidate("Link:../y")).toBe("../y");
