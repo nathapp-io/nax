@@ -3,12 +3,12 @@
   "feature": "mcp-and-untrusted-input-hardening",
   "branchName": "feat/mcp-and-untrusted-input-hardening",
   "createdAt": "2026-12-21T15:20:23.312Z",
-  "updatedAt": "2026-12-21T15:20:23.312Z",
+  "updatedAt": "2026-12-21T16:16:23.271Z",
   "userStories": [
     {
       "id": "US-001",
       "title": "htmlToText converts a hostile page in linear time",
-      "description": "**Goal** \u2014 Fix H1 by making tag-end search, title/pre extraction and href lookup linear without changing the htmlToText contract or established output.\n\n**Motivation** \u2014 The walk is synchronous, so the fetch deadline and abort signal cannot fire, and the default `maxBytes` is 200,000.\n\n**Approach** \u2014 Target: same signature and same output for every input the existing tests cover; the tag-end search, the title/pre extraction and the `href` attribute lookup do total work linear in the input length (the attribute lookup, for example, as a hand-written name scan or a pattern that cannot restart inside a name run). (Nested-anchor output assembly in `closeAnchor`, `:470-475`, stays as it is; it is about 650 ms at the 200 KB cap and is out of scope.)\n\nH1 (non-normative): a correct linear approach memoises the tag-end search by `(position, quote state)`. For one input string, `end(p, q)` (the index of the closing `>` when scanning from `p` in quote state `q`, or none) depends only on the suffix, so a table of the three quote states (`\"\"`, `'`, `\"`) filled lazily or right-to-left makes every `readTag` call on that string O(1) amortised. Each walk (`dropRawText`, `dropPaired`, `dropLoneTags`, `renderInto`) works on its own string, so the table is per string. A capped scan length is not acceptable: a legitimate tag with a 100 KB `src=\"data:...\"` attribute must still be read as a tag. The `TITLE_ELEMENT` and `PRE_ELEMENT` searches are replaced by a walk that finds each closing tag at most once.\n\n**Scope** \u2014 In: packages/nax-agent/src/web/html-text.ts and hostile-input regression cases in test/unit/web/html-text-linear.test.ts, retaining html-text.test.ts output anchors. Out: MCP locks/reconnect (US-002/US-004), fetch protocol changes, nested-anchor assembly, changed well-formed-page output or new element handling.\n\n**Interface** \u2014 `htmlToText(html: string, baseUrl: string): HtmlText` (signature unchanged). Test the synchronous call's elapsed time and output, using the exact lengths and 2000 ms limits below; do not substitute abort/deadline behavior for bounded conversion.",
+      "description": "**Goal** — Fix H1 by making tag-end search, title/pre extraction and href lookup linear without changing the htmlToText contract or established output.\n\n**Motivation** — The walk is synchronous, so the fetch deadline and abort signal cannot fire, and the default `maxBytes` is 200,000.\n\n**Approach** — Target: same signature and same output for every input the existing tests cover; the tag-end search, the title/pre extraction and the `href` attribute lookup do total work linear in the input length (the attribute lookup, for example, as a hand-written name scan or a pattern that cannot restart inside a name run). (Nested-anchor output assembly in `closeAnchor`, `:470-475`, stays as it is; it is about 650 ms at the 200 KB cap and is out of scope.)\n\nH1 (non-normative): a correct linear approach memoises the tag-end search by `(position, quote state)`. For one input string, `end(p, q)` (the index of the closing `>` when scanning from `p` in quote state `q`, or none) depends only on the suffix, so a table of the three quote states (`\"\"`, `'`, `\"`) filled lazily or right-to-left makes every `readTag` call on that string O(1) amortised. Each walk (`dropRawText`, `dropPaired`, `dropLoneTags`, `renderInto`) works on its own string, so the table is per string. A capped scan length is not acceptable: a legitimate tag with a 100 KB `src=\"data:...\"` attribute must still be read as a tag. The `TITLE_ELEMENT` and `PRE_ELEMENT` searches are replaced by a walk that finds each closing tag at most once.\n\n**Scope** — In: packages/nax-agent/src/web/html-text.ts and hostile-input regression cases in test/unit/web/html-text-linear.test.ts, retaining html-text.test.ts output anchors. Out: MCP locks/reconnect (US-002/US-004), fetch protocol changes, nested-anchor assembly, changed well-formed-page output or new element handling.\n\n**Interface** — `htmlToText(html: string, baseUrl: string): HtmlText` (signature unchanged). Test the synchronous call's elapsed time and output, using the exact lengths and 2000 ms limits below; do not substitute abort/deadline behavior for bounded conversion.",
       "acceptanceCriteria": [
         "htmlToText(\"<a '\".repeat(50000), \"https://x.test/\") (200 KB) returns within 2000 ms.",
         "htmlToText(\"<a '\".repeat(50000), \"https://x.test/\").text contains \"<a '\" (unterminated < is kept as text).",
@@ -35,14 +35,17 @@
         "H1"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd-lite",
-        "reasoning": "A quote-aware multi-pass parser needs an amortized-linear algorithm and exact output compatibility; this is resource-exhaustion hardening rather than an authentication or access-control path. Add hostile timing/correctness regressions first and retain the existing output suite."
+        "reasoning": "A quote-aware multi-pass parser needs an amortized-linear algorithm and exact output compatibility; this is resource-exhaustion hardening rather than an authentication or access-control path. Add hostile timing/correctness regressions first and retain the existing output suite.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax-agent/src/web/html-text.ts",
@@ -53,12 +56,59 @@
         "packages/nax-agent/test/unit/web/html-text-linear.test.ts"
       ],
       "workdir": "packages/nax-agent",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.44,
+        "answers": {
+          "difficulty": 2.06,
+          "config_or_rename": 0,
+          "new_subsystem": 0.02,
+          "security_critical": 0.33,
+          "novel_algorithm": 0.24,
+          "convention_heavy": 0.02
+        },
+        "fallback": "low-confidence",
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1142,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000047964000000000004,
+        "decidedAt": "2026-12-21T15:35:20.615Z"
+      },
+      "storyGitRef": "e11a4e913272aa18b6363acaca725e1ee3b1d72a"
     },
     {
       "id": "US-002",
       "title": "The MCP lock pins tool descriptions and server instructions",
-      "description": "**Goal** \u2014 Fix M8 in nax-agent by introducing lock version 2 and admitting server-authored tool descriptions and instructions only under their approved pins.\n\n**Motivation** \u2014 A locked server can later return the same schema with a changed `description`, or changed `initialize` instructions (`provider.ts:94-98`), carrying prompt-injection text; both reach the model without the re-lock gate firing.\n\n**Interface** \u2014 Target: `{ readonly version: 2; readonly servers: Record<string, Record<string, string>>; readonly instructions?: Record<string, string>; readonly readOnly?: Record<string, string[]> }`, where `servers[id][tool]` is a `toolHash` and `instructions[id]` is an `instructionsHash`.\n\nNew in `lock.ts`, exported from `./mcp` (`src/mcp/index.ts`): `toolHash(tool: { readonly inputSchema: unknown; readonly description: string }): string`, the full 64-hex sha256 of the key-sorted JSON of `{ description, inputSchema }`; `instructionsHash(text: string): string`, the full 64-hex sha256 of the text; `MCP_LOCK_VERSION = 2`.\n\n`readMcpLockAt(path: string): Promise<McpLockFile | undefined>`; `parseMcpLock(raw: unknown): McpLockFile | undefined`; `applyLock(locked, discovered)`.\n\n**Approach** \u2014 `readMcpLockAt`: a parsed object whose `version` is not 2 still reads as `undefined`, and logs one `warn` on stage `mcp` naming the path and the version found, so a person upgrading sees why every tool is withheld.\n\n`parseMcpLock`: accepts only version 2; a malformed `instructions` value (not wholly `Record<string, string>`) is dropped, which reads as \"no server instructions pinned\".\n\n`applyLock`: compares `toolHash(tool)`; `WithheldTool.schemaHash` carries the `toolHash` (the pin a lock would need), and its doc comment is updated to say so. The field and the reason literals `\"absent-from-lock\"` / `\"schema-changed\"` keep their names.\n\nThe `ToolProvider.instructions(workdir)` closure built by the MCP provider: the server's text is included only when the lock pins `instructionsHash(serverText)` for that server; the operator-configured `server.instructions` text is always included. The closure reads the lock only when the pool returned non-empty server text, so a server with no instructions never consults the lock and `tools()`'s own lock read keeps its current order. A lock read that rejects inside the closure drops the server text (configured text kept), logs the same one warn per server, and is not remembered, so the next call reads again.\n\nM8: version 2 makes every version-1 lock read as \"no lock\" (`parseMcpLock` returns `undefined`), which withholds every tool, logs the version warn and the existing refresh hint `nax mcp lock`. Old nax builds read a version-2 lock as no lock as well, which also fails closed. Read-only grants are re-vouched after the re-lock: none carries over from a version-1 lock.\n\n**Scope** \u2014 In: library lock/provider behavior, ./mcp named exports, migrated lock/provider/provider-resources fixtures, public export-list assertions and regenerated api/nax-agent.api.txt via bun run api:update. Preserve provider.test.ts's two-read retry regression for pools without instructions. Out: nax writer/CLI and nax fixtures (US-003), transport recovery (US-004), renamed public schemaHash field/reason, changed legacy schemaHash, per-workdir instruction pins, outputSchema/title pins or runtime v1 migration.",
+      "description": "**Goal** — Fix M8 in nax-agent by introducing lock version 2 and admitting server-authored tool descriptions and instructions only under their approved pins.\n\n**Motivation** — A locked server can later return the same schema with a changed `description`, or changed `initialize` instructions (`provider.ts:94-98`), carrying prompt-injection text; both reach the model without the re-lock gate firing.\n\n**Interface** — Target: `{ readonly version: 2; readonly servers: Record<string, Record<string, string>>; readonly instructions?: Record<string, string>; readonly readOnly?: Record<string, string[]> }`, where `servers[id][tool]` is a `toolHash` and `instructions[id]` is an `instructionsHash`.\n\nNew in `lock.ts`, exported from `./mcp` (`src/mcp/index.ts`): `toolHash(tool: { readonly inputSchema: unknown; readonly description: string }): string`, the full 64-hex sha256 of the key-sorted JSON of `{ description, inputSchema }`; `instructionsHash(text: string): string`, the full 64-hex sha256 of the text; `MCP_LOCK_VERSION = 2`.\n\n`readMcpLockAt(path: string): Promise<McpLockFile | undefined>`; `parseMcpLock(raw: unknown): McpLockFile | undefined`; `applyLock(locked, discovered)`.\n\n**Approach** — `readMcpLockAt`: a parsed object whose `version` is not 2 still reads as `undefined`, and logs one `warn` on stage `mcp` naming the path and the version found, so a person upgrading sees why every tool is withheld.\n\n`parseMcpLock`: accepts only version 2; a malformed `instructions` value (not wholly `Record<string, string>`) is dropped, which reads as \"no server instructions pinned\".\n\n`applyLock`: compares `toolHash(tool)`; `WithheldTool.schemaHash` carries the `toolHash` (the pin a lock would need), and its doc comment is updated to say so. The field and the reason literals `\"absent-from-lock\"` / `\"schema-changed\"` keep their names.\n\nThe `ToolProvider.instructions(workdir)` closure built by the MCP provider: the server's text is included only when the lock pins `instructionsHash(serverText)` for that server; the operator-configured `server.instructions` text is always included. The closure reads the lock only when the pool returned non-empty server text, so a server with no instructions never consults the lock and `tools()`'s own lock read keeps its current order. A lock read that rejects inside the closure drops the server text (configured text kept), logs the same one warn per server, and is not remembered, so the next call reads again.\n\nM8: version 2 makes every version-1 lock read as \"no lock\" (`parseMcpLock` returns `undefined`), which withholds every tool, logs the version warn and the existing refresh hint `nax mcp lock`. Old nax builds read a version-2 lock as no lock as well, which also fails closed. Read-only grants are re-vouched after the re-lock: none carries over from a version-1 lock.\n\n**Scope** — In: library lock/provider behavior, ./mcp named exports, migrated lock/provider/provider-resources fixtures, public export-list assertions and regenerated api/nax-agent.api.txt via bun run api:update. Preserve provider.test.ts's two-read retry regression for pools without instructions. Out: nax writer/CLI and nax fixtures (US-003), transport recovery (US-004), renamed public schemaHash field/reason, changed legacy schemaHash, per-workdir instruction pins, outputSchema/title pins or runtime v1 migration.",
       "acceptanceCriteria": [
         "toolHash({ inputSchema: { type: 'object' }, description: 'a' }) returns a 64-character lowercase hexadecimal string.",
         "toolHash returns different values for two tools with equal inputSchema and different description.",
@@ -131,12 +181,57 @@
         }
       ],
       "workdir": "packages/nax-agent",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.67,
+        "answers": {
+          "difficulty": 2.67,
+          "config_or_rename": 0,
+          "new_subsystem": 0.93,
+          "security_critical": 0.99,
+          "novel_algorithm": 0.06,
+          "convention_heavy": 0.05
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1445,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.00006069000000000001,
+        "decidedAt": "2026-12-21T15:35:20.615Z"
+      }
     },
     {
       "id": "US-003",
       "title": "nax mcp lock writes a version-2 lock",
-      "description": "**Goal** \u2014 Integrate US-002's lock version 2 into nax's writer, lock command and affected fixtures.\n\n**Motivation** \u2014 A locked server can later return the same schema with a changed `description`, or changed `initialize` instructions (`provider.ts:94-98`), carrying prompt-injection text; both reach the model without the re-lock gate firing.\n\n**Approach** \u2014 The re-export list in `packages/nax/src/mcp/lock.ts:29-37`: also re-exports `toolHash`, `instructionsHash` and `MCP_LOCK_VERSION`, so `src/cli/mcp.ts` imports them through `@/mcp`.\n\n`writeMcpLockAt(path, lock)` (`packages/nax/src/mcp/lock.ts`, near `:143-161`): writes `version: 2`, `servers`, `instructions` (key-sorted, omitted when empty) and `readOnly`.\n\n`lockOneServer` and `LockContribution` (`packages/nax/src/cli/mcp.ts:104-131`): pins `toolHash(tool)`, and `instructionsHash(text)` when `pool.instructions(serverId, workdir)` returns non-empty text; `LockContribution` gains `instructions?: string`; the sign-in refusal branch carries the previous lock's `servers[serverId]` and `instructions[serverId]`. `runMcpLockCommand` assembles the `instructions` map from the contributions. `carryReadOnlyGrants` is unchanged: a previous version-1 lock reads as `undefined`, so no grant is carried from it.\n\nM8: version 2 makes every version-1 lock read as \"no lock\" (`parseMcpLock` returns `undefined`), which withholds every tool, logs the version warn and the existing refresh hint `nax mcp lock`. Old nax builds read a version-2 lock as no lock as well, which also fails closed. Read-only grants are re-vouched after the re-lock: none carries over from a version-1 lock.\n\n**Interface** \u2014 `writeMcpLockAt(path: string, lock: McpLockFile): Promise<void>`; `LockContribution` gains `instructions?: string`; consume `toolHash(tool: { readonly inputSchema: unknown; readonly description: string }): string`, `instructionsHash(text: string): string` and `MCP_LOCK_VERSION = 2` from US-002 through @/mcp.\n\n**Scope** \u2014 In: packages/nax/src/mcp/lock.ts, src/cli/mcp.ts and the nax fixture migration enumerated in analysis, including typed literal stubs and integration fixtures. Keep project-lock precedence, deterministic server/tool/readOnly serialization, pool cleanup and v2 readOnly grant carry rules. In provider-instructions.test.ts pin shared helper pool text with instructionsHash so AC-11/12/13 exact warning counts remain meaningful. Out: library parsing/provider implementation and public API snapshot (US-002), reconnect/OAuth work (US-004/US-005), automatic v1 migration, description/instruction diffs, carrying v1 readOnly grants, documentation updates or re-locking the committed .nax/mcp-lock.json.",
+      "description": "**Goal** — Integrate US-002's lock version 2 into nax's writer, lock command and affected fixtures.\n\n**Motivation** — A locked server can later return the same schema with a changed `description`, or changed `initialize` instructions (`provider.ts:94-98`), carrying prompt-injection text; both reach the model without the re-lock gate firing.\n\n**Approach** — The re-export list in `packages/nax/src/mcp/lock.ts:29-37`: also re-exports `toolHash`, `instructionsHash` and `MCP_LOCK_VERSION`, so `src/cli/mcp.ts` imports them through `@/mcp`.\n\n`writeMcpLockAt(path, lock)` (`packages/nax/src/mcp/lock.ts`, near `:143-161`): writes `version: 2`, `servers`, `instructions` (key-sorted, omitted when empty) and `readOnly`.\n\n`lockOneServer` and `LockContribution` (`packages/nax/src/cli/mcp.ts:104-131`): pins `toolHash(tool)`, and `instructionsHash(text)` when `pool.instructions(serverId, workdir)` returns non-empty text; `LockContribution` gains `instructions?: string`; the sign-in refusal branch carries the previous lock's `servers[serverId]` and `instructions[serverId]`. `runMcpLockCommand` assembles the `instructions` map from the contributions. `carryReadOnlyGrants` is unchanged: a previous version-1 lock reads as `undefined`, so no grant is carried from it.\n\nM8: version 2 makes every version-1 lock read as \"no lock\" (`parseMcpLock` returns `undefined`), which withholds every tool, logs the version warn and the existing refresh hint `nax mcp lock`. Old nax builds read a version-2 lock as no lock as well, which also fails closed. Read-only grants are re-vouched after the re-lock: none carries over from a version-1 lock.\n\n**Interface** — `writeMcpLockAt(path: string, lock: McpLockFile): Promise<void>`; `LockContribution` gains `instructions?: string`; consume `toolHash(tool: { readonly inputSchema: unknown; readonly description: string }): string`, `instructionsHash(text: string): string` and `MCP_LOCK_VERSION = 2` from US-002 through @/mcp.\n\n**Scope** — In: packages/nax/src/mcp/lock.ts, src/cli/mcp.ts and the nax fixture migration enumerated in analysis, including typed literal stubs and integration fixtures. Keep project-lock precedence, deterministic server/tool/readOnly serialization, pool cleanup and v2 readOnly grant carry rules. In provider-instructions.test.ts pin shared helper pool text with instructionsHash so AC-11/12/13 exact warning counts remain meaningful. Out: library parsing/provider implementation and public API snapshot (US-002), reconnect/OAuth work (US-004/US-005), automatic v1 migration, description/instruction diffs, carrying v1 readOnly grants, documentation updates or re-locking the committed .nax/mcp-lock.json.",
       "acceptanceCriteria": [
         "writeMcpLockAt(path, lock) writes a file whose parsed version equals 2.",
         "writeMcpLockAt with instructions: { b: 'h2', a: 'h1' } writes an instructions object whose keys are in the order a, b.",
@@ -236,12 +331,57 @@
         }
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.81,
+        "answers": {
+          "difficulty": 2.15,
+          "config_or_rename": 0.01,
+          "new_subsystem": 0.99,
+          "security_critical": 0.98,
+          "novel_algorithm": 0.03,
+          "convention_heavy": 0.05
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1353,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.00005682600000000001,
+        "decidedAt": "2026-12-21T15:35:20.615Z"
+      }
     },
     {
       "id": "US-004",
       "title": "A url MCP connection whose session is lost is reconnected",
-      "description": "**Goal** \u2014 Fix M10 by evicting lost url sessions and reconnecting within the existing budget without repeating at-most-once calls.\n\n**Motivation** \u2014 After a remote restart (the server answers HTTP 404 for an unknown session id) every later call on that `(server, workdir)` fails for the rest of the run while the dead connection stays cached.\n\n**Approach** \u2014 `callTool` in `packages/nax-agent/src/mcp/connect.ts` (catch at `:398-400`): the `McpCallError` context carries `cause: error` and, when the caught error has a numeric `status` property (the SDK's `SdkHttpError` exposes it as a getter), `status` with that number.\n\n`trackLife(client, kind)` (`connect.ts:86`): also reports an unasked close of a url (`http` or `sse`) connection, once, with the reason `\"the server connection closed\"`; a close after `close()` was called is still not reported.\n\nThe pool (`pool.ts`): `Entry` (`:117-125`) carries the open token it was created with; `call` (`:514`) treats a first-attempt rejection on a url server (`opts.servers[serverId].url !== undefined`) whose `McpCallError` context `status` is `404` as a reported close: it calls `evict` with that entry's token and reason `\"HTTP 404: session lost\"`, then follows the existing reported-close path (re-send only a replay-safe call). The token check in `evict` makes a late 404 from an already-replaced connection a no-op. `pool.ts` is at the 600-line source cap (`check:file-sizes`, empty baseline), so the per-attempt helpers (`unavailableForHop`, `rejectionResult`, `attemptOf`) and the new 404 classifier move to a new `packages/nax-agent/src/mcp/pool-attempt.ts`, and `call()` stays under the cognitive-complexity limit.\n\nM10: an HTTP 404 answer means the server no longer knows the session id (MCP streamable-HTTP transport). The SDK (`@modelcontextprotocol/client` 2.4.0) rejects such a call with an `SdkHttpError` whose `status` getter returns `404` (`dist/src-CeKsbNLO.mjs:406-421`); it does not fire `onclose` for it. `callTool` keeps that status in the `McpCallError` context, and the pool reads it from there.\n\n**Interface** \u2014 Retain `createMcpPool`'s `connectServer?: typeof connectMcpServer` injection seam, `MCP_MAX_RECONNECTS = 3` and existing `pool.call(serverId, workdir, tool, input, { replaySafety, timeoutMs, maxBytes })`; enrich McpCallError context and internal Entry only. The low-level connection returned by connectMcp exposes `connection.call(...)`; the connectServer seam returns `McpServerConnection`, whose callable method is `callTool(...)` (server-types.ts:63 and test/helpers/mcp-pool-fakes.ts:46). Stub callTool for pool tests, not a nonexistent call member, while retaining the spec's rejection and replay outcomes. In error-message assertions, <serverId> denotes the configured server id interpolated into the message.\n\n**Scope** \u2014 In: connect.ts, pool.ts, new pool-attempt.ts, new pool-url-reconnect.test.ts, reversal of connect-http.test.ts's never-onClose assertion, sse lifecycle cases, and httpServer fixture issued-session invalidation plus JSON-RPC failCalls support. Preserve stdio pool-retry coverage, error-as-data, request deadlines, redaction, PID cleanup and one replay per call. Out: lock admission (US-002), OAuth storage/auth handling (US-005), changed stdio close handling or eviction for non-404 errors on an otherwise open connection.",
+      "description": "**Goal** — Fix M10 by evicting lost url sessions and reconnecting within the existing budget without repeating at-most-once calls.\n\n**Motivation** — After a remote restart (the server answers HTTP 404 for an unknown session id) every later call on that `(server, workdir)` fails for the rest of the run while the dead connection stays cached.\n\n**Approach** — `callTool` in `packages/nax-agent/src/mcp/connect.ts` (catch at `:398-400`): the `McpCallError` context carries `cause: error` and, when the caught error has a numeric `status` property (the SDK's `SdkHttpError` exposes it as a getter), `status` with that number.\n\n`trackLife(client, kind)` (`connect.ts:86`): also reports an unasked close of a url (`http` or `sse`) connection, once, with the reason `\"the server connection closed\"`; a close after `close()` was called is still not reported.\n\nThe pool (`pool.ts`): `Entry` (`:117-125`) carries the open token it was created with; `call` (`:514`) treats a first-attempt rejection on a url server (`opts.servers[serverId].url !== undefined`) whose `McpCallError` context `status` is `404` as a reported close: it calls `evict` with that entry's token and reason `\"HTTP 404: session lost\"`, then follows the existing reported-close path (re-send only a replay-safe call). The token check in `evict` makes a late 404 from an already-replaced connection a no-op. `pool.ts` is at the 600-line source cap (`check:file-sizes`, empty baseline), so the per-attempt helpers (`unavailableForHop`, `rejectionResult`, `attemptOf`) and the new 404 classifier move to a new `packages/nax-agent/src/mcp/pool-attempt.ts`, and `call()` stays under the cognitive-complexity limit.\n\nM10: an HTTP 404 answer means the server no longer knows the session id (MCP streamable-HTTP transport). The SDK (`@modelcontextprotocol/client` 2.4.0) rejects such a call with an `SdkHttpError` whose `status` getter returns `404` (`dist/src-CeKsbNLO.mjs:406-421`); it does not fire `onclose` for it. `callTool` keeps that status in the `McpCallError` context, and the pool reads it from there.\n\n**Interface** — Retain `createMcpPool`'s `connectServer?: typeof connectMcpServer` injection seam, `MCP_MAX_RECONNECTS = 3` and existing `pool.call(serverId, workdir, tool, input, { replaySafety, timeoutMs, maxBytes })`; enrich McpCallError context and internal Entry only. The low-level connection returned by connectMcp exposes `connection.call(...)`; the connectServer seam returns `McpServerConnection`, whose callable method is `callTool(...)` (server-types.ts:63 and test/helpers/mcp-pool-fakes.ts:46). Stub callTool for pool tests, not a nonexistent call member, while retaining the spec's rejection and replay outcomes. In error-message assertions, <serverId> denotes the configured server id interpolated into the message.\n\n**Scope** — In: connect.ts, pool.ts, new pool-attempt.ts, new pool-url-reconnect.test.ts, reversal of connect-http.test.ts's never-onClose assertion, sse lifecycle cases, and httpServer fixture issued-session invalidation plus JSON-RPC failCalls support. Preserve stdio pool-retry coverage, error-as-data, request deadlines, redaction, PID cleanup and one replay per call. Out: lock admission (US-002), OAuth storage/auth handling (US-005), changed stdio close handling or eviction for non-404 errors on an otherwise open connection.",
       "acceptanceCriteria": [
         "When connectMcp connects to an httpServer() fixture that answers HTTP 404 for its issued sessions after initialize, connection.call rejects with an McpCallError whose context status equals 404.",
         "When connectMcp connects to an httpServer() fixture that answers HTTP 404 for its issued sessions after initialize, connection.call rejects with an McpCallError whose context cause is the SDK error.",
@@ -304,12 +444,57 @@
         }
       ],
       "workdir": "packages/nax-agent",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.89,
+        "answers": {
+          "difficulty": 2.1,
+          "config_or_rename": 0,
+          "new_subsystem": 0.99,
+          "security_critical": 0.07,
+          "novel_algorithm": 0.04,
+          "convention_heavy": 0.05
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1553,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000065226,
+        "decidedAt": "2026-12-21T15:35:20.615Z"
+      }
     },
     {
       "id": "US-005",
       "title": "The MCP OAuth store serialises writes and never replaces an unreadable file",
-      "description": "**Goal** \u2014 Fix M9 by serializing OAuth store mutations across processes and refusing to overwrite any store that cannot be safely read.\n\n**Motivation** \u2014 Two refreshes of different servers (one process or two) lose one rotated refresh token, and a transient read failure followed by a write replaces every other server's session.\n\n**Approach** \u2014 `writeMcpOAuthEntry`, `deleteMcpOAuthEntry` (`oauth-store.ts:91`, `:110`): each runs its read-modify-write inside `withPathFileLock(join(realOrRaw(globalConfigDir()), MCP_CREDENTIALS_FILENAME))`, creating the directory first; inside the lock the store is read from that same real path. Only a missing file reads as an empty store; a read error, unparseable JSON, a non-object document or a `version` other than 1 throws `NaxError` code `MCP_OAUTH_STORE_UNREADABLE` with context `{ stage: \"mcp\", path }`, plus `cause` for an I/O error only (a JSON parse error's message can quote the file, which holds tokens, so its context carries only the error `name`); the message names the path, says to remove the file, and quotes no file content. A delete first checks whether the store file exists and returns `false` without creating the directory or the lock file when it does not. `readMcpOAuthEntry` (`:76`) keeps reading every failure as \"no entry\" (a connect must never fail on the store).\n\n`runMcpLogoutCommand` (`packages/nax/src/cli/mcp-login.ts:144`): when `deleteMcpOAuthEntry` throws `MCP_OAUTH_STORE_UNREADABLE`, it prints that error's message with `console.error`, sets `process.exitCode = 1`, and does not throw.\n\nM9: the write path reads the store inside `withPathFileLock(<real store path>)`. Only \"no file\" reads as an empty store there; any other failure throws `MCP_OAUTH_STORE_UNREADABLE`, and nothing is written. The directory is created before the lock is taken, because the lock file lives beside the store. A lock that cannot be taken within `withPathFileLock`'s timeout rejects with that helper's own error, unchanged.\n\n**Interface** \u2014 Retain the existing writeMcpOAuthEntry(serverId, entry, opts) cancellation contract, deleteMcpOAuthEntry(serverId): Promise<boolean> and readMcpOAuthEntry(serverId, url) signatures. Use established `withPathFileLock<T>(targetPath: string, operation: () => Promise<T>, options?: PathFileLockOptions): Promise<T>` from @nathapp/nax-agent/internal unchanged. Extend the existing _oauthStoreDeps seam as necessary rather than patching globals.\n\n**Scope** \u2014 In: packages/nax/src/mcp/oauth-store.ts, logout error presentation in src/cli/mcp-login.ts, reversal of oauth-store.test.ts's corrupt-store overwrite assertion and the two new safety/logout suites. Preserve atomic 0600 replacement, 0700 directory creation, entry filtering, URL binding and pre-publication abort checks. A connect-mode refresh whose store write throws remains McpAuthRequiredError through existing refreshStoredSession handling; use existing coverage, not a new refresh-path test. Out: MCP lock format (US-002/US-003), transport reconnection (US-004), store repair/backups, pre-browser login checks, same-server refresh-token double-spend prevention or changed forgiving connect reads.",
+      "description": "**Goal** — Fix M9 by serializing OAuth store mutations across processes and refusing to overwrite any store that cannot be safely read.\n\n**Motivation** — Two refreshes of different servers (one process or two) lose one rotated refresh token, and a transient read failure followed by a write replaces every other server's session.\n\n**Approach** — `writeMcpOAuthEntry`, `deleteMcpOAuthEntry` (`oauth-store.ts:91`, `:110`): each runs its read-modify-write inside `withPathFileLock(join(realOrRaw(globalConfigDir()), MCP_CREDENTIALS_FILENAME))`, creating the directory first; inside the lock the store is read from that same real path. Only a missing file reads as an empty store; a read error, unparseable JSON, a non-object document or a `version` other than 1 throws `NaxError` code `MCP_OAUTH_STORE_UNREADABLE` with context `{ stage: \"mcp\", path }`, plus `cause` for an I/O error only (a JSON parse error's message can quote the file, which holds tokens, so its context carries only the error `name`); the message names the path, says to remove the file, and quotes no file content. A delete first checks whether the store file exists and returns `false` without creating the directory or the lock file when it does not. `readMcpOAuthEntry` (`:76`) keeps reading every failure as \"no entry\" (a connect must never fail on the store).\n\n`runMcpLogoutCommand` (`packages/nax/src/cli/mcp-login.ts:144`): when `deleteMcpOAuthEntry` throws `MCP_OAUTH_STORE_UNREADABLE`, it prints that error's message with `console.error`, sets `process.exitCode = 1`, and does not throw.\n\nM9: the write path reads the store inside `withPathFileLock(<real store path>)`. Only \"no file\" reads as an empty store there; any other failure throws `MCP_OAUTH_STORE_UNREADABLE`, and nothing is written. The directory is created before the lock is taken, because the lock file lives beside the store. A lock that cannot be taken within `withPathFileLock`'s timeout rejects with that helper's own error, unchanged.\n\n**Interface** — Retain the existing writeMcpOAuthEntry(serverId, entry, opts) cancellation contract, deleteMcpOAuthEntry(serverId): Promise<boolean> and readMcpOAuthEntry(serverId, url) signatures. Use established `withPathFileLock<T>(targetPath: string, operation: () => Promise<T>, options?: PathFileLockOptions): Promise<T>` from @nathapp/nax-agent/internal unchanged. Extend the existing _oauthStoreDeps seam as necessary rather than patching globals.\n\n**Scope** — In: packages/nax/src/mcp/oauth-store.ts, logout error presentation in src/cli/mcp-login.ts, reversal of oauth-store.test.ts's corrupt-store overwrite assertion and the two new safety/logout suites. Preserve atomic 0600 replacement, 0700 directory creation, entry filtering, URL binding and pre-publication abort checks. A connect-mode refresh whose store write throws remains McpAuthRequiredError through existing refreshStoredSession handling; use existing coverage, not a new refresh-path test. Out: MCP lock format (US-002/US-003), transport reconnection (US-004), store repair/backups, pre-browser login checks, same-server refresh-token double-spend prevention or changed forgiving connect reads.",
       "acceptanceCriteria": [
         "Two concurrent writeMcpOAuthEntry calls for servers a and b against an empty store in a temporary global config directory leave a store whose entries include both a and b.",
         "Concurrent writeMcpOAuthEntry('a', ...) and deleteMcpOAuthEntry('b') against a store holding b and c leave a store holding a and c.",
@@ -370,12 +555,57 @@
         }
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.86,
+        "answers": {
+          "difficulty": 2.1,
+          "config_or_rename": 0,
+          "new_subsystem": 0.86,
+          "security_critical": 1,
+          "novel_algorithm": 0.05,
+          "convention_heavy": 0.05
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1426,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000059892,
+        "decidedAt": "2026-12-21T15:35:20.615Z"
+      }
     },
     {
       "id": "US-006",
       "title": "The PR template is read only from a regular file inside the repository, redacted",
-      "description": "**Goal** \u2014 Fix M16 by rejecting unsafe PR/MR template candidates before reads and redacting accepted template content.\n\n**Motivation** \u2014 An agent that commits `.github/PULL_REQUEST_TEMPLATE.md` as a symlink to a file its sandbox denies makes nax (unsandboxed) publish that file in the PR body.\n\n**Approach** \u2014 `findPrTemplate(workdir, forge, deps): Promise<string | null>` (`template.ts:34`): a candidate is read only when `lstat` of the candidate path reports a regular file (not a symlink, directory, FIFO or device) and the realpath of the candidate lies inside the realpath of `workdir` (`realOrRaw` and `isInside` from `@nathapp/nax-agent/internal`, `realpath.ts:93-109`); otherwise the next candidate is tried. The returned content is passed through `redactSecrets`. The `lstat` goes through a new module-level seam `_templateDeps = { lstat }` in `template.ts`, so tests that fake `deps.readText` over in-memory paths inject it; containment uses `isInside(workdir, candidate)` unmodified (it resolves real paths itself, and is lexical for paths that do not exist).\n\nM16: the agent session is over before auto-pr runs, so the window between the regular-file check and the read is accepted (Out of Scope).\n\n**Interface** \u2014 `findPrTemplate(workdir, forge, deps): Promise<string | null>` remains unchanged; add module-level `_templateDeps = { lstat }`. Reuse `redactSecrets` from @/logger and existing realpath-aware isInside rather than a new containment implementation.\n\n**Scope** \u2014 In: packages/nax/src/forge/template.ts and template containment/redaction cases, preserving candidate priority and the existing auto-pr call path. Update test/unit/forge/template.test.ts and test/unit/plugins/builtin/auto-pr-template.test.ts so in-memory /repo and /workdir fixtures inject regular-file lstat or use real temp trees. Out: terminal output filtering (US-009), ACP directory ownership (US-007), multi-template directories, descriptor-based reads, hard-link detection or template size limits.",
+      "description": "**Goal** — Fix M16 by rejecting unsafe PR/MR template candidates before reads and redacting accepted template content.\n\n**Motivation** — An agent that commits `.github/PULL_REQUEST_TEMPLATE.md` as a symlink to a file its sandbox denies makes nax (unsandboxed) publish that file in the PR body.\n\n**Approach** — `findPrTemplate(workdir, forge, deps): Promise<string | null>` (`template.ts:34`): a candidate is read only when `lstat` of the candidate path reports a regular file (not a symlink, directory, FIFO or device) and the realpath of the candidate lies inside the realpath of `workdir` (`realOrRaw` and `isInside` from `@nathapp/nax-agent/internal`, `realpath.ts:93-109`); otherwise the next candidate is tried. The returned content is passed through `redactSecrets`. The `lstat` goes through a new module-level seam `_templateDeps = { lstat }` in `template.ts`, so tests that fake `deps.readText` over in-memory paths inject it; containment uses `isInside(workdir, candidate)` unmodified (it resolves real paths itself, and is lexical for paths that do not exist).\n\nM16: the agent session is over before auto-pr runs, so the window between the regular-file check and the read is accepted (Out of Scope).\n\n**Interface** — `findPrTemplate(workdir, forge, deps): Promise<string | null>` remains unchanged; add module-level `_templateDeps = { lstat }`. Reuse `redactSecrets` from @/logger and existing realpath-aware isInside rather than a new containment implementation.\n\n**Scope** — In: packages/nax/src/forge/template.ts and template containment/redaction cases, preserving candidate priority and the existing auto-pr call path. Update test/unit/forge/template.test.ts and test/unit/plugins/builtin/auto-pr-template.test.ts so in-memory /repo and /workdir fixtures inject regular-file lstat or use real temp trees. Out: terminal output filtering (US-009), ACP directory ownership (US-007), multi-template directories, descriptor-based reads, hard-link detection or template size limits.",
       "acceptanceCriteria": [
         "findPrTemplate(workdir, 'github', deps) with .github/PULL_REQUEST_TEMPLATE.md a regular file holding '## Summary' returns '## Summary'.",
         "findPrTemplate with .github/PULL_REQUEST_TEMPLATE.md a symlink to a regular file outside workdir holding SECRET-CONTENT returns null when no other candidate exists.",
@@ -427,12 +657,57 @@
         }
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.61,
+        "answers": {
+          "difficulty": 2.31,
+          "config_or_rename": 0,
+          "new_subsystem": 0.95,
+          "security_critical": 1,
+          "novel_algorithm": 0.04,
+          "convention_heavy": 0.05
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1113,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000046746,
+        "decidedAt": "2026-12-21T15:35:20.615Z"
+      }
     },
     {
       "id": "US-007",
       "title": "The ACP backend writes policy files only into a directory the user owns",
-      "description": "**Goal** \u2014 Fix M22 in the ACP library with a per-user default and fail-closed ownership checks before policy or shell-sandbox state writes.\n\n**Motivation** \u2014 On a multi-user Linux host another user can pre-create `/tmp/nax-agent-acp` and replace the pi wrapper script nax later executes.\n\n**Interface** \u2014 `DEFAULT_STATE_DIR`: `join(tmpdir(), `nax-agent-acp-${uid}`)` where `uid` is `process.getuid()`, or `join(tmpdir(), \"nax-agent-acp\")` on a platform without `process.getuid`.\n\n`PolicyFileDeps` / `_policyFilesDeps`: `mkdir(path, options: { readonly recursive: boolean; readonly mode: number })` (widened for the non-recursive leaf create), and also `lstat(path): Promise<{ isSymbolicLink(): boolean; isDirectory(): boolean; uid: number; mode: number }>`.\n\nNew in `policy-files.ts`: `ensureOwnedStateDir(stateDir: string): Promise<void>`.\n\n**Approach** \u2014 It creates the parent recursively, then `stateDir` non-recursively at mode `0o700` (an `EEXIST` is not an error; any other `mkdir` failure throws the backend-unavailable error naming `stateDir` without calling `lstat`), then `lstat`s `stateDir` and throws the backend-unavailable error naming `stateDir` unless it is a directory, not a symbolic link, and (where `process.getuid` exists) its `uid` equals `process.getuid()` and `(mode & 0o022) === 0`. The message says the directory can be removed or another `stateDir` passed. Checking after creation closes the window where another user creates the directory between a check and a `mkdir`.\n\n`writeStateFile`, `writeCursorPolicy` (`policy-files.ts:76`, `:88`): each calls `ensureOwnedStateDir(stateDir)` before writing; a later write failure still names the policy file path, as today. Nothing is checked on a path that writes no file.\n\n`withFloors` (`shell-sandbox.ts:69`, module-private, reached through `acpBackend` open with a shell sandbox via `backend.ts:224`, before any spawn): calls `ensureOwnedStateDir(stateDir)` in place of its own `mkdir`, outside its existing try/catch so the owner-check message reaches the caller unchanged; the `realpath` stays inside that try/catch. The `mkdir` member of `_shellSandboxDeps` is removed.\n\nM22: the owner check is on the state directory itself, after creating it (see `ensureOwnedStateDir`). Its parent may be a sticky shared directory such as `/tmp`; the sticky bit stops other users from renaming or replacing a directory they do not own, so the leaf check is enough.\n\n**Scope** \u2014 In: ACP options.ts, policy-files.ts, shell-sandbox.ts, new state-dir-owner.test.ts and existing policy/backend/sandbox test seam updates. test/helpers/policy-deps.ts gains lstat reporting an owned 0700 directory and records the parent-recursive/leaf-nonrecursive/lstat prefix; policy-files AC-11/13/14/15 gain that prefix. Replace removed _shellSandboxDeps.mkdir injections in shell-sandbox and backend-shell-sandbox tests with _policyFilesDeps.mkdir. mkdir failures now name stateDir in policy-files/backend-policy tests; rename and later write failures retain policy-file paths. Update options.test.ts default assertion per platform. Out: nax's path helper and chat call-site changes (US-008), ancestor checks, Windows owner checks or repairing a foreign pre-created leaf. Never launch a real ACP adapter in tests; use existing launch seams/fake agents.",
+      "description": "**Goal** — Fix M22 in the ACP library with a per-user default and fail-closed ownership checks before policy or shell-sandbox state writes.\n\n**Motivation** — On a multi-user Linux host another user can pre-create `/tmp/nax-agent-acp` and replace the pi wrapper script nax later executes.\n\n**Interface** — `DEFAULT_STATE_DIR`: `join(tmpdir(), `nax-agent-acp-${uid}`)` where `uid` is `process.getuid()`, or `join(tmpdir(), \"nax-agent-acp\")` on a platform without `process.getuid`.\n\n`PolicyFileDeps` / `_policyFilesDeps`: `mkdir(path, options: { readonly recursive: boolean; readonly mode: number })` (widened for the non-recursive leaf create), and also `lstat(path): Promise<{ isSymbolicLink(): boolean; isDirectory(): boolean; uid: number; mode: number }>`.\n\nNew in `policy-files.ts`: `ensureOwnedStateDir(stateDir: string): Promise<void>`.\n\n**Approach** — It creates the parent recursively, then `stateDir` non-recursively at mode `0o700` (an `EEXIST` is not an error; any other `mkdir` failure throws the backend-unavailable error naming `stateDir` without calling `lstat`), then `lstat`s `stateDir` and throws the backend-unavailable error naming `stateDir` unless it is a directory, not a symbolic link, and (where `process.getuid` exists) its `uid` equals `process.getuid()` and `(mode & 0o022) === 0`. The message says the directory can be removed or another `stateDir` passed. Checking after creation closes the window where another user creates the directory between a check and a `mkdir`.\n\n`writeStateFile`, `writeCursorPolicy` (`policy-files.ts:76`, `:88`): each calls `ensureOwnedStateDir(stateDir)` before writing; a later write failure still names the policy file path, as today. Nothing is checked on a path that writes no file.\n\n`withFloors` (`shell-sandbox.ts:69`, module-private, reached through `acpBackend` open with a shell sandbox via `backend.ts:224`, before any spawn): calls `ensureOwnedStateDir(stateDir)` in place of its own `mkdir`, outside its existing try/catch so the owner-check message reaches the caller unchanged; the `realpath` stays inside that try/catch. The `mkdir` member of `_shellSandboxDeps` is removed.\n\nM22: the owner check is on the state directory itself, after creating it (see `ensureOwnedStateDir`). Its parent may be a sticky shared directory such as `/tmp`; the sticky bit stops other users from renaming or replacing a directory they do not own, so the leaf check is enough.\n\n**Scope** — In: ACP options.ts, policy-files.ts, shell-sandbox.ts, new state-dir-owner.test.ts and existing policy/backend/sandbox test seam updates. test/helpers/policy-deps.ts gains lstat reporting an owned 0700 directory and records the parent-recursive/leaf-nonrecursive/lstat prefix; policy-files AC-11/13/14/15 gain that prefix. Replace removed _shellSandboxDeps.mkdir injections in shell-sandbox and backend-shell-sandbox tests with _policyFilesDeps.mkdir. mkdir failures now name stateDir in policy-files/backend-policy tests; rename and later write failures retain policy-file paths. Update options.test.ts default assertion per platform. Out: nax's path helper and chat call-site changes (US-008), ancestor checks, Windows owner checks or repairing a foreign pre-created leaf. Never launch a real ACP adapter in tests; use existing launch seams/fake agents.",
       "acceptanceCriteria": [
         "DEFAULT_STATE_DIR equals join(tmpdir(), `nax-agent-acp-${process.getuid()}`) on a platform where process.getuid is a function.",
         "ensureOwnedStateDir(stateDir) with stateDir not yet existing (parent a fresh temporary directory) creates it with mode 0o700.",
@@ -510,12 +785,57 @@
         }
       ],
       "workdir": "packages/nax-agent-acp",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.64,
+        "answers": {
+          "difficulty": 2.64,
+          "config_or_rename": 0,
+          "new_subsystem": 0.92,
+          "security_critical": 1,
+          "novel_algorithm": 0.05,
+          "convention_heavy": 0.05
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1478,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000062076,
+        "decidedAt": "2026-12-21T15:35:20.615Z"
+      }
     },
     {
       "id": "US-008",
       "title": "nax chat ACP sessions use nax's own ACP state directory",
-      "description": "**Goal** \u2014 Fix M22 on the nax side by routing every chat ACP backend to the same private state path as run sessions.\n\n**Motivation** \u2014 nax's chat ACP sessions pass no `stateDir` (`packages/nax/src/chat/acp/acp-session-options.ts:68`, `acp-subagent-session.ts:107`, `acp-probe.ts:16`).\n\n**Approach** \u2014 `acpStateDir()` (`packages/nax/src/agents/acp/open-context.ts:61`, module-private): moved to `packages/nax/src/config/paths/index.ts` and exported as `acpStateDir(): string` returning `join(globalConfigDir(), \"acp\")`; `open-context.ts` and the three chat ACP call sites use it. The `RESERVED_PROJECT_NAMES` comment (`config/paths/index.ts:86`) that points at `open-context.ts (acpStateDir)` is updated.\n\nUS-008 consumes the new `acpStateDir()` it creates in `@/config/paths`; its cases stub `acpBackend` at each chat call site's `_deps` and assert the options carry `stateDir: acpStateDir()`.\n\n**Interface** \u2014 `acpStateDir(): string` exported from @/config/paths, returning `join(globalConfigDir(), \"acp\")`. Existing acpSessionOptions(...), acpSubagentSessionOptions(...), probeAcpAgent(...) and backendOptions(...) interfaces stay unchanged.\n\n**Scope** \u2014 In: config/paths/index.ts, agents/acp/open-context.ts and chat/acp/acp-session-options.ts, acp-subagent-session.ts and acp-probe.ts. Update exact backend Object.keys assertions in the corresponding existing three chat test files to include stateDir; add acp-state-dir.test.ts to verify helper/call-site values and preserve run backendOptions behavior. Keep path calculation centralized and free of filesystem writes. Out: ACP library default, directory-owner validation and policy-file writes (US-007), permissions/profile/env/model changes or any dependency on US-007.",
+      "description": "**Goal** — Fix M22 on the nax side by routing every chat ACP backend to the same private state path as run sessions.\n\n**Motivation** — nax's chat ACP sessions pass no `stateDir` (`packages/nax/src/chat/acp/acp-session-options.ts:68`, `acp-subagent-session.ts:107`, `acp-probe.ts:16`).\n\n**Approach** — `acpStateDir()` (`packages/nax/src/agents/acp/open-context.ts:61`, module-private): moved to `packages/nax/src/config/paths/index.ts` and exported as `acpStateDir(): string` returning `join(globalConfigDir(), \"acp\")`; `open-context.ts` and the three chat ACP call sites use it. The `RESERVED_PROJECT_NAMES` comment (`config/paths/index.ts:86`) that points at `open-context.ts (acpStateDir)` is updated.\n\nUS-008 consumes the new `acpStateDir()` it creates in `@/config/paths`; its cases stub `acpBackend` at each chat call site's `_deps` and assert the options carry `stateDir: acpStateDir()`.\n\n**Interface** — `acpStateDir(): string` exported from @/config/paths, returning `join(globalConfigDir(), \"acp\")`. Existing acpSessionOptions(...), acpSubagentSessionOptions(...), probeAcpAgent(...) and backendOptions(...) interfaces stay unchanged.\n\n**Scope** — In: config/paths/index.ts, agents/acp/open-context.ts and chat/acp/acp-session-options.ts, acp-subagent-session.ts and acp-probe.ts. Update exact backend Object.keys assertions in the corresponding existing three chat test files to include stateDir; add acp-state-dir.test.ts to verify helper/call-site values and preserve run backendOptions behavior. Keep path calculation centralized and free of filesystem writes. Out: ACP library default, directory-owner validation and policy-file writes (US-007), permissions/profile/env/model changes or any dependency on US-007.",
       "acceptanceCriteria": [
         "acpStateDir() imported from @/config/paths returns join(globalConfigDir(), 'acp').",
         "acpSessionOptions(...) with _acpSessionDeps.acpBackend stubbed calls the stub once with options whose stateDir equals acpStateDir().",
@@ -565,12 +885,57 @@
         }
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.94,
+        "answers": {
+          "difficulty": 1.93,
+          "config_or_rename": 0.02,
+          "new_subsystem": 0.9,
+          "security_critical": 0.7,
+          "novel_algorithm": 0.02,
+          "convention_heavy": 0.08
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1079,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.00004531800000000001,
+        "decidedAt": "2026-12-21T15:35:20.615Z"
+      }
     },
     {
       "id": "US-009",
       "title": "Run-end summaries strip control sequences from interpolated text",
-      "description": "**Goal** \u2014 Fix M23 by stripping terminal controls from every named untrusted field in run-start, story-start, default metadata and run-end summary output.\n\n**Motivation** \u2014 A prompt-injected reviewer message carrying ESC/OSC sequences reaches the operator's terminal.\n\n**Approach** \u2014 `storyStartFields`, `formatRunStart`, `buildDefaultMeta` (`log-format/formatter.ts`), `formatAdvisorySummary` and `formatRunSummary` (`summary.ts`) and `formatWorkflowSummary` (`workflow-summary.ts`): every interpolated string field named in Motivation M23 passes through `stripControlChars` (imported from `@nathapp/nax-agent/internal`, as `formatter.ts` does); nax-authored literals (role names, outcome enums) are not stripped.\n\nM23 field inventory: formatAdvisorySummary reviewer issue, storyId, file and category; formatWorkflowSummary story ids in rounds/timeout lines, gate names, verdict models, publish reasons and url, flagged ids and hint; formatRunStart feature, runId and workdir; buildDefaultMeta agentName, model, status and action; storyStartFields agent, model, complexity and modelTier in verbose and compact layouts; formatRunSummary authRelogins hints. Strip untrusted values before colorization rather than stripping final composed terminal output. For assertions that forbid ESC or a color-shaped sequence anywhere in the result, use non-JSON mode with useColor: false and assert the raw formatter result, without the existing tests' plain() postprocessor; otherwise a test could erase the hostile sequence itself or confuse nax-authored chalk escapes with untrusted content.\n\n**Interface** \u2014 Reuse existing `stripControlChars(input: string): string` from @nathapp/nax-agent/internal unchanged. It removes CSI/OSC/C1 sequences and every control character except tab, newline and carriage return. Formatting entry points and options stay unchanged.\n\n**Scope** \u2014 In: packages/nax/src/log-format/formatter.ts, summary.ts and workflow-summary.ts, retaining existing benign fixture output, plus summary-control-chars.test.ts and existing formatter/workflow regression anchors. Out: MCP instruction admission (US-002), PR-template secret redaction (US-006), JSON-mode filtering, removing newline/carriage return or stripping nax-authored role names, publish outcome enums or TDD session roles.",
+      "description": "**Goal** — Fix M23 by stripping terminal controls from every named untrusted field in run-start, story-start, default metadata and run-end summary output.\n\n**Motivation** — A prompt-injected reviewer message carrying ESC/OSC sequences reaches the operator's terminal.\n\n**Approach** — `storyStartFields`, `formatRunStart`, `buildDefaultMeta` (`log-format/formatter.ts`), `formatAdvisorySummary` and `formatRunSummary` (`summary.ts`) and `formatWorkflowSummary` (`workflow-summary.ts`): every interpolated string field named in Motivation M23 passes through `stripControlChars` (imported from `@nathapp/nax-agent/internal`, as `formatter.ts` does); nax-authored literals (role names, outcome enums) are not stripped.\n\nM23 field inventory: formatAdvisorySummary reviewer issue, storyId, file and category; formatWorkflowSummary story ids in rounds/timeout lines, gate names, verdict models, publish reasons and url, flagged ids and hint; formatRunStart feature, runId and workdir; buildDefaultMeta agentName, model, status and action; storyStartFields agent, model, complexity and modelTier in verbose and compact layouts; formatRunSummary authRelogins hints. Strip untrusted values before colorization rather than stripping final composed terminal output. For assertions that forbid ESC or a color-shaped sequence anywhere in the result, use non-JSON mode with useColor: false and assert the raw formatter result, without the existing tests' plain() postprocessor; otherwise a test could erase the hostile sequence itself or confuse nax-authored chalk escapes with untrusted content.\n\n**Interface** — Reuse existing `stripControlChars(input: string): string` from @nathapp/nax-agent/internal unchanged. It removes CSI/OSC/C1 sequences and every control character except tab, newline and carriage return. Formatting entry points and options stay unchanged.\n\n**Scope** — In: packages/nax/src/log-format/formatter.ts, summary.ts and workflow-summary.ts, retaining existing benign fixture output, plus summary-control-chars.test.ts and existing formatter/workflow regression anchors. Out: MCP instruction admission (US-002), PR-template secret redaction (US-006), JSON-mode filtering, removing newline/carriage return or stripping nax-authored role names, publish outcome enums or TDD session roles.",
       "acceptanceCriteria": [
         "formatAdvisorySummary in a non-JSON mode with a finding whose issue is \"bad\\u001b]0;pwned\\u0007 text\" returns output containing 'bad text' (escape notation denotes actual control characters).",
         "formatAdvisorySummary in a non-JSON mode with a finding whose issue is \"bad\\u001b]0;pwned\\u0007 text\" returns output not containing the character \\u001b.",
@@ -617,7 +982,52 @@
         "packages/nax/test/unit/log-format/summary-control-chars.test.ts"
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.74,
+        "answers": {
+          "difficulty": 2.24,
+          "config_or_rename": 0,
+          "new_subsystem": 0.69,
+          "security_critical": 0.94,
+          "novel_algorithm": 0.02,
+          "convention_heavy": 0.08
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1155,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.00004851,
+        "decidedAt": "2026-12-21T15:35:20.615Z"
+      }
     }
   ],
   "analysis": "Existing-code security hardening, not greenfield. The feature addresses review H1 and M8/M9/M10/M16/M22/M23, and is complete when the specified hostile-input, lock-admission, persistence, reconnect, containment, ownership and terminal-output behaviors are observable without broadening scope. Navigation: codebase-memory MCP is unavailable in this session; findings below were verified by direct source reads and text searches. Line citations describe the baseline and will move during implementation.\n\nArchitecture and execution: this is a Bun workspace with independent package workdirs. docs/architecture/ARCHITECTURE.md:134 documents the package graph and :148 lists source/test size, dependency-injection and type-safety conventions. nax-agent and nax-agent-acp ship Node-compatible ESM; do not introduce Bun APIs there. nax uses @/ aliases/barrels, nax-agent and nax-agent-acp use #src/ and explicit .ts extensions on source-relative imports. Use existing _deps seams rather than globals. nax-agent-acp may import nax-agent only through its public root, not /internal; ownership checking therefore belongs locally in its policy-files.ts. nax reaches ACP only through @nathapp/nax-agent-acp/client. No changes are required in nax-ai, no dependency additions or version bumps are planned, and releases remain maintainer-initiated and lockstep. Exactly nine implementation stories retain the spec's workdirs; only US-003 depends on US-002. US-007 and US-008 are deliberately independent: the library secures its own default while nax consistently supplies its private global-config ACP directory. Test strategies use strict three-session-tdd for capability admission, OAuth credentials, remote sessions, protected-file reads and ACP state; HTML algorithm work uses three-session-tdd-lite, and output-only formatting uses tdd-simple. All regression cases must be demonstrated failing against the old behavior before they count. Run targeted bun test paths and package scripts from the relevant workdir, never bare bun test or bun run nax. Quality gates are pipeline work, not acceptance criteria. No tests were executed while drafting this PRD.\n\nUS-001 findings: packages/nax-agent/src/web/html-text.ts:147 orchestrates comment/marker removal, raw-text removal, hidden/chrome removal, title extraction, pre lifting, rendering, entity decoding and shaping. TITLE_ELEMENT/PRE_ELEMENT at :64/:67 and ATTRIBUTE at :101 are restart-prone patterns; nextTag at :250 and renderInto at :378 repeatedly call the quote-aware but suffix-rescanning readTag at :402. rawTextEnd at :211 also relies on readTag; changing only renderInto would leave the other quadratic walks. readTitle at :303 and liftPres at :320 need forward-only extraction that does not rescan unmatched openings. attributeValue at :478 scans ATTRIBUTE and must not restart inside a long name run. Use a per-input-string tag-end cache over position and three quote states, or another demonstrably linear equivalent; retain quote handling, raw-script/style semantics, comments, entity decoding, marker defenses and pre formatting. Never cap a tag's scan length: 100 KB quoted attributes remain tags. The only production caller is packages/nax-agent/src/web/fetch-page.ts:498; synchronous conversion must finish rather than depend on the fetch deadline. Existing output regression anchors live in test/unit/web/html-text.test.ts:17, including title, heading, link, dropped-content and fenced-pre output; retain all its cases and add test/unit/web/html-text-linear.test.ts. Nested-anchor closeAnchor output assembly is excluded even though it can also be nonlinear. Timing assertions use the exact 2000 ms bounds and input sizes in the spec; correctness assertions must accompany relevant performance cases.\n\nUS-002 findings: packages/nax-agent/src/mcp/lock.ts:12 currently exposes version 1. canonical at :28 already recursively key-sorts objects while preserving array order; schemaHash at :36 hashes only schema and truncates to 16 hex, so reuse canonicalization for toolHash without altering the legacy export. parseMcpLock at :71 accepts version 1, and readMcpLockAt at :84 currently swallows missing/malformed data without a version warning. applyLock at :101 compares schemaHash; WithheldTool.schemaHash and reason literals are public compatibility anchors even after the value becomes a full toolHash. McpLockFile gains optional per-server instruction pins. The public ./mcp entry is packages/nax-agent/src/mcp/index.ts:26; add only named exports there, not in the root entry, and regenerate api/nax-agent.api.txt with bun run api:update. Update the closed-world export assertions in test/unit/mcp/public.test.ts. The legacy schemaHash API remains unchanged.\n\npackages/nax-agent/src/mcp/provider.ts:82 memoizes successful lock reads and clears rejected reads. Its instructions closure at :94 currently concatenates untrusted pool text and configured text; the tools path calls instructions before its own lock read at :110/:122. Only consult the shared lock when nonempty pool instructions exist, otherwise the existing tools() error/retry/read-order contract breaks. Withheld instruction warnings are once per server per provider instance, distinct from the existing allowedTools instruction warning at :343. Keep configured {workdir}-substituted text even on failed/mismatched server pins, retry a rejected read on the next call, and do not memoize failures. test/unit/mcp/provider.test.ts:108 explicitly expects two reads after a failed first tools listing; its fake pool has no instructions method. Its instruction merge cases at :139 currently admit server text without pins and must change. Migrate library fixtures in lock.test.ts, provider.test.ts and provider-resources.test.ts to version 2/toolHash, pinning instructions only where delivered server text is expected. Use getSafeLogger for stage mcp warnings, naming version/path on unsupported-version reads and server id on instruction withholding. Version-1 and malformed locks withhold all tools, retaining the existing refresh hint.\n\nUS-003 findings and migration: packages/nax/src/mcp/lock.ts:29 re-exports the library lock contract; packages/nax/src/mcp/index.ts:3 already export-stars that local lock module, so adding the specified re-exports makes them available through @/mcp without a separate barrel mechanism. writeMcpLockAt at :140 currently deterministically sorts server/tool/readOnly keys but writes version 1 at :161. Add sorted nonempty instructions and version 2 while leaving carryReadOnlyGrants at :63 unchanged. resolveMcpLock at :125 distinguishes presence from readability: a present invalid project lock must not fall back to a more permissive global lock. packages/nax/src/cli/mcp.ts:54 reads the previous lock before listing, assembles contributions at :87, and closes the pool in finally. LockContribution at :107 and lockOneServer at :113 must add instruction pins from pool.instructions and full toolHash pins. The sign-in refusal branch at :123 currently carries old tools; extend it to carry the previous instruction pin as well, without treating sign-in refusal as an empty discovery. Version-1 parses as absent, so old manual readOnly grants cannot carry; fresh server readOnly hints still produce grants as before.\n\nUS-003 fixture blast radius is wider than the two writers: update packages/nax/test/unit/mcp/lock.test.ts (including the invalid version fixture from 2 to 3), test/unit/cli/mcp-lock.test.ts, test/unit/cli/mcp.test.ts, test/unit/mcp/provider.test.ts, test/unit/mcp/provider-instructions.test.ts, test/unit/cli/chat-resources.test.ts, test/unit/resources/mcp-merge-resolve.test.ts, test/unit/mcp/failure.test.ts, test/unit/chat/chat-mcp.test.ts, chat-mcp-prompts.test.ts, chat-mcp-resources.test.ts, test/unit/execution/lifecycle/run-setup-mcp-in-run.test.ts and test/integration/mcp/stdio-server.test.ts and global-lock.test.ts. The provider-instructions shared helper at :40 currently returns a version-1 lock at :51 and unpinned pool text; give it version-2 tool pins plus instructionsHash of its pool text so AC-11/12/13 warning-count regression anchors retain their original meaning. Typed literal stubs in chat-resources and mcp-merge-resolve must also become version 2. Upgrade path is intentionally fail closed in either direction: old builds reject v2, new builds reject v1; operators rerun nax mcp lock and re-vouch grants. Do not auto-migrate or write this repo's committed .nax/mcp-lock.json during implementation. Its manual re-lock and the three deferred documentation refreshes are outside this feature.\n\nUS-004 findings: packages/nax-agent/src/mcp/connect.ts:86 trackLife suppresses all non-stdio close reports; :399 discards SDK error context when wrapping call failures. McpCallError already accepts a context record in src/mcp/errors.ts:15, so preserve cause and read a numeric status through normal property access, including prototype getters, rather than requiring an own enumerable field. Report one unasked http/sse close while preserving explicit-close suppression and stdio behavior. packages/nax-agent/src/mcp/pool.ts is exactly 600 baseline lines. Entry at :117 lacks its open token even though openTokens and tokenized evict already exist at :261/:286. evict marks reportedClose, checks the current token synchronously before counting, records one disconnected event and reaps the old connection/pid. Persist the token in the returned Entry at :455 and classify a url-only first-attempt McpCallError status 404 before call's existing reported-close path at :531. Late/concurrent 404s must not evict replacements or spend multiple budget slots. call at :514 sends only replay-safe interrupted calls again, once; at-most-once calls retain error-as-data and reconnect only on a later call. Respect 1 + MCP_MAX_RECONNECTS total opens and preserve existing per-attempt deadlines, redaction, preconnect trust gating, PID bookkeeping and dispatch markers. Move unavailableForHop/rejectionResult/attemptOf and the new classifier into src/mcp/pool-attempt.ts to stay within source size and cognitive-complexity gates; do not export new helpers from the public package surface.\n\nUS-004 tests: existing test/unit/mcp/pool-retry.test.ts uses shared #test/helpers/mcp-pool-fakes and covers stdio and connect budgeting; leave its contract intact. Add test/unit/mcp/pool-url-reconnect.test.ts for url session loss, concurrency, budget and replay rules. test/unit/mcp/connect-http.test.ts:79 explicitly asserts an HTTP connection never reports onClose, which must be reversed to the new lifecycle contract; cover sse too. Extend test/helpers/mcp-servers.ts's httpServer fixture with issued-session invalidation and an independent JSON-RPC call-error option, so connect tests drive actual SDK HTTP status propagation, not only handcrafted errors. Existing fixture tools and in-memory transports at :124 provide reusable helpers; do not replace them with standalone servers.\n\nUS-005 findings: packages/nax/src/mcp/oauth-store.ts:43 exposes filesystem seams. readServers at :119 currently collapses read errors, parse errors and unsupported versions to an empty map; both writeMcpOAuthEntry at :91 and deleteMcpOAuthEntry at :110 read outside any lock and can lose other sessions. Separate forgiving connect reads from strict mutation reads. Lock the real directory's store path and read that identical path inside the lock, not mcpCredentialsPath's raw spelling. Create the directory before acquiring the adjacent lock, but missing-store deletion must return false without creating either directory or lock. Preserve existing atomic 0600 writes, 0700 directory creation, per-entry validation and cancellation checks (writeServers at :150 checks signal before staging and in beforePublish). withPathFileLock in packages/nax-agent/src/internal/path-file-lock.ts:27 already serializes across processes through <target>.lock, with a default five-second acquisition timeout; use it unchanged and propagate its errors unchanged. Only actual absence is an empty mutation store: EACCES and other I/O failures must not be collapsed by the seam into null. Unsupported document version, non-object JSON and malformed JSON must refuse mutation. A safe NaxError MCP_OAUTH_STORE_UNREADABLE names path and tells the operator to remove the file, has stage/path context, includes cause only for I/O failures, and uses only the JSON parse error's name rather than its potentially token-bearing message.\n\npackages/nax/src/cli/mcp-login.ts:144 logout currently has no error branch; catch only the unreadable-store code, print the message without a stack and set exitCode 1. Existing sign-in failure handling at :131 already prints errors. packages/nax/src/mcp/oauth-provider.ts:59 delegates refresh persistence to writeMcpOAuthEntry; the shared provider already maps refresh failure to McpAuthRequiredError, so retain that path without adding a new refresh test. Existing oauth-store.test.ts:96 asserts corrupt-store overwrite and must reverse to rejection/unchanged bytes; its temp NAX_GLOBAL_CONFIG_DIR setup at :20 avoids real credentials and its cancellation/mode/symlink tests remain important. Add oauth-store-write-safety.test.ts and cli/mcp-logout-unreadable.test.ts. Exercise actual concurrent operations against temporary directories; use dependency injection for EACCES and realpath redirection, restoring all deps/env/console/exitCode. Do not repair or back up corrupt files, log tokens, or claim the lock prevents same-server refresh-token double spending.\n\nUS-006 findings: packages/nax/src/forge/template.ts:25 currently reads every candidate directly through deps.readText; :34 selects GitHub/GitLab paths. Guard each candidate with _templateDeps.lstat and isInside(workdir, candidate) before readText, rejecting the candidate itself when not a regular file and rejecting ancestor-symlink escapes through realpath-aware containment. packages/nax-agent/src/internal/realpath.ts:93/:105 already provides realOrRaw/isInside, including lexical fallback for nonexistent in-memory fixture paths; use isInside unmodified. Redact returned content through @/logger's redactSecrets at this boundary so the only production caller, packages/nax/src/plugins/builtin/auto-pr/index.ts:345, receives safe text before pr-body embedding. forge/index.ts:74 already exposes findPrTemplate; no call-signature change is needed. Keep candidate priority and unsupported-forge null behavior. Existing forge/template.test.ts:5 and plugins/builtin/auto-pr-template.test.ts fake nonexistent /repo and /workdir trees, so inject regular-file lstat results or migrate those fixtures to real temp directories. Add template-containment.test.ts for both direct and ancestor symlinks, root fallback, directory/FIFO nonreads and token redaction. Accepted limitation: the agent session is closed before auto-pr, so no descriptor-based TOCTOU redesign; hard links and template size limits are excluded.\n\nUS-007 findings: packages/nax-agent-acp/src/client/options.ts:26 has one shared tmpdir default. src/client/policy-files.ts:21 defines PolicyFileDeps with recursive:true-only mkdir and no lstat; writeAtomic at :60 creates nested directories without validating stateDir. Add the boolean mkdir option and lstat seam, create the parent recursively then the leaf non-recursively at 0700, tolerate leaf EEXIST only, and verify the leaf after creation. Reject non-directory/symlink leaves; on getuid platforms reject wrong uid or mode & 0022, while accepting owned 0755/0750 directories without chmod narrowing. Ownership failure must remain backend-unavailable with stateDir path and actionable remove/use-another-stateDir guidance. mkdir failures other than EEXIST must reject before lstat. Call the helper before writeStateFile at :76 and writeCursorPolicy at :88; writePiFile delegates through writeStateFile. Later atomic-write errors must still name the policy file, not stateDir. src/client/shell-sandbox.ts:69 withFloors independently mkdir/realpaths stateDir before planning; replace only mkdir with ensureOwnedStateDir outside its catch so ownership messages survive unchanged, retain realpath in the catch, and remove mkdir from _shellSandboxDeps. Paths that produce no files perform no new check. The parent may be sticky /tmp and is not checked. New default is per uid, with legacy name on platforms without getuid; Windows has no owner check.\n\nUS-007 test changes: test/helpers/policy-deps.ts:21 currently records mkdir/writeFile/chmod/rename; add lstat returning an owned 0700 directory and record the parent/leaf/lstat prefix. Update exact operation expectations in policy-files.test.ts AC-11/13/14/15; mkdir failures now name stateDir, whereas rename/write failures after ownership checks retain policy-file paths. Adapt removed _shellSandboxDeps.mkdir injection in shell-sandbox.test.ts and backend-shell-sandbox.test.ts to _policyFilesDeps.mkdir, and adjust backend-policy.test.ts AC-25..28/34..36 error paths. options.test.ts's default-directory assertion must become platform-aware. Add state-dir-owner.test.ts with real POSIX modes/symlinks and injected foreign uid/EEXIST race scenarios. Use existing backend launch seams and fake agents, never a real ACP adapter. Ensure policy and shell-sandbox owner failures occur before tool host/process startup or writes.\n\nUS-008 findings: packages/nax/src/agents/acp/open-context.ts:61 has a private acpStateDir and backendOptions at :138 already passes it. Move the helper to src/config/paths/index.ts beside globalConfigDir at :61; update the reserved-name comment at :86 but keep the acp reservation. The three chat call sites omit stateDir: src/chat/acp/acp-session-options.ts:68, acp-subagent-session.ts:105 and acp-probe.ts:16. Import the single helper and pass its result into all three acpBackend options, preserving model/effort/env/deadline/profile behavior. No filesystem side effects belong in this path helper. Add test/unit/chat/acp/acp-state-dir.test.ts and extend exact Object.keys option assertions in acp-session-options.test.ts, acp-subagent-session.test.ts and acp-probe.test.ts to include stateDir. Existing _acpSessionDeps/_acpSubagentDeps/_acpProbeDeps permit precise no-process call-site assertions. This nax change does not depend on the library owner-check story.\n\nUS-009 findings: packages/nax/src/log-format/formatter.ts:131 interpolates feature/runId/workdir raw, storyStartFields at :167 passes complexity/modelTier/agent/model to both layouts, and buildDefaultMeta at :385 leaves agentName/model/status/action raw although reason already uses stripControlChars at :410. src/log-format/summary.ts:86 prints authRelogins raw and formatAdvisorySummary at :160/:171 prints location/story/category/issue without stripping. workflow-summary.ts:35/:42/:64 emits verdict models, timeout IDs/gate names, rounds IDs, publish reasons/url and flagged ids/hint raw. Import and reuse @nathapp/nax-agent/internal stripControlChars; strip each untrusted value before applying chalk, not the completed output, so nax-authored color codes survive. Preserve JSON.stringify behavior in summary.ts:39/:125 and benign fixture output, plus tab/newline/carriage-return behavior of the existing helper. Keep authored role names, publish outcome enums and TDD session roles untouched. Existing tests are test/unit/log-format/formatter.test.ts, run-summary.test.ts and workflow-summary.test.ts; add summary-control-chars.test.ts for ESC/CSI/OSC injections across every named field and both story layouts. No logger pipeline or model-output semantics change is intended.\n\nRisk management: lock v2 deliberately changes a published TypeScript shape and requires coordinated fixture/API updates; preserve legacy symbol names and all grant/replay authorization boundaries. Avoid adding a lock read for empty server instructions, caching rejected reads, or inadvertently changing warning-count baselines. OAuth read/modify/write must remain one transaction under the same canonical path and must never serialize secret-bearing parser errors. Reconnect token checks and replay declarations prevent duplicate non-idempotent dispatches. Filesystem checks must reject before unsafe reads/writes while preserving test seams. Timing regression tests establish the concrete caps but the implementation must also have a linear-work argument; a timeout-only workaround is insufficient. Test and source files must stay within existing size ratchets, especially the 600-line pool. Feature exclusions are copied separately below and must not be turned into implementation work.\n\nRefine-pass adversarial audit: manually enumerated all 112 explicit spec ACs (US-001: 13; US-002: 20; US-003: 11; US-004: 12; US-005: 14; US-006: 9; US-007: 16; US-008: 5; US-009: 12). Every assertion and regression qualifier is retained within its original story, with compound bullets split where useful; no spec AC was removed. All 13 failure-table rows are represented, including the previously implicit logout no-stack requirement and unsupported lock versions beyond v1. The 25 feature-level exclusions remain verbatim in outOfScope; no story-local exclusion was hoisted. All nine contextFiles lists already include every spec-recommended context file within the five-file cap, and no output appears as its own input. Binding story ids, workdirs and dependencies are unchanged (only US-003 depends on US-002). Corrected the US-004 mock vocabulary: packages/nax-agent/src/mcp/server-types.ts:63 and packages/nax-agent/test/helpers/mcp-pool-fakes.ts:46 expose callTool at the pool seam, while the lower-level connectMcp result exposes call; this is a wording correction, not a changed protocol. US-002 withholding assertions likewise refer to WithheldTool entries in the withheld array, not whole McpToolDescriptor objects: src/mcp/lock.ts:92 defines the actual result shape, and its public field/reason names remain unchanged. Added a negative-path regression for US-008: an acpBackend factory exception must propagate unchanged through acpSessionOptions, with no shared-temp fallback; the current async construction in src/chat/acp/acp-session-options.ts:68 already has this behavior. Formatter regression tests must assert raw output with useColor:false rather than run the existing formatter.test.ts:19 plain() ANSI-stripping helper, which would mask the defect. US-002, US-003, US-005 and US-007 are medium complexity because they reuse existing parsers, serializers, lock/atomic-writer helpers or a bounded mkdir/lstat pattern; their mandatory strict security strategies remain unchanged. US-001 and US-004 remain complex for the novel amortized-linear scan and concurrent token/replay lifecycle respectively. No runtime behavior was implemented and no tests or executable JSON validation were run during this PRD-only audit.",
