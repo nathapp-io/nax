@@ -311,6 +311,7 @@ export async function collectStoryMetrics(ctx: PipelineContext, storyStartTime: 
     storyId: story.id,
     complexity: routing.complexity,
     initialComplexity,
+    ...(story.routing?.tierSource !== undefined ? { tierSource: story.routing.tierSource } : {}),
     modelTier: routing.modelTier,
     modelUsed,
     agentUsed,

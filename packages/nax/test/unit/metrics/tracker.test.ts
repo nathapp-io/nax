@@ -119,6 +119,27 @@ function makeCtx(
 // AC-5: collectStoryMetrics reads initialComplexity from story.routing
 // ---------------------------------------------------------------------------
 
+describe("collectStoryMetrics - tierSource", () => {
+  test("story metrics carry tierSource from routing", async () => {
+    const routing: StoryRouting = {
+      complexity: "medium",
+      testStrategy: "test-after",
+      reasoning: "test",
+      tierSource: "classifier",
+    };
+    const ctx = makeCtx(makeStory({ routing }), { complexity: "medium" });
+    const metrics = await collectStoryMetrics(ctx, new Date().toISOString());
+    expect(metrics.tierSource).toBe("classifier");
+  });
+
+  test("absent tierSource stays absent", async () => {
+    const routing: StoryRouting = { complexity: "medium", testStrategy: "test-after", reasoning: "test" };
+    const ctx = makeCtx(makeStory({ routing }), { complexity: "medium" });
+    const metrics = await collectStoryMetrics(ctx, new Date().toISOString());
+    expect("tierSource" in metrics).toBe(false);
+  });
+});
+
 describe("collectStoryMetrics - initialComplexity field", () => {
   test("includes initialComplexity from story.routing.initialComplexity", async () => {
     const routing: StoryRouting = {

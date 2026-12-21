@@ -128,6 +128,27 @@ describe("computeBandStats - firstPassRate", () => {
 // AC-3: mismatchRate (finalTier !== mapped tier from complexity)
 // ---------------------------------------------------------------------------
 
+describe("computeBandStats - classifier-routed stories", () => {
+  const fastMapping: Record<Complexity, ModelTier> = { ...mapping, medium: "fast" };
+
+  test("classifier-routed stories are excluded from band statistics", () => {
+    const runs = [
+      makeRun([
+        makeStoryMetrics({ storyId: "US-001", finalTier: "fast" }),
+        makeStoryMetrics({ storyId: "US-002", finalTier: "balanced", tierSource: "classifier" }),
+      ]),
+    ];
+    const medium = computeBandStats(runs, fastMapping).find((b) => b.complexity === "medium");
+    expect(medium?.sampleCount).toBe(1);
+    expect(medium?.mismatchRate).toBe(0);
+  });
+
+  test("a band with only classifier-routed stories is omitted", () => {
+    const runs = [makeRun([makeStoryMetrics({ storyId: "US-001", tierSource: "classifier" })])];
+    expect(computeBandStats(runs, fastMapping)).toEqual([]);
+  });
+});
+
 describe("computeBandStats - mismatchRate", () => {
   test("AC-3: mapping simple->'fast', 3/10 finalTier='balanced' -> mismatchRate=0.3", () => {
     const stories: StoryMetrics[] = [];

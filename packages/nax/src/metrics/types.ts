@@ -139,6 +139,8 @@ export interface StoryMetrics {
   complexity: string;
   /** Initial complexity from first classification — preserved across escalations */
   initialComplexity?: string;
+  /** Set to "classifier" when the story's starting tier came from the story classifier, not the complexity map */
+  tierSource?: "classifier";
   /** Initial model tier */
   modelTier: string;
   /** Actual model used (e.g., "claude-sonnet-4.5") */
