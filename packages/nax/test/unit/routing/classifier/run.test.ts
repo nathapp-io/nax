@@ -28,7 +28,14 @@ const answered = (confidence = 0.9, a: Partial<StoryAnswers> = {}, model = "m"):
   latencyMs: 5,
 });
 
-function cfg(opts: { mode?: "off" | "shadow" | "apply"; model?: string | string[]; empty?: boolean } = {}): NaxConfig {
+function cfg(
+  opts: {
+    mode?: "off" | "shadow" | "apply";
+    model?: string | string[];
+    empty?: boolean;
+    floorFlags?: Array<"security_critical" | "novel_algorithm">;
+  } = {},
+): NaxConfig {
   const tierOrder = opts.empty
     ? []
     : [
@@ -47,6 +54,7 @@ function cfg(opts: { mode?: "off" | "shadow" | "apply"; model?: string | string[
         timeoutMs: 1000,
         minConfidence: 0.5,
         fallbackLevel: 2,
+        floorFlags: opts.floorFlags ?? ["novel_algorithm"],
         thresholds: { level2At: 1, level3At: 2 },
       },
     },
@@ -136,6 +144,22 @@ describe("classifyPendingStories", () => {
     expect(l.info.mock.calls[0]?.[2]).toMatchObject({
       model: "p/two",
       failedModels: [{ model: "p/one", error: "timeout" }],
+    });
+  });
+
+  test("routing.classifier.floorFlags decides which flags lift an easy story off level 1", async () => {
+    const prd = makePRD({ userStories: [routed()] });
+    const easySecurity = async () => answered(0.9, { difficulty: 0.3, security_critical: 0.9 });
+    const run = (floorFlags: Array<"security_critical" | "novel_algorithm">) =>
+      classifyPendingStories(prd, prd.userStories, cfg({ model: "m", floorFlags }), {
+        classify: easySecurity,
+        now: () => NOW,
+        logger: logger().log,
+      });
+    expect((await run(["novel_algorithm"])).userStories[0].classifierDecision).toMatchObject({ level: 1 });
+    expect((await run(["security_critical"])).userStories[0].classifierDecision).toMatchObject({
+      level: 2,
+      override: "floor",
     });
   });
 

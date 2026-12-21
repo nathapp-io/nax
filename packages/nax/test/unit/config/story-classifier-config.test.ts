@@ -10,8 +10,23 @@ describe("story classifier configuration", () => {
       timeoutMs: 5000,
       minConfidence: 0.5,
       fallbackLevel: 2,
+      floorFlags: ["novel_algorithm"],
       thresholds: { level2At: 1, level3At: 2 },
     });
+  });
+
+  test("floorFlags accepts the floor flags, an empty list, and rejects anything else", () => {
+    expect(StoryClassifierConfigSchema.parse({ floorFlags: [] }).floorFlags).toEqual([]);
+    const both: Array<"security_critical" | "novel_algorithm"> = ["security_critical", "novel_algorithm"];
+    expect(StoryClassifierConfigSchema.parse({ floorFlags: both }).floorFlags).toEqual(both);
+    expect(StoryClassifierConfigSchema.safeParse({ floorFlags: ["new_subsystem"] }).success).toBe(false);
+    expect(StoryClassifierConfigSchema.safeParse({ floorFlags: ["novel_algorithm", "novel_algorithm"] }).success).toBe(
+      false,
+    );
+  });
+
+  test("root default config uses the novel_algorithm floor", () => {
+    expect(DEFAULT_CONFIG.routing.classifier?.floorFlags).toEqual(["novel_algorithm"]);
   });
 
   test('mode "apply" parses', () => {

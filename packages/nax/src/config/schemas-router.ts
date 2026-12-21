@@ -31,6 +31,16 @@ export const StoryClassifierConfigSchema = z
     timeoutMs: z.number().int().positive().default(5_000),
     minConfidence: z.number().min(0).max(1).default(0.5),
     fallbackLevel: z.union([z.literal(1), z.literal(2), z.literal(3)]).default(2),
+    /**
+     * Flags that lift an otherwise level-1 story to level 2. Default novel_algorithm only; add
+     * security_critical to restore the earlier floor, or [] for no floor.
+     */
+    floorFlags: z
+      .array(z.enum(["security_critical", "novel_algorithm"]))
+      .refine((list) => new Set(list).size === list.length, {
+        message: "routing.classifier.floorFlags lists a flag twice",
+      })
+      .default(["novel_algorithm"]),
     /** Difficulty scale 0..3: at or above level2At picks level 2, at or above level3At picks level 3. */
     thresholds: z
       .object({

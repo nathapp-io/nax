@@ -65,6 +65,8 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
     "Minimum classifier confidence (0..1); below it the decision uses fallbackLevel and records a low-confidence fallback",
   "routing.classifier.fallbackLevel":
     "Level (1..3) recorded when the classifier is unavailable or not confident enough",
+  "routing.classifier.floorFlags":
+    'Classifier flags that lift an otherwise level-1 story to level 2: "novel_algorithm" (default) and/or "security_critical"; [] means no floor',
   "routing.classifier.thresholds": "Difficulty score cut points that map the classifier score to a level",
   "routing.classifier.thresholds.level2At": "Difficulty score at or above which the decision is level 2",
   "routing.classifier.thresholds.level3At": "Difficulty score at or above which the decision is level 3",

@@ -159,6 +159,7 @@ export const NaxConfigSchema = z
         timeoutMs: 5_000,
         minConfidence: 0.5,
         fallbackLevel: 2,
+        floorFlags: ["novel_algorithm"],
         thresholds: { level2At: 1, level3At: 2 },
       },
     }),

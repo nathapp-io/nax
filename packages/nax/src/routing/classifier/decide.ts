@@ -55,9 +55,20 @@ export function clampAnswers(raw: Record<string, unknown>): StoryAnswers | undef
   return { difficulty: clamp(difficulty, 0, DIFFICULTY_MAX), ...(bools as Omit<StoryAnswers, "difficulty">) };
 }
 
+/** Flags that can lift an otherwise level-1 story to level 2 (routing.classifier.floorFlags). */
+export type FloorFlag = "security_critical" | "novel_algorithm";
+
+/**
+ * Default floor: novel_algorithm only. A security_critical floor was dropped from the default after a
+ * 1,523-run offline eval: every decision model flagged 41-65% of stories security-critical and the
+ * flag did not predict fix rounds or time, so it blocked the fast tier for most stories for no gain.
+ */
+export const DEFAULT_FLOOR_FLAGS: readonly FloorFlag[] = ["novel_algorithm"];
+
 export function requiredLevel(
   a: StoryAnswers,
   t: { level2At: number; level3At: number },
+  floorFlags: readonly FloorFlag[] = DEFAULT_FLOOR_FLAGS,
 ): { level: Level; override: LevelOverride } {
   const difficulty = clamp(a.difficulty, 0, DIFFICULTY_MAX);
   let level: Level = difficulty < t.level2At ? 1 : difficulty < t.level3At ? 2 : 3;
@@ -67,7 +78,7 @@ export function requiredLevel(
     level = 1;
     override = "ceiling";
   }
-  if ((a.security_critical >= FLAG_THRESHOLD || a.novel_algorithm >= FLAG_THRESHOLD) && level === 1) {
+  if (level === 1 && floorFlags.some((flag) => a[flag] >= FLAG_THRESHOLD)) {
     level = 2;
     override = "floor";
   }

@@ -31,7 +31,7 @@ function chooseLevel(result: StoryClassification, cc: ClassifierConfig): LevelCh
   if (result.status === "unavailable") return { level: cc.fallbackLevel, fallback: result.error };
   const kept = { answers: result.answers, confidence: result.confidence };
   if (result.confidence < cc.minConfidence) return { level: cc.fallbackLevel, fallback: "low-confidence", ...kept };
-  const req = requiredLevel(result.answers, cc.thresholds);
+  const req = requiredLevel(result.answers, cc.thresholds, cc.floorFlags);
   return {
     level: req.level,
     ...(req.override ? { override: req.override } : {}),

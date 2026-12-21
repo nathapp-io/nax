@@ -22,12 +22,28 @@ describe("requiredLevel", () => {
     [a({ difficulty: 1.4 }), { level: 2, override: null }],
     [a({ difficulty: 2.6 }), { level: 3, override: null }],
     [a({ difficulty: 1.2, config_or_rename: 0.9 }), { level: 1, override: "ceiling" }],
-    [a({ difficulty: 0.3, security_critical: 0.8 }), { level: 2, override: "floor" }],
+    [a({ difficulty: 0.3, security_critical: 0.8 }), { level: 1, override: null }],
     [a({ difficulty: 0.3, config_or_rename: 0.9, novel_algorithm: 0.7 }), { level: 2, override: "floor" }],
     [a({ difficulty: 2.6, config_or_rename: 0.9 }), { level: 3, override: null }],
   ];
   test.each(cases)("%j -> %j", (answers, expected) => {
     expect(requiredLevel(answers, T)).toEqual(expected);
+  });
+
+  test("the default floor is novel_algorithm only: a security flag no longer forces level 2", () => {
+    expect(requiredLevel(a({ difficulty: 0.3, security_critical: 0.9 }), T)).toEqual({ level: 1, override: null });
+    expect(requiredLevel(a({ difficulty: 0.3, novel_algorithm: 0.9 }), T)).toEqual({ level: 2, override: "floor" });
+  });
+
+  test("floorFlags chooses which flags lift level 1 to level 2", () => {
+    const sec = a({ difficulty: 0.3, security_critical: 0.9 });
+    expect(requiredLevel(sec, T, ["security_critical"])).toEqual({ level: 2, override: "floor" });
+    expect(requiredLevel(sec, T, ["security_critical", "novel_algorithm"])).toEqual({ level: 2, override: "floor" });
+  });
+
+  test("an empty floorFlags list means no floor", () => {
+    const both = a({ difficulty: 0.3, security_critical: 0.9, novel_algorithm: 0.9 });
+    expect(requiredLevel(both, T, [])).toEqual({ level: 1, override: null });
   });
 
   test("clamps out-of-range values", () => {
