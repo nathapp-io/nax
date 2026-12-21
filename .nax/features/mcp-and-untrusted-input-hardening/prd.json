@@ -3,7 +3,7 @@
   "feature": "mcp-and-untrusted-input-hardening",
   "branchName": "feat/mcp-and-untrusted-input-hardening",
   "createdAt": "2026-12-21T15:20:23.312Z",
-  "updatedAt": "2026-12-21T17:18:32.854Z",
+  "updatedAt": "2026-12-21T17:29:20.983Z",
   "userStories": [
     {
       "id": "US-001",
@@ -540,14 +540,17 @@
         "M9"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Two runtime modules reuse the existing cross-process path lock and atomic writer, separating strict mutation reads from forgiving connect reads and adding a targeted logout catch. Canonical-path, cancellation and token-safe error behavior require strict credential-security TDD, but no new locking subsystem is needed."
+        "reasoning": "Two runtime modules reuse the existing cross-process path lock and atomic writer, separating strict mutation reads from forgiving connect reads and adding a targeted logout catch. Canonical-path, cancellation and token-safe error behavior require strict credential-security TDD, but no new locking subsystem is needed.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/mcp/oauth-store.ts",
@@ -612,7 +615,8 @@
         },
         "costUsd": 0.000059892,
         "decidedAt": "2026-12-21T15:35:20.615Z"
-      }
+      },
+      "storyGitRef": "3961d4d53ed463e4b95f7022827fcbbbe0d9e048"
     },
     {
       "id": "US-006",
