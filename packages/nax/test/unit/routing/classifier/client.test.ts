@@ -25,6 +25,22 @@ function install(opts: { result: Result; unavailable?: "unknown_model" | "provid
   return { calls, restore: () => Object.assign(_storyClassifierDeps, orig) };
 }
 
+/** Per-model fakes: each model name maps to the result its classifier returns. */
+function installByModel(results: Record<string, Result | { unavailable: "unknown_model" | "provider" }>) {
+  const created: string[] = [];
+  const orig = { ..._storyClassifierDeps };
+  _storyClassifierDeps.createClassify = (o) => {
+    created.push(o.model);
+    return async () => {
+      const r = results[o.model];
+      if (r === undefined) throw new Error(`no fake for ${o.model}`);
+      if ("unavailable" in r) return { status: "unavailable", error: r.unavailable };
+      return Object.assign(Object.create(null), r);
+    };
+  };
+  return { created, restore: () => Object.assign(_storyClassifierDeps, orig) };
+}
+
 const score = (s: number, c = 0.8) => ({ type: "score", score: s, confidence: c });
 const bool = (p: number) => ({ type: "bool", probability: p });
 const full = {
@@ -105,5 +121,51 @@ describe("createStoryClassify", () => {
     expect(h.calls.create).toBe(1);
     expect(h.calls.requests[0]).toMatchObject({ state: { story: { title: "t", description: "d" } } });
     expect(h.calls.requests[0]?.questions).toBe(STORY_QUESTIONS);
+  });
+
+  describe("model fallback list", () => {
+    test("the first model that answers wins and records which model answered", async () => {
+      const h = installByModel({
+        "p/one": { status: "answered", answers: full },
+        "p/two": { status: "answered", answers: full },
+      });
+      const out = await createStoryClassify({ model: ["p/one", "p/two"], timeoutMs: 1 })(story);
+      h.restore();
+      expect(out).toMatchObject({ status: "answered", model: "p/one" });
+      expect(h.created).toEqual(["p/one"]);
+    });
+
+    test("an unavailable model falls through to the next", async () => {
+      const h = installByModel({
+        "p/one": { unavailable: "provider" },
+        "p/two": { status: "answered", answers: full },
+      });
+      const out = await createStoryClassify({ model: ["p/one", "p/two"], timeoutMs: 1 })(story);
+      h.restore();
+      expect(out).toMatchObject({ status: "answered", model: "p/two" });
+    });
+
+    test("a timeout, an error or a malformed answer also falls through", async () => {
+      for (const first of [{ status: "aborted" }, { status: "error" }, { status: "answered", answers: {} }]) {
+        const h = installByModel({ "p/one": first, "p/two": { status: "answered", answers: full } });
+        const out = await createStoryClassify({ model: ["p/one", "p/two"], timeoutMs: 1 })(story);
+        h.restore();
+        expect(out).toMatchObject({ status: "answered", model: "p/two" });
+      }
+    });
+
+    test("when every model is unavailable the last model's error is reported", async () => {
+      const h = installByModel({ "p/one": { unavailable: "provider" }, "p/two": { status: "aborted" } });
+      const out = await createStoryClassify({ model: ["p/one", "p/two"], timeoutMs: 1 })(story);
+      h.restore();
+      expect(out).toMatchObject({ status: "unavailable", error: "timeout" });
+    });
+
+    test("a single model string still answers with that model recorded", async () => {
+      const h = installByModel({ "p/one": { status: "answered", answers: full } });
+      const out = await createStoryClassify({ model: "p/one", timeoutMs: 1 })(story);
+      h.restore();
+      expect(out).toMatchObject({ status: "answered", model: "p/one" });
+    });
   });
 });

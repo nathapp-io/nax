@@ -40,6 +40,12 @@ function chooseLevel(result: StoryClassification, cc: ClassifierConfig): LevelCh
   };
 }
 
+/** The model that answered, else the primary configured model. */
+function modelOf(result: StoryClassification, cc: ClassifierConfig): string | undefined {
+  if (result.status === "answered") return result.model;
+  return typeof cc.model === "string" ? cc.model : cc.model?.[0];
+}
+
 function decide(
   mode: ClassifierDecision["mode"],
   result: StoryClassification,
@@ -54,7 +60,7 @@ function decide(
 
   return {
     mode,
-    ...(cc.model !== undefined ? { model: cc.model } : {}),
+    ...(modelOf(result, cc) !== undefined ? { model: modelOf(result, cc) } : {}),
     level,
     complexity: levelToComplexity(level),
     ...(rung

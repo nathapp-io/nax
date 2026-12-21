@@ -22,6 +22,17 @@ describe("story classifier configuration", () => {
     expect(StoryClassifierConfigSchema.parse({ model: "provider/model" }).model).toBe("provider/model");
   });
 
+  test("model accepts an ordered fallback list", () => {
+    const list = ["openrouter/perplexity/pplx-decider-flash-v1.2", "openai/gpt-6-luna"];
+    expect(StoryClassifierConfigSchema.parse({ model: list }).model).toEqual(list);
+  });
+
+  test("an empty model list or an empty model name is rejected", () => {
+    expect(StoryClassifierConfigSchema.safeParse({ model: [] }).success).toBe(false);
+    expect(StoryClassifierConfigSchema.safeParse({ model: "" }).success).toBe(false);
+    expect(StoryClassifierConfigSchema.safeParse({ model: ["p/m", ""] }).success).toBe(false);
+  });
+
   test("minConfidence 1.5 is rejected", () => {
     expect(StoryClassifierConfigSchema.safeParse({ minConfidence: 1.5 }).success).toBe(false);
   });

@@ -59,7 +59,7 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
   "routing.classifier.mode":
     'Classifier mode: off (default, nothing runs), shadow (record a decision only), apply (not implemented yet; runs as shadow and records "shadow")',
   "routing.classifier.model":
-    'Model used to classify stories, as "provider/model". Unset means every decision falls back. Story text is sent to this model.',
+    'Model used to classify stories, as "provider/model", or an ordered fallback list tried in turn when a model gives no usable answer. Unset means every decision falls back. Story text is sent to these models.',
   "routing.classifier.timeoutMs": "Positive integer timeout for one classify call in milliseconds",
   "routing.classifier.minConfidence":
     "Minimum classifier confidence (0..1); below it the decision uses fallbackLevel and records a low-confidence fallback",

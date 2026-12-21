@@ -10,7 +10,7 @@ import { clampAnswers, type StoryAnswers } from "./decide";
 import { STORY_QUESTIONS, storyState } from "./questions";
 
 export type StoryClassification =
-  | { status: "answered"; answers: StoryAnswers; confidence: number; latencyMs: number }
+  | { status: "answered"; model: string; answers: StoryAnswers; confidence: number; latencyMs: number }
   | {
       status: "unavailable";
       error: "no-model" | "provider" | "unknown_model" | "error" | "timeout" | "malformed";
@@ -48,36 +48,70 @@ function toPlain(answers: Readonly<Record<string, ClassifyAnswer>>): {
   return { raw, confidence };
 }
 
-/** Total: the returned function never rejects. */
+type Attempt =
+  | { status: "answered"; answers: StoryAnswers; confidence: number }
+  | { status: "unavailable"; error: UnavailableError };
+
+/** One model's answer for one story; never rejects. */
+async function attempt(classify: NativeClassify, story: UserStory): Promise<Attempt> {
+  try {
+    const result: NativeOutcome = await classify({ state: storyState(story), questions: STORY_QUESTIONS });
+    if (result.status === "unavailable") return { status: "unavailable", error: result.error };
+    if (result.status === "aborted") return { status: "unavailable", error: "timeout" };
+    if (result.status === "error") return { status: "unavailable", error: "error" };
+    if (result.status !== "answered") return { status: "unavailable", error: "malformed" };
+    const { raw, confidence } = toPlain(result.answers);
+    const answers = clampAnswers(raw);
+    if (answers === undefined || confidence === undefined) return { status: "unavailable", error: "malformed" };
+    return { status: "answered", answers, confidence };
+  } catch {
+    return { status: "unavailable", error: "provider" };
+  }
+}
+
+/** The configured models in order: one "provider/model" string, or an ordered fallback list. */
+function modelList(model: string | readonly string[] | undefined): readonly string[] {
+  if (model === undefined) return [];
+  return typeof model === "string" ? [model] : model;
+}
+
+/**
+ * Total: the returned function never rejects.
+ *
+ * Models are tried in order; the next one is tried only when the previous gave no usable
+ * answer (unavailable, timeout, error or malformed). A low-confidence answer is still an
+ * answer: the caller's minConfidence rule handles it, not another model. Each model's
+ * classifier is created once, on first use.
+ */
 export function createStoryClassify(opts: {
-  model?: string;
+  model?: string | readonly string[];
   timeoutMs: number;
 }): (story: UserStory) => Promise<StoryClassification> {
-  let classify: NativeClassify | undefined;
+  const models = modelList(opts.model);
+  const classifiers = new Map<string, NativeClassify>();
+  const classifierFor = (model: string): NativeClassify => {
+    let classify = classifiers.get(model);
+    if (classify === undefined) {
+      classify = _storyClassifierDeps.createClassify({ model, timeoutMs: opts.timeoutMs });
+      classifiers.set(model, classify);
+    }
+    return classify;
+  };
 
   return async (story) => {
     const started = _storyClassifierDeps.now();
     const elapsed = () => Math.round(_storyClassifierDeps.now() - started);
-    const unavailable = (error: UnavailableError): StoryClassification => ({
-      status: "unavailable",
-      error,
-      latencyMs: elapsed(),
-    });
-    try {
-      if (opts.model === undefined) return unavailable("no-model");
-      classify ??= _storyClassifierDeps.createClassify({ model: opts.model, timeoutMs: opts.timeoutMs });
-      const pending: Promise<NativeOutcome> = classify({ state: storyState(story), questions: STORY_QUESTIONS });
-      const result = await pending;
-      if (result.status === "unavailable") return unavailable(result.error);
-      if (result.status === "aborted") return unavailable("timeout");
-      if (result.status === "error") return unavailable("error");
-      if (result.status !== "answered") return unavailable("malformed");
-      const { raw, confidence } = toPlain(result.answers);
-      const answers = clampAnswers(raw);
-      if (answers === undefined || confidence === undefined) return unavailable("malformed");
-      return { status: "answered", answers, confidence, latencyMs: elapsed() };
-    } catch {
-      return unavailable("provider");
+    let error: UnavailableError = "no-model";
+    for (const model of models) {
+      let outcome: Attempt;
+      try {
+        outcome = await attempt(classifierFor(model), story);
+      } catch {
+        outcome = { status: "unavailable", error: "provider" };
+      }
+      if (outcome.status === "answered") return { ...outcome, model, latencyMs: elapsed() };
+      error = outcome.error;
     }
+    return { status: "unavailable", error, latencyMs: elapsed() };
   };
 }
