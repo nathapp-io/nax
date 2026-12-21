@@ -112,7 +112,11 @@ export const routingStage: PipelineStage = {
     const routing = {
       ...decision,
       modelTier,
-      agent: resolveStartAgent(ctx, decision.agent, rungAgent, start, operating),
+      agent: resolveStartAgent(
+        ctx,
+        { decisionAgent: decision.agent, rungAgent },
+        { start, isEscalated: operating.isEscalated },
+      ),
     };
 
     // Write routing back to story (for escalation tracking).
@@ -123,6 +127,8 @@ export const routingStage: PipelineStage = {
     const initialAgent = ctx.story.routing?.initialAgent ?? (neverEscalated ? routing.agent : undefined);
     const initialProfileId =
       ctx.story.routing?.initialProfileId ?? (neverEscalated ? ctx.story.routing?.agentProfileId : undefined);
+    // First-write: only the story's first routing, never escalated, can start on the classifier's rung.
+    const startsOnClassifierRung = startedOnClassifierRung(ctx.story.routing, start, neverEscalated);
     const initialModelTier =
       ctx.story.routing?.initialModelTier ??
       (canSeedInitialModelTier(ctx.story.routing, neverEscalated) ? routing.modelTier : undefined);
@@ -139,7 +145,7 @@ export const routingStage: PipelineStage = {
       ...(initialAgent !== undefined && { initialAgent }),
       ...(initialProfileId !== undefined && { initialProfileId }),
       ...(initialModelTier !== undefined && { initialModelTier }),
-      ...(start !== undefined ? { tierSource: "classifier" as const } : {}),
+      ...(startsOnClassifierRung ? { tierSource: "classifier" as const } : {}),
       ...routerAuditPatch,
     };
     // Persist the classification so prd.json carries the story's routing.
@@ -234,13 +240,26 @@ export const routingStage: PipelineStage = {
  */
 function resolveStartAgent(
   ctx: PipelineContext,
-  decisionAgent: string | undefined,
-  rungAgent: string | undefined,
-  start: ClassifierStart | undefined,
-  operating: { isEscalated: boolean },
+  planned: { decisionAgent: string | undefined; rungAgent: string | undefined },
+  applied: { start: ClassifierStart | undefined; isEscalated: boolean },
 ): string | undefined {
-  if (start !== undefined && !operating.isEscalated) return start.agent ?? resolveDefaultAgent(ctx.config);
-  return ctx.story.routing?.agent ?? decisionAgent ?? rungAgent;
+  if (applied.start !== undefined && !applied.isEscalated)
+    return applied.start.agent ?? resolveDefaultAgent(ctx.config);
+  return ctx.story.routing?.agent ?? planned.decisionAgent ?? planned.rungAgent;
+}
+
+/** True only on a story's first, never-escalated routing that applied the classifier's rung. */
+function startedOnClassifierRung(
+  routing: PipelineContext["story"]["routing"],
+  start: ClassifierStart | undefined,
+  neverEscalated: boolean,
+): boolean {
+  return (
+    start !== undefined &&
+    neverEscalated &&
+    routing?.tierSource === undefined &&
+    routing?.initialModelTier === undefined
+  );
 }
 
 /** A literal-pin origin must not also acquire a derived tier during write-back. */

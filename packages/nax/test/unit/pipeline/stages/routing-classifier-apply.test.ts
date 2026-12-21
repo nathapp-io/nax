@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { assertDefined, makeNaxConfig, makeStory, makeTestContext, withWarnSpy } from "@test/helpers";
+import { resolveDefaultAgent } from "@/agents";
 import type { NaxConfig } from "@/config";
 import { _routingDeps, routingStage } from "@/pipeline/stages/routing";
 import type { PipelineContext } from "@/pipeline/types";
@@ -128,13 +129,48 @@ describe("routingStage: classifier apply", () => {
     const config = applyTestConfig();
     const story = makeStory({
       escalations: [{ fromTier: "fast", toTier: "powerful", reason: "budget", timestamp: new Date().toISOString() }],
-      routing: plannedMedium({ modelTier: "powerful", agent: "claude" }),
+      routing: plannedMedium({ modelTier: "powerful", agent: "codex" }),
       classifierDecision: makeDecision(config, { rung: { tier: "fast", agent: "claude" } }),
     });
     const ctx = await route(story, config);
 
     expect(ctx.story.routing?.modelTier).toBe("powerful");
-    expect(ctx.story.routing?.agent).toBe("claude");
+    expect(ctx.story.routing?.agent).toBe("codex");
+    expect(ctx.story.routing?.tierSource).toBeUndefined();
+  });
+
+  test("apply: a rung with no agent writes the default agent", async () => {
+    const config = applyTestConfig();
+    const story = makeStory({
+      routing: plannedMedium(),
+      classifierDecision: makeDecision(config, { rung: { tier: "balanced" } }),
+    });
+    const ctx = await route(story, config);
+
+    expect(ctx.story.routing?.agent).toBe(resolveDefaultAgent(config));
+  });
+
+  test("apply: a story first routed in shadow gets no tierSource", async () => {
+    const config = applyTestConfig();
+    const story = makeStory({
+      routing: plannedMedium({ modelTier: "fast", initialModelTier: "fast" }),
+      classifierDecision: makeDecision(config),
+    });
+    const ctx = await route(story, config);
+
+    expect(ctx.story.routing?.initialModelTier).toBe("fast");
+    expect(ctx.story.routing?.tierSource).toBeUndefined();
+  });
+
+  test("apply: an existing tierSource is kept on a later route", async () => {
+    const config = applyTestConfig();
+    const story = makeStory({
+      routing: plannedMedium({ modelTier: "balanced", initialModelTier: "balanced", tierSource: "classifier" }),
+      classifierDecision: makeDecision(config),
+    });
+    const ctx = await route(story, config);
+
+    expect(ctx.story.routing?.tierSource).toBe("classifier");
   });
 
   test("apply: the classifier rung replaces a planner profile tier", async () => {
