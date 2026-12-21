@@ -3,6 +3,7 @@ import type { AgentSession } from "@nathapp/nax-agent";
 import type { AcpBackendOptions } from "@nathapp/nax-agent-acp/client";
 import { withEnvVars } from "@test/helpers";
 import { _acpProbeDeps, ACP_PROBE_TIMEOUT_MS, probeAcpAgent } from "@/chat/acp/acp-probe";
+import { acpStateDir } from "@/config/paths";
 
 const original = { ..._acpProbeDeps };
 afterEach(() => Object.assign(_acpProbeDeps, original));
@@ -61,7 +62,9 @@ describe("probeAcpAgent", () => {
       "env",
       "inheritEnv",
       "initializeTimeoutMs",
+      "stateDir",
     ]);
+    expect(arg?.stateDir).toBe(acpStateDir());
     expect(Object.values(arg?.env ?? {}).every((value) => typeof value === "string")).toBe(true);
     expect(f.createAgentSession).toHaveBeenCalledTimes(1);
     expect(f.createAgentSession).toHaveBeenCalledWith({

@@ -10,6 +10,7 @@ import {
   isFreshFallback,
 } from "@/chat/acp/acp-session-options";
 import type { ChatAcpTools } from "@/chat/acp/acp-tools";
+import { acpStateDir } from "@/config/paths";
 import { NaxError } from "@/errors";
 import { buildChatAcpInstructions, buildMemorySection } from "@/prompts";
 
@@ -91,7 +92,9 @@ describe("acpSessionOptions", () => {
       "env",
       "inheritEnv",
       "model",
+      "stateDir",
     ]);
+    expect(arg?.stateDir).toBe(acpStateDir());
     expect(Object.values(arg?.env ?? {}).every((value) => typeof value === "string")).toBe(true);
   });
 
@@ -99,7 +102,8 @@ describe("acpSessionOptions", () => {
     await acpSessionOptions(input({ acp: { agent: "claude" } }));
     const arg = acpBackendMock.mock.calls[0]?.[0];
     expect(arg).toMatchObject({ agent: "claude", allowUnsandboxed: true, inheritEnv: false });
-    expect(Object.keys(arg ?? {}).sort()).toEqual(["agent", "allowUnsandboxed", "env", "inheritEnv"]);
+    expect(Object.keys(arg ?? {}).sort()).toEqual(["agent", "allowUnsandboxed", "env", "inheritEnv", "stateDir"]);
+    expect(arg?.stateDir).toBe(acpStateDir());
     expect(Object.values(arg?.env ?? {}).every((value) => typeof value === "string")).toBe(true);
   });
 

@@ -65,6 +65,20 @@ export function globalConfigDir(): string {
 }
 
 /**
+ * Where nax keeps the per-agent ACP rule-policy and shell-sandbox state files
+ * it hands the backend: `<globalConfigDir>/acp/<agent>/…`.
+ *
+ * The backend cannot read the global config dir for itself
+ * (SPEC-cursor-pi-acp-read-only US-004/US-005), so every nax-opened ACP
+ * session — run sessions (`backendOptions`), chat sessions, subagents and the
+ * probe — passes this path as its `stateDir` (review M22). Path calculation
+ * only; nothing here touches the filesystem.
+ */
+export function acpStateDir(): string {
+  return join(globalConfigDir(), "acp");
+}
+
+/**
  * Project names nax reserves for the directories it owns under
  * {@link globalConfigDir}.
  *
@@ -83,7 +97,7 @@ export function globalConfigDir(): string {
  * - `runs` — `src/utils/paths.ts` (`getRunsDir`)
  * - `events` — `src/utils/paths.ts` (`getEventsRootDir`)
  * - `plugins` — `src/cli/plugins.ts`
- * - `acp` — `src/agents/acp/open-context.ts` (`acpStateDir`)
+ * - `acp` — `src/config/paths/index.ts` (`acpStateDir`)
  * - `memory` — `src/memory/paths.ts` (`memoryDirs`)
  * - `hooks` — `src/cli/init.ts` (`initGlobalConfig`)
  * - `_archive` — `src/commands/migrate.ts` (the reclaim archive)

@@ -11,7 +11,6 @@
  * files are written under `<globalConfigDir>/acp` (`stateDir`;
  * SPEC-cursor-pi-acp-read-only US-005).
  */
-import { join } from "node:path";
 import {
   type BackendOpenContext,
   createFileTranscriptStore,
@@ -24,7 +23,7 @@ import {
 } from "@nathapp/nax-agent";
 import type { AcpAgentName, AcpBackendOptions, AcpProcessHooks } from "@nathapp/nax-agent-acp/client";
 import { z } from "zod";
-import { globalConfigDir } from "@/config/paths";
+import { acpStateDir } from "@/config/paths";
 import { getSafeLogger } from "@/logger";
 import { buildAcpRunEnv } from "../shared/env";
 import { type AcpProfile, acpProfileFor } from "./profile-map";
@@ -52,15 +51,6 @@ export const DEFAULT_CLOSE_DEADLINE_MS = 10_000;
 /** nax-agent-acp's option schema maxima (options.ts); nax's schema has no upper bound (D3-i). */
 const BACKEND_MAX_INITIALIZE_MS = 3_600_000;
 const BACKEND_MAX_CANCEL_GRACE_MS = 600_000;
-
-/**
- * nax's per-agent rule-policy files live outside the workdir, under the global
- * config dir the backend cannot read for itself (SPEC-cursor-pi-acp-read-only
- * US-004/US-005): `<globalConfigDir>/acp/<agent>/…`.
- */
-function acpStateDir(): string {
-  return join(globalConfigDir(), "acp");
-}
 
 /** nax's resolved rule lists, as the backend's rules; a stage that configures none forwards empty lists. */
 function rulesOf(opts: OpenSessionOpts): NonNullable<AcpBackendOptions["rules"]> {
