@@ -13,10 +13,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeFakeClock, makeSpawn, makeSpawnResult, withWarnSpy } from "@test/helpers";
+import { makeFakeClock, makeSpawn, makeSpawnResult, withTempDir, withWarnSpy } from "@test/helpers";
 import { _qualityRunnerDeps, type QualityCommandResult, runQualityCommand } from "@/quality/runner";
 import { REAP_POLL_MS } from "@/quality/runner-lifecycle";
 
@@ -234,9 +232,8 @@ describe("runQualityCommand — a real leftover child (#3184)", () => {
     // The shell must not exit until the child has installed its trap: the reap SIGTERMs at once, and a
     // child still between fork and `trap` dies on that SIGTERM, returning after one poll step (~50 ms)
     // instead of the grace period (#3199). The child creates `ready` only after the trap is set.
-    const dir = mkdtempSync(join(tmpdir(), "nax-reap-"));
-    const ready = join(dir, "ready");
-    try {
+    await withTempDir(async (dir) => {
+      const ready = join(dir, "ready");
       // An ignored signal stays ignored across exec, so the sleep ignores SIGTERM too.
       const { result, childPid } = await runLeaving(
         `(trap '' TERM; : > "${ready}"; exec sleep 300) >/dev/null 2>&1 & ` +
@@ -252,8 +249,6 @@ describe("runQualityCommand — a real leftover child (#3184)", () => {
       // The runner returns after sending SIGKILL. The OS may still report the PID
       // until the child exits and its new parent reaps it.
       await expectGone(childPid, 1_000);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   }, 20_000);
 });
