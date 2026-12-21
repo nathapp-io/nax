@@ -137,9 +137,11 @@ function formatRunStart(entry: LogEntry, c: ChalkLike, timestamp: string, _mode:
   lines.push(c.bold(c.blue(`  ${EMOJI.storyStart} NAX RUN STARTED`)));
   lines.push(c.blue("═".repeat(60)));
   lines.push(`  ${c.gray("Time:")}     ${timestamp}`);
-  lines.push(`  ${c.gray("Feature:")}  ${c.cyan(String(data.feature || "unknown"))}`);
-  lines.push(`  ${c.gray("Run ID:")}   ${c.dim(String(data.runId || "unknown"))}`);
-  lines.push(`  ${c.gray("Workdir:")}  ${c.dim(String(data.workdir || "."))}`);
+  // US-009: feature, runId and workdir are operator/agent-supplied strings — strip
+  // terminal controls before colorizing.
+  lines.push(`  ${c.gray("Feature:")}  ${c.cyan(stripControlChars(String(data.feature || "unknown")))}`);
+  lines.push(`  ${c.gray("Run ID:")}   ${c.dim(stripControlChars(String(data.runId || "unknown")))}`);
+  lines.push(`  ${c.gray("Workdir:")}  ${c.dim(stripControlChars(String(data.workdir || ".")))}`);
   lines.push(c.blue("═".repeat(60)));
   lines.push("");
 
@@ -165,12 +167,14 @@ interface StoryStartFields {
 }
 
 function storyStartFields(data: Record<string, unknown>): StoryStartFields {
+  // US-009: agent, model, complexity and modelTier are untrusted strings — strip
+  // terminal controls here so both the verbose and compact layouts render clean.
   return {
-    complexity: typeof data.complexity === "string" ? data.complexity : "unknown",
-    tier: typeof data.modelTier === "string" ? data.modelTier : "unknown",
+    complexity: typeof data.complexity === "string" ? stripControlChars(data.complexity) : "unknown",
+    tier: typeof data.modelTier === "string" ? stripControlChars(data.modelTier) : "unknown",
     attempt: typeof data.attempt === "number" ? data.attempt : 1,
-    agent: typeof data.agent === "string" ? data.agent : undefined,
-    model: typeof data.model === "string" ? data.model : undefined,
+    agent: typeof data.agent === "string" ? stripControlChars(data.agent) : undefined,
+    model: typeof data.model === "string" ? stripControlChars(data.model) : undefined,
     progress:
       typeof data.storyNumber === "number" && typeof data.storyTotal === "number"
         ? `${data.storyNumber}/${data.storyTotal}`
@@ -385,14 +389,19 @@ const CONSUMED_META_KEYS = [
 function buildDefaultMeta(data: Record<string, unknown>, mode: string, level: string): string[] {
   const meta: string[] = [];
 
-  const identity = [data.agentName, data.model].filter((v): v is string => typeof v === "string" && v.length > 0);
+  // US-009: agentName, model, status and action are untrusted strings — strip
+  // terminal controls before they reach the colorized line.
+  const identity = [data.agentName, data.model]
+    .filter((v): v is string => typeof v === "string")
+    .map((v) => stripControlChars(v))
+    .filter((v) => v.length > 0);
   if (identity.length > 0) meta.push(`${EMOJI.agent} ${identity.join("·")}`);
 
   if (typeof data.phaseIndex === "number" && typeof data.totalPhases === "number") {
     meta.push(`${data.phaseIndex}/${data.totalPhases}`);
   }
 
-  if (typeof data.status === "string") meta.push(`status: ${data.status}`);
+  if (typeof data.status === "string") meta.push(`status: ${stripControlChars(data.status)}`);
   if (typeof data.findingsCount === "number")
     meta.push(`${data.findingsCount} finding${data.findingsCount === 1 ? "" : "s"}`);
 
@@ -402,7 +411,7 @@ function buildDefaultMeta(data: Record<string, unknown>, mode: string, level: st
   if (typeof data.cost === "number" && data.cost > 0) meta.push(`${EMOJI.cost} ${formatCost(data.cost)}`);
   if (typeof data.durationMs === "number" && data.durationMs > 0)
     meta.push(`${EMOJI.duration} ${formatDuration(data.durationMs)}`);
-  if (typeof data.action === "string") meta.push(`action: ${data.action}`);
+  if (typeof data.action === "string") meta.push(`action: ${stripControlChars(data.action)}`);
   if (typeof data.reason === "string" && mode !== "quiet") meta.push(stripControlChars(data.reason));
 
   // Last, because on a failure line it is the thing being read for (nax#1853).

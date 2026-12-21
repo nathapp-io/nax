@@ -4,6 +4,7 @@
  * Pure presentation over a plain view; src/workflow builds the view from result.json.
  */
 
+import { stripControlChars } from "@nathapp/nax-agent/internal";
 import chalk from "chalk";
 import { type ChalkLike, createNoopChalk } from "./chalk-like.js";
 import { formatCost, formatDuration } from "./formatter.js";
@@ -36,7 +37,9 @@ function roleLine(r: WorkflowSummaryView["roles"][number]): string {
 function mismatchLines(view: WorkflowSummaryView, c: ChalkLike): string[] {
   if (!view.verdictMismatches?.length) return [];
   return [
-    `  ${c.gray("Inconsistent review verdicts:")} ${view.verdictMismatches.map((m) => `${m.model} ${m.count}`).join(", ")}`,
+    `  ${c.gray("Inconsistent review verdicts:")} ${view.verdictMismatches
+      .map((m) => `${stripControlChars(m.model)} ${m.count}`)
+      .join(", ")}`,
   ];
 }
 
@@ -44,7 +47,9 @@ function timeoutLines(view: WorkflowSummaryView, c: ChalkLike): string[] {
   const held = view.stories.filter((s) => s.gateTimeouts?.length);
   return held.length
     ? [
-        `  ${c.gray("Held on a gate timeout:")} ${held.map((s) => `${s.id} (${s.gateTimeouts?.join(", ")})`).join(", ")}`,
+        `  ${c.gray("Held on a gate timeout:")} ${held
+          .map((s) => `${stripControlChars(s.id)} (${s.gateTimeouts?.map((t) => stripControlChars(t)).join(", ")})`)
+          .join(", ")}`,
       ]
     : [];
 }
@@ -76,7 +81,11 @@ export function formatWorkflowSummary(view: WorkflowSummaryView, options: { useC
     lines.push(...view.roles.map(roleLine));
   }
   if (view.stories.length > 0) {
-    lines.push(`  ${c.gray("Rounds:")} ${view.stories.map((s) => `${s.id} ${s.rounds}/${s.maxRounds}`).join(", ")}`);
+    lines.push(
+      `  ${c.gray("Rounds:")} ${view.stories
+        .map((s) => `${stripControlChars(s.id)} ${s.rounds}/${s.maxRounds}`)
+        .join(", ")}`,
+    );
   }
   lines.push(...timeoutLines(view, c));
   lines.push(...mismatchLines(view, c));
@@ -91,12 +100,15 @@ export function formatWorkflowSummary(view: WorkflowSummaryView, options: { useC
     lines.push(`  ${c.gray("Final gates:")} ${view.finalGates}${repaired}`);
   }
   if (view.publish) {
-    const why = view.publish.reasons.length > 0 ? ` - ${view.publish.reasons.join("; ")}` : "";
-    const url = view.publish.url ? ` ${view.publish.url}` : "";
+    const reasons = view.publish.reasons.map((r) => stripControlChars(r));
+    const why = reasons.length > 0 ? ` - ${reasons.join("; ")}` : "";
+    const url = view.publish.url ? ` ${stripControlChars(view.publish.url)}` : "";
     lines.push(`  ${c.gray("Publish: ")} ${view.publish.outcome}${url}${why}`);
   }
   if (view.flagged) {
-    lines.push(`  ${c.gray("Flagged for a human:")} ${view.flagged.ids.join(", ")} (${view.flagged.hint})`);
+    lines.push(
+      `  ${c.gray("Flagged for a human:")} ${view.flagged.ids.map((id) => stripControlChars(id)).join(", ")} (${stripControlChars(view.flagged.hint)})`,
+    );
   }
   return lines.join("\n");
 }
