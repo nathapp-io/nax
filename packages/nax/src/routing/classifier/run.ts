@@ -5,7 +5,7 @@
 
 import { lookupPricing } from "@/agents/catalog";
 import { estimateCostUsd, type Pricing } from "@/agents/cost";
-import type { NaxConfig } from "@/config";
+import type { ModelTier, NaxConfig } from "@/config";
 import { getSafeLogger, type Logger } from "@/logger";
 import type { ClassifierDecision, PRD, UserStory } from "@/prd";
 import { buildLadder, type Level, pickRung } from "../ladder";
@@ -139,23 +139,28 @@ function storedResult(d: ClassifierDecision): StoryClassification | undefined {
   return { status: "answered", model: d.model, answers, confidence: d.confidence, latencyMs: 0 };
 }
 
-function plannedLevel(story: UserStory): Level | undefined {
-  switch (story.routing?.complexity) {
-    case "simple":
-      return 1;
-    case "medium":
-      return 2;
-    case "complex":
-    case "expert":
-      return 3;
-    default:
-      return undefined;
-  }
+/**
+ * The tier the planner's routing sends this story to: the story's own `modelTier`, else its planned
+ * complexity through `autoMode.complexityRouting` (same lookup as `complexityToModelTier`, kept local
+ * to avoid importing the router). Undefined when neither says: the audit does not invent a tier.
+ */
+function plannedTier(story: UserStory, config: NaxConfig): ModelTier | undefined {
+  const routing = story.routing;
+  if (routing?.modelTier !== undefined) return routing.modelTier;
+  if (routing?.complexity === undefined) return undefined;
+  const entry = config.autoMode?.complexityRouting?.[routing.complexity];
+  if (entry === undefined) return undefined;
+  return typeof entry === "string" ? entry : entry.tier;
 }
 
-function agreesWithPlan(story: UserStory, d: ClassifierDecision): boolean {
-  const planned = plannedLevel(story);
-  if (planned !== undefined && planned === d.level) return true;
+/**
+ * @design Agreement is judged on the tier each side would run the story on, not on complexity
+ * labels: with calibrated thresholds, classifier level 1 means "the fast tier is enough", which
+ * covers stories the planner labels "medium" when complexityRouting sends medium to fast.
+ */
+function agreesWithPlan(story: UserStory, d: ClassifierDecision, config: NaxConfig): boolean {
+  const tier = plannedTier(story, config);
+  if (tier !== undefined && tier === d.rung?.tier) return true;
   const profile = story.routing?.agentProfileId;
   return profile !== undefined && profile === d.rung?.profileId;
 }
@@ -260,6 +265,7 @@ function logDecision(
   story: UserStory,
   decision: ClassifierDecision,
   result: StoryClassification,
+  config: NaxConfig,
 ): void {
   logger?.info("routing", "Classifier decision", {
     storyId: story.id,
@@ -272,8 +278,9 @@ function logDecision(
     usage: decision.usage,
     costUsd: decision.costUsd,
     plannedComplexity: story.routing?.complexity,
+    plannedTier: plannedTier(story, config),
     plannedProfileId: story.routing?.agentProfileId,
-    agreesWithPlan: agreesWithPlan(story, decision),
+    agreesWithPlan: agreesWithPlan(story, decision, config),
   });
 }
 
@@ -310,7 +317,7 @@ export async function classifyPendingStories(
     };
     const decision = decide("shadow", result, cc, config, decidedAt, spend);
     decisions.set(story.id, decision);
-    logDecision(logger, story, decision, result);
+    logDecision(logger, story, decision, result, config);
   }
   if (decisions.size === 0) return prd;
 

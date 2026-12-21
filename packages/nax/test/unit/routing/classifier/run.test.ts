@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeTimers, makeFakeClock, makeNaxConfig, makePRD, makeStory } from "@test/helpers";
-import type { FloorFlag, NaxConfig } from "@/config";
+import type { Complexity, FloorFlag, ModelTier, NaxConfig } from "@/config";
 import { Logger } from "@/logger";
 import type { ClassifierDecision, ClassifierDecisionSettings, PRD, UserStory } from "@/prd";
 import { loadPRD, savePRD } from "@/prd";
@@ -37,6 +37,7 @@ function cfg(
     minConfidence?: number;
     fallbackLevel?: 1 | 2 | 3;
     thresholds?: { level2At: number; level3At: number };
+    complexityRouting?: Partial<Record<Complexity, ModelTier>>;
   } = {},
 ): NaxConfig {
   const tierOrder = opts.empty
@@ -48,7 +49,7 @@ function cfg(
       ];
   return makeNaxConfig({
     agent: { default: "claude" },
-    autoMode: { complexityRouting: {}, escalation: { enabled: true, tierOrder } },
+    autoMode: { complexityRouting: opts.complexityRouting ?? {}, escalation: { enabled: true, tierOrder } },
     routing: {
       agents: { profiles: [] },
       classifier: {
@@ -303,24 +304,60 @@ describe("classifyPendingStories", () => {
       storyId: "US-001",
       level: 2,
       plannedComplexity: "medium",
+      plannedTier: "balanced",
       plannedProfileId: "p1",
       agreesWithPlan: true,
     });
     expect(out.userStories[0].routing).toEqual(story.routing);
   });
 
-  test("expert planned complexity counts as level 3", async () => {
-    const base = { routing: { complexity: "medium" as const, testStrategy: "test-after" as const, reasoning: "r" } };
-    const prd = makePRD({
-      userStories: [routed({ routing: { ...base.routing, complexity: "expert" } })],
+  describe("agreesWithPlan compares tiers, not complexity labels", () => {
+    const plain = (routing: Partial<NonNullable<UserStory["routing"]>>) =>
+      makeStory({ routing: { complexity: "medium", testStrategy: "test-after", reasoning: "r", ...routing } });
+    const run = async (
+      story: UserStory,
+      difficulty: number,
+      complexityRouting?: Partial<Record<Complexity, ModelTier>>,
+    ) => {
+      const prd = makePRD({ userStories: [story] });
+      const l = logger();
+      await classifyPendingStories(prd, prd.userStories, cfg({ model: "m", complexityRouting }), {
+        classify: async () => answered(0.9, { difficulty }),
+        now: () => NOW,
+        logger: l.log,
+      });
+      return l.info.mock.calls[0]?.[2];
+    };
+
+    test("a planned medium story on the fast tier agrees with a level-1 (fast) decision", async () => {
+      const fields = await run(plain({ modelTier: "fast" }), 0.5);
+      expect(fields).toMatchObject({
+        level: 1,
+        plannedComplexity: "medium",
+        plannedTier: "fast",
+        agreesWithPlan: true,
+      });
     });
-    const l = logger();
-    await classifyPendingStories(prd, prd.userStories, cfg({ model: "m" }), {
-      classify: async () => answered(0.9, { difficulty: 2.8 }),
-      now: () => NOW,
-      logger: l.log,
+
+    test("with no modelTier on the story, the planned tier comes from complexityRouting", async () => {
+      const fields = await run(plain({}), 0.5, { medium: "fast" });
+      expect(fields).toMatchObject({ plannedTier: "fast", agreesWithPlan: true });
     });
-    expect(l.info.mock.calls[0]?.[2]).toMatchObject({ agreesWithPlan: true });
+
+    test("expert routed to powerful agrees with a level-3 decision", async () => {
+      const fields = await run(plain({ complexity: "expert" }), 2.8, { expert: "powerful" });
+      expect(fields).toMatchObject({ level: 3, plannedTier: "powerful", agreesWithPlan: true });
+    });
+
+    test("different tiers disagree", async () => {
+      const fields = await run(plain({ modelTier: "fast" }), 2.8);
+      expect(fields).toMatchObject({ level: 3, plannedTier: "fast", agreesWithPlan: false });
+    });
+
+    test("an unknown planned tier and no profile does not agree", async () => {
+      const fields = await run(plain({}), 0.5);
+      expect(fields).toMatchObject({ plannedTier: undefined, agreesWithPlan: false });
+    });
   });
 
   test("a story with no routing keeps routing undefined", async () => {
