@@ -15,6 +15,7 @@ export {
   toCostReport,
 } from "./report";
 export { type RunDurationPatch, updateRunMetricsDuration } from "./run-duration";
+export { tierSourceField } from "./tier-source";
 export {
   collectBatchMetrics,
   collectStoryMetrics,

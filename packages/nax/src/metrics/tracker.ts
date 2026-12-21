@@ -17,6 +17,7 @@ import { getLogger } from "../logger";
 import type { PipelineContext } from "../pipeline/types";
 import { type CostSnapshot, totalSpendUsd } from "../runtime/cost-aggregator";
 import { loadJsonFile, loadJsonFileStrict, saveJsonFile } from "../utils/json-file";
+import { tierSourceField } from "./tier-source";
 import type { AgentFallbackHop, ContextProviderMetrics, FloorOverageMetrics, RunMetrics, StoryMetrics } from "./types";
 import { StoryTokenUsage } from "./types";
 
@@ -311,7 +312,7 @@ export async function collectStoryMetrics(ctx: PipelineContext, storyStartTime: 
     storyId: story.id,
     complexity: routing.complexity,
     initialComplexity,
-    ...(story.routing?.tierSource !== undefined ? { tierSource: story.routing.tierSource } : {}),
+    ...tierSourceField(story),
     modelTier: routing.modelTier,
     modelUsed,
     agentUsed,
