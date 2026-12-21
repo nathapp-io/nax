@@ -9,23 +9,33 @@
  * its body — and written atomically through a temporary name in its target
  * directory, on every launch: Cursor rewrites its config itself, and a rewrite
  * replaces a planted or half-written file. The state directory's owner is the
- * trust boundary; this package creates the directories 0700 and never reads back
- * what is already there.
+ * trust boundary (M22): `ensureOwnedStateDir` creates it and then reads it back,
+ * and every writer runs it before writing anything.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import type { AgentSessionError } from "@nathapp/nax-agent";
 import { backendUnavailable } from "#src/client/errors";
+
+/** The parts of an lstat result the state-directory owner check reads. */
+export interface StateDirStat {
+  readonly uid: number;
+  readonly mode: number;
+  isSymbolicLink(): boolean;
+  isDirectory(): boolean;
+}
 
 /** Every file-system call the writers make; a test overrides them before any real write. */
 export interface PolicyFileDeps {
-  mkdir(path: string, options: { readonly recursive: true; readonly mode: number }): Promise<unknown>;
+  mkdir(path: string, options: { readonly recursive: boolean; readonly mode: number }): Promise<unknown>;
+  lstat(path: string): Promise<StateDirStat>;
   writeFile(path: string, content: string): Promise<unknown>;
   chmod(path: string, mode: number): Promise<unknown>;
   rename(from: string, to: string): Promise<unknown>;
 }
 
-export const _policyFilesDeps: PolicyFileDeps = { mkdir, writeFile, chmod, rename };
+export const _policyFilesDeps: PolicyFileDeps = { mkdir, lstat, writeFile, chmod, rename };
 
 /** pi's rule or sandbox gate extension, and the wrapper `PI_ACP_PI_COMMAND` names. */
 export type PiPolicyFile = "shell-gate" | "wrapper" | "sandbox-gate";
@@ -47,6 +57,67 @@ export function digest(content: string): string {
 
 function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/** Group and other write: the two bits that let another user plant a file in the directory. */
+const OTHER_WRITE_BITS = 0o022;
+
+function currentUid(): number | undefined {
+  const uid = process.getuid;
+  return uid === undefined ? undefined : uid();
+}
+
+function isEexist(err: unknown): boolean {
+  return err instanceof Error && "code" in err && err.code === "EEXIST";
+}
+
+/** Every state-directory refusal: the backend-unavailable code, the path, and the way out. */
+function stateDirRefused(stateDir: string, reason: string): AgentSessionError {
+  return backendUnavailable(`${reason}: the directory can be removed or another stateDir passed`, {
+    path: stateDir,
+  });
+}
+
+/** Why `stats` is not a private directory of this user, or undefined when it is one. */
+function ownerProblem(stateDir: string, stats: StateDirStat): string | undefined {
+  if (stats.isSymbolicLink()) return `the state directory "${stateDir}" is a symbolic link, not a directory of its own`;
+  if (!stats.isDirectory()) return `the state directory "${stateDir}" is not a directory`;
+  const uid = currentUid();
+  if (uid !== undefined && stats.uid !== uid) {
+    return `the state directory "${stateDir}" is owned by uid ${stats.uid}, not by this user (uid ${uid})`;
+  }
+  if ((stats.mode & OTHER_WRITE_BITS) !== 0) {
+    const mode = (stats.mode & 0o777).toString(8);
+    return `the state directory "${stateDir}" is writable by group or other users (mode 0${mode})`;
+  }
+  return undefined;
+}
+
+/**
+ * Create `stateDir` (its parent recursively, itself non-recursively at 0700) and
+ * then read it back: it must be a directory this user owns, not a symbolic link,
+ * and writable by nobody else. The lstat runs after the mkdir, so a directory
+ * another user created in between — our mkdir answers EEXIST — is refused (M22).
+ * Nothing is written on a refusal; the message names the directory and says it
+ * can be removed or another stateDir passed.
+ */
+export async function ensureOwnedStateDir(stateDir: string): Promise<void> {
+  try {
+    await _policyFilesDeps.mkdir(dirname(stateDir), { recursive: true, mode: DIR_MODE });
+    await _policyFilesDeps.mkdir(stateDir, { recursive: false, mode: DIR_MODE });
+  } catch (err) {
+    if (!isEexist(err)) {
+      throw stateDirRefused(stateDir, `the state directory "${stateDir}" could not be created: ${messageOf(err)}`);
+    }
+  }
+  let stats: StateDirStat;
+  try {
+    stats = await _policyFilesDeps.lstat(stateDir);
+  } catch (err) {
+    throw stateDirRefused(stateDir, `the state directory "${stateDir}" could not be inspected: ${messageOf(err)}`);
+  }
+  const problem = ownerProblem(stateDir, stats);
+  if (problem !== undefined) throw stateDirRefused(stateDir, problem);
 }
 
 /**
@@ -72,13 +143,18 @@ async function writeAtomic(target: string, content: string, mode: number): Promi
   }
 }
 
-/** Write a nax-owned file under the state directory through the shared atomic writer. */
+/**
+ * Write a nax-owned file under the state directory through the shared atomic
+ * writer. The directory's owner check runs first, so a refused directory gets
+ * no write at all; a later failure still names the policy file path.
+ */
 export async function writeStateFile(
   stateDir: string,
   relPath: string,
   content: string,
   mode: number,
 ): Promise<string> {
+  await ensureOwnedStateDir(stateDir);
   const target = join(stateDir, relPath);
   await writeAtomic(target, content, mode);
   return target;
@@ -86,6 +162,7 @@ export async function writeStateFile(
 
 /** Cursor's isolated config: `<stateDir>/cursor/<h>/cli-config.json`. Returns the directory to point CURSOR_CONFIG_DIR at. */
 export async function writeCursorPolicy(stateDir: string, content: string): Promise<string> {
+  await ensureOwnedStateDir(stateDir);
   const dir = join(stateDir, "cursor", digest(content));
   await writeAtomic(join(dir, "cli-config.json"), content, CURSOR_CONFIG_MODE);
   return dir;

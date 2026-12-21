@@ -215,8 +215,27 @@ describe("a policy file that cannot be written refuses the open (AC-25 to AC-28,
     }
   });
 
-  test.each(["mkdir", "writeFile", "chmod", "rename"] as const)(
-    "AC-34 to AC-36: a rejecting %s refuses both agents' opens, names the path and launches nothing",
+  test("AC-34: a rejecting mkdir refuses both agents' opens, names the state directory and launches nothing", async () => {
+    const recorder = stubPolicyDeps("mkdir");
+    try {
+      const cursor = launched("read", { rules: READ_DENY });
+      const cursorErr = sessionError(await rejection(cursor.opened));
+      expect(cursorErr.code).toBe("AGENT_SESSION_BACKEND_UNAVAILABLE");
+      expect(cursorErr.message).toContain(stateDir);
+      expect(cursor.fake.requests).toEqual([]);
+
+      const pi = launched("read", { agent: "pi" });
+      const piErr = sessionError(await rejection(pi.opened));
+      expect(piErr.code).toBe("AGENT_SESSION_BACKEND_UNAVAILABLE");
+      expect(piErr.message).toContain(stateDir);
+      expect(pi.fake.requests).toEqual([]);
+    } finally {
+      recorder.restore();
+    }
+  });
+
+  test.each(["writeFile", "chmod", "rename"] as const)(
+    "AC-35 and AC-36: a rejecting %s refuses both agents' opens, names the policy path and launches nothing",
     async (op) => {
       const recorder = stubPolicyDeps(op);
       try {

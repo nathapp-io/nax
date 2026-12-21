@@ -1,16 +1,15 @@
 /** Per-session command sandbox planning. Agent processes themselves remain on the host. */
-import { mkdir, readlink, realpath, symlink } from "node:fs/promises";
+import { readlink, realpath, symlink } from "node:fs/promises";
 import { homedir, platform } from "node:os";
 import { join } from "node:path";
 import type { AgentSessionProfile, SandboxPolicy, SessionSandbox } from "@nathapp/nax-agent";
 import { backendUnavailable } from "#src/client/errors";
 import type { ResolvedAcpOptions } from "#src/client/options";
-import { digest } from "#src/client/policy-files";
+import { digest, ensureOwnedStateDir } from "#src/client/policy-files";
 
 export const _shellSandboxDeps = {
   homedir,
   realpath: (path: string): Promise<string> => realpath(path),
-  mkdir,
   platform,
   symlink,
   readlink,
@@ -67,9 +66,11 @@ async function credentialPath(path: string): Promise<string | undefined> {
 }
 
 async function withFloors(policy: SandboxPolicy, stateDir: string, home: string): Promise<SandboxPolicy> {
+  // US-007 (M22): the owner check runs before anything else in the state directory
+  // and outside the try/catch below, so its own refusal reaches the caller unchanged.
+  await ensureOwnedStateDir(stateDir);
   let state: string;
   try {
-    await _shellSandboxDeps.mkdir(stateDir, { recursive: true, mode: 0o700 });
     state = await _shellSandboxDeps.realpath(stateDir);
   } catch (err) {
     throw backendUnavailable(`the shell sandbox state directory "${stateDir}" could not be resolved`, {
