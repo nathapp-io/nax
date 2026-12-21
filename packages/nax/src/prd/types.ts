@@ -95,6 +95,16 @@ export interface StoryRouterDecision {
   decidedAt: string;
 }
 
+/** The classifier settings a decision was made under; absent on decisions recorded before the field existed. */
+export interface ClassifierDecisionSettings {
+  thresholds: { level2At: number; level3At: number };
+  floorFlags: string[];
+  minConfidence: number;
+  fallbackLevel: 1 | 2 | 3;
+  /** The configured model list in order (the answering model is `ClassifierDecision.model`). */
+  models: string[];
+}
+
 /** Persisted record of the built-in story classifier's starting-rung decision. */
 export interface ClassifierDecision {
   mode: "shadow" | "apply";
@@ -114,6 +124,12 @@ export interface ClassifierDecision {
     | "malformed"
     | "low-confidence"
     | "empty-ladder";
+  /** Settings that shaped this decision; lets a later run tell a stale decision from a current one. */
+  settings?: ClassifierDecisionSettings;
+  /** Tokens the classifier calls for this story used (all models tried); absent when none was reported. */
+  usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number };
+  /** Estimated cost of `usage` in USD; absent when pricing was unavailable. */
+  costUsd?: number;
   /** ISO-8601 timestamp */
   decidedAt: string;
 }

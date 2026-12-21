@@ -58,6 +58,7 @@ export {
 } from "./spec-structure";
 export type {
   ClassifierDecision,
+  ClassifierDecisionSettings,
   EscalationAttempt,
   PersistedRepoScopedFix,
   PRD,

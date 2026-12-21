@@ -3,7 +3,7 @@ import { makeStory } from "@test/helpers";
 import { _storyClassifierDeps, createStoryClassify } from "@/routing/classifier/client";
 import { STORY_QUESTIONS } from "@/routing/classifier/questions";
 
-type Result = { status: string; answers?: Record<string, unknown> };
+type Result = { status: string; answers?: Record<string, unknown>; usage?: Record<string, number> };
 
 function install(opts: { result: Result; unavailable?: "unknown_model" | "provider" }) {
   const calls: { create: number; models: string[]; requests: Array<Record<string, unknown>> } = {
@@ -125,6 +125,45 @@ describe("createStoryClassify", () => {
     expect(h.calls.create).toBe(1);
     expect(h.calls.requests[0]).toMatchObject({ state: { story: { title: "t", description: "d" } } });
     expect(h.calls.requests[0]?.questions).toBe(STORY_QUESTIONS);
+  });
+
+  describe("token usage", () => {
+    const usage = { inputTokens: 100, outputTokens: 10, cacheReadTokens: 5 };
+
+    test("an answered result carries the reported usage", async () => {
+      const h = install({ result: { status: "answered", answers: full, usage } });
+      const out = await createStoryClassify({ model: "p/m", timeoutMs: 1 })(story);
+      h.restore();
+      expect(out).toMatchObject({ status: "answered", usage });
+    });
+
+    test("no reported usage means no usage field", async () => {
+      const h = install({ result: { status: "answered", answers: full } });
+      const out = await createStoryClassify({ model: "p/m", timeoutMs: 1 })(story);
+      h.restore();
+      expect(out).not.toHaveProperty("usage");
+    });
+
+    test("usage of a malformed first attempt is added to the answering model's usage", async () => {
+      const h = installByModel({
+        "p/one": { status: "answered", answers: {}, usage },
+        "p/two": { status: "answered", answers: full, usage: { inputTokens: 50, outputTokens: 2 } },
+      });
+      const out = await createStoryClassify({ model: ["p/one", "p/two"], timeoutMs: 1 })(story);
+      h.restore();
+      expect(out).toMatchObject({
+        status: "answered",
+        model: "p/two",
+        usage: { inputTokens: 150, outputTokens: 12, cacheReadTokens: 5 },
+      });
+    });
+
+    test("an unavailable result still carries the usage of a malformed attempt", async () => {
+      const h = install({ result: { status: "answered", answers: {}, usage } });
+      const out = await createStoryClassify({ model: "p/m", timeoutMs: 1 })(story);
+      h.restore();
+      expect(out).toMatchObject({ status: "unavailable", error: "malformed", usage });
+    });
   });
 
   describe("model fallback list", () => {

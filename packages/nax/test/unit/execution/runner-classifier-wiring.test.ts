@@ -100,6 +100,31 @@ describe("runClassifierStep", () => {
     expect(result).toBe(returned);
   });
 
+  test("every unfinished story is classified, including ones with unmet in-PRD dependencies", async () => {
+    const prd = makePRD({
+      feature: "feat-cls",
+      userStories: [
+        makeStory({ id: "US-001", status: "pending", passes: false }),
+        makeStory({ id: "US-002", status: "pending", passes: false, dependencies: ["US-001"] }),
+        makeStory({ id: "US-003", status: "pending", passes: false, dependencies: ["US-002"] }),
+        makeStory({ id: "US-004", status: "passed", passes: true }),
+        makeStory({ id: "US-005", status: "skipped", passes: false }),
+        makeStory({ id: "US-006", status: "failed", passes: false }),
+        makeStory({ id: "US-007", status: "paused", passes: false }),
+        makeStory({ id: "US-008", status: "blocked", passes: false }),
+      ],
+    });
+    const calls: string[][] = [];
+    _classifierWiringDeps.classifyPendingStories = async (p, stories) => {
+      calls.push(stories.map((s) => s.id));
+      return p;
+    };
+
+    await runClassifierStep(makeOptions("shadow"), prd);
+
+    expect(calls).toEqual([["US-001", "US-002", "US-003", "US-007", "US-008"]]);
+  });
+
   test("an unchanged PRD (same object) is not saved", async () => {
     const prd = pendingPRD();
     _classifierWiringDeps.classifyPendingStories = async (p) => p;
