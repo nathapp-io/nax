@@ -3,7 +3,7 @@
   "feature": "agent-tool-policy-hardening",
   "branchName": "feat/agent-tool-policy-hardening",
   "createdAt": "2026-12-21T11:03:32.350Z",
-  "updatedAt": "2026-12-21T11:36:19.467Z",
+  "updatedAt": "2026-12-21T11:53:25.393Z",
   "userStories": [
     {
       "id": "US-001",
@@ -319,14 +319,17 @@
         "containment"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "simple",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Localized confinement preflight using established realpath primitives; the directory boundary is security-critical despite the small code change."
+        "reasoning": "Localized confinement preflight using established realpath primitives; the directory boundary is security-critical despite the small code change.",
+        "initialComplexity": "simple",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "packages/nax-agent/src/tools/policy-paths-branch.ts",
@@ -385,7 +388,8 @@
         },
         "costUsd": 0.00005082,
         "decidedAt": "2026-12-21T11:14:02.601Z"
-      }
+      },
+      "storyGitRef": "e2560b2e6c565a5b41da68caa40d75580d722be4"
     },
     {
       "id": "US-005",
