@@ -1,6 +1,20 @@
-import { describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
+import { lstatSync } from "node:fs";
 import * as path from "node:path";
-import { type ForgeDeps, findPrTemplate } from "@/forge";
+import { withDepsRestore } from "@test/helpers";
+import { _templateDeps, type ForgeDeps, findPrTemplate } from "@/forge";
+
+/**
+ * The `/repo` fixtures below are in-memory paths, so the candidate measurement
+ * reports every one as a regular file. Containment is still lexical here
+ * because neither path exists on disk.
+ */
+const REGULAR_FILE = lstatSync(path.join(import.meta.dir, "template.test.ts"));
+
+withDepsRestore(_templateDeps);
+beforeEach(() => {
+  _templateDeps.lstat = async () => REGULAR_FILE;
+});
 
 function deps(files: Record<string, string>, read?: string[]): ForgeDeps {
   return {

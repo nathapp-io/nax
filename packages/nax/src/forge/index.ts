@@ -71,7 +71,7 @@ export type {
   PrThread,
   PrTrust,
 } from "./pr-types";
-export { findPrTemplate } from "./template";
+export { _templateDeps, findPrTemplate } from "./template";
 export type { BodySection, MergeOptions, TemplateMode } from "./template-merge";
 export { DEFAULT_SECTION_ALIASES, mergeTemplate } from "./template-merge";
 export { listPrComments, listReviewThreads, MAX_FORGE_PAGES } from "./threads";

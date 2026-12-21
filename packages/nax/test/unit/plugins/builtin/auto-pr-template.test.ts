@@ -5,8 +5,23 @@
  * Mirrors acceptance criteria US-002 §Template discovery.
  */
 
-import { describe, expect, test } from "bun:test";
-import { type ForgeDeps as AutoPrDeps, findPrTemplate } from "@/forge";
+import { beforeEach, describe, expect, test } from "bun:test";
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
+import { withDepsRestore } from "@test/helpers";
+import { _templateDeps, type ForgeDeps as AutoPrDeps, findPrTemplate } from "@/forge";
+
+/**
+ * The `/workdir` fixtures below are in-memory paths, so the candidate
+ * measurement reports every one as a regular file. Containment is lexical here
+ * because neither path exists on disk.
+ */
+const REGULAR_FILE = lstatSync(join(import.meta.dir, "auto-pr-template.test.ts"));
+
+withDepsRestore(_templateDeps);
+beforeEach(() => {
+  _templateDeps.lstat = async () => REGULAR_FILE;
+});
 
 function makeDeps(files: Record<string, string>): AutoPrDeps {
   return {
