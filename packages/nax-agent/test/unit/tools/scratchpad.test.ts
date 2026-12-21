@@ -23,7 +23,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CodingTool, ToolRunContext } from "@nathapp/nax-agent";
 import {
@@ -228,6 +228,29 @@ describe("ScratchpadWrite pins its directory across policy validation", () => {
       expect(swapped).toBe(true);
       expect(existsSync(join(redirected, "late.md"))).toBe(false);
       expect(readFileSync(join(scratchpad, "notes-before-effect", "late.md"), "utf8")).toBe("unsafe");
+    } finally {
+      _scratchpadWriteDeps.beforeEffect = original;
+    }
+  });
+
+  test("B6: a destination replaced by a hard link to an outside file at the effect boundary does not modify that file", async () => {
+    const scratchpad = join(root, SCRATCHPAD_DIR);
+    mkdirSync(scratchpad, { recursive: true });
+    const outside = join(root, "precious.txt");
+    writeFileSync(outside, "precious");
+    const target = join(scratchpad, "late.md");
+    const original = _scratchpadWriteDeps.beforeEffect;
+    let linked = false;
+    _scratchpadWriteDeps.beforeEffect = async () => {
+      linkSync(outside, target);
+      linked = true;
+    };
+    try {
+      const result = await scratchpadWriteTool.run({ path: "late.md", content: "safe" }, ctx(target));
+      expect(result.isError).toBeFalsy();
+      expect(linked).toBe(true);
+      expect(readFileSync(outside, "utf8")).toBe("precious");
+      expect(readFileSync(target, "utf8")).toBe("safe");
     } finally {
       _scratchpadWriteDeps.beforeEffect = original;
     }

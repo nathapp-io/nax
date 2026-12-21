@@ -21,8 +21,8 @@ import { fileSizeOrZero } from "#src/internal/file-size";
 import {
   enterPinnedDirectory,
   makePinnedDirectory,
+  replacePinnedEntry,
   withPinnedDirectory,
-  writePinnedEntry,
 } from "#src/internal/pinned-directory";
 import { realOrRaw } from "#src/internal/realpath";
 import { getAgentRuntime } from "#src/runtime/index";
@@ -65,7 +65,6 @@ function assertCanonicalScratchpad(root: string): void {
 }
 
 const DIRECTORY_FLAGS: number = constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0);
-const ENTRY_FLAGS: number = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0);
 const DIRECTORY_MODE = 0o755;
 const ENTRY_MODE = 0o666;
 
@@ -83,7 +82,7 @@ export const _scratchpadWriteDeps = {
   pin: withPinnedDirectory,
   mkdir: makePinnedDirectory,
   enter: enterPinnedDirectory,
-  writeEntry: writePinnedEntry,
+  replaceEntry: replacePinnedEntry,
   /**
    * Deterministic replacement-at-effect-boundary hook for tests: the write
    * is already bound to validated directory handles, so swapping the
@@ -104,9 +103,12 @@ function requirePinned(operation: Promise<unknown> | null): Promise<void> {
  * relative to the pinned cwd, then `open(O_NOFOLLOW|O_DIRECTORY)` + `chdir` +
  * identity check in the worker, so a name swapped to a symlink (or a
  * different directory) at any intermediate component is refused. The final
- * open is relative to that pinned directory and `O_NOFOLLOW` refuses a link
- * at the target name. Path strings are used only to validate the relative
- * target before any pin; no mutation resolves the mutable namespace again.
+ * write stages an exclusive sibling in that pinned directory and renames it
+ * over the target relative to the same directory, so the destination inode is
+ * never opened (a hard link at the target name keeps its other names
+ * unchanged) and a symlink at the name is replaced rather than followed. Path
+ * strings are used only to validate the relative target before any pin; no
+ * mutation resolves the mutable namespace again.
  */
 async function writeConfinedScratchpad(root: string, target: string, content: string): Promise<void> {
   assertCanonicalScratchpad(root);
@@ -143,7 +145,7 @@ async function writeConfinedScratchpad(root: string, target: string, content: st
       }
       const filename = components[components.length - 1] as string;
       await _scratchpadWriteDeps.beforeEffect(target);
-      await requirePinned(_scratchpadWriteDeps.writeEntry(filename, ENTRY_FLAGS, ENTRY_MODE, content));
+      await requirePinned(_scratchpadWriteDeps.replaceEntry(filename, ENTRY_MODE, content));
     },
   );
 }

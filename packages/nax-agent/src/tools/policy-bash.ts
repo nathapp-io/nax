@@ -231,6 +231,30 @@ function refuseWords(words: readonly string[]): BashCheck | undefined {
   return undefined;
 }
 
+function redirectRefusal(args: BashCheckArgs, segment: BashSegment, cwd: readonly string[]): BashCheck | undefined {
+  for (const redirect of segment.redirects) {
+    if (redirect.opaque) {
+      return deny(`redirect target "${redirect.target}" depends on expansion this gate cannot resolve`);
+    }
+    // Redirect targets are NOT in `segment.tokens`, and `resolveWithin` does not
+    // expand `~`: it would read `~/evil.txt` as the literal `<root>/~/evil.txt`
+    // and wave it through, while `/bin/sh` writes to `$HOME/evil.txt`. Mirrors
+    // the `~` guard on the token loop above.
+    if (redirect.target.startsWith("~")) {
+      return deny(
+        `redirect target "${redirect.target}" starts with "~", which depends on expansion this gate cannot resolve`,
+      );
+    }
+    if (hasUnmodelledExpansion(redirect.target)) {
+      return deny(`redirect target "${redirect.target}" depends on shell expansion this gate cannot resolve`);
+    }
+    if (resolveAll(args, redirect.target, cwd) === undefined) {
+      return deny(`redirect target "${redirect.target}" resolves outside the permitted root`, true);
+    }
+  }
+  return undefined;
+}
+
 function checkPayload(
   args: BashCheckArgs,
   segment: BashSegment,
@@ -265,6 +289,7 @@ function checkPayload(
   }
 
   let cdTargets: readonly string[] | undefined;
+  let deferredCategoryA: BashCheck | undefined;
   // `cd` moves every LATER segment's frame of reference, so its target is
   // containment-checked even when it carries no separator (`cd ..`). The
   // resolution and the WHY-unmodellable reasoning are shared with the raw
@@ -283,10 +308,15 @@ function checkPayload(
       // target that resolves outside the root, which stays a non-escalatable
       // breach below. Marking it escalatable keeps a refusal the gate cannot
       // model from preempting the (equally unadjudicable) grant miss when the
-      // reorder runs payload checks first.
-      return {
-        refusal: deny(`cd target "${cdResult.text}" is option-shaped, and this gate does not model it`, false, true),
-      };
+      // reorder runs payload checks first. Its redirects are still checked
+      // before it is returned, so an out-of-root redirect on the same segment
+      // remains an affirmative breach rather than escalating to an ask.
+      deferredCategoryA = deny(
+        `cd target "${cdResult.text}" is option-shaped, and this gate does not model it`,
+        false,
+        true,
+      );
+      break;
     case "opaque":
     case "unresolved":
       return { refusal: deny(`cd target "${cdResult.text}" is not inside the permitted root`, true) };
@@ -297,30 +327,9 @@ function checkPayload(
       break;
   }
 
-  for (const redirect of segment.redirects) {
-    if (redirect.opaque) {
-      return { refusal: deny(`redirect target "${redirect.target}" depends on expansion this gate cannot resolve`) };
-    }
-    // Redirect targets are NOT in `segment.tokens`, and `resolveWithin` does not
-    // expand `~`: it would read `~/evil.txt` as the literal `<root>/~/evil.txt`
-    // and wave it through, while `/bin/sh` writes to `$HOME/evil.txt`. Mirrors
-    // the `~` guard on the token loop above.
-    if (redirect.target.startsWith("~")) {
-      return {
-        refusal: deny(
-          `redirect target "${redirect.target}" starts with "~", which depends on expansion this gate cannot resolve`,
-        ),
-      };
-    }
-    if (hasUnmodelledExpansion(redirect.target)) {
-      return {
-        refusal: deny(`redirect target "${redirect.target}" depends on shell expansion this gate cannot resolve`),
-      };
-    }
-    if (resolveAll(args, redirect.target, cwd) === undefined) {
-      return { refusal: deny(`redirect target "${redirect.target}" resolves outside the permitted root`, true) };
-    }
-  }
+  const redirectDenial = redirectRefusal(args, segment, cwd);
+  if (redirectDenial !== undefined) return { refusal: redirectDenial };
+  if (deferredCategoryA !== undefined) return { refusal: deferredCategoryA };
 
   return { cdTargets };
 }

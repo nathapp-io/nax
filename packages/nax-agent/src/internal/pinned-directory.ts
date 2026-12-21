@@ -1,5 +1,6 @@
 /** Filesystem mutations relative to a process-pinned parent, not a re-resolved path. */
 import { AsyncLocalStorage } from "node:async_hooks";
+import { constants } from "node:fs";
 import { basename, dirname } from "node:path";
 import { NaxError } from "#src/infra/nax-error";
 import { runtimeSpawn } from "#src/runtime/index";
@@ -187,17 +188,19 @@ export function enterPinnedDirectory(name: string, flags: number): Promise<void>
   return directory.request<Identity>("enter", [name, flags]).then(() => undefined);
 }
 
-/** Write one file entry relative to the pinned cwd, through the given flags; `null` outside a pinned session. */
-export function writePinnedEntry(
-  name: string,
-  flags: number,
-  mode: number,
-  content: string | Uint8Array,
-): Promise<void> | null {
+/**
+ * Write one file entry relative to the pinned cwd by staging the bytes in an
+ * exclusive sibling and renaming it over the destination, both relative to
+ * the pinned directory. The destination inode is never opened, so a hard link
+ * at the name cannot redirect the bytes into the inode it shares; `null`
+ * outside a pinned session.
+ */
+export function replacePinnedEntry(name: string, mode: number, content: string | Uint8Array): Promise<void> | null {
   const directory = activeDirectory.getStore();
   if (!directory) return null;
+  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
   const encoded = Buffer.from(content).toString("base64");
-  return directory.request<void>("writeEntry", [name, flags, mode, encoded]);
+  return directory.request<void>("replaceEntry", [name, flags, mode, encoded]);
 }
 
 /**

@@ -78,6 +78,25 @@ export async function pinnedDirectoryWorker(
     if (!file) throw new Error(`Unknown pinned descriptor: ${id}`); // nax-lint-allow: plain-error — isolated wire protocol, reconstructed as NaxError by caller
     return file;
   };
+  /**
+   * Stage the bytes in an exclusive sibling and rename it over the
+   * destination, both relative to the pinned cwd. The destination inode is
+   * never opened: a hard link at its name keeps its other names untouched,
+   * and a symlink at its name is replaced rather than followed.
+   */
+  const replaceEntry = async (name: string, flags: number, mode: number, content: Uint8Array): Promise<void> => {
+    const temp = `.replace-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}.tmp`;
+    const handle = await fs.open(temp, flags, mode);
+    try {
+      await handle.writeFile(content);
+      await handle.close();
+      await fs.rename(temp, name);
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      await fs.unlink(temp).catch(() => undefined);
+      throw error;
+    }
+  };
   const lines = io.createInterface({ input: io.input });
   for await (const line of lines) {
     try {
@@ -152,6 +171,9 @@ export async function pinnedDirectoryWorker(
           }
           break;
         }
+        case "replaceEntry":
+          await replaceEntry(args[0], Number(args[1]), Number(args[2]), Buffer.from(args[3], "base64"));
+          break;
         case "close": {
           await fileAt(args[0]).close();
           files.delete(Number(args[0]));

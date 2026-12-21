@@ -152,6 +152,36 @@ describe("gated Bash tracks wrapped, pushd and keyword-prefixed directory change
     }
   });
 
+  test("B3: `builtin --` is the option terminator, so the cd after it is tracked", () => {
+    expect(check(policyFor(), "cd a && builtin -- cd .. && cat ../secret.txt").allowed).toBe(false);
+    expect(check(policyFor(), "cd a && command builtin -- cd .. && cat ../secret.txt").allowed).toBe(false);
+    writeFileSync(join(root, "a", "inner.txt"), "x");
+    expect(check(policyFor(), "builtin -- cd a && cat inner.txt").allowed).toBe(true);
+    expect(cdTargetsFor(bashSegment("command", "builtin", "--", "cd", "a"), [root], joinAgainstFrame)).toEqual({
+      kind: "resolved",
+      targets: [join(root, "a")],
+    });
+  });
+
+  test("B3: an unsupported builtin option is unmodelled at any wrapper depth", () => {
+    expect(cdTargetsFor(bashSegment("builtin", "-p", "cd", "a"), [root], joinAgainstFrame)).toEqual({
+      kind: "unmodelled",
+      text: "-p",
+    });
+    const verdict = check(policyFor(), "cd a && command builtin -p cd .. && cat ../secret.txt");
+    expect(verdict.allowed).toBe(false);
+    if (!verdict.allowed) {
+      expect(verdict.breach).toBe(false);
+      expect(verdict.escalatable).toBe(true);
+    }
+  });
+
+  test("B4: a skipped conditional branch's pipeline does not discard the root frame", () => {
+    mkdirSync(join(root, "src"));
+    const verdict = check(policyFor(), "if false; then cd src && echo x | cat; fi; cat ../secret.txt");
+    expect(verdict.allowed).toBe(false);
+  });
+
   test("B4: a skipped conditional branch's cd does not discard the actual cwd", () => {
     // `if false` skips the branch: the shell stays in the root, so
     // `../secret.txt` is outside the root.
@@ -250,6 +280,22 @@ describe("cdTargetsFor resolves the command head before reading a directory targ
 
   test("B2: an unmodelled cd with no definitive later violation still escalates", () => {
     const verdict = check(policyFor({ bashApproval: "escalate" }), "pushd +1 && cat x.txt");
+    expect(verdict.allowed).toBe(false);
+    if (!verdict.allowed) expect(verdict.outcome).toBe("ask");
+  });
+
+  test("B2: an unmodelled cd whose own redirect escapes the root is a breach, not an escalated ask", () => {
+    const verdict = check(policyFor({ bashApproval: "escalate" }), "pushd +1 > ../secret.txt");
+    expect(verdict.allowed).toBe(false);
+    if (!verdict.allowed) {
+      expect(verdict.outcome).toBe("denied");
+      expect(verdict.breach).toBe(true);
+      expect(verdict.reason).toContain("../secret.txt");
+    }
+  });
+
+  test("B2: an unmodelled cd with an in-root redirect still escalates", () => {
+    const verdict = check(policyFor({ bashApproval: "escalate" }), "pushd +1 > inside.txt");
     expect(verdict.allowed).toBe(false);
     if (!verdict.allowed) expect(verdict.outcome).toBe("ask");
   });

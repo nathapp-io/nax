@@ -75,6 +75,52 @@ describe("pinnedDirectoryWorker", () => {
     });
   });
 
+  test("replaceEntry stages an exclusive sibling and renames it over a hard-linked destination", async () => {
+    await withTempDir(async (dir) => {
+      const outside = join(dir, "outside.txt");
+      const target = join(dir, "note.md");
+      await fs.writeFile(outside, "precious");
+      await fs.link(outside, target);
+      const initial = process.cwd();
+      process.chdir(dir);
+      try {
+        const replies = await run([
+          { op: "replaceEntry", args: ["note.md", STAGE_FLAGS, 0o666, Buffer.from("safe").toString("base64")] },
+        ]);
+        expect(replies[0]?.error).toBeUndefined();
+        expect(await fs.readFile(outside, "utf8")).toBe("precious");
+        expect(await fs.readFile(target, "utf8")).toBe("safe");
+        expect((await fs.readdir(dir)).sort()).toEqual(["note.md", "outside.txt"]);
+      } finally {
+        process.chdir(initial);
+      }
+    });
+  });
+
+  test("replaceEntry unlinks its staged sibling when publication fails", async () => {
+    await withTempDir(async (dir) => {
+      const initial = process.cwd();
+      process.chdir(dir);
+      try {
+        const replies = await run(
+          [{ op: "replaceEntry", args: ["note.md", STAGE_FLAGS, 0o666, Buffer.from("x").toString("base64")] }],
+          {
+            fs: {
+              ...fs,
+              rename: async () => {
+                throw new Error("rename failed");
+              },
+            },
+          },
+        );
+        expect(replies[0]?.error).toContain("rename failed");
+        expect(await fs.readdir(dir)).toEqual([]);
+      } finally {
+        process.chdir(initial);
+      }
+    });
+  });
+
   test("enter refuses a symlink without following it and refuses an identity mismatch", async () => {
     await withTempDir(async (dir) => {
       const outside = join(dir, "outside");

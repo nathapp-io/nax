@@ -55,6 +55,11 @@ type CommandHead =
   | { readonly kind: "none" }
   | { readonly kind: "unmodelled"; readonly text: string };
 
+type WrapperStep =
+  | { readonly kind: "advance"; readonly index: number }
+  | { readonly kind: "none" }
+  | { readonly kind: "unmodelled"; readonly text: string };
+
 /**
  * Index of the token that actually names the command, skipping leading shell
  * keywords (`if`, `then`, ...) and the pass-through wrappers `builtin` and
@@ -68,7 +73,10 @@ type CommandHead =
  * `command -v` / `command -V` only report on a command and never run it, so
  * the segment is not a directory change at all. Any other option after
  * `command` (`-p`, `--`) puts the command in a shape this reader does not
- * model, so it reports `unmodelled` rather than guessing.
+ * model, so it reports `unmodelled` rather than guessing. `builtin` accepts
+ * the `--` option terminator (`builtin -- cd` runs the builtin); any other
+ * option-shaped word after it is invalid in bash and is refused as
+ * `unmodelled` instead of being taken for the command name.
  */
 function commandHead(tokens: readonly BashToken[]): CommandHead {
   let index = 0;
@@ -80,19 +88,31 @@ function commandHead(tokens: readonly BashToken[]): CommandHead {
       index += 1;
       continue;
     }
-    if (head.text === "builtin") {
-      index += 1;
+    if (head.text === "builtin" || head.text === "command") {
+      const step = head.text === "builtin" ? builtinStep(tokens, index) : commandStep(tokens, index);
+      if (step.kind !== "advance") return step;
+      index = step.index;
       atCommandStart = false;
       continue;
     }
-    if (head.text !== "command") return { kind: "head", index, token: head };
-    const option = tokens[index + 1];
-    if (option === undefined) return { kind: "none" };
-    if (option.text === "-v" || option.text === "-V") return { kind: "none" };
-    if (option.text.startsWith("-")) return { kind: "unmodelled", text: option.text };
-    index += 1;
-    atCommandStart = false;
+    return { kind: "head", index, token: head };
   }
+}
+
+function builtinStep(tokens: readonly BashToken[], index: number): WrapperStep {
+  const option = tokens[index + 1];
+  if (option === undefined) return { kind: "none" };
+  if (option.text === "--") return { kind: "advance", index: index + 2 };
+  if (option.text.startsWith("-")) return { kind: "unmodelled", text: option.text };
+  return { kind: "advance", index: index + 1 };
+}
+
+function commandStep(tokens: readonly BashToken[], index: number): WrapperStep {
+  const option = tokens[index + 1];
+  if (option === undefined) return { kind: "none" };
+  if (option.text === "-v" || option.text === "-V") return { kind: "none" };
+  if (option.text.startsWith("-")) return { kind: "unmodelled", text: option.text };
+  return { kind: "advance", index: index + 1 };
 }
 
 /**
@@ -149,8 +169,11 @@ export function cdTargetsFor(
  * dropped the frames a failed `cd` or a skipped branch leaves behind.
  *
  * `|` runs each stage in a subshell, so a `cd` in it never moves the parent and
- * every later stage sees the cwd the pipeline started in. `&` backgrounds the
- * whole and-or list: the parent resumes at the list's entry directory.
+ * every later stage sees the cwd the pipeline started in. Paths that were
+ * short-circuited past the pipeline (`if false; then cd src && echo x | cat;
+ * fi`) stay alive in their own status class for the whole pipeline and rejoin
+ * when it completes. `&` backgrounds the whole and-or list: the parent resumes
+ * at the list's entry directory.
  */
 export interface WorkingDirectoryTracker {
   /** Frames the next segment executes under. */
@@ -163,11 +186,43 @@ function unique(paths: readonly string[]): readonly string[] {
   return [...new Set(paths)];
 }
 
+interface SegmentFrames {
+  readonly executed: readonly string[];
+  readonly skippedSuccess: readonly string[];
+  readonly skippedFailure: readonly string[];
+}
+
+function segmentFrames(
+  pending: BashSegment["separator"],
+  entryFrames: readonly string[],
+  successFrames: readonly string[],
+  failureFrames: readonly string[],
+  pipeline: SegmentFrames | undefined,
+): SegmentFrames {
+  if (pending === "|" && pipeline !== undefined) return pipeline;
+  switch (pending) {
+    case "&&":
+      return { executed: successFrames, skippedSuccess: [], skippedFailure: failureFrames };
+    case "||":
+      return { executed: failureFrames, skippedSuccess: successFrames, skippedFailure: [] };
+    case ";":
+    case "|":
+      return {
+        executed: unique([...successFrames, ...failureFrames]),
+        skippedSuccess: [],
+        skippedFailure: [],
+      };
+    case "&":
+    case undefined:
+      return { executed: entryFrames, skippedSuccess: [], skippedFailure: [] };
+  }
+}
+
 export function createWorkingDirectoryTracker(initialPath: string): WorkingDirectoryTracker {
   let entryFrames: readonly string[] = [initialPath];
   let successFrames: readonly string[] = [initialPath];
   let failureFrames: readonly string[] = [initialPath];
-  let pipelineFrames: readonly string[] | undefined;
+  let pipeline: SegmentFrames | undefined;
   let pending: BashSegment["separator"];
 
   const framesForPending = (): readonly string[] => {
@@ -179,7 +234,7 @@ export function createWorkingDirectoryTracker(initialPath: string): WorkingDirec
       case ";":
         return unique([...successFrames, ...failureFrames]);
       case "|":
-        return pipelineFrames ?? unique([...successFrames, ...failureFrames]);
+        return pipeline?.executed ?? unique([...successFrames, ...failureFrames]);
       case "&":
         return entryFrames;
       case undefined:
@@ -192,47 +247,41 @@ export function createWorkingDirectoryTracker(initialPath: string): WorkingDirec
       return framesForPending();
     },
     advance(segment, cdTargets) {
-      const executed = framesForPending();
-      const segSuccess = unique(cdTargets ?? executed);
-      const segFailure = unique(executed);
-
-      let nextSuccess: readonly string[];
-      let nextFailure: readonly string[];
-      if (pending === "&&") {
-        nextSuccess = segSuccess;
-        nextFailure = unique([...segFailure, ...failureFrames]);
-      } else if (pending === "||") {
-        nextSuccess = unique([...segSuccess, ...successFrames]);
-        nextFailure = segFailure;
-      } else if (pending === "|") {
-        // A pipeline stage runs in a subshell: its cwd effect never reaches
-        // the parent, and the pipeline status is not determinable here.
-        nextSuccess = executed;
-        nextFailure = executed;
-      } else {
-        nextSuccess = segSuccess;
-        nextFailure = segFailure;
-      }
+      const entry = segmentFrames(pending, entryFrames, successFrames, failureFrames, pipeline);
+      const inPipeline = pending === "|" || segment.separator === "|";
+      // A pipeline stage runs in a subshell: its cwd effect never reaches the
+      // parent, and the pipeline status is not determinable here.
+      const segSuccess = inPipeline ? entry.executed : unique(cdTargets ?? entry.executed);
+      const segFailure = entry.executed;
+      const nextSuccess = unique([...segSuccess, ...entry.skippedSuccess]);
+      const nextFailure = unique([...segFailure, ...entry.skippedFailure]);
 
       const out = segment.separator;
+      if (out === "|") {
+        pipeline = {
+          executed: entry.executed,
+          skippedSuccess: entry.skippedSuccess,
+          skippedFailure: entry.skippedFailure,
+        };
+        successFrames = nextSuccess;
+        failureFrames = nextFailure;
+        pending = "|";
+        return;
+      }
+      pipeline = undefined;
       if (out === ";") {
         entryFrames = unique([...nextSuccess, ...nextFailure]);
-        pipelineFrames = undefined;
+        successFrames = nextSuccess;
+        failureFrames = nextFailure;
       } else if (out === "&") {
         // The whole and-or list is backgrounded: the parent stays in the
         // directory the list started in.
-        nextSuccess = entryFrames;
-        nextFailure = entryFrames;
-        pipelineFrames = undefined;
-      } else if (out === "|") {
-        pipelineFrames = pipelineFrames ?? executed;
-        nextSuccess = pipelineFrames;
-        nextFailure = pipelineFrames;
+        successFrames = entryFrames;
+        failureFrames = entryFrames;
       } else {
-        pipelineFrames = undefined;
+        successFrames = nextSuccess;
+        failureFrames = nextFailure;
       }
-      successFrames = nextSuccess;
-      failureFrames = nextFailure;
       pending = out;
     },
   };
