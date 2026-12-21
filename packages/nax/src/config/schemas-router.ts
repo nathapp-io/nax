@@ -1,5 +1,16 @@
 import { z } from "zod";
 
+/** Classifier flags that can lift an otherwise level-1 story to level 2. */
+export const FLOOR_FLAGS = ["security_critical", "novel_algorithm"] as const;
+export type FloorFlag = (typeof FLOOR_FLAGS)[number];
+
+/**
+ * Default floor: novel_algorithm only. The security_critical floor was dropped from the default after a
+ * 1,523-run offline eval: every decision model flagged 41-65% of stories security-critical and the
+ * flag did not predict fix rounds or time, so it blocked the fast tier for most stories for no gain.
+ */
+export const DEFAULT_FLOOR_FLAGS: readonly FloorFlag[] = ["novel_algorithm"];
+
 /** Opt-in per-story profile routing; profiles come from routing.agents.profiles. */
 export const StoryRouterConfigSchema = z.object({
   mode: z.enum(["off", "shadow", "apply"]).default("off"),
@@ -31,6 +42,16 @@ export const StoryClassifierConfigSchema = z
     timeoutMs: z.number().int().positive().default(5_000),
     minConfidence: z.number().min(0).max(1).default(0.5),
     fallbackLevel: z.union([z.literal(1), z.literal(2), z.literal(3)]).default(2),
+    /**
+     * Flags that lift an otherwise level-1 story to level 2. Default novel_algorithm only; add
+     * security_critical to restore the earlier floor, or [] for no floor.
+     */
+    floorFlags: z
+      .array(z.enum(FLOOR_FLAGS))
+      .refine((list) => new Set(list).size === list.length, {
+        message: "routing.classifier.floorFlags lists a flag twice",
+      })
+      .default([...DEFAULT_FLOOR_FLAGS]),
     /** Difficulty scale 0..3: at or above level2At picks level 2, at or above level3At picks level 3. */
     thresholds: z
       .object({

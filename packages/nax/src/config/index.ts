@@ -193,8 +193,13 @@ export {
 export type { ResourcesConfig } from "./schemas-resources";
 export { ResourcesConfigSchema } from "./schemas-resources";
 export { AdversarialReviewConfigSchema, ReviewConfigSchema, SemanticReviewConfigSchema } from "./schemas-review";
-export type { StoryClassifierConfig } from "./schemas-router";
-export { StoryClassifierConfigSchema, StoryRouterConfigSchema } from "./schemas-router";
+export type { FloorFlag, StoryClassifierConfig } from "./schemas-router";
+export {
+  DEFAULT_FLOOR_FLAGS,
+  FLOOR_FLAGS,
+  StoryClassifierConfigSchema,
+  StoryRouterConfigSchema,
+} from "./schemas-router";
 export {
   ExecutionModeSchema,
   isValidDispatchWorkflow,

@@ -2,7 +2,7 @@
  * Pure level rules for the story classifier: answers in, required level out.
  */
 
-import type { Complexity } from "@/config";
+import type { Complexity, FloorFlag } from "@/config";
 import type { Level } from "../ladder";
 
 export interface StoryAnswers {
@@ -58,6 +58,7 @@ export function clampAnswers(raw: Record<string, unknown>): StoryAnswers | undef
 export function requiredLevel(
   a: StoryAnswers,
   t: { level2At: number; level3At: number },
+  floorFlags: readonly FloorFlag[],
 ): { level: Level; override: LevelOverride } {
   const difficulty = clamp(a.difficulty, 0, DIFFICULTY_MAX);
   let level: Level = difficulty < t.level2At ? 1 : difficulty < t.level3At ? 2 : 3;
@@ -67,7 +68,7 @@ export function requiredLevel(
     level = 1;
     override = "ceiling";
   }
-  if ((a.security_critical >= FLAG_THRESHOLD || a.novel_algorithm >= FLAG_THRESHOLD) && level === 1) {
+  if (level === 1 && floorFlags.some((flag) => a[flag] >= FLAG_THRESHOLD)) {
     level = 2;
     override = "floor";
   }
