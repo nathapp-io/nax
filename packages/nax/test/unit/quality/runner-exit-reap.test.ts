@@ -13,6 +13,9 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { makeFakeClock, makeSpawn, makeSpawnResult, withWarnSpy } from "@test/helpers";
 import { _qualityRunnerDeps, type QualityCommandResult, runQualityCommand } from "@/quality/runner";
 import { REAP_POLL_MS } from "@/quality/runner-lifecycle";
@@ -136,6 +139,24 @@ describe("runQualityCommand — group members left behind by a normal exit (#318
     expect(clock.pending()).toBe(0);
   });
 
+  test("a member that dies on the first SIGTERM costs one poll step, not the grace period (#3199)", async () => {
+    // The shape a real run takes when its child is killed before it can ignore SIGTERM.
+    survivor = "dies-on-sigterm";
+    const pending = start(1);
+    let settled = false;
+    void pending.then(() => {
+      settled = true;
+    });
+
+    await clock.advance(REAP_POLL_MS - 1);
+    expect(settled).toBe(false);
+    await clock.advance(1);
+    await pending;
+
+    expect(signals()).toEqual([SIGTERM]);
+    expect(clock.pending()).toBe(0);
+  });
+
   test("never falls back to the leader's bare pid, which may already be reused", async () => {
     survivor = "ignores-sigterm";
     await settle(start(0));
@@ -210,13 +231,29 @@ describe("runQualityCommand — a real leftover child (#3184)", () => {
   }, 20_000);
 
   test("a child that ignores SIGTERM is killed after the grace period", async () => {
-    // An ignored signal stays ignored across exec, so the sleep ignores SIGTERM too.
-    const { result, childPid } = await runLeaving(`(trap '' TERM; exec sleep 300) >/dev/null 2>&1 & echo $!; exit 1`);
+    // The shell must not exit until the child has installed its trap: the reap SIGTERMs at once, and a
+    // child still between fork and `trap` dies on that SIGTERM, returning after one poll step (~50 ms)
+    // instead of the grace period (#3199). The child creates `ready` only after the trap is set.
+    const dir = mkdtempSync(join(tmpdir(), "nax-reap-"));
+    const ready = join(dir, "ready");
+    try {
+      // An ignored signal stays ignored across exec, so the sleep ignores SIGTERM too.
+      const { result, childPid } = await runLeaving(
+        `(trap '' TERM; : > "${ready}"; exec sleep 300) >/dev/null 2>&1 & ` +
+          `while [ ! -e "${ready}" ]; do sleep 0.01; done; echo $!; exit 1`,
+      );
 
-    expect(result).toMatchObject({ exitCode: 1, timedOut: false });
-    expect(result.durationMs).toBeGreaterThanOrEqual(GRACE_MS - 500);
-    // The runner returns after sending SIGKILL. The OS may still report the PID
-    // until the child exits and its new parent reaps it.
-    await expectGone(childPid, 1_000);
+      expect(result).toMatchObject({ exitCode: 1, timedOut: false });
+      // A short return means the child died on the first SIGTERM, not that the group probe missed it.
+      expect(
+        result.durationMs,
+        `returned after ${result.durationMs} ms; output: ${result.output}`,
+      ).toBeGreaterThanOrEqual(GRACE_MS - 500);
+      // The runner returns after sending SIGKILL. The OS may still report the PID
+      // until the child exits and its new parent reaps it.
+      await expectGone(childPid, 1_000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }, 20_000);
 });
