@@ -298,6 +298,36 @@ describe("agentsRunCommand", () => {
       await agentsRunCommand("ghost", options({ json: true }), deps);
       expect(deps.writeOut).not.toHaveBeenCalled();
     });
+
+    // #3189: the built-in chat agents are reachable by name when the catalog has none.
+    test("#3189: explore with no catalog agent of that name runs the built-in read-only explore agent", async () => {
+      const { deps } = makeDeps();
+      await agentsRunCommand("explore", options(), deps);
+      const composed = deps.buildAgentsRunTaskInput.mock.calls[0]?.[0];
+      expect(composed?.agent.name).toBe("explore");
+      expect(composed?.agent.origin).toEqual({ kind: "nax-builtin" });
+      expect(composed?.agent.tools).toEqual(["Read", "Glob", "Grep", "Git"]);
+      expect(composed?.agent.model).toBeUndefined();
+      expect(deps.runAgentTask).toHaveBeenCalledTimes(1);
+    });
+
+    test("#3189: general with no catalog agent of that name runs the built-in general agent", async () => {
+      const { deps } = makeDeps();
+      await agentsRunCommand("general", options(), deps);
+      const composed = deps.buildAgentsRunTaskInput.mock.calls[0]?.[0];
+      expect(composed?.agent.name).toBe("general");
+      expect(composed?.agent.origin).toEqual({ kind: "nax-builtin" });
+      expect(composed?.agent.model).toBeUndefined();
+      expect(deps.runAgentTask).toHaveBeenCalledTimes(1);
+    });
+
+    test("#3189: a catalog agent named explore wins over the built-in", async () => {
+      const { deps } = makeDeps();
+      const own = makeAgentResource({ name: "explore" });
+      deps.loadResourceCatalog.mockResolvedValue(makeAgentCatalog([own]));
+      await agentsRunCommand("explore", options(), deps);
+      expect(deps.buildAgentsRunTaskInput.mock.calls[0]?.[0].agent).toBe(own);
+    });
   });
 
   describe("the task and the model", () => {

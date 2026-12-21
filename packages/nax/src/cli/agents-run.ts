@@ -16,6 +16,7 @@
 import { dirname, resolve } from "node:path";
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import type { Command, CommanderError, Option } from "commander";
+import { agentNamed } from "@/chat";
 import { findProjectDir, loadConfig, type NaxConfig } from "@/config";
 import { NaxError } from "@/errors";
 import { type AgentResource, loadResourceCatalog, type ResourceCatalog } from "@/resources";
@@ -128,9 +129,13 @@ async function runConfig(
   return await deps.loadConfig(naxDir ?? undefined, { profile });
 }
 
-/** The agent the catalog holds under this name — short, or qualified with its package. */
+/**
+ * The agent this name resolves to: the catalog's agent (short, or qualified with its package), else
+ * the built-in `general`/`explore` agent of that name, the same rule chat applies (#3189). A
+ * discovered agent always wins, and the built-ins stay out of the catalog, so listings are unchanged.
+ */
 function findAgentOrThrow(name: string, catalog: ResourceCatalog): AgentResource {
-  const agent = catalog.findAgent(name);
+  const agent = agentNamed(catalog, name);
   if (agent === undefined) {
     throw new NaxError(`agent ${name} not found; see nax agents`, USAGE_ERROR_CODE, {
       stage: "agents-run",
