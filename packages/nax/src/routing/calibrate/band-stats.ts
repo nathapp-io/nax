@@ -21,7 +21,11 @@ import type { BandStat } from "./types";
 export type ComplexityMapping = Record<Complexity, ModelTier>;
 
 export function computeBandStats(runs: RunMetrics[], mapping: ComplexityMapping): BandStat[] {
-  const stories: StoryMetrics[] = runs.flatMap((run) => run.stories ?? []);
+  // @design: classifier-routed stories got their tier from the classifier, not the complexity map,
+  // so they say nothing about the map and are excluded from every band statistic.
+  const stories: StoryMetrics[] = runs
+    .flatMap((run) => run.stories ?? [])
+    .filter((story) => story.tierSource !== "classifier");
   if (stories.length === 0) return [];
 
   const groups = new Map<string, StoryMetrics[]>();

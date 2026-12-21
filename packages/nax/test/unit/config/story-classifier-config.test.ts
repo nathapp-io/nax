@@ -7,6 +7,7 @@ describe("story classifier configuration", () => {
   test("parsing {} yields the documented defaults", () => {
     expect(StoryClassifierConfigSchema.parse({})).toEqual({
       mode: "off",
+      precedence: "classifier",
       timeoutMs: 5000,
       minConfidence: 0.5,
       fallbackLevel: 2,
@@ -27,6 +28,12 @@ describe("story classifier configuration", () => {
 
   test("root default config uses the novel_algorithm floor", () => {
     expect(DEFAULT_CONFIG.routing.classifier?.floorFlags).toEqual(["novel_algorithm"]);
+  });
+
+  test("precedence accepts classifier and plan, rejects anything else", () => {
+    expect(StoryClassifierConfigSchema.parse({ precedence: "plan" }).precedence).toBe("plan");
+    expect(StoryClassifierConfigSchema.parse({ precedence: "classifier" }).precedence).toBe("classifier");
+    expect(StoryClassifierConfigSchema.safeParse({ precedence: "router" }).success).toBe(false);
   });
 
   test('mode "apply" parses', () => {
@@ -76,5 +83,6 @@ describe("story classifier configuration", () => {
 
   test("root default config includes the classifier", () => {
     expect(DEFAULT_CONFIG.routing.classifier?.mode).toBe("off");
+    expect(DEFAULT_CONFIG.routing.classifier?.precedence).toBe("classifier");
   });
 });

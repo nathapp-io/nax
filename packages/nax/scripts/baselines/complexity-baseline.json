@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-11-27T17:14:05.245Z",
+  "updatedAt": "2026-12-21T06:24:09.454Z",
   "limit": 20,
   "byFile": {
     "scripts/analyze-adversarial-convergence.ts": { "collectStats": 27 },
@@ -68,7 +68,7 @@
     "src/pipeline/stages/completion.ts": { "execute": 28 },
     "src/pipeline/stages/context.ts": { "runV2Path": 45, "runV1Path": 33 },
     "src/pipeline/stages/queue-check.ts": { "processQueueCommands": 41 },
-    "src/pipeline/stages/routing.ts": { "execute": 37 },
+    "src/pipeline/stages/routing.ts": { "execute": 35 },
     "src/plan/strategies/finalize-routing.ts": { "=>": 22 },
     "src/plugins/builtin/otel-reporter/index.ts": { "onRunStart": 24 },
     "src/plugins/loader.ts": { "loadPlugins": 46 },

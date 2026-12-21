@@ -201,7 +201,7 @@ describe("classifyPendingStories", () => {
     expect(out.userStories[1].classifierDecision?.fallback).toBeUndefined();
   });
 
-  test("apply mode warns once and records shadow decisions", async () => {
+  test('apply mode records mode "apply" and logs no warn', async () => {
     const prd = makePRD({ userStories: [makeStory({ id: "A" }), makeStory({ id: "B" })] });
     const l = logger();
     const out = await classifyPendingStories(prd, prd.userStories, cfg({ mode: "apply", model: "m" }), {
@@ -209,10 +209,8 @@ describe("classifyPendingStories", () => {
       now: () => NOW,
       logger: l.log,
     });
-    const applyWarns = l.warn.mock.calls.filter((c) => String(c[1]).includes("not implemented yet"));
-    expect(applyWarns).toHaveLength(1);
-    expect(String(applyWarns[0][1])).toContain('"apply" is not implemented yet; running in shadow');
-    for (const s of out.userStories) expect(s.classifierDecision?.mode).toBe("shadow");
+    expect(l.warn).not.toHaveBeenCalled();
+    for (const s of out.userStories) expect(s.classifierDecision?.mode).toBe("apply");
   });
 
   test("at most 4 classify calls are in flight and output order matches input", async () => {
@@ -451,6 +449,17 @@ describe("decisions after a config change", () => {
       settings: { ...SETTINGS_BASE, floorFlags: ["security_critical"] },
     });
     expect(r.after?.answers).toEqual(r.before?.answers);
+    expect(r.calls).toEqual([]);
+  });
+
+  test('a decision re-derived in apply mode records mode "apply"', async () => {
+    const r = await twoRuns(
+      cfg({ model: "m" }),
+      cfg({ mode: "apply", model: "m", thresholds: { level2At: 0.5, level3At: 1.2 } }),
+      answered(0.9, { difficulty: 1.5 }),
+    );
+    expect(r.before?.mode).toBe("shadow");
+    expect(r.after).toMatchObject({ mode: "apply", level: 3 });
     expect(r.calls).toEqual([]);
   });
 

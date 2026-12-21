@@ -46,6 +46,68 @@ describe("synthesizeBackfillMetric (#1296)", () => {
     expect(m.complexity).toBe("complex");
   });
 
+  test("keeps tierSource on a classifier-routed execution-failed story", () => {
+    const story = makeStory({
+      id: "US-001",
+      status: "failed",
+      routing: routing({ tierSource: "classifier" }),
+    });
+    const m = synthesizeBackfillMetric({
+      storyId: "US-001",
+      story,
+      errorCostUsd: 0,
+      totalCostUsd: 1,
+      config,
+      defaultAgent: "opencode",
+      timestamp: TS,
+    });
+    expect(m.tierSource).toBe("classifier");
+  });
+
+  test("a story without tierSource stays without it", () => {
+    const story = makeStory({ id: "US-001", status: "failed", routing: routing({}) });
+    const m = synthesizeBackfillMetric({
+      storyId: "US-001",
+      story,
+      errorCostUsd: 0,
+      totalCostUsd: 1,
+      config,
+      defaultAgent: "opencode",
+      timestamp: TS,
+    });
+    expect("tierSource" in m).toBe(false);
+  });
+
+  test("keeps tierSource on a classifier-routed completion-phase placeholder", () => {
+    const story = makeStory({ id: "US-001", status: "passed", routing: routing({ tierSource: "classifier" }) });
+    const m = synthesizeBackfillMetric({
+      storyId: "US-001",
+      story,
+      errorCostUsd: 0,
+      totalCostUsd: 1,
+      config,
+      defaultAgent: "opencode",
+      timestamp: TS,
+    });
+    expect(m.source).toBe("completion-phase");
+    expect(m.tierSource).toBe("classifier");
+  });
+
+  test("a completion-phase placeholder without tierSource stays without it", () => {
+    const story = makeStory({ id: "US-001", status: "passed", routing: routing({}) });
+    const m = synthesizeBackfillMetric({
+      storyId: "US-001",
+      story,
+      errorCostUsd: 0,
+      totalCostUsd: 1,
+      config,
+      defaultAgent: "opencode",
+      timestamp: TS,
+    });
+    expect(m.source).toBe("completion-phase");
+    expect("tierSource" in m).toBe(false);
+  });
+
   test("regression-failed story is also treated as an execution failure", () => {
     const story = makeStory({
       id: "US-2",

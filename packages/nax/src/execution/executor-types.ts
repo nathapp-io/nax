@@ -14,6 +14,7 @@ import type { AgentGetFn, RoutingResult } from "../pipeline/types";
 import type { PluginRegistry } from "../plugins";
 import type { PRD, UserStory } from "../prd/types";
 import { complexityToModelTier, complexityToRungAgent, resolveOperatingTier } from "../routing";
+import { classifierOperatingInput } from "../routing/classifier";
 import type { DispatchContext } from "../runtime/dispatch-context";
 import type { NaxIgnoreIndex } from "../utils/path-filters";
 import type { StoryBatch } from "./batching";
@@ -103,13 +104,22 @@ export function buildPreviewRouting(story: UserStory, config: NaxConfig): Routin
   // the guard only matters for hand-built configs.
   // degrade-don't-throw display/last-resort default (plan C spec §7)
   const derivedTier = config.autoMode?.complexityRouting ? complexityToModelTier(complexity, config) : "balanced";
+  const {
+    profileTier,
+    profileAgent,
+    derivedTier: startTier,
+    derivedAgent,
+  } = classifierOperatingInput(story, config, {
+    tier: derivedTier,
+    agent: config.autoMode?.complexityRouting ? complexityToRungAgent(complexity, config) : undefined,
+  });
   const { tier } = resolveOperatingTier({
     previousTier: cached?.modelTier,
     previousAgent: cached?.agent,
-    profileTier: cached?.profileModelTier,
-    profileAgent: cached?.initialAgent ?? cached?.agent,
-    derivedTier,
-    derivedAgent: config.autoMode?.complexityRouting ? complexityToRungAgent(complexity, config) : undefined,
+    profileTier,
+    profileAgent,
+    derivedTier: startTier,
+    derivedAgent,
     hasEscalationRecords: (story.escalations?.length ?? 0) > 0,
     tierOrder: config.autoMode?.escalation?.tierOrder,
   });

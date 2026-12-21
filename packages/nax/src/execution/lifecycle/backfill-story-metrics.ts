@@ -22,7 +22,7 @@ import type { AgentFallbackRecord } from "@/agents/manager-types";
 import type { NaxConfig } from "@/config";
 import { resolveModelForAgent } from "@/config";
 import type { AgentFallbackHop, StoryMetrics } from "@/metrics";
-import { toFallbackHops } from "@/metrics";
+import { tierSourceField, toFallbackHops } from "@/metrics";
 import type { UserStory } from "@/prd/types";
 
 export interface BackfillMetricArgs {
@@ -93,6 +93,7 @@ export function synthesizeBackfillMetric(args: BackfillMetricArgs): StoryMetrics
       storyId,
       complexity: story.routing?.complexity ?? "medium",
       initialComplexity: story.routing?.initialComplexity ?? story.routing?.complexity,
+      ...tierSourceField(story),
       modelTier: tier,
       modelUsed,
       agentUsed: agent,
@@ -114,6 +115,7 @@ export function synthesizeBackfillMetric(args: BackfillMetricArgs): StoryMetrics
   return {
     storyId,
     complexity: story?.routing?.complexity ?? "medium",
+    ...tierSourceField(story),
     modelTier: "balanced",
     modelUsed: defaultAgent,
     attempts: 0,

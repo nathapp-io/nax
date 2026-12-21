@@ -181,6 +181,8 @@ export interface StoryRouting {
   profileModelPin?: string;
   /** Pin at first route — written once, never overwritten by escalation. */
   initialModelPin?: string;
+  /** Set when the starting rung came from the classifier decision (apply mode); written once, first route wins. */
+  tierSource?: "classifier";
 }
 
 /**
