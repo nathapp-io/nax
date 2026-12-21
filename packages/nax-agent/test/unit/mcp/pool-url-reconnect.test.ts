@@ -160,6 +160,34 @@ describe("createMcpPool over a url server that answers 404", () => {
     await pool.close();
   });
 
+  test("a 404 on the replacement connection evicts it too and leaves no dead connection cached", async () => {
+    const made: FakeConnection[] = [];
+    const pool = createMcpPool({
+      servers: { s: urlServer },
+      retry,
+      connectServer: async (args) => {
+        const index = made.length;
+        const fake = fakeConnection(args, {
+          callTool: index < 2 ? reject404 : async () => okResult,
+        });
+        made.push(fake);
+        return fake.connection;
+      },
+    });
+
+    const interrupted = await pool.call("s", "/w", "t", {}, replaySafe);
+    expect(interrupted.isError).toBe(true);
+    expect(made).toHaveLength(2);
+    expect(disconnected(pool)).toHaveLength(2);
+    expect(
+      disconnected(pool).every((event) => event.kind === "disconnected" && event.reason === "HTTP 404: session lost"),
+    ).toBe(true);
+
+    expect(await pool.call("s", "/w", "t", {}, atMostOnce)).toEqual(okResult);
+    expect(made).toHaveLength(3);
+    await pool.close();
+  });
+
   test("a 500 on a url server is an ordinary rejection: no eviction and the connection is reused", async () => {
     const { pool, made } = poolWith(() => reject500);
     const answer = await pool.call("s", "/w", "t", {}, replaySafe);

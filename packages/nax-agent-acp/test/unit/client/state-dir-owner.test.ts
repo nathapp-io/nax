@@ -123,6 +123,37 @@ describe("ensureOwnedStateDir: refusing a state directory this user does not own
     expect(err.message).toContain(stateDir);
   });
 
+  test("a symlink named with a trailing separator is still refused, naming the symlink path", async () => {
+    const target = join(root, "real-slash");
+    await mkdir(target, { mode: 0o700 });
+    await chmod(target, 0o700);
+    const stateDir = stateDirOf();
+    await symlink(target, stateDir);
+    const err = sessionError(await rejection(ensureOwnedStateDir(`${stateDir}/`)));
+    expect(err.code).toBe("AGENT_SESSION_BACKEND_UNAVAILABLE");
+    expect(err.message).toContain(stateDir);
+  });
+
+  test("writeStateFile through a trailing-separator symlink refuses and leaves its target empty", async () => {
+    const target = join(root, "real-write");
+    await mkdir(target, { mode: 0o700 });
+    await chmod(target, 0o700);
+    const stateDir = stateDirOf();
+    await symlink(target, stateDir);
+    const err = sessionError(await rejection(writeStateFile(`${stateDir}/`, "pi/x.sh", "c", 0o700)));
+    expect(err.code).toBe("AGENT_SESSION_BACKEND_UNAVAILABLE");
+    expect(err.message).toContain(stateDir);
+    expect(await readdir(target)).toEqual([]);
+  });
+
+  test("writeStateFile with a trailing separator writes under the named directory", async () => {
+    const stateDir = await mkdtemp(join(root, "owned-slash-"));
+    await chmod(stateDir, 0o700);
+    const path = await writeStateFile(`${stateDir}/`, "pi/x.sh", "c", 0o700);
+    expect(path).toBe(join(stateDir, "pi/x.sh"));
+    expect(await readFile(path, "utf8")).toBe("c");
+  });
+
   test("AC-8: a directory whose uid is not this user's is refused, naming it", async () => {
     const stateDir = await stateDirAt(0o700);
     _policyFilesDeps.lstat = async () => dirStat({ uid: currentUid() + 1 });

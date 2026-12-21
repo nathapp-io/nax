@@ -26,7 +26,7 @@
  * must never fail on the store.
  */
 
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { realOrRaw, withPathFileLock, writeFileAtomic } from "@nathapp/nax-agent/internal";
 import type { McpOAuthEntry } from "@nathapp/nax-agent/mcp";
@@ -68,13 +68,35 @@ export const _oauthStoreDeps: {
   mkdir: async (dir) => {
     await mkdir(dir, { recursive: true, mode: GLOBAL_DIR_MODE });
   },
-  exists: async (path) => await Bun.file(path).exists(),
+  exists: async (path) => {
+    try {
+      await stat(path);
+      return true;
+    } catch (error) {
+      if (isEnoent(error)) return false;
+      throw error;
+    }
+  },
   readText: async (path) => {
-    const file = Bun.file(path);
-    return (await file.exists()) ? await file.text() : null;
+    let info: Awaited<ReturnType<typeof stat>>;
+    try {
+      info = await stat(path);
+    } catch (error) {
+      if (isEnoent(error)) return null;
+      throw error;
+    }
+    if (!info.isFile()) {
+      throw Object.assign(new Error(`the MCP OAuth store at ${path} is not a regular file`), { code: "EISDIR" });
+    }
+    return await readFile(path, "utf8");
   },
   writeFileAtomic,
 };
+
+/** Whether a filesystem error is the path not existing, rather than a store that cannot be read. */
+function isEnoent(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
 
 /** Absolute path of the store: `<globalConfigDir()>/credentials-mcp.json`. */
 export function mcpCredentialsPath(): string {
@@ -152,7 +174,13 @@ export interface WriteMcpOAuthEntryOptions {
  */
 export async function deleteMcpOAuthEntry(serverId: string): Promise<boolean> {
   const { path } = storeLocation();
-  if (!(await _oauthStoreDeps.exists(path))) return false;
+  let present: boolean;
+  try {
+    present = await _oauthStoreDeps.exists(path);
+  } catch (error) {
+    throw unreadableStore(path, { cause: error });
+  }
+  if (!present) return false;
   return await withPathFileLock(path, async () => {
     const servers = await readServersForWrite(path);
     if (!Object.hasOwn(servers, serverId)) return false;
@@ -181,11 +209,13 @@ function parseServers(raw: string): Record<string, McpOAuthEntry> {
 }
 
 /**
- * The entry map a write or a delete builds on, read inside the lock from `path`. A missing file is
- * an empty store; a read error, an unparseable or non-object document and a `version` other than 1
- * all throw `MCP_OAUTH_STORE_UNREADABLE` — never an empty store, which would replace the file.
+ * The raw server map a write or a delete builds on, read inside the lock from `path`. A missing
+ * file is an empty store; a read error, an unparseable or non-object document and a `version`
+ * other than 1 all throw `MCP_OAUTH_STORE_UNREADABLE` — never an empty store, which would replace
+ * the file. Entries are kept as they are, so a malformed one this build cannot read is never
+ * dropped when an unrelated server is written or deleted.
  */
-async function readServersForWrite(path: string): Promise<Record<string, McpOAuthEntry>> {
+async function readServersForWrite(path: string): Promise<Record<string, unknown>> {
   let raw: string | null;
   try {
     raw = await _oauthStoreDeps.readText(path);
@@ -200,26 +230,37 @@ async function readServersForWrite(path: string): Promise<Record<string, McpOAut
  * Version-1 documents only, and only one this build can read. A JSON parse error's message can
  * quote the file, which holds tokens, so its context carries the error's name and nothing else.
  */
-function parseServersForWrite(raw: string, path: string): Record<string, McpOAuthEntry> {
+function parseServersForWrite(raw: string, path: string): Record<string, unknown> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch (error) {
     throw unreadableStore(path, { errorName: error instanceof Error ? error.name : typeof error });
   }
-  const servers = readVersionOne(parsed);
+  const servers = readVersionOneServers(parsed);
   if (servers === undefined) throw unreadableStore(path);
   return servers;
 }
 
 /**
- * The entries of a version-1 document, or `undefined` when `parsed` is not one. Individual entries
- * keep their own shape's say, so one corrupt server cannot poison the rest of the store.
+ * The raw server map of a version-1 document, or `undefined` when `parsed` is not one. Entries
+ * are not validated here: each reader decides what it can accept.
  */
-function readVersionOne(parsed: unknown): Record<string, McpOAuthEntry> | undefined {
+function readVersionOneServers(parsed: unknown): Record<string, unknown> | undefined {
   if (!isRecord(parsed) || parsed.version !== MCP_CREDENTIALS_VERSION) return undefined;
   const servers = parsed.servers;
   if (!isRecord(servers)) return undefined;
+  return servers;
+}
+
+/**
+ * The entries of a version-1 document a connect can use, or `undefined` when `parsed` is not one.
+ * Individual entries keep their own shape's say, so one corrupt server cannot poison the rest of
+ * the store; a write or a delete keeps the raw map instead and drops nothing.
+ */
+function readVersionOne(parsed: unknown): Record<string, McpOAuthEntry> | undefined {
+  const servers = readVersionOneServers(parsed);
+  if (servers === undefined) return undefined;
   const kept: [string, McpOAuthEntry][] = [];
   for (const [serverId, value] of Object.entries(servers)) {
     if (isEntry(value)) kept.push([serverId, value]);
@@ -247,7 +288,7 @@ function unreadableStore(path: string, extra: Record<string, unknown> = {}): Nax
  * Check cancellation before staging and again in the atomic writer's pre-publish hook, so a
  * cancellation during asynchronous staging cannot replace the previous session.
  */
-async function writeServers(path: string, servers: Record<string, McpOAuthEntry>, signal?: AbortSignal): Promise<void> {
+async function writeServers(path: string, servers: Record<string, unknown>, signal?: AbortSignal): Promise<void> {
   const document = { version: MCP_CREDENTIALS_VERSION, servers };
   const text = `${JSON.stringify(document, null, 2)}\n`;
   signal?.throwIfAborted();

@@ -13,7 +13,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, readdir } from "node:fs/promises";
+import { mkdir, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { errorMessage, realOrRaw } from "@nathapp/nax-agent/internal";
 import { cleanupTempDir, makeTempDir, withDepsRestore } from "@test/helpers";
@@ -308,5 +308,84 @@ describe("what the unreadable-store error says", () => {
 
     expect(contextOf(error)?.path).toBe(storePath());
     expect(contextOf(error)).not.toHaveProperty("cause");
+  });
+});
+
+describe("a store holding a malformed entry beside a valid one", () => {
+  withDepsRestore(_oauthStoreDeps);
+
+  /** A valid entry for c and a malformed entry for bad that still holds recoverable credentials. */
+  async function mixedStore(): Promise<{ readonly bad: Record<string, unknown> }> {
+    const bad = { url: URL_B, tokens: { access_token: "recoverable-token" } };
+    await Bun.write(mcpCredentialsPath(), JSON.stringify({ version: 1, servers: { bad, c: entry(URL_C) } }, null, 2));
+    return { bad };
+  }
+
+  test("writing another server keeps the malformed entry's raw content", async () => {
+    const { bad } = await mixedStore();
+
+    await writeMcpOAuthEntry("a", entry(URL_A));
+
+    const document = JSON.parse(await Bun.file(mcpCredentialsPath()).text());
+    expect(Object.keys(document.servers).sort()).toEqual(["a", "bad", "c"]);
+    expect(document.servers.bad).toEqual(bad);
+    expect(document.servers.c.url).toBe(URL_C);
+  });
+
+  test("deleting another server keeps the malformed entry's raw content", async () => {
+    const { bad } = await mixedStore();
+
+    expect(await deleteMcpOAuthEntry("c")).toBe(true);
+
+    const document = JSON.parse(await Bun.file(mcpCredentialsPath()).text());
+    expect(Object.keys(document.servers)).toEqual(["bad"]);
+    expect(document.servers.bad).toEqual(bad);
+  });
+
+  test("a connect read still ignores the malformed entry and sees the valid one", async () => {
+    await mixedStore();
+
+    expect(await readMcpOAuthEntry("bad", URL_B)).toBeUndefined();
+    expect((await readMcpOAuthEntry("c", URL_C))?.url).toBe(URL_C);
+  });
+});
+
+describe("a directory at the store path", () => {
+  withDepsRestore(_oauthStoreDeps);
+
+  /** A directory standing where the store file belongs; the production filesystem deps run. */
+  async function storeIsDirectory(): Promise<void> {
+    await mkdir(mcpCredentialsPath(), { recursive: true });
+  }
+
+  test("deleteMcpOAuthEntry refuses it as unreadable instead of reporting no sign-in", async () => {
+    await storeIsDirectory();
+
+    const error = await rejectionOf(deleteMcpOAuthEntry("a"));
+
+    expect(error).toBeInstanceOf(NaxError);
+    expect(codeOf(error)).toBe(MCP_OAUTH_STORE_UNREADABLE);
+  });
+
+  test("deleteMcpOAuthEntry leaves the directory in place", async () => {
+    await storeIsDirectory();
+
+    await rejectionOf(deleteMcpOAuthEntry("a"));
+
+    expect((await stat(mcpCredentialsPath())).isDirectory()).toBe(true);
+  });
+
+  test("writeMcpOAuthEntry refuses it as unreadable", async () => {
+    await storeIsDirectory();
+
+    const error = await rejectionOf(writeMcpOAuthEntry("a", entry(URL_A)));
+
+    expect(codeOf(error)).toBe(MCP_OAUTH_STORE_UNREADABLE);
+  });
+
+  test("a connect read still answers absent without throwing", async () => {
+    await storeIsDirectory();
+
+    expect(await readMcpOAuthEntry("a", URL_A)).toBeUndefined();
   });
 });

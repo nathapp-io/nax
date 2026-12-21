@@ -14,7 +14,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { chmod, lstat, mkdir, rename, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, parse, sep } from "node:path";
 import type { AgentSessionError } from "@nathapp/nax-agent";
 import { backendUnavailable } from "#src/client/errors";
 
@@ -71,6 +71,22 @@ function isEexist(err: unknown): boolean {
   return err instanceof Error && "code" in err && err.code === "EEXIST";
 }
 
+function isSeparator(char: string | undefined): boolean {
+  return char === "/" || (sep === "\\" && char === "\\");
+}
+
+/**
+ * `stateDir` with trailing path separators removed, keeping a filesystem root (`/`, `C:\`) as it
+ * is. The owner check and every write use this one spelling: on POSIX `lstat("/state/")` follows a
+ * symlink named `state`, so a trailing separator would hide the very link the check refuses.
+ */
+function normalizeStateDir(stateDir: string): string {
+  const root = parse(stateDir).root;
+  let end = stateDir.length;
+  while (end > root.length && isSeparator(stateDir[end - 1])) end--;
+  return stateDir.slice(0, end);
+}
+
 /** Every state-directory refusal: the backend-unavailable code, the path, and the way out. */
 function stateDirRefused(stateDir: string, reason: string): AgentSessionError {
   return backendUnavailable(`${reason}: the directory can be removed or another stateDir passed`, {
@@ -102,22 +118,23 @@ function ownerProblem(stateDir: string, stats: StateDirStat): string | undefined
  * can be removed or another stateDir passed.
  */
 export async function ensureOwnedStateDir(stateDir: string): Promise<void> {
+  const dir = normalizeStateDir(stateDir);
   try {
-    await _policyFilesDeps.mkdir(dirname(stateDir), { recursive: true, mode: DIR_MODE });
-    await _policyFilesDeps.mkdir(stateDir, { recursive: false, mode: DIR_MODE });
+    await _policyFilesDeps.mkdir(dirname(dir), { recursive: true, mode: DIR_MODE });
+    await _policyFilesDeps.mkdir(dir, { recursive: false, mode: DIR_MODE });
   } catch (err) {
     if (!isEexist(err)) {
-      throw stateDirRefused(stateDir, `the state directory "${stateDir}" could not be created: ${messageOf(err)}`);
+      throw stateDirRefused(dir, `the state directory "${dir}" could not be created: ${messageOf(err)}`);
     }
   }
   let stats: StateDirStat;
   try {
-    stats = await _policyFilesDeps.lstat(stateDir);
+    stats = await _policyFilesDeps.lstat(dir);
   } catch (err) {
-    throw stateDirRefused(stateDir, `the state directory "${stateDir}" could not be inspected: ${messageOf(err)}`);
+    throw stateDirRefused(dir, `the state directory "${dir}" could not be inspected: ${messageOf(err)}`);
   }
-  const problem = ownerProblem(stateDir, stats);
-  if (problem !== undefined) throw stateDirRefused(stateDir, problem);
+  const problem = ownerProblem(dir, stats);
+  if (problem !== undefined) throw stateDirRefused(dir, problem);
 }
 
 /**
@@ -154,18 +171,20 @@ export async function writeStateFile(
   content: string,
   mode: number,
 ): Promise<string> {
-  await ensureOwnedStateDir(stateDir);
-  const target = join(stateDir, relPath);
+  const dir = normalizeStateDir(stateDir);
+  await ensureOwnedStateDir(dir);
+  const target = join(dir, relPath);
   await writeAtomic(target, content, mode);
   return target;
 }
 
 /** Cursor's isolated config: `<stateDir>/cursor/<h>/cli-config.json`. Returns the directory to point CURSOR_CONFIG_DIR at. */
 export async function writeCursorPolicy(stateDir: string, content: string): Promise<string> {
-  await ensureOwnedStateDir(stateDir);
-  const dir = join(stateDir, "cursor", digest(content));
-  await writeAtomic(join(dir, "cli-config.json"), content, CURSOR_CONFIG_MODE);
-  return dir;
+  const dir = normalizeStateDir(stateDir);
+  await ensureOwnedStateDir(dir);
+  const cursorDir = join(dir, "cursor", digest(content));
+  await writeAtomic(join(cursorDir, "cli-config.json"), content, CURSOR_CONFIG_MODE);
+  return cursorDir;
 }
 
 /** pi's `<stateDir>/pi/<name>-<h><ext>`; returns the file path. */

@@ -292,6 +292,25 @@ export function createMcpPool(opts: {
     if (args.pid !== null) void opts.pidRegistry?.unregister(args.pid).catch(() => {});
   }
 
+  /**
+   * Evict a connection the server answered HTTP 404 for (M10), under the open token it was
+   * created with: a late 404 from an already-replaced connection is then a no-op. Every failed
+   * attempt applies this, the retry included, so a replacement that also answers 404 does not
+   * stay cached as a live session.
+   */
+  function evictSessionLost(entry: Entry, error: unknown, serverId: string, workdir: string): void {
+    if (!sessionLostIn(error, opts.servers[serverId])) return;
+    evict({
+      key: keyOf(serverId, workdir),
+      serverId,
+      workdir,
+      connection: entry.connection,
+      pid: entry.pid,
+      token: entry.token,
+      reason: SESSION_LOST_REASON,
+    });
+  }
+
   /** What one connect attempt left behind when it failed, for `reportConnectFailure`. */
   interface FailedAttempt {
     readonly serverId: string;
@@ -492,17 +511,7 @@ export function createMcpPool(opts: {
       // for every later call too, so it is evicted exactly as an unasked close evicts it —
       // under the token it was opened with, so a late 404 from a connection already replaced
       // is a no-op — and the call goes on down the reported-close path below.
-      if (sessionLostIn(first.error, opts.servers[serverId])) {
-        evict({
-          key: keyOf(serverId, workdir),
-          serverId,
-          workdir,
-          connection: resolved.connection,
-          pid: resolved.pid,
-          token: resolved.token,
-          reason: SESSION_LOST_REASON,
-        });
-      }
+      evictSessionLost(resolved, first.error, serverId, workdir);
       // A rejection on a connection that REPORTED a close is the only retryable
       // kind: a deadline is a result, and a transport error on an open connection
       // keeps today's answer with no eviction and no retry.
@@ -537,9 +546,11 @@ export function createMcpPool(opts: {
       // write keeps treating the call as one that may have committed.
       if (replacement === undefined) return unavailableForHop(serverId, true);
       // Retried once and only once: whatever this attempt returns is the answer,
-      // so a second exit cannot buy a third dispatch.
+      // so a second exit cannot buy a third dispatch. A 404 on the replacement
+      // evicts it too, so the next call connects instead of dispatching to it.
       const retried = await attemptOf(request(replacement.connection));
       if (retried.ok) return retried.result;
+      evictSessionLost(replacement, retried.error, serverId, workdir);
       return rejectionResult(serverId, retried.error, opts.servers[serverId]);
     },
 

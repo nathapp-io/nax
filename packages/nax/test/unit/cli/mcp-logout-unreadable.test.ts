@@ -10,6 +10,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { errorMessage, realOrRaw } from "@nathapp/nax-agent/internal";
 import { cleanupTempDir, makeTempDir, withDepsRestore } from "@test/helpers";
@@ -149,5 +150,14 @@ describe("nax mcp logout over an unreadable store", () => {
     await runMcpLogoutCommand(SERVER_ID);
 
     expect(printedLine()).toBe(errorMessage(thrown));
+  });
+
+  test("over a directory at the store path, prints the unreadable-store error and exits 1", async () => {
+    await mkdir(mcpCredentialsPath(), { recursive: true });
+
+    await runMcpLogoutCommand(SERVER_ID);
+
+    expect(process.exitCode).toBe(1);
+    expect(printedLine()).toContain(storePath());
   });
 });
