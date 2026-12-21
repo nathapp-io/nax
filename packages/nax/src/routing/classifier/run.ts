@@ -4,7 +4,7 @@
  * apply mode its effect lives in the routing stage.
  */
 
-import { lookupPricing } from "@/agents/catalog";
+import { lookupClassifierPricing } from "@/agents/catalog";
 import { estimateCostUsd, type Pricing } from "@/agents/cost";
 import type { ModelTier, NaxConfig } from "@/config";
 import { getSafeLogger, type Logger } from "@/logger";
@@ -27,8 +27,13 @@ const realTimers: DeadlineTimers = {
 
 export interface ClassifyPendingDeps {
   classify?: (s: UserStory) => Promise<StoryClassification>;
-  /** Rate card lookup for `provider`, `model`; defaults to the nax-ai catalog. */
+  /** Rate card lookup for `provider`, `model`; defaults to the nax-ai classifier catalog. */
   pricing?: (provider: string, model: string) => Promise<Pricing | undefined>;
+  /**
+   * Called once per story a model was asked about this run, with the decision just made.
+   * Not called for stories kept as-is or re-derived from stored answers: no call was made.
+   */
+  onAsked?: (story: UserStory, decision: ClassifierDecision) => void;
   timers?: DeadlineTimers;
   now?: () => Date;
   logger?: Logger;
@@ -311,7 +316,7 @@ export async function classifyPendingStories(
   const decisionMode = modeOf(cc);
   const { toAsk, decisions } = planStories(stories, cc, config, decidedAt, logger);
   const results = await classifyWithDeadline(toAsk, classify, cc, deps.timers ?? realTimers, logger);
-  const pricing = deps.pricing ?? lookupPricing;
+  const pricing = deps.pricing ?? lookupClassifierPricing;
   for (const [i, story] of toAsk.entries()) {
     const result = results[i];
     if (result === undefined) continue;
@@ -322,6 +327,7 @@ export async function classifyPendingStories(
     };
     const decision = decide(decisionMode, result, cc, config, decidedAt, spend);
     decisions.set(story.id, decision);
+    deps.onAsked?.(story, decision);
     logDecision(logger, story, decision, result, config);
   }
   if (decisions.size === 0) return prd;

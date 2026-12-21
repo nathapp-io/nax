@@ -27,7 +27,7 @@
  */
 
 import type { Catalog, Pricing, RawProvider, ThinkingLevel } from "@nathapp/nax-ai";
-import { DEFAULT_PROTOCOL_NAMES, defaultProviders, normaliseCatalog } from "@nathapp/nax-ai";
+import { createClassifier, DEFAULT_PROTOCOL_NAMES, defaultProviders, normaliseCatalog } from "@nathapp/nax-ai";
 import pkg from "@/_pkg";
 
 /** Exact `X.Y.Z` pin, optionally with a prerelease tag; rejects ranges and tags like `latest`. */
@@ -66,15 +66,30 @@ export const CATALOG_VERSION: string | undefined = (() => {
   return typeof dep === "string" && EXACT_VERSION.test(dep) ? dep : undefined;
 })();
 
+/** A rate card whose cache rates may be absent; the lookup fills them from `input`. */
+type ClassifierPricing = Omit<Pricing, "cacheRead" | "cacheWrite"> & Partial<Pick<Pricing, "cacheRead" | "cacheWrite">>;
+
 /** Injectable seams — tests replace these to drive `lookupPricing` deterministically. */
 export interface CatalogDeps {
   loadProviders(ids?: readonly string[]): Promise<RawProvider[]>;
   normalise(raw: readonly RawProvider[]): Catalog;
+  /**
+   * The classifier catalog's model for `(provider, id)`; rejects on an unknown model.
+   * nax-ai keeps classifier models apart from the chat/completion catalog, so
+   * `loadProviders` never sees them. Reading the catalog needs no credentials.
+   */
+  classifierModel(provider: string, id: string): Promise<{ readonly pricing: ClassifierPricing }>;
 }
+
+let classifier: ReturnType<typeof createClassifier> | undefined;
 
 export const _catalogDeps: CatalogDeps = {
   loadProviders: (ids) => defaultProviders(ids),
   normalise: (raw) => normaliseCatalog(raw),
+  classifierModel: (provider, id) => {
+    classifier ??= createClassifier();
+    return classifier.model(provider, id);
+  },
 };
 
 /**
@@ -144,6 +159,23 @@ export async function lookupPricing(provider: string, model: string): Promise<Pr
     // Fail-open per AC6: a misbehaving `catalog.model()` or an unexpected
     // Pricing shape should not propagate. Callers (resolveRateCard) treat
     // `undefined` the same as a normal catalog miss.
+    return undefined;
+  }
+}
+
+/**
+ * Look up a classifier model's rate card by `(provider, model)`.
+ *
+ * Classifier models (story classification) live in nax-ai's classifier catalog,
+ * not the chat/completion catalog `lookupPricing` reads, so that lookup never
+ * resolves them. Same fail-open contract: `undefined` on an unknown model or any
+ * thrown error, and the same cache-rate fill.
+ */
+export async function lookupClassifierPricing(provider: string, model: string): Promise<Pricing | undefined> {
+  try {
+    const p = (await _catalogDeps.classifierModel(provider, model)).pricing;
+    return { ...p, cacheRead: p.cacheRead ?? p.input, cacheWrite: p.cacheWrite ?? p.input };
+  } catch {
     return undefined;
   }
 }
