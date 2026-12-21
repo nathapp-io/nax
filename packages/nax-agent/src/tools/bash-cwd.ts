@@ -20,13 +20,13 @@
  * definition; see the caller's own docblock for why). `cdTargetsFor` reports
  * WHY a `cd` could not be modelled and leaves the verdict to the caller.
  */
-import type { BashSegment } from "#src/permissions/index";
+import type { BashSegment, BashToken } from "#src/permissions/index";
 
 /**
  * The outcome of inspecting one segment for a `cd`:
  *
- * - `not-cd`: the segment does not start with `cd`; nothing to track.
- * - `resolved`: a `cd` whose target resolved against EVERY current frame.
+ * - `not-cd`: the segment does not name `cd` (or `pushd`); nothing to track.
+ * - `resolved`: a directory change whose target resolved against EVERY frame.
  * - `no-target`: `cd` with no argument at all.
  * - `option-shaped`: the target starts with `-` (`cd -`, `cd -P dir`) and
  *   puts the path in a slot this reader does not parse.
@@ -34,6 +34,9 @@ import type { BashSegment } from "#src/permissions/index";
  *   unknown here.
  * - `unresolved`: the target failed to resolve from at least one current
  *   frame (root escape, `.git/`, or whatever `resolvePath` itself refuses).
+ * - `unmodelled`: a directory change this reader cannot model -- directory-
+ *   stack arithmetic (`pushd +N`, `popd`) or a `command` option that changes
+ *   its shape (`command -p`, `command --`).
  */
 export type CdTargetResult =
   | { readonly kind: "not-cd" }
@@ -41,7 +44,44 @@ export type CdTargetResult =
   | { readonly kind: "no-target" }
   | { readonly kind: "option-shaped"; readonly text: string }
   | { readonly kind: "opaque"; readonly text: string }
-  | { readonly kind: "unresolved"; readonly text: string };
+  | { readonly kind: "unresolved"; readonly text: string }
+  | { readonly kind: "unmodelled"; readonly text: string };
+
+/** Shell keywords that can precede the command word in a segment. */
+const SHELL_KEYWORDS: ReadonlySet<string> = new Set(["if", "then", "else", "elif", "do", "while", "until", "{"]);
+
+type CommandHead =
+  | { readonly kind: "head"; readonly index: number; readonly token: BashToken }
+  | { readonly kind: "none" }
+  | { readonly kind: "unmodelled"; readonly text: string };
+
+/**
+ * Index of the token that actually names the command, skipping leading shell
+ * keywords (`if`, `then`, ...) and the pass-through wrappers `builtin` and
+ * `command`.
+ *
+ * `command -v` / `command -V` only report on a command and never run it, so
+ * the segment is not a directory change at all. Any other option after
+ * `command` (`-p`, `--`) puts the command in a shape this reader does not
+ * model, so it reports `unmodelled` rather than guessing.
+ */
+function commandHead(tokens: readonly BashToken[]): CommandHead {
+  let index = 0;
+  for (;;) {
+    const head = tokens[index];
+    if (head === undefined) return { kind: "none" };
+    if (SHELL_KEYWORDS.has(head.text) || head.text === "builtin") {
+      index += 1;
+      continue;
+    }
+    if (head.text !== "command") return { kind: "head", index, token: head };
+    const option = tokens[index + 1];
+    if (option === undefined) return { kind: "none" };
+    if (option.text === "-v" || option.text === "-V") return { kind: "none" };
+    if (option.text.startsWith("-")) return { kind: "unmodelled", text: option.text };
+    return { kind: "head", index: index + 1, token: option };
+  }
+}
 
 /**
  * Reads a segment as a possible `cd`, resolving its target against every
@@ -59,11 +99,18 @@ export function cdTargetsFor(
   cwd: readonly string[],
   resolvePath: (candidate: string, cwd: string) => string | null,
 ): CdTargetResult {
-  const words = segment.tokens.map((token) => token.text);
-  if (words[0] !== "cd") return { kind: "not-cd" };
+  const head = commandHead(segment.tokens);
+  if (head.kind === "none") return { kind: "not-cd" };
+  if (head.kind === "unmodelled") return head;
+  const command = head.token.text;
+  if (command === "popd") return { kind: "unmodelled", text: command };
+  if (command !== "cd" && command !== "pushd") return { kind: "not-cd" };
 
-  const target = segment.tokens[1];
+  const target = segment.tokens[head.index + 1];
   if (target === undefined) return { kind: "no-target" };
+  // `pushd +N` rotates the directory stack; the resulting directory is not a
+  // path this reader can resolve.
+  if (command === "pushd" && /^\+\d+$/.test(target.text)) return { kind: "unmodelled", text: target.text };
 
   // `cd -` returns to $OLDPWD and `cd -P x` puts the path in a later slot:
   // both leave a naive reader tracking `<root>/-` as the new frame of
