@@ -377,6 +377,73 @@ describe("confinement applies to the refPathFields branch", () => {
  * the repo root, so the root manifest is in-root by construction and the
  * carve-out is retired. These pin the post-retirement shape.
  */
+describe("US-004: redirected confine directories are refused", () => {
+  function makeScratchpadRoot(target?: "root" | "nax", realDirectory = false): string {
+    const base = makeTestDir("nax-policy-redirected-confine-");
+    const testRoot = join(base, "repo");
+    const naxDir = join(testRoot, ".nax");
+    mkdirSync(naxDir, { recursive: true });
+    const scratchpad = join(naxDir, "scratchpad");
+    if (realDirectory) mkdirSync(scratchpad);
+    if (target !== undefined) symlinkSync(target === "root" ? testRoot : naxDir, scratchpad);
+    return testRoot;
+  }
+
+  test("AC-1: ScratchpadWrite rejects a symlink to .nax", () => {
+    const testRoot = makeScratchpadRoot("nax");
+    const policy = compileToolPolicy([{ tool: "ScratchpadWrite", patterns: ["*"] }], testRoot);
+    const verdict = policy.check("ScratchpadWrite", confinedScope(), { path: "features/x/prd.json" });
+    expect(verdict.allowed).toBe(false);
+    if (verdict.allowed) throw new Error("unreachable");
+    expect(verdict.breach).toBe(true);
+    expect(verdict.reason).toContain("redirected confine directory");
+  });
+
+  test("AC-2: ScratchpadWrite rejects a symlink to the policy root", () => {
+    const testRoot = makeScratchpadRoot("root");
+    const policy = compileToolPolicy([{ tool: "ScratchpadWrite", patterns: ["*"] }], testRoot);
+    const verdict = policy.check("ScratchpadWrite", confinedScope(), { path: "notes.md" });
+    expect(verdict.allowed).toBe(false);
+    if (verdict.allowed) throw new Error("unreachable");
+    expect(verdict.breach).toBe(true);
+  });
+
+  test("AC-3: ScratchpadRead rejects a redirected confine directory", () => {
+    const testRoot = makeScratchpadRoot("nax");
+    const policy = compileToolPolicy([{ tool: "ScratchpadRead", patterns: ["*"] }], testRoot);
+    const verdict = policy.check("ScratchpadRead", confinedScope(), { path: "features/x/prd.json" });
+    expect(verdict.allowed).toBe(false);
+    if (verdict.allowed) throw new Error("unreachable");
+    expect(verdict.breach).toBe(true);
+  });
+
+  test("AC-4: ScratchpadWrite allows a real confine directory", () => {
+    const testRoot = makeScratchpadRoot(undefined, true);
+    const policy = compileToolPolicy([{ tool: "ScratchpadWrite", patterns: ["*"] }], testRoot);
+    expect(policy.check("ScratchpadWrite", confinedScope(), { path: "notes.md" }).allowed).toBe(true);
+  });
+
+  test("AC-5: ScratchpadWrite allows a not-yet-created confine directory", () => {
+    const testRoot = makeScratchpadRoot();
+    const policy = compileToolPolicy([{ tool: "ScratchpadWrite", patterns: ["*"] }], testRoot);
+    expect(policy.check("ScratchpadWrite", confinedScope(), { path: "notes.md" }).allowed).toBe(true);
+  });
+
+  test("AC-6: an outside confineTo keeps the existing outside-root refusal", () => {
+    const testRoot = makeScratchpadRoot();
+    const policy = compileToolPolicy([{ tool: "ScratchpadWrite", patterns: ["*"] }], testRoot);
+    const verdict = policy.check(
+      "ScratchpadWrite",
+      { pathFields: ["path"], confineTo: "../outside" },
+      { path: "notes.md" },
+    );
+    expect(verdict.allowed).toBe(false);
+    if (verdict.allowed) throw new Error("unreachable");
+    expect(verdict.reason).toContain("resolves outside the policy root");
+    expect(verdict.reason).not.toContain("redirected confine directory");
+  });
+});
+
 describe("compileToolPolicy — root move retires the execTouchedPaths carve-out (PR2/Task 13)", () => {
   let rootMoveRoot: string;
   let rootMoveOutside: string;

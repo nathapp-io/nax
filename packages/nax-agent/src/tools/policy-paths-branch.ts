@@ -376,11 +376,15 @@ export function pathsBranch(args: {
   const globs = pathMatchers(grant.matchers, scope);
   let effectiveRoot = ctx.resolvedRoot;
   if (scope.confineTo !== undefined) {
-    effectiveRoot = realOrRaw(join(ctx.resolvedRoot, scope.confineTo));
+    const expected = join(ctx.resolvedRoot, scope.confineTo);
+    effectiveRoot = realOrRaw(expected);
     if (!isInside(ctx.resolvedRoot, effectiveRoot)) {
       return ctx.deny(
         `${tool} declares confineTo "${scope.confineTo}" which resolves outside the policy root "${ctx.resolvedRoot}" -- confineTo must be a path INSIDE the policy root, never one that widens it`,
       );
+    }
+    if (effectiveRoot !== expected) {
+      return ctx.deny(`${tool} declares a redirected confine directory "${scope.confineTo}"`, true);
     }
   }
   const frame: PathCheckFrame = {
