@@ -174,8 +174,14 @@ describe("runQualityCommand — a real leftover child (#3184)", () => {
   }
 
   /** Assert the child is gone. Once it is, its pid may be reused, so the cleanup forgets it. */
-  async function expectGone(pid: number): Promise<void> {
-    expect(await isAlive(pid)).toBe(false);
+  async function expectGone(pid: number, timeoutMs = 0): Promise<void> {
+    const deadline = performance.now() + timeoutMs;
+    let alive = await isAlive(pid);
+    while (alive && performance.now() < deadline) {
+      await Bun.sleep(REAP_POLL_MS);
+      alive = await isAlive(pid);
+    }
+    expect(alive).toBe(false);
     leftovers.splice(leftovers.indexOf(pid), 1);
   }
 
@@ -209,6 +215,8 @@ describe("runQualityCommand — a real leftover child (#3184)", () => {
 
     expect(result).toMatchObject({ exitCode: 1, timedOut: false });
     expect(result.durationMs).toBeGreaterThanOrEqual(GRACE_MS - 500);
-    await expectGone(childPid);
+    // The runner returns after sending SIGKILL. The OS may still report the PID
+    // until the child exits and its new parent reaps it.
+    await expectGone(childPid, 1_000);
   }, 20_000);
 });
