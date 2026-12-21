@@ -40,6 +40,12 @@ function chooseLevel(result: StoryClassification, cc: ClassifierConfig): LevelCh
   };
 }
 
+/** The model that answered, else the primary configured model. */
+function modelOf(result: StoryClassification, cc: ClassifierConfig): string | undefined {
+  if (result.status === "answered") return result.model;
+  return typeof cc.model === "string" ? cc.model : cc.model?.[0];
+}
+
 function decide(
   mode: ClassifierDecision["mode"],
   result: StoryClassification,
@@ -48,13 +54,14 @@ function decide(
   decidedAt: string,
 ): ClassifierDecision {
   const choice = chooseLevel(result, cc);
+  const model = modelOf(result, cc);
   const { level, answers, confidence, override } = choice;
   const rung = pickRung(buildLadder(config), level, choice.preferTrait);
   const fallback = choice.fallback ?? (rung === undefined ? "empty-ladder" : undefined);
 
   return {
     mode,
-    ...(cc.model !== undefined ? { model: cc.model } : {}),
+    ...(model !== undefined ? { model } : {}),
     level,
     complexity: levelToComplexity(level),
     ...(rung
@@ -154,6 +161,8 @@ export async function classifyPendingStories(
       complexity: decision.complexity,
       rung: decision.rung,
       fallback: decision.fallback,
+      model: decision.model,
+      failedModels: results[i]?.failed,
       plannedComplexity: story.routing?.complexity,
       plannedProfileId: story.routing?.agentProfileId,
       agreesWithPlan: agreesWithPlan(story, decision),

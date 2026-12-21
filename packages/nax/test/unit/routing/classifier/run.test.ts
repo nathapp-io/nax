@@ -20,14 +20,15 @@ const answers: StoryAnswers = {
   novel_algorithm: 0,
   convention_heavy: 0,
 };
-const answered = (confidence = 0.9, a: Partial<StoryAnswers> = {}): StoryClassification => ({
+const answered = (confidence = 0.9, a: Partial<StoryAnswers> = {}, model = "m"): StoryClassification => ({
   status: "answered",
+  model,
   answers: { ...answers, ...a },
   confidence,
   latencyMs: 5,
 });
 
-function cfg(opts: { mode?: "off" | "shadow" | "apply"; model?: string; empty?: boolean } = {}): NaxConfig {
+function cfg(opts: { mode?: "off" | "shadow" | "apply"; model?: string | string[]; empty?: boolean } = {}): NaxConfig {
   const tierOrder = opts.empty
     ? []
     : [
@@ -102,6 +103,40 @@ describe("classifyPendingStories", () => {
       decidedAt: NOW.toISOString(),
     });
     expect(d?.fallback).toBeUndefined();
+  });
+
+  test("with a fallback list the decision records the model that answered", async () => {
+    const prd = makePRD({ userStories: [routed()] });
+    const out = await classifyPendingStories(prd, prd.userStories, cfg({ model: ["p/one", "p/two"] }), {
+      classify: async () => answered(0.9, {}, "p/two"),
+      now: () => NOW,
+      logger: logger().log,
+    });
+    expect(out.userStories[0].classifierDecision?.model).toBe("p/two");
+  });
+
+  test("with a fallback list an unavailable decision records the primary model", async () => {
+    const prd = makePRD({ userStories: [routed()] });
+    const out = await classifyPendingStories(prd, prd.userStories, cfg({ model: ["p/one", "p/two"] }), {
+      classify: async () => ({ status: "unavailable", error: "provider", latencyMs: 1 }),
+      now: () => NOW,
+      logger: logger().log,
+    });
+    expect(out.userStories[0].classifierDecision).toMatchObject({ model: "p/one", fallback: "provider" });
+  });
+
+  test("the decision log names the model that answered and the models that failed", async () => {
+    const prd = makePRD({ userStories: [routed()] });
+    const l = logger();
+    await classifyPendingStories(prd, prd.userStories, cfg({ model: ["p/one", "p/two"] }), {
+      classify: async () => ({ ...answered(0.9, {}, "p/two"), failed: [{ model: "p/one", error: "timeout" }] }),
+      now: () => NOW,
+      logger: l.log,
+    });
+    expect(l.info.mock.calls[0]?.[2]).toMatchObject({
+      model: "p/two",
+      failedModels: [{ model: "p/one", error: "timeout" }],
+    });
   });
 
   test("existing decision and escalated stories are skipped", async () => {
