@@ -3,7 +3,7 @@
   "feature": "agent-tool-policy-hardening",
   "branchName": "feat/agent-tool-policy-hardening",
   "createdAt": "2026-12-21T11:03:32.350Z",
-  "updatedAt": "2026-12-21T12:18:21.623Z",
+  "updatedAt": "2026-12-21T12:33:23.825Z",
   "userStories": [
     {
       "id": "US-001",
@@ -636,14 +636,17 @@
         "package-managers"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "A leaf normalizer and optional flag control must be wired to both execution paths without creating import cycles or weakening long-flag protection; security-critical screening requires strict isolated TDD."
+        "reasoning": "A leaf normalizer and optional flag control must be wired to both execution paths without creating import cycles or weakening long-flag protection; security-critical screening requires strict isolated TDD.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax-agent/src/tools/exec-guard.ts",
@@ -711,7 +714,8 @@
         },
         "costUsd": 0.000064974,
         "decidedAt": "2026-12-21T11:14:02.601Z"
-      }
+      },
+      "storyGitRef": "73671135e826b25828e2b5e0d4201935adbf45be"
     },
     {
       "id": "US-008",
