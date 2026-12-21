@@ -4,7 +4,7 @@
  * beneath a session root that is not the cwd, with srt's exact arguments and mapping.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getSafeLogger, setAgentLogger } from "#src/infra/index";
 import type { ArgvExecResult } from "#src/internal/argv-exec";
@@ -143,6 +143,18 @@ describe("nestedDenyPaths (srt's own match mapping)", () => {
   test("a dangerous name among the ROOT's own segments never denies an ancestor of the root", () => {
     const odd = join(base, ".vscode", "proj");
     expect(nestedDenyPaths(odd, [join(odd, "sub/.mcp.json")])).toEqual([join(odd, "sub/.mcp.json")]);
+  });
+
+  test("US-008 AC-3: a match that is a symlink to a glob-named target is dropped", () => {
+    mkdirSync(join(root, "pkg"), { recursive: true });
+    symlinkSync(join(elsewhere, "c*d"), join(root, "pkg", ".mcp.json"));
+    expect(nestedDenyPaths(root, ["pkg/.mcp.json"])).toEqual([]);
+  });
+
+  test("US-008 AC-4: a real match file is kept as a literal deny", () => {
+    mkdirSync(join(root, "pkg"), { recursive: true });
+    writeFileSync(join(root, "pkg", ".mcp.json"), "{}\n");
+    expect(nestedDenyPaths(root, ["pkg/.mcp.json"])).toEqual([join(root, "pkg", ".mcp.json")]);
   });
 });
 
