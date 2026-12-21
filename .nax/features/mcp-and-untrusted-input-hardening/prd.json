@@ -3,7 +3,7 @@
   "feature": "mcp-and-untrusted-input-hardening",
   "branchName": "feat/mcp-and-untrusted-input-hardening",
   "createdAt": "2026-12-21T15:20:23.312Z",
-  "updatedAt": "2026-12-21T17:29:20.983Z",
+  "updatedAt": "2026-12-21T17:38:50.202Z",
   "userStories": [
     {
       "id": "US-001",
@@ -643,14 +643,17 @@
         "M16"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "A localized template boundary uses established lstat, containment and redaction helpers, but protects otherwise-denied files and secrets from publication, requiring strict security TDD. Verify real symlinks and skipped nonregular candidates alongside updated in-memory fixtures."
+        "reasoning": "A localized template boundary uses established lstat, containment and redaction helpers, but protects otherwise-denied files and secrets from publication, requiring strict security TDD. Verify real symlinks and skipped nonregular candidates alongside updated in-memory fixtures.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/forge/template.ts",
@@ -718,7 +721,8 @@
         },
         "costUsd": 0.000046746,
         "decidedAt": "2026-12-21T15:35:20.615Z"
-      }
+      },
+      "storyGitRef": "9bf2d3c76bc534dd4068880df35f4a24a7f143e6"
     },
     {
       "id": "US-007",
