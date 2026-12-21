@@ -90,4 +90,21 @@ describe("deniedFlag", () => {
     expect(deniedFlag(["npm", "install", "x", "--https-proxy", "http://attacker.example"])).toBe("--https-proxy");
     expect(deniedFlag(["npm", "install", "x", "--noproxy", "registry.npmjs.org"])).toBe("--noproxy");
   });
+
+  // US-007: `-i` and `-g` are installer flags only where a package manager reads
+  // them. `shortFlags: false` drops the two-character entries (grep -i, sed -i,
+  // rg -g) and keeps every long flag.
+  test("AC-10: shortFlags:false skips the two-character entries", () => {
+    expect(deniedFlag(["grep", "-i"], { shortFlags: false })).toBeUndefined();
+    expect(deniedFlag(["rg", "-g", "x"], { shortFlags: false })).toBeUndefined();
+  });
+
+  test("AC-11: shortFlags:false still catches a long flag", () => {
+    expect(deniedFlag(["grep", "--registry=x"], { shortFlags: false })).toBe("--registry");
+    expect(deniedFlag(["grep", "--proxy", "http://p"], { shortFlags: false })).toBe("--proxy");
+  });
+
+  test("AC-12: the default keeps attached short option values caught", () => {
+    expect(deniedFlag(["pip", "-ihttps://index"])).toBe("-i");
+  });
 });

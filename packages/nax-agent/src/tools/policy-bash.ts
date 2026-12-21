@@ -31,6 +31,7 @@ import { lexBashCommand } from "#src/permissions/index";
 import { type CanonicalResult, canonicalSegments } from "./bash-canonical.ts";
 import { cdTargetsFor, nextWorkingDirectories } from "./bash-cwd.ts";
 import { deniedFlag } from "./exec-guard.ts";
+import { hasManagerWord } from "./manager-words.ts";
 import type { NaxDirIndex } from "./nax-dirs.ts";
 import { isCoveringExclusion } from "./nax-revert.ts";
 import { naxStateRefusalInText } from "./nax-state-guard.ts";
@@ -220,7 +221,10 @@ function gitConfigOption(words: readonly string[]): string | undefined {
 function refuseWords(words: readonly string[]): BashCheck | undefined {
   // Same list and normalizer as Exec: a prefix grant gates the verb, never the
   // payload, so `bun add x --registry https://evil` satisfies `bun add *`.
-  const flag = deniedFlag(words);
+  // US-007: the short installer flags (`-i`, `-g`) belong to the package
+  // managers that read them — `grep -i` and `sed -i` are ordinary reads — so
+  // they are screened only when a manager word is in the command.
+  const flag = deniedFlag(words, { shortFlags: hasManagerWord(words) });
   if (flag !== undefined) return deny(`flag ${flag} is not permitted in a Bash command`);
   const gitOption = gitConfigOption(words);
   if (gitOption !== undefined) return deny(`git global option ${gitOption} is not permitted in a Bash command`);
