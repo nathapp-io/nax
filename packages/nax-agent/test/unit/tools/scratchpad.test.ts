@@ -23,7 +23,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CodingTool, ToolRunContext } from "@nathapp/nax-agent";
 import {
@@ -164,6 +164,29 @@ describe("AC4: ScratchpadWrite writes content to <root>/.nax/scratchpad/<path>",
  * would surface here -- the call would either error or produce a file
  * only at the leaf of an existing parent.
  */
+describe("ScratchpadWrite pins its directory across policy validation", () => {
+  test("a scratchpad replaced by a symlink after policy validation is not written through", async () => {
+    const scratchpad = join(root, SCRATCHPAD_DIR);
+    const redirected = join(root, "redirected-scratchpad");
+    mkdirSync(scratchpad, { recursive: true });
+    mkdirSync(redirected);
+    const policy = compileToolPolicy([{ tool: "ScratchpadWrite", patterns: ["*"] }], root);
+    const verdict = policy.check("ScratchpadWrite", scratchpadWriteTool.scope, { path: "late.md" });
+    expect(verdict.allowed).toBe(true);
+    if (!verdict.allowed) throw new Error("unreachable");
+
+    renameSync(scratchpad, join(root, "scratchpad-before-swap"));
+    symlinkSync(redirected, scratchpad);
+    const result = await scratchpadWriteTool.run(
+      { path: "late.md", content: "unsafe" },
+      ctx(verdict.resolvedPaths[0] ?? ""),
+    );
+
+    expect(result.isError).toBe(true);
+    expect(existsSync(join(redirected, "late.md"))).toBe(false);
+  });
+});
+
 describe("AC5: ScratchpadWrite creates intermediate directories", () => {
   test("writing a/b/notes.md creates both a/ and a/b/ under the scratchpad", async () => {
     const out = await runtime().callTool("ScratchpadWrite", { path: "a/b/notes.md", content: "deep" });

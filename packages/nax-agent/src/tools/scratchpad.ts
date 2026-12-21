@@ -13,10 +13,12 @@
  * stays the single seam.
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
+import { NaxError } from "#src/infra/nax-error";
 import { fileSizeOrZero } from "#src/internal/file-size";
+import { realOrRaw } from "#src/internal/realpath";
 import { getAgentRuntime } from "#src/runtime/index";
 import { EMPTY_OWNED_PATHS_POLICY } from "./owned-paths.ts";
 import { resolveWithin } from "./policy.ts";
@@ -35,6 +37,28 @@ export const SCRATCHPAD_DIR = ".nax/scratchpad";
  * applies to every other content-returning tool.
  */
 const MAX_MATCHES = 500;
+
+function assertCanonicalScratchpad(root: string): void {
+  const expected = join(realOrRaw(root), SCRATCHPAD_DIR);
+  const actual = realOrRaw(expected);
+  if (actual !== expected) {
+    throw new NaxError("ScratchpadWrite refused a redirected scratchpad directory", "SCRATCHPAD_REDIRECTED", {
+      stage: "scratchpad-write",
+    });
+  }
+  let entry: ReturnType<typeof lstatSync>;
+  try {
+    entry = lstatSync(expected);
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return;
+    throw error;
+  }
+  if (entry.isSymbolicLink()) {
+    throw new NaxError("ScratchpadWrite refused a redirected scratchpad directory", "SCRATCHPAD_REDIRECTED", {
+      stage: "scratchpad-write",
+    });
+  }
+}
 
 export const scratchpadWriteTool: CodingTool = {
   name: "ScratchpadWrite",
@@ -76,7 +100,9 @@ export const scratchpadWriteTool: CodingTool = {
     }
 
     try {
+      assertCanonicalScratchpad(ctx.root);
       await mkdir(dirname(target), { recursive: true });
+      assertCanonicalScratchpad(ctx.root);
       await writeFile(target, content, "utf8");
       return { content: `wrote ${size} bytes` };
     } catch (err) {
