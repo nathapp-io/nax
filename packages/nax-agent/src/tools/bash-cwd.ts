@@ -60,6 +60,11 @@ type CommandHead =
  * keywords (`if`, `then`, ...) and the pass-through wrappers `builtin` and
  * `command`.
  *
+ * A reserved word is syntax only when it is UNQUOTED: `'then'` is an
+ * executable name, so skipping it would move the frame for a command that
+ * never changes directory. `builtin` and `command` are ordinary builtins (sh
+ * removes quotes before command lookup), so they stay wrappers when quoted.
+ *
  * `command -v` / `command -V` only report on a command and never run it, so
  * the segment is not a directory change at all. Any other option after
  * `command` (`-p`, `--`) puts the command in a shape this reader does not
@@ -70,7 +75,7 @@ function commandHead(tokens: readonly BashToken[]): CommandHead {
   for (;;) {
     const head = tokens[index];
     if (head === undefined) return { kind: "none" };
-    if (SHELL_KEYWORDS.has(head.text) || head.text === "builtin") {
+    if (head.text === "builtin" || (!head.quoted && SHELL_KEYWORDS.has(head.text))) {
       index += 1;
       continue;
     }

@@ -38,7 +38,7 @@ function policyFor(options?: { bashApproval?: BashApprovalMode }) {
 const check = (policy: ReturnType<typeof policyFor>, command: string) => policy.check("Bash", BASH_SCOPE, { command });
 
 function bashSegment(...words: string[]): BashSegment {
-  return { tokens: words.map((text) => ({ text, opaque: false })), redirects: [] };
+  return { tokens: words.map((text) => ({ text, opaque: false, quoted: false })), redirects: [] };
 }
 
 function joinAgainstFrame(candidate: string, cwd: string): string {
@@ -109,6 +109,22 @@ describe("gated Bash tracks wrapped, pushd and keyword-prefixed directory change
   test("AC-12: `command -v git` only queries the command and stays allowed", () => {
     expect(check(policyFor(), "command -v git").allowed).toBe(true);
   });
+
+  test("F1: a quoted keyword is a command name, never syntax, so it moves no frame", () => {
+    // `'then'` runs a (nonexistent) executable, not the shell keyword, so the
+    // later `cd a` is an argument. If it were skipped as a keyword the frame
+    // would land on <root>/a/a and `../../secret.txt` would be judged in-root.
+    const verdict = check(policyFor(), "cd a && 'then' cd a && cat ../../secret.txt");
+    expect(verdict.allowed).toBe(false);
+  });
+
+  test("F1: a quoted wrapper is still the builtin, so its cd is tracked", () => {
+    // Quotes are removed before command lookup, so `'command'` still runs the
+    // builtin; treating every quoted word as an ordinary executable would
+    // reopen the M4 bypass.
+    const verdict = check(policyFor(), "cd a && 'command' cd .. && cat ../secret.txt");
+    expect(verdict.allowed).toBe(false);
+  });
 });
 
 describe("unmodelled directory-stack forms take the Category A deny", () => {
@@ -149,5 +165,17 @@ describe("cdTargetsFor resolves the command head before reading a directory targ
   test("AC-13: `command -p cd a` is unmodelled", () => {
     const result = cdTargetsFor(bashSegment("command", "-p", "cd", "a"), [root], joinAgainstFrame);
     expect(result.kind).toBe("unmodelled");
+  });
+
+  test("F1: a quoted keyword token is not shell syntax", () => {
+    const quotedThen: BashSegment = {
+      tokens: [
+        { text: "then", opaque: false, quoted: true },
+        { text: "cd", opaque: false, quoted: false },
+        { text: "a", opaque: false, quoted: false },
+      ],
+      redirects: [],
+    };
+    expect(cdTargetsFor(quotedThen, [root], joinAgainstFrame)).toEqual({ kind: "not-cd" });
   });
 });

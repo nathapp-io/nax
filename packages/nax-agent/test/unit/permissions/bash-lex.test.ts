@@ -31,7 +31,7 @@ describe("lexBashCommand tokenizing", () => {
   test("a bare $VAR token is opaque", () => {
     const result = lexBashCommand("cat $FILE");
     if (result.kind !== "ok") throw new Error("expected ok");
-    expect(result.segments[0]?.tokens[1]).toEqual({ text: "$FILE", opaque: true });
+    expect(result.segments[0]?.tokens[1]).toEqual({ text: "$FILE", opaque: true, quoted: false });
   });
 
   test("a backslash escapes the next character", () => {
