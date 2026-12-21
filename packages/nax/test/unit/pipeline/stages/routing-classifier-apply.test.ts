@@ -158,18 +158,32 @@ describe("routingStage: classifier apply", () => {
     });
     const ctx = await route(story, config);
 
+    expect(ctx.story.routing?.modelTier).toBe("balanced"); // the classifier rung was applied
     expect(ctx.story.routing?.initialModelTier).toBe("fast");
+    expect(ctx.story.routing?.tierSource).toBeUndefined();
+  });
+
+  test("apply: a persisted higher tier keeps the story there and writes no tierSource", async () => {
+    const config = applyTestConfig();
+    const story = makeStory({
+      routing: plannedMedium({ modelTier: "powerful" }),
+      classifierDecision: makeDecision(config),
+    });
+    const ctx = await route(story, config);
+
+    expect(ctx.story.routing?.modelTier).toBe("powerful");
     expect(ctx.story.routing?.tierSource).toBeUndefined();
   });
 
   test("apply: an existing tierSource is kept on a later route", async () => {
     const config = applyTestConfig();
     const story = makeStory({
-      routing: plannedMedium({ modelTier: "balanced", initialModelTier: "balanced", tierSource: "classifier" }),
+      routing: plannedMedium({ modelTier: "fast", initialModelTier: "balanced", tierSource: "classifier" }),
       classifierDecision: makeDecision(config),
     });
     const ctx = await route(story, config);
 
+    expect(ctx.story.routing?.modelTier).toBe("balanced"); // the classifier rung was applied
     expect(ctx.story.routing?.tierSource).toBe("classifier");
   });
 

@@ -115,6 +115,7 @@ export function synthesizeBackfillMetric(args: BackfillMetricArgs): StoryMetrics
   return {
     storyId,
     complexity: story?.routing?.complexity ?? "medium",
+    ...tierSourceField(story),
     modelTier: "balanced",
     modelUsed: defaultAgent,
     attempts: 0,

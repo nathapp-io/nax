@@ -128,7 +128,10 @@ export const routingStage: PipelineStage = {
     const initialProfileId =
       ctx.story.routing?.initialProfileId ?? (neverEscalated ? ctx.story.routing?.agentProfileId : undefined);
     // First-write: only the story's first routing, never escalated, can start on the classifier's rung.
-    const startsOnClassifierRung = startedOnClassifierRung(ctx.story.routing, start, neverEscalated);
+    const startsOnClassifierRung = startedOnClassifierRung(ctx.story.routing, start, {
+      neverEscalated,
+      isEscalated: operating.isEscalated,
+    });
     const initialModelTier =
       ctx.story.routing?.initialModelTier ??
       (canSeedInitialModelTier(ctx.story.routing, neverEscalated) ? routing.modelTier : undefined);
@@ -248,15 +251,19 @@ function resolveStartAgent(
   return ctx.story.routing?.agent ?? planned.decisionAgent ?? planned.rungAgent;
 }
 
-/** True only on a story's first, never-escalated routing that applied the classifier's rung. */
+/**
+ * True only on a story's first, never-escalated routing that applied the classifier's rung.
+ * Both escalation notions must agree: no escalation records and no persisted higher previousTier.
+ */
 function startedOnClassifierRung(
   routing: PipelineContext["story"]["routing"],
   start: ClassifierStart | undefined,
-  neverEscalated: boolean,
+  escalation: { neverEscalated: boolean; isEscalated: boolean },
 ): boolean {
   return (
     start !== undefined &&
-    neverEscalated &&
+    escalation.neverEscalated &&
+    !escalation.isEscalated &&
     routing?.tierSource === undefined &&
     routing?.initialModelTier === undefined
   );
