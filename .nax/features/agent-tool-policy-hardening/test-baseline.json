@@ -1,0 +1,17 @@
+{
+  "kind": "captured",
+  "source": "preflight",
+  "capturedAt": "2026-12-21T11:09:22.881Z",
+  "baseRef": "7c035c001b4dd71337594ff6fc6980e90c4d0ea0",
+  "packageDirs": [
+    "packages/nax-agent",
+    "packages/nax-agent-acp"
+  ],
+  "entries": [
+    {
+      "file": "test/unit/sandbox/launcher-failure-status.test.ts",
+      "testName": "failed wrapped command status (#2890) > lowercase 'operation not permitted' gets the denial hint and the status line",
+      "packageDir": "packages/nax-agent"
+    }
+  ]
+}
