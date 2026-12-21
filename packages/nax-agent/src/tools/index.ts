@@ -48,7 +48,13 @@ export {
   DEFAULT_TOOL_MAX_FILE_BYTES,
   registerBuiltinCodingTools,
 } from "./runtime.ts";
-export { SCRATCHPAD_DIR, scratchpadListTool, scratchpadReadTool, scratchpadWriteTool } from "./scratchpad.ts";
+export {
+  _scratchpadWriteDeps,
+  SCRATCHPAD_DIR,
+  scratchpadListTool,
+  scratchpadReadTool,
+  scratchpadWriteTool,
+} from "./scratchpad.ts";
 export {
   _spillDeps,
   applyModelTruncationPolicy,

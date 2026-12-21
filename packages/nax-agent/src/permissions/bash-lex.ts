@@ -20,10 +20,15 @@
  */
 
 /** One word of a segment. `opaque` means it contained `$`-expansion, so its
- * RUNTIME value is unknown here and policy-bash.ts refuses it before execution. */
+ * RUNTIME value is unknown here and policy-bash.ts refuses it before execution.
+ * `quoted` means some part of the word carried quoting (`'...'`, `"..."` or a
+ * backslash escape). Shell reserved words are recognised only UNQUOTED, so
+ * `then` is syntax while `'then'` is an executable name; `command` and `builtin`
+ * are ordinary builtins and stay recognised either way. */
 export interface BashToken {
   readonly text: string;
   readonly opaque: boolean;
+  readonly quoted: boolean;
 }
 
 /** A simple redirection. The target is containment-checked by the caller. */
@@ -86,6 +91,7 @@ interface LexerState {
   redirects: BashRedirect[];
   word: string;
   opaque: boolean;
+  quoted: boolean;
   started: boolean;
   pendingRedirect: string | undefined;
 }
@@ -114,6 +120,7 @@ export function lexBashCommand(command: string): BashLexResult {
     redirects: [],
     word: "",
     opaque: false,
+    quoted: false,
     started: false,
     pendingRedirect: undefined,
   };
@@ -155,10 +162,11 @@ function flushWord(state: LexerState): void {
     state.redirects.push({ operator: state.pendingRedirect, target: state.word, opaque: state.opaque });
     state.pendingRedirect = undefined;
   } else {
-    state.tokens.push({ text: state.word, opaque: state.opaque });
+    state.tokens.push({ text: state.word, opaque: state.opaque, quoted: state.quoted });
   }
   state.word = "";
   state.opaque = false;
+  state.quoted = false;
   state.started = false;
 }
 
@@ -187,6 +195,7 @@ function lexSingleQuote(state: LexerState, i: number): LexStep | undefined {
   // Single quotes suppress every expansion, so the content stays literal
   // and the token stays analysable.
   state.word += state.command.slice(i + 1, end);
+  state.quoted = true;
   state.started = true;
   return { kind: "advance", by: end + 1 - i };
 }
@@ -203,6 +212,7 @@ function lexDoubleQuote(state: LexerState, i: number): LexStep | undefined {
   if (joined.includes("`")) return { kind: "refuse", construct: "a backtick command substitution" };
   if (joined.includes("$")) state.opaque = true;
   state.word += doubleQuotedWord(inner);
+  state.quoted = true;
   state.started = true;
   return { kind: "advance", by: end + 1 - i };
 }
@@ -238,8 +248,10 @@ function lexEscape(state: LexerState, i: number): LexStep | undefined {
   if (next === undefined) return { kind: "refuse", construct: "a trailing backslash" };
   // nax#2551: a line continuation contributes nothing — `r\<NL>m` is the word `rm` to sh, so it
   // must be to the policy too. It starts no word, so between words it adds no empty token.
+  // It also does not quote: sh removes it before tokenizing, so `th\<NL>en` is still the keyword.
   if (next === "\n") return { kind: "advance", by: 2 };
   state.word += next;
+  state.quoted = true;
   state.started = true;
   return { kind: "advance", by: 2 };
 }

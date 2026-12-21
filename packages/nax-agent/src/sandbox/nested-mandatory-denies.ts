@@ -26,6 +26,7 @@ import { runArgv } from "#src/internal/argv-exec";
 import { realOrRaw } from "#src/internal/realpath";
 import { SANDBOX_GLOB_CHARS } from "../config/schemas-sandbox.ts";
 import { SRT_MANDATORY_DENY_DIRS, SRT_MANDATORY_DENY_FILES } from "./defaults.ts";
+import { isLiteralPath } from "./literal-path.ts";
 
 /** srt's DEFAULT_MANDATORY_DENY_SEARCH_DEPTH. */
 const SEARCH_DEPTH = 3;
@@ -74,9 +75,10 @@ function insideRoot(root: string, path: string): boolean {
  *
  * Differences from srt, each only narrowing the result: names are looked for below the
  * root only (srt would map a dangerous name among the root's own segments to an
- * ancestor of the root), a path outside the root is dropped, and so is one holding a glob
- * character, which the literal-only policy would refuse (an agent could otherwise
- * disable the sandbox by creating `a*b/.mcp.json`).
+ * ancestor of the root), a path outside the root is dropped, and so is one whose
+ * RESOLVED path holds a glob character (`isLiteralPath`), which the literal-only
+ * policy would refuse (an agent could otherwise disable the sandbox by creating
+ * `a*b/.mcp.json`, or a `.mcp.json` symlink to `c*d`; US-008).
  */
 export function nestedDenyPaths(root: string, matches: readonly string[]): string[] {
   const out = new Set<string>();
@@ -98,7 +100,7 @@ export function nestedDenyPaths(root: string, matches: readonly string[]): strin
       }
       break;
     }
-    if (insideRoot(root, denied) && !SANDBOX_GLOB_CHARS.test(denied)) out.add(denied);
+    if (insideRoot(root, denied) && !SANDBOX_GLOB_CHARS.test(denied) && isLiteralPath(denied)) out.add(denied);
   }
   return [...out];
 }

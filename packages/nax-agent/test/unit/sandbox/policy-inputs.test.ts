@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { listCredentialFiles, listNaxEntries, resolveGitLayout } from "@nathapp/nax-agent";
 import { policyInputsModule as policyInputs, realOrRaw } from "@nathapp/nax-agent/internal";
@@ -83,6 +83,22 @@ describe("listNaxEntries", () => {
     mkdirSync(join(base, ".nax", "x*"), { recursive: true });
     mkdirSync(join(base, ".nax", "a[1]"), { recursive: true });
     expect(await listNaxEntries(base, ".nax")).toEqual(["ok"]);
+  });
+
+  test("US-008 AC-1: a symlink to a glob-named (missing) target is skipped, its literal sibling kept", async () => {
+    mkdirSync(join(base, ".nax", "features"), { recursive: true });
+    mkdirSync(join(base, "outside"), { recursive: true });
+    symlinkSync(join(base, "outside", "a*b"), join(base, ".nax", "zz"));
+    const names = await listNaxEntries(base, ".nax");
+    expect(names).toContain("features");
+    expect(names).not.toContain("zz");
+  });
+
+  test("US-008 AC-2: a symlink whose resolved target is a plain existing directory is kept", async () => {
+    mkdirSync(join(base, ".nax"), { recursive: true });
+    mkdirSync(join(base, "outside", "plain"), { recursive: true });
+    symlinkSync(join(base, "outside", "plain"), join(base, ".nax", "ok"));
+    expect(await listNaxEntries(base, ".nax")).toContain("ok");
   });
 
   test("no .nax directory -> empty", async () => {

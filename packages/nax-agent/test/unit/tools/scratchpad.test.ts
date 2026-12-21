@@ -23,12 +23,22 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import type { CodingTool, ToolRunContext } from "@nathapp/nax-agent";
 import {
   _resetBuiltinsForTest,
   _resetRegistryForTest,
+  _scratchpadWriteDeps,
   compileToolPolicy,
   createCodingToolRuntime,
   DEFAULT_TOOL_MAX_BYTES,
@@ -164,6 +174,117 @@ describe("AC4: ScratchpadWrite writes content to <root>/.nax/scratchpad/<path>",
  * would surface here -- the call would either error or produce a file
  * only at the leaf of an existing parent.
  */
+describe("ScratchpadWrite pins its directory across policy validation", () => {
+  test("atomic overwrite keeps private scratchpad contents private under umask 022", async () => {
+    const scratchpad = join(root, SCRATCHPAD_DIR);
+    mkdirSync(scratchpad, { recursive: true });
+    const target = join(scratchpad, "private.md");
+    writeFileSync(target, "private", { mode: 0o600 });
+    const before = statSync(target);
+    const oldMask = process.umask(0o022);
+    try {
+      const result = await scratchpadWriteTool.run({ path: "private.md", content: "replacement" }, ctx(target));
+      expect(result.isError).toBeFalsy();
+      expect(readFileSync(target, "utf8")).toBe("replacement");
+      const after = statSync(target);
+      expect(after.ino).not.toBe(before.ino);
+      expect(after.mode & 0o777).toBe(0o600);
+    } finally {
+      process.umask(oldMask);
+    }
+  });
+
+  test("a scratchpad replaced by a symlink after policy validation is not written through", async () => {
+    const scratchpad = join(root, SCRATCHPAD_DIR);
+    const redirected = join(root, "redirected-scratchpad");
+    mkdirSync(scratchpad, { recursive: true });
+    mkdirSync(redirected);
+    const policy = compileToolPolicy([{ tool: "ScratchpadWrite", patterns: ["*"] }], root);
+    const verdict = policy.check("ScratchpadWrite", scratchpadWriteTool.scope, { path: "late.md" });
+    expect(verdict.allowed).toBe(true);
+    if (!verdict.allowed) throw new Error("unreachable");
+
+    renameSync(scratchpad, join(root, "scratchpad-before-swap"));
+    symlinkSync(redirected, scratchpad);
+    const result = await scratchpadWriteTool.run(
+      { path: "late.md", content: "unsafe" },
+      ctx(verdict.resolvedPaths[0] ?? ""),
+    );
+
+    expect(result.isError).toBe(true);
+    expect(existsSync(join(redirected, "late.md"))).toBe(false);
+  });
+
+  test("B6: a scratchpad swapped for an outside symlink at the effect boundary cannot redirect the write", async () => {
+    const scratchpad = join(root, SCRATCHPAD_DIR);
+    const redirected = join(root, "redirected-at-effect");
+    mkdirSync(scratchpad, { recursive: true });
+    mkdirSync(redirected);
+    const original = _scratchpadWriteDeps.beforeEffect;
+    let swapped = false;
+    _scratchpadWriteDeps.beforeEffect = async () => {
+      renameSync(scratchpad, join(root, "scratchpad-before-effect"));
+      symlinkSync(redirected, scratchpad);
+      swapped = true;
+    };
+    try {
+      await scratchpadWriteTool.run({ path: "late.md", content: "unsafe" }, ctx(join(scratchpad, "late.md")));
+      expect(swapped).toBe(true);
+      expect(existsSync(join(redirected, "late.md"))).toBe(false);
+      // The write landed in the directory the pin bound, never the replacement.
+      expect(readFileSync(join(root, "scratchpad-before-effect", "late.md"), "utf8")).toBe("unsafe");
+    } finally {
+      _scratchpadWriteDeps.beforeEffect = original;
+    }
+  });
+
+  test("B6: an intermediate directory swapped for an outside symlink at the effect boundary cannot redirect the write", async () => {
+    const scratchpad = join(root, SCRATCHPAD_DIR);
+    const intermediate = join(scratchpad, "notes");
+    const redirected = join(root, "redirected-intermediate");
+    mkdirSync(intermediate, { recursive: true });
+    mkdirSync(redirected);
+    const original = _scratchpadWriteDeps.beforeEffect;
+    let swapped = false;
+    _scratchpadWriteDeps.beforeEffect = async () => {
+      renameSync(intermediate, join(scratchpad, "notes-before-effect"));
+      symlinkSync(redirected, intermediate);
+      swapped = true;
+    };
+    try {
+      await scratchpadWriteTool.run({ path: "notes/late.md", content: "unsafe" }, ctx(join(intermediate, "late.md")));
+      expect(swapped).toBe(true);
+      expect(existsSync(join(redirected, "late.md"))).toBe(false);
+      expect(readFileSync(join(scratchpad, "notes-before-effect", "late.md"), "utf8")).toBe("unsafe");
+    } finally {
+      _scratchpadWriteDeps.beforeEffect = original;
+    }
+  });
+
+  test("B6: a destination replaced by a hard link to an outside file at the effect boundary does not modify that file", async () => {
+    const scratchpad = join(root, SCRATCHPAD_DIR);
+    mkdirSync(scratchpad, { recursive: true });
+    const outside = join(root, "precious.txt");
+    writeFileSync(outside, "precious");
+    const target = join(scratchpad, "late.md");
+    const original = _scratchpadWriteDeps.beforeEffect;
+    let linked = false;
+    _scratchpadWriteDeps.beforeEffect = async () => {
+      linkSync(outside, target);
+      linked = true;
+    };
+    try {
+      const result = await scratchpadWriteTool.run({ path: "late.md", content: "safe" }, ctx(target));
+      expect(result.isError).toBeFalsy();
+      expect(linked).toBe(true);
+      expect(readFileSync(outside, "utf8")).toBe("precious");
+      expect(readFileSync(target, "utf8")).toBe("safe");
+    } finally {
+      _scratchpadWriteDeps.beforeEffect = original;
+    }
+  });
+});
+
 describe("AC5: ScratchpadWrite creates intermediate directories", () => {
   test("writing a/b/notes.md creates both a/ and a/b/ under the scratchpad", async () => {
     const out = await runtime().callTool("ScratchpadWrite", { path: "a/b/notes.md", content: "deep" });

@@ -4,12 +4,13 @@
  * root itself, so a session whose root is not the process cwd is still denied.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_SANDBOX_CONFIG } from "#src/config/schemas-sandbox";
 import { realOrRaw } from "#src/internal/realpath";
 import { SRT_MANDATORY_DENY_DIRS, SRT_MANDATORY_DENY_FILES } from "#src/sandbox/defaults";
 import { buildSandboxPolicy, type SandboxPolicyInput } from "#src/sandbox/index";
+import { nestedDenyPaths } from "#src/sandbox/nested-mandatory-denies";
 import { _placeholderDeps } from "#src/sandbox/placeholder-deps";
 import { candidatePaths } from "#src/sandbox/placeholder-paths";
 import { stagingPlaceholderPaths } from "#src/sandbox/staging-placeholders";
@@ -87,6 +88,18 @@ describe("buildSandboxPolicy: nested mandatory denies (#3038, Linux scan)", () =
     expect(buildSandboxPolicy(input({ nestedMandatoryDenies: [] })).denyWrite).toEqual(
       buildSandboxPolicy(input()).denyWrite,
     );
+  });
+
+  test("US-008 AC-9: a nested match that is a symlink to a glob-named target adds no deny and no throw", () => {
+    const pkg = join(root, "pkg");
+    mkdirSync(pkg, { recursive: true });
+    const globTarget = join(elsewhere, "c*d");
+    symlinkSync(globTarget, join(pkg, ".mcp.json"));
+    const nested = nestedDenyPaths(root, ["pkg/.mcp.json"]);
+    expect(nested).toEqual([]);
+    const { denyWrite } = buildSandboxPolicy(input({ nestedMandatoryDenies: nested }));
+    expect(denyWrite).not.toContain(join(pkg, ".mcp.json"));
+    expect(denyWrite).not.toContain(globTarget);
   });
 });
 

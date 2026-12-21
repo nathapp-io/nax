@@ -78,6 +78,37 @@ export type RunToolFn = (
 type Approval = { decidedBy: string; remembered: boolean; latencyMs: number };
 
 /**
+ * US-003: the advertised set is a CEILING at call time, not only a
+ * prompt-shaping filter.
+ *
+ * `advertised()` intersects what the operation declared with what the policy
+ * granted, and the runtime answers `callTool` by name — so a granted tool the
+ * operation never declared would otherwise execute (M2). Once `advertised()`
+ * has run, a call naming a tool outside its result is refused here, BEFORE any
+ * approval resolver is consulted or the tool runs.
+ *
+ * Returns the verdict unchanged when there is no ceiling yet (`advertised` is
+ * undefined: `advertised()` never ran), when the name is advertised, or when
+ * the policy already made a FINAL denial — its own denial and redirect for a
+ * declared-but-ungranted tool survive. An `ask` verdict is `allowed: false`
+ * with `outcome: "ask"` and is NOT final: it becomes the same denial, so the
+ * resolver is never asked about a tool the operation cannot use.
+ */
+export function enforceAdvertisedCeiling(
+  verdict: PolicyVerdict,
+  name: string,
+  advertised: ReadonlySet<string> | undefined,
+): PolicyVerdict {
+  if (advertised === undefined || advertised.has(name)) return verdict;
+  if (!verdict.allowed && verdict.outcome !== "ask") return verdict;
+  return {
+    allowed: false,
+    reason: `tool "${name}" is not available to this operation`,
+    breach: false,
+  };
+}
+
+/**
  * The console level for one call: a breach alone reaches `error`, a routine tool
  * error is `debug`.
  *

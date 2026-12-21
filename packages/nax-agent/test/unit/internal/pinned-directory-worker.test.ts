@@ -55,6 +55,103 @@ describe("pinnedDirectoryWorker", () => {
     });
   });
 
+  test("mkdir, enter and writeEntry bind the worker to the entered directory relative to its cwd", async () => {
+    await withTempDir(async (dir) => {
+      const initial = process.cwd();
+      const dirFlags = constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | constants.O_NOFOLLOW;
+      const writeFlags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW;
+      process.chdir(dir);
+      try {
+        const replies = await run([
+          { op: "mkdir", args: ["child", 0o755] },
+          { op: "enter", args: ["child", dirFlags] },
+          { op: "writeEntry", args: ["note", writeFlags, 0o666, Buffer.from("payload").toString("base64")] },
+        ]);
+        expect(replies.every((reply) => reply.error === undefined)).toBe(true);
+        expect(await fs.readFile(join(dir, "child", "note"), "utf8")).toBe("payload");
+      } finally {
+        process.chdir(initial);
+      }
+    });
+  });
+
+  test("replaceEntry stages an exclusive sibling and renames it over a hard-linked destination", async () => {
+    await withTempDir(async (dir) => {
+      const outside = join(dir, "outside.txt");
+      const target = join(dir, "note.md");
+      await fs.writeFile(outside, "precious");
+      await fs.link(outside, target);
+      const initial = process.cwd();
+      process.chdir(dir);
+      try {
+        const replies = await run([
+          { op: "replaceEntry", args: ["note.md", STAGE_FLAGS, 0o666, Buffer.from("safe").toString("base64")] },
+        ]);
+        expect(replies[0]?.error).toBeUndefined();
+        expect(await fs.readFile(outside, "utf8")).toBe("precious");
+        expect(await fs.readFile(target, "utf8")).toBe("safe");
+        expect((await fs.readdir(dir)).sort()).toEqual(["note.md", "outside.txt"]);
+      } finally {
+        process.chdir(initial);
+      }
+    });
+  });
+
+  test("replaceEntry unlinks its staged sibling when publication fails", async () => {
+    await withTempDir(async (dir) => {
+      const initial = process.cwd();
+      process.chdir(dir);
+      try {
+        const replies = await run(
+          [{ op: "replaceEntry", args: ["note.md", STAGE_FLAGS, 0o666, Buffer.from("x").toString("base64")] }],
+          {
+            fs: {
+              ...fs,
+              rename: async () => {
+                throw new Error("rename failed");
+              },
+            },
+          },
+        );
+        expect(replies[0]?.error).toContain("rename failed");
+        expect(await fs.readdir(dir)).toEqual([]);
+      } finally {
+        process.chdir(initial);
+      }
+    });
+  });
+
+  test("enter refuses a symlink without following it and refuses an identity mismatch", async () => {
+    await withTempDir(async (dir) => {
+      const outside = join(dir, "outside");
+      const link = join(dir, "link");
+      await fs.mkdir(outside);
+      await fs.symlink(outside, link);
+      const dirFlags = constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | constants.O_NOFOLLOW;
+      const initial = process.cwd();
+      const mismatched: PinnedWorkerFs = {
+        ...fs,
+        open: async (path, flags, mode) => {
+          const handle = await fs.open(path, flags, mode);
+          return {
+            readFile: (options: { encoding: "base64" | "utf8" }) => handle.readFile(options),
+            writeFile: (content: Uint8Array) => handle.writeFile(content),
+            stat: async () => ({ dev: -1, ino: -1 }),
+            close: () => handle.close(),
+          };
+        },
+      };
+      try {
+        const refused = await run([{ op: "enter", args: ["link", dirFlags] }]);
+        expect(refused[0]?.error).toBeDefined();
+        const replies = await run([{ op: "enter", args: [dir, dirFlags] }], { fs: mismatched });
+        expect(replies[0]?.error).toContain("Pinned directory identity changed");
+      } finally {
+        process.chdir(initial);
+      }
+    });
+  });
+
   test("closes descriptors still open at EOF", async () => {
     await withTempDir(async (dir) => {
       const replies = await run([

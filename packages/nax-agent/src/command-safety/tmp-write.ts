@@ -28,7 +28,7 @@ const ARG_TARGET_COMMANDS: ReadonlySet<string> = new Set(["tee", "touch", "mkdir
 const LAST_TARGET_COMMANDS: ReadonlySet<string> = new Set(["cp", "mv"]);
 
 /** One candidate write target, with the opacity the lexer recorded for it. */
-type Target = BashToken;
+type Target = Pick<BashToken, "text" | "opaque">;
 
 /** Every write target of one segment, in the order the lexer saw them. */
 function writeTargets(segment: BashSegment): readonly Target[] {

@@ -60,9 +60,16 @@ const PLAIN_WORD = /^[A-Za-z0-9._/-]+$/;
 /** The masking prefix S3 puts in place of a secret in a shown command. */
 const MASK_MARKER = "[REDACTED";
 
+function plainWordsForKey(words: readonly string[]): string[] {
+  const operatorIndex = words.findIndex((word) => ["&&", "||", ";", "|", "&"].includes(word));
+  return (operatorIndex === -1 ? words : words.slice(0, operatorIndex)).filter(
+    (word) => PLAIN_WORD.test(word) && !word.startsWith("-"),
+  );
+}
+
 /**
- * Tool key, or execute tool plus command/subcommand. Unsafe, masked, wrapper and
- * flag-second-word requests have no key. A key alone never authorizes a command:
+ * Tool key, or execute tool plus its eligible plain-word argv. Unsafe, masked,
+ * wrapper and flag-second-word requests have no key. A key alone never authorizes a command:
  * callers must also check approvalMemoryApplies against the remembered decision.
  */
 export function approvalMemoryKey(request: ApprovalMemoryRequest): string | undefined {
@@ -89,11 +96,12 @@ export function approvalMemoryKey(request: ApprovalMemoryRequest): string | unde
     // npm aliases many subcommands (`run-script`, `rum`, `it`, `explore`, ...), so no list of names can be
     // complete: key every package-manager call on its full plain-word argv. Flags are dropped from the key;
     // approvalMemoryApplies refuses to reuse an allow for a command carrying them.
-    const plainWords = words.slice(1).filter((w) => PLAIN_WORD.test(w) && !w.startsWith("-"));
+    const plainWords = plainWordsForKey(words.slice(1));
     return `${request.tool}:${first} ${plainWords.join(" ")}`;
   }
 
-  return `${request.tool}:${first} ${second}`;
+  const plainWords = plainWordsForKey(words.slice(1));
+  return `${request.tool}:${first} ${plainWords.join(" ")}`;
 }
 
 /**

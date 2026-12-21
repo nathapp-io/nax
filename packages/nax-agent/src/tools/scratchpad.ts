@@ -13,10 +13,18 @@
  * stays the single seam.
  */
 
-import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join, sep } from "node:path";
+import { constants, existsSync, lstatSync } from "node:fs";
+import { stat } from "node:fs/promises";
+import { isAbsolute, join, relative, sep } from "node:path";
+import { NaxError } from "#src/infra/nax-error";
 import { fileSizeOrZero } from "#src/internal/file-size";
+import {
+  enterPinnedDirectory,
+  makePinnedDirectory,
+  replacePinnedEntry,
+  withPinnedDirectory,
+} from "#src/internal/pinned-directory";
+import { realOrRaw } from "#src/internal/realpath";
 import { getAgentRuntime } from "#src/runtime/index";
 import { EMPTY_OWNED_PATHS_POLICY } from "./owned-paths.ts";
 import { resolveWithin } from "./policy.ts";
@@ -35,6 +43,114 @@ export const SCRATCHPAD_DIR = ".nax/scratchpad";
  * applies to every other content-returning tool.
  */
 const MAX_MATCHES = 500;
+
+function redirectedScratchpad(): NaxError {
+  return new NaxError("ScratchpadWrite refused a redirected scratchpad directory", "SCRATCHPAD_REDIRECTED", {
+    stage: "scratchpad-write",
+  });
+}
+
+function assertCanonicalScratchpad(root: string): void {
+  const expected = join(realOrRaw(root), SCRATCHPAD_DIR);
+  const actual = realOrRaw(expected);
+  if (actual !== expected) throw redirectedScratchpad();
+  let entry: ReturnType<typeof lstatSync>;
+  try {
+    entry = lstatSync(expected);
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return;
+    throw error;
+  }
+  if (entry.isSymbolicLink()) throw redirectedScratchpad();
+}
+
+const DIRECTORY_FLAGS: number = constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0);
+const DIRECTORY_MODE = 0o755;
+// Atomic replacement creates a new inode: keep staged and replacement notes
+// owner-only, regardless of the process umask.
+const ENTRY_MODE = 0o600;
+
+interface DirectoryIdentity {
+  readonly dev: number;
+  readonly ino: number;
+}
+
+/** Injectable filesystem seam for the confined scratchpad write (US-004 B6). */
+export const _scratchpadWriteDeps = {
+  stat: async (path: string): Promise<DirectoryIdentity> => {
+    const info = await stat(path);
+    return { dev: info.dev, ino: info.ino };
+  },
+  pin: withPinnedDirectory,
+  mkdir: makePinnedDirectory,
+  enter: enterPinnedDirectory,
+  replaceEntry: replacePinnedEntry,
+  /**
+   * Deterministic replacement-at-effect-boundary hook for tests: the write
+   * is already bound to validated directory handles, so swapping the
+   * namespace here cannot redirect it.
+   */
+  beforeEffect: async (_target: string): Promise<void> => {},
+};
+
+function requirePinned(operation: Promise<unknown> | null): Promise<void> {
+  if (operation === null) throw redirectedScratchpad();
+  return operation.then(() => undefined);
+}
+
+/**
+ * Write one scratchpad file inside a process-pinned root.
+ *
+ * Every directory component is entered through a verified handle: `mkdir`
+ * relative to the pinned cwd, then `open(O_NOFOLLOW|O_DIRECTORY)` + `chdir` +
+ * identity check in the worker, so a name swapped to a symlink (or a
+ * different directory) at any intermediate component is refused. The final
+ * write stages an exclusive sibling in that pinned directory and renames it
+ * over the target relative to the same directory, so the destination inode is
+ * never opened (a hard link at the target name keeps its other names
+ * unchanged) and a symlink at the name is replaced rather than followed. Path
+ * strings are used only to validate the relative target before any pin; no
+ * mutation resolves the mutable namespace again.
+ */
+async function writeConfinedScratchpad(root: string, target: string, content: string): Promise<void> {
+  assertCanonicalScratchpad(root);
+  const rootReal = realOrRaw(root);
+  const scratchpadReal = join(rootReal, SCRATCHPAD_DIR);
+  const targetReal = realOrRaw(target);
+  const relativeTarget = relative(scratchpadReal, targetReal);
+  const components = relativeTarget.split(sep).filter((part) => part !== "");
+  if (
+    relativeTarget === "" ||
+    relativeTarget === ".." ||
+    relativeTarget.startsWith(`..${sep}`) ||
+    isAbsolute(relativeTarget) ||
+    components.length === 0 ||
+    components.some((part) => part === "." || part === "..")
+  ) {
+    throw redirectedScratchpad();
+  }
+  const rootIdentity = await _scratchpadWriteDeps.stat(rootReal);
+  await _scratchpadWriteDeps.pin(
+    { path: rootReal, identity: rootIdentity, changed: redirectedScratchpad },
+    async () => {
+      const descend = async (name: string): Promise<void> => {
+        try {
+          await requirePinned(_scratchpadWriteDeps.mkdir(name, DIRECTORY_MODE));
+        } catch (error) {
+          const exists = typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST";
+          if (!exists) throw error;
+        }
+        await requirePinned(_scratchpadWriteDeps.enter(name, DIRECTORY_FLAGS));
+      };
+      for (const component of [...SCRATCHPAD_DIR.split("/"), ...components.slice(0, -1)]) {
+        await descend(component);
+      }
+      const filename = components[components.length - 1] as string;
+      await _scratchpadWriteDeps.beforeEffect(target);
+      await requirePinned(_scratchpadWriteDeps.replaceEntry(filename, ENTRY_MODE, content));
+    },
+  );
+}
 
 export const scratchpadWriteTool: CodingTool = {
   name: "ScratchpadWrite",
@@ -76,8 +192,7 @@ export const scratchpadWriteTool: CodingTool = {
     }
 
     try {
-      await mkdir(dirname(target), { recursive: true });
-      await writeFile(target, content, "utf8");
+      await writeConfinedScratchpad(ctx.root, target, content);
       return { content: `wrote ${size} bytes` };
     } catch (err) {
       return { content: err instanceof Error ? err.message : String(err), isError: true };

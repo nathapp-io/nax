@@ -28,6 +28,7 @@ import { runArgv } from "#src/internal/argv-exec";
 import { cleanupFields, formatExecBody } from "#src/internal/exec-framing";
 import type { CommandLauncher, SandboxRecord } from "../sandbox/index.ts";
 import { deniedFlag, validateArgv } from "./exec-guard.ts";
+import { hasManagerWord } from "./manager-words.ts";
 import { normalizeExec } from "./package-managers.ts";
 import type { ExecTarget } from "./package-managers-types.ts";
 import type { ToolResult, ToolRunContext } from "./registry.ts";
@@ -132,7 +133,11 @@ export async function runExecBranch(
   const [binary] = argv;
   if (binary === undefined) return { content: "argv must not be empty", isError: true };
 
-  const flag = deniedFlag(argv);
+  // US-007: the two short installer flags (`-i`, `-g`) are screened only when
+  // the argv names a package manager — `grep -i`, `sed -i`, `rg -g x` are
+  // ordinary reads, and refusing them under an unconditional grant is what
+  // review M6 found.
+  const flag = deniedFlag(argv, { shortFlags: hasManagerWord(argv) });
   if (flag !== undefined) return { content: `flag ${flag} is not permitted`, isError: true };
 
   const target: ExecTarget = input.target === "repoRoot" ? "repoRoot" : "package";

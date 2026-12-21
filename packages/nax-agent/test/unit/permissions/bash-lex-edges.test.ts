@@ -36,8 +36,8 @@ describe("lexBashCommand quoting", () => {
   test("a double-quoted word without $ stays analysable (not opaque)", () => {
     const [segment] = segmentsOf('echo "hello world"');
     expect(segment?.tokens).toEqual([
-      { text: "echo", opaque: false },
-      { text: "hello world", opaque: false },
+      { text: "echo", opaque: false, quoted: false },
+      { text: "hello world", opaque: false, quoted: true },
     ]);
   });
 
@@ -48,18 +48,18 @@ describe("lexBashCommand quoting", () => {
   test("an empty quoted string yields an empty, non-opaque token", () => {
     const [segment] = segmentsOf("echo '' x");
     expect(segment?.tokens).toEqual([
-      { text: "echo", opaque: false },
-      { text: "", opaque: false },
-      { text: "x", opaque: false },
+      { text: "echo", opaque: false, quoted: false },
+      { text: "", opaque: false, quoted: true },
+      { text: "x", opaque: false, quoted: false },
     ]);
   });
 
   test("an escaped dollar is a literal, non-opaque part of the word", () => {
     const [segment] = segmentsOf("grep \\$HOME x");
     expect(segment?.tokens).toEqual([
-      { text: "grep", opaque: false },
-      { text: "$HOME", opaque: false },
-      { text: "x", opaque: false },
+      { text: "grep", opaque: false, quoted: false },
+      { text: "$HOME", opaque: false, quoted: true },
+      { text: "x", opaque: false, quoted: false },
     ]);
   });
 

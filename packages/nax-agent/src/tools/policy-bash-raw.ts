@@ -23,7 +23,7 @@
  *
  * A parseable `cd` moves every LATER segment's frame of reference, exactly as
  * it does for `checkBashCommand`, so this screen tracks it too via the shared
- * `cdTargetsFor` / `nextWorkingDirectories` (bash-cwd.ts) -- otherwise
+ * `cdTargetsFor` / `createWorkingDirectoryTracker` (bash-cwd.ts) -- otherwise
  * `cd child && echo ABORT > ../.queue.txt` would be screened against the
  * wrong directory and let a run-control write through unnoticed.
  *
@@ -52,7 +52,7 @@
 import { relative, resolve, sep } from "node:path";
 import { realOrRaw } from "#src/internal/realpath";
 import { type BashSegment, type BashToken, lexBashCommand } from "#src/permissions/index";
-import { cdTargetsFor, nextWorkingDirectories } from "./bash-cwd.ts";
+import { cdTargetsFor, createWorkingDirectoryTracker, type WorkingDirectoryTracker } from "./bash-cwd.ts";
 import type { NaxDirIndex } from "./nax-dirs.ts";
 import { naxStateRefusalInText } from "./nax-state-guard.ts";
 import type { OwnedBashCandidate, OwnedPathsPolicy } from "./owned-paths.ts";
@@ -134,9 +134,9 @@ function deny(reason: string): BashCheck {
  * function only supplies the evidence, one candidate per frame.
  *
  * Built against EVERY frame in `cwd`, mirroring the conservatism of gated
- * mode's own `resolveAll`: a `;`-joined `cd` can leave more than one frame
- * live at once (see `nextWorkingDirectories`), and a candidate that is safe
- * from one frame but hits an owned path from another must still be seen.
+ * mode's own `resolveAll`: short-circuit joins can leave more than one frame
+ * live at once (see `createWorkingDirectoryTracker`), and a candidate that is
+ * safe from one frame but hits an owned path from another must still be seen.
  *
  * Per frame, the candidate carries both halves of today's two-pass order:
  *
@@ -195,6 +195,12 @@ function earlyVerdict(args: RawScreenArgs, command: string, lexKind: "ok" | "ref
   return lexKind === "refused" ? { kind: "allow" } : undefined;
 }
 
+/** Raw's best-effort cwd update: unmodelled targets keep the last known frames. */
+function advanceRawDirectory(args: RawScreenArgs, tracker: WorkingDirectoryTracker, segment: BashSegment): void {
+  const result = cdTargetsFor(segment, tracker.frames, args.resolvePath);
+  tracker.advance(segment, result.kind === "resolved" ? result.targets : undefined);
+}
+
 export function screenRawBashCommand(args: RawScreenArgs): BashCheck {
   const { command, tool } = args;
   if (typeof command !== "string") return deny(`"command" must be a string`);
@@ -206,9 +212,10 @@ export function screenRawBashCommand(args: RawScreenArgs): BashCheck {
   // Reaching here means the lexer succeeded: `earlyVerdict` allows a refused command.
   const { segments = [] } = lexed as { readonly segments?: readonly BashSegment[] };
 
-  let cwd: readonly string[] = [args.initialPath];
+  const tracker = createWorkingDirectoryTracker(args.initialPath);
   const sandboxWrapped = args.sandboxWrapped === true;
   for (const segment of segments) {
+    const cwd = tracker.frames;
     // US-002 COST GUARD (see the file header) and the #2490 nax-run-state
     // rules (revert, index-hiding, stash), applied to every segment.
     const segmentDeny = segmentGuard(args, segment);
@@ -241,10 +248,10 @@ export function screenRawBashCommand(args: RawScreenArgs): BashCheck {
     // but it does not end the screen either: the frame set simply stays where
     // it was and the later segments are still checked against it. Returning
     // `allow` here instead would let `cd - ; echo ABORT > .queue.txt` through.
-    const cdResult = cdTargetsFor(segment, cwd, args.resolvePath);
-    if (cdResult.kind === "resolved") {
-      cwd = nextWorkingDirectories(segment, cwd, cdResult.targets);
-    }
+    // Once over budget, keep screening against the frozen estimate without
+    // resolving more cd targets that can no longer be incorporated.
+    if (tracker.budgetExceeded) continue;
+    advanceRawDirectory(args, tracker, segment);
   }
 
   return { kind: "allow" };

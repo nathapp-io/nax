@@ -73,6 +73,7 @@ import { EMPTY_OWNED_PATHS_POLICY, type OwnedPathsPolicy } from "./owned-paths.t
 import type { ManagerEntry } from "./package-managers-table.ts";
 import { MANAGER_TABLE } from "./package-managers-table.ts";
 import type { NormalizeResult, NoScripts, WorkspaceContext } from "./package-managers-types.ts";
+import { installPathCandidate } from "./package-spec-paths.ts";
 import { resolveWithin } from "./policy.ts";
 
 export type { ExecTarget, NormalizeResult } from "./package-managers-types.ts";
@@ -281,20 +282,49 @@ function applyNoScripts(result: NormalizeResult, mechanism: NoScripts): Normaliz
 const ARCHIVE_SUFFIXES: readonly string[] = [".tgz", ".tar.gz", ".whl", ".zip"];
 
 /**
- * A token "looks like a path" when it starts with a path-relative or
- * absolute prefix, or — for pip/uv only — ends in a known archive suffix.
- * A bare package name (`httpx`), a version specifier (`pkg@1.2.3`,
- * `pkg>=1.0`), and a Python extras spec (`httpx[http2]`) are none of these
- * and must NOT be treated as path-shaped (finding 1, fix round 4).
+ * A token (or extracted candidate) "looks like a path" when it is `.`/`..`,
+ * starts with a path-relative or absolute prefix, or — for pip/uv only —
+ * ends in a known archive suffix. A bare package name (`httpx`), a version
+ * specifier (`pkg@1.2.3`, `pkg>=1.0`), and a Python extras spec
+ * (`httpx[http2]`) are none of these and must NOT be treated as path-shaped
+ * (finding 1, fix round 4). `..` is checked explicitly because it matches no
+ * prefix above (review M5: `npm install ..` escaped containment).
  */
 function isPathShapedToken(token: string, manager: string): boolean {
-  if (token.startsWith("./") || token.startsWith("../") || token.startsWith("/") || token.startsWith("~")) {
+  if (
+    token === "." ||
+    token === ".." ||
+    token.startsWith("./") ||
+    token.startsWith("../") ||
+    token.startsWith("/") ||
+    token.startsWith("~")
+  ) {
     return true;
   }
   if ((manager === "pip" || manager === "uv") && ARCHIVE_SUFFIXES.some((suffix) => token.endsWith(suffix))) {
     return true;
   }
   return false;
+}
+
+/**
+ * Whether an extracted candidate resolves inside the permitted root.
+ *
+ * A candidate starting with `~/` names the home directory, not a path under
+ * `resolvedCwd`: `resolve` would turn it into `<cwd>/~/x`, still inside the
+ * root, so it is refused before resolution. `validateArgv` already refuses a
+ * whole token with that prefix upstream; `file:~/x` reaches here because the
+ * scheme hides the prefix from that check. A bare `~` or `~1.2.3` is resolved
+ * as an ordinary relative token, unchanged from before review M5.
+ */
+function candidateInsideRoot(
+  repoRoot: string,
+  resolvedCwd: string,
+  candidate: string,
+  owned: OwnedPathsPolicy,
+): boolean {
+  if (candidate.startsWith("~/")) return false;
+  return resolveWithin(repoRoot, resolve(resolvedCwd, candidate), owned) !== null;
 }
 
 /**
@@ -318,19 +348,25 @@ function isPathShapedToken(token: string, manager: string): boolean {
  * from the repo root via their own scoping flag/subcommand, while
  * bun/pip/go run from the package workdir when target is "package".
  *
- * Flags (leading `-`) are skipped outright when scanning for candidates —
- * every flag that could redirect a path is already denied earlier in
- * `normalizeExec` (`globalDirectoryConflict`/`installDirectoryConflict`), so
- * only a boolean/enum flag or its non-path value can still be present here.
- * Treating a flag's own value as a candidate anyway is harmless, not merely
- * tolerated: a non-path-shaped value is ignored by `isPathShapedToken`, and
- * a path-shaped one (pip's `-e ./local-pkg`, `-r ./requirements.txt`) is
- * exactly the same containment concern as a bare positional path and
- * deserves the same treatment.
+ * Flags (leading `-`) are no longer skipped outright (review M5): a flag can
+ * carry a path as an attached value (`--requirement=/etc/x`,
+ * `--editable=../../../x`, `-r../../../x.txt`), and a specifier scheme
+ * (`file:../../x`, `link:../../../x`) can hide one inside a token that looks
+ * like a package specifier. `installPathCandidate` (see
+ * `package-spec-paths.ts`) extracts the value each token carries — attached
+ * flag value, short-flag suffix, scheme remainder, or the token itself —
+ * and only that candidate is inspected. A bare flag yields nothing; its
+ * separate value token is inspected on its own. The error still names the
+ * ORIGINAL argv token, never the extracted candidate.
+ *
+ * A candidate starting with `~/` names the home directory, not a path under
+ * `resolvedCwd`; it is refused before resolution so `resolve` cannot bury it
+ * inside the root as `<cwd>/~/x`. A bare `~` (e.g. `--save-prefix=~`) or a
+ * semver `~1.2.3` is resolved as an ordinary relative token, unchanged.
  *
  * Reuses `resolveWithin` (`src/tools/policy.ts`) for the actual containment
  * comparison rather than a second path-comparison implementation: this
- * function only computes the absolute candidate itself (a relative token
+ * function only computes the absolute candidate itself (a relative candidate
  * resolves against `resolvedCwd`, not the repo root, so `resolveWithin`
  * cannot be asked to do that resolution step) and then hands it off already
  * absolute, so it is `resolveWithin`'s own `isAbsolute` branch that runs the
@@ -354,10 +390,9 @@ function findPositionalPathConflict(
 
   for (let i = afterVerb; i < argv.length; i++) {
     const token = argv[i] as string;
-    if (token.startsWith("-")) continue;
-    if (!isPathShapedToken(token, manager)) continue;
-    const absolute = token.startsWith("/") ? token : resolve(resolvedCwd, token);
-    if (resolveWithin(repoRoot, absolute, owned) === null) {
+    const candidate = installPathCandidate(token);
+    if (candidate === undefined || !isPathShapedToken(candidate, manager)) continue;
+    if (!candidateInsideRoot(repoRoot, resolvedCwd, candidate, owned)) {
       return `argv contains a path-shaped argument "${token}" that resolves outside the permitted root`;
     }
   }

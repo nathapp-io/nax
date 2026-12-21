@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, symlinkSync } from "node:fs";
 import { join, sep } from "node:path";
 import { DEFAULT_SANDBOX_CONFIG, type SandboxConfig } from "#src/config/schemas-sandbox";
+import { NaxError } from "#src/infra/index";
 import { realOrRaw } from "#src/internal/realpath";
 import { CLAUDE_SETTINGS_FILES } from "#src/sandbox/claude-settings";
 import { SRT_MACOS_TMPDIR_DENIES } from "#src/sandbox/defaults";
-import { buildSandboxPolicy, type SandboxPolicyInput } from "#src/sandbox/index";
+import { buildSandboxPolicy, listNaxEntries, type SandboxPolicyInput } from "#src/sandbox/index";
 import { EMPTY_OWNED_PATHS_POLICY } from "#src/tools/owned-paths";
 import { cleanupTempDir, makeTempDir } from "#test/helpers/index";
 import { naxOwnedPathsPolicy } from "#test/helpers/nax-owned-paths";
@@ -529,5 +530,53 @@ describe("US-006 — the session-root Claude settings files are denied", () => {
     const dir = join(root, ".claude");
     expect(policy.denyWrite).not.toContain(realOrRaw(dir));
     expect(policy.denyWrite.some((p) => p === dir || p === `${dir}/`)).toBe(false);
+  });
+});
+
+/**
+ * US-008 (M7): a `.nax/` entry that is a symlink to a glob-named path used to pass
+ * the discovery filter (its NAME is literal), then `literal()` threw
+ * `SANDBOX_POLICY_NOT_LITERAL` on the resolved target and every sandboxed command
+ * failed until the link was removed by hand. Discovery now drops it.
+ */
+describe("US-008 (M7) — a .nax symlink to a glob-named path", () => {
+  /** `.nax/zz` -> `<base>/outside/a*b` (the target is missing, `outside` exists). */
+  function poisonedNax(): { outside: string; globTarget: string } {
+    const outside = join(base, "outside");
+    mkdirSync(outside, { recursive: true });
+    const globTarget = join(outside, "a*b");
+    symlinkSync(globTarget, join(root, ".nax", "zz"));
+    return { outside, globTarget };
+  }
+
+  test("AC-5: buildSandboxPolicy takes the entries listNaxEntries discovered and does not throw", async () => {
+    poisonedNax();
+    const naxEntries = await listNaxEntries(root, ".nax");
+    expect(naxEntries).toContain("features");
+    expect(naxEntries).not.toContain("zz");
+    const policy = buildSandboxPolicy(input({ naxEntries }));
+    expect(policy.denyWrite).toContain(join(root, ".nax", "features"));
+    expect(policy.writeRoots).toContain(root);
+  });
+
+  test("AC-6: a write root containing '*' still throws SANDBOX_POLICY_NOT_LITERAL (fail-closed backstop)", () => {
+    const globRoot = join(base, "repo*");
+    expect(() => buildSandboxPolicy(input({ root: globRoot }))).toThrow(NaxError);
+    expect(() => buildSandboxPolicy(input({ root: globRoot }))).toThrow(
+      expect.objectContaining({ code: "SANDBOX_POLICY_NOT_LITERAL" }),
+    );
+  });
+
+  test("AC-8: the poisoned entry and its glob target are no deny; the fixed owned entries stay", async () => {
+    const { globTarget } = poisonedNax();
+    // The fixture's port never names `zz` in its fixed denies -- filtering is discovery's job.
+    expect(naxOwnedPathsPolicy.deniedEntries).not.toContain("zz");
+    const naxEntries = await listNaxEntries(root, ".nax");
+    const policy = buildSandboxPolicy(input({ naxEntries, ownedPaths: naxOwnedPathsPolicy, projectStateDir: ".nax" }));
+    expect(policy.denyWrite).not.toContain(join(root, ".nax", "zz"));
+    expect(policy.denyWrite).not.toContain(globTarget);
+    // The fixed host-owned entries are a separate input and are still denied.
+    expect(policy.denyWrite).toContain(join(root, ".nax", "config.json"));
+    expect(policy.denyWrite).toContain(join(root, ".nax", "features"));
   });
 });

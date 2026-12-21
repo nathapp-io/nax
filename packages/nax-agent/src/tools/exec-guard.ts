@@ -96,6 +96,11 @@ export function validateArgv(argv: unknown): string | undefined {
  * whether an untrusted host is accepted. That is a different category —
  * widening this list past "changes where code comes from, or whether an
  * untrusted source is accepted" makes the criterion useless.
+ *
+ * The two short entries (`-i`, `-g`) are screened only when the argv names a
+ * package manager: `grep -i`, `sed -i`, `find . -iname x` and `rg -g x` are
+ * ordinary reads, not installer redirects. See `DeniedFlagOptions.shortFlags`
+ * below and `manager-words.ts` (US-007).
  */
 export const DENIED_FLAGS: readonly string[] = [
   "--registry",
@@ -133,15 +138,30 @@ export function normalizeFlagToken(element: string): string {
   return raw.toLowerCase();
 }
 
-export function deniedFlag(argv: readonly string[]): string | undefined {
+export interface DeniedFlagOptions {
+  /**
+   * US-007: whether the two-character entries (`-i`, `-g`) are screened. They
+   * are installer flags only where a package manager reads them — `grep -i`,
+   * `sed -i` and `find . -iname x` are ordinary reads — so a caller hands over
+   * `hasManagerWord(argv)` here. Every long flag is checked either way.
+   * Defaults to `true` (defensive: a caller that forgets to decide keeps the
+   * stricter screen).
+   */
+  readonly shortFlags?: boolean;
+}
+
+export function deniedFlag(argv: readonly string[], opts?: DeniedFlagOptions): string | undefined {
+  const shortFlags = opts?.shortFlags ?? true;
   for (const element of argv) {
     const name = normalizeFlagToken(element);
     for (const denied of DENIED_FLAGS) {
+      const isShort = denied.length === 2;
+      if (isShort && !shortFlags) continue;
       if (name === denied) return denied;
       // Short options conventionally accept their value in the same token
       // (`pip -t/tmp/out`, `pip -ihttps://index`). Exact matching alone lets
       // those forms bypass destination/source controls.
-      if (denied.length === 2 && name.startsWith(denied) && name.length > denied.length) return denied;
+      if (isShort && name.startsWith(denied) && name.length > denied.length) return denied;
     }
   }
   return undefined;

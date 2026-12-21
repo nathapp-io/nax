@@ -9,7 +9,41 @@ describe("approvalMemoryKey", () => {
 
   test.each<[string, ApprovalMemoryRequest, string | undefined]>([
     ["AC-2: non-execute tool", { tool: "Edit" }, "Edit"],
-    ["AC-3: leading whitespace and subcommand", { tool: "Bash", command: "  git push origin main" }, "Bash:git push"],
+    [
+      "AC-3: leading whitespace and full plain-word argv",
+      { tool: "Bash", command: "  git push origin main" },
+      "Bash:git push origin main",
+    ],
+    [
+      "US-001 AC-1: git push keys its full argv",
+      { tool: "Bash", command: "git push origin main" },
+      "Bash:git push origin main",
+    ],
+    [
+      "US-001 AC-2: other git push argv remains distinct",
+      { tool: "Bash", command: "git push evil HEAD" },
+      "Bash:git push evil HEAD",
+    ],
+    [
+      "US-001 AC-6: flag words are omitted from git key",
+      { tool: "Bash", command: "git push --force origin main" },
+      "Bash:git push origin main",
+    ],
+    [
+      "US-001 AC-10: package-manager executors are not remembered",
+      { tool: "Bash", command: "npm exec prettier" },
+      undefined,
+    ],
+    [
+      "US-001 AC-11: RunCommand keys its full plain-word argv",
+      { tool: "RunCommand", command: "go test ./pkg/a" },
+      "RunCommand:go test ./pkg/a",
+    ],
+    [
+      "US-001 AC-12: compound command key retains all words before operator",
+      { tool: "Bash", command: "git push origin main && echo done" },
+      "Bash:git push origin main",
+    ],
     ["AC-4: key ignores later flags", { tool: "Bash", command: "npm test -- --watch" }, "Bash:npm test"],
     ["AC-5: bare command", { tool: "Bash", command: "ls" }, "Bash:ls"],
     ["AC-6: script path", { tool: "Bash", command: "./scripts/build.sh" }, "Bash:./scripts/build.sh"],
@@ -44,6 +78,19 @@ describe("approvalMemoryKey", () => {
     ["AC-16: npm test", { tool: "Bash", command: "npm test" }, "Bash:npm test"],
   ])("%s", (_name, request, expected) => {
     expect(agent.approvalMemoryKey(request)).toBe(expected);
+  });
+
+  test("US-001 AC-3: rm targets produce distinct remembered keys", () => {
+    const specific = agent.approvalMemoryKey({ tool: "Bash", command: "rm a.txt /home/u/.bashrc" });
+    const short = agent.approvalMemoryKey({ tool: "Bash", command: "rm a.txt" });
+    expect(specific).not.toBe(short);
+    expect(short).toBe("Bash:rm a.txt");
+  });
+
+  test("US-001 AC-4: git config values produce distinct remembered keys", () => {
+    const hooks = agent.approvalMemoryKey({ tool: "Bash", command: "git config core.hooksPath .husky" });
+    const identity = agent.approvalMemoryKey({ tool: "Bash", command: "git config user.name x" });
+    expect(hooks).not.toBe(identity);
   });
 
   test.each([
@@ -84,6 +131,12 @@ describe("approvalMemoryApplies", () => {
     ["AC-16: simple allow", { tool: "Bash", command: "git status" }, "allow", true],
     ["AC-17: compound allow", { tool: "Bash", command: "git status; rm -rf x" }, "allow", false],
     ["AC-18: later flag allow", { tool: "Bash", command: "git push origin --force" }, "allow", false],
+    [
+      "US-001 AC-7: force flag is not covered by a remembered allow",
+      { tool: "Bash", command: "git push --force origin main" },
+      "allow",
+      false,
+    ],
     ["AC-19: later flag deny", { tool: "Bash", command: "git push origin --force" }, "deny", true],
     ["AC-20: non-execute allow", { tool: "Edit" }, "allow", true],
   ])("%s", (_name, request, decision, expected) => {

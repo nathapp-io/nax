@@ -8,6 +8,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { gitWithTimeout } from "#src/internal/git-exec";
 import { realOrRaw } from "#src/internal/realpath";
 import { SANDBOX_GLOB_CHARS } from "../config/schemas-sandbox.ts";
+import { isLiteralPath } from "./literal-path.ts";
 
 export type GitLayout =
   | { readonly kind: "none" }
@@ -57,15 +58,16 @@ export async function resolveGitLayout(root: string): Promise<GitLayout> {
 
 /**
  * Top-level entry names under `<root>/<stateDir>` right now (nax#2260;
- * `stateDir` is `.nax` for nax). An entry with a glob character is skipped:
- * nax never creates one, and a glob in the policy would make every build
- * throw (F1) -- an agent could otherwise switch the sandbox off by creating
- * `.nax/a*b`.
+ * `stateDir` is `.nax` for nax). An entry whose NAME or whose RESOLVED path
+ * holds a glob character is skipped: nax never creates one, and a glob in the
+ * policy would make every build throw (F1; US-008: a symlink to a glob-named
+ * target such as `.nax/zz -> /tmp/a*b` resolves to a path `literal()` refuses,
+ * which used to disable the sandbox until the link was removed by hand).
  */
 export async function listNaxEntries(root: string, stateDir: string): Promise<string[]> {
   try {
     const names = await _policyInputDeps.readdir(join(root, stateDir));
-    return names.filter((name) => !SANDBOX_GLOB_CHARS.test(name));
+    return names.filter((name) => !SANDBOX_GLOB_CHARS.test(name) && isLiteralPath(join(root, stateDir, name)));
   } catch {
     return [];
   }

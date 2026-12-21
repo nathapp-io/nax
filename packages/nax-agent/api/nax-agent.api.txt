@@ -941,6 +941,7 @@ _resetSandboxRegistryForTests
 _resetTranscriptTruncationWarningForTests
 _runCommandToolDeps
 _sandboxRegistryDeps
+_scratchpadWriteDeps
 _sessionSandboxDeps
 _sessionTmpDeps
 _spillDeps

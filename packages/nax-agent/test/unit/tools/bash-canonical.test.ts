@@ -84,7 +84,7 @@ describe("canonical Bash segments", () => {
     const result = canonicalSegments(segment);
     expect(result.kind).toBe("ok");
     if (result.kind === "ok") {
-      expect(result.segments[0]?.tokens[1]).toEqual({ text: "$TARGET", opaque: true });
+      expect(result.segments[0]?.tokens[1]).toEqual({ text: "$TARGET", opaque: true, quoted: false });
       expect(result.segments[0]?.redirects).toEqual(segment.redirects);
     }
     expect(segment.tokens.map((token) => token.text)).toEqual(["env", "rm", "$TARGET"]);

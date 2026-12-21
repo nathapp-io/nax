@@ -25,7 +25,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { errorMessage } from "#src/infra/errors";
 import { getSafeLogger } from "#src/infra/index";
 import { realOrRaw } from "#src/internal/realpath";
-import { SANDBOX_GLOB_CHARS } from "../config/schemas-sandbox.ts";
+import { isLiteralPath } from "./literal-path.ts";
 import type { GitLayout } from "./policy-inputs.ts";
 
 const WORKTREES_DIR = "worktrees";
@@ -71,11 +71,6 @@ export function commonDirOf(git: GitLayout): string | undefined {
   return git.kind === "worktree" ? git.commonDir : git.gitDir;
 }
 
-/** A glob-named path would make every policy build throw (F1), so it is skipped, not emitted. */
-function isLiteral(p: string): boolean {
-  return !SANDBOX_GLOB_CHARS.test(realOrRaw(p));
-}
-
 /**
  * The `<wt>/.git` pointer a `gitdir` file names -- only a literal `.git` path.
  *
@@ -91,7 +86,7 @@ async function pointerOf(gitdirFile: string): Promise<string[]> {
     const raw = (await _gitGuardDeps.readText(gitdirFile)).trim();
     if (raw === "") return [];
     const target = isAbsolute(raw) ? raw : resolve(realOrRaw(dirname(gitdirFile)), raw);
-    return basename(target) === DOT_GIT && isLiteral(target) ? [target] : [];
+    return basename(target) === DOT_GIT && isLiteralPath(target) ? [target] : [];
   } catch {
     return [];
   }
@@ -120,13 +115,13 @@ export async function listGitGuardFiles(git: GitLayout): Promise<string[]> {
   let names: string[] = [];
   try {
     const entries = await _gitGuardDeps.readdir(worktrees, { withFileTypes: true });
-    names = entries.filter((e) => e.isDirectory() && isLiteral(join(worktrees, e.name))).map((e) => e.name);
+    names = entries.filter((e) => e.isDirectory() && isLiteralPath(join(worktrees, e.name))).map((e) => e.name);
   } catch {
     // no linked worktrees
   }
   const perWorktree = await Promise.all(names.map((name) => worktreeEntryFiles(join(worktrees, name))));
   // Filtered again as a whole: an agent-made symlink can resolve a literal name to a glob path.
-  return [...(await existing([join(common, COMMONDIR_FILE)])), ...perWorktree.flat()].filter(isLiteral);
+  return [...(await existing([join(common, COMMONDIR_FILE)])), ...perWorktree.flat()].filter(isLiteralPath);
 }
 
 /**

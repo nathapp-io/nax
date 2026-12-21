@@ -294,6 +294,23 @@ describe("ask", () => {
   });
 });
 
+describe("working-directory modelling budget", () => {
+  test.each(["gated", "escalate"] as const)(
+    "%s refuses repeated short-circuit lists without escalating",
+    (bashApproval) => {
+      const command = Array.from({ length: 12 }, (_, i) => `cd d${i} && true`).join("; ");
+      const result = check(policyFor(["*"], { bashApproval }), command);
+      expect(result.allowed).toBe(false);
+      if (!result.allowed) {
+        expect(result.reason).toContain("working-directory modelling budget");
+        expect(result.breach).toBe(false);
+        expect(result.escalatable).toBe(false);
+        expect(result.outcome).toBe("denied");
+      }
+    },
+  );
+});
+
 describe("escalatable marking", () => {
   test("a lexer refusal is escalatable", () => {
     const result = check(policyFor(["*"]), "echo $(whoami)");
