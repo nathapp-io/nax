@@ -125,6 +125,20 @@ describe("classifyPendingStories", () => {
     expect(out.userStories[0].classifierDecision).toMatchObject({ model: "p/one", fallback: "provider" });
   });
 
+  test("the decision log names the model that answered and the models that failed", async () => {
+    const prd = makePRD({ userStories: [routed()] });
+    const l = logger();
+    await classifyPendingStories(prd, prd.userStories, cfg({ model: ["p/one", "p/two"] }), {
+      classify: async () => ({ ...answered(0.9, {}, "p/two"), failed: [{ model: "p/one", error: "timeout" }] }),
+      now: () => NOW,
+      logger: l.log,
+    });
+    expect(l.info.mock.calls[0]?.[2]).toMatchObject({
+      model: "p/two",
+      failedModels: [{ model: "p/one", error: "timeout" }],
+    });
+  });
+
   test("existing decision and escalated stories are skipped", async () => {
     const decision = { mode: "shadow", level: 3, complexity: "complex", decidedAt: "x" } as const;
     const s1 = routed({ id: "A", classifierDecision: decision });

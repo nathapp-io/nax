@@ -17,7 +17,17 @@ export const StoryClassifierConfigSchema = z
      * Classifier model as "provider/model", or an ordered fallback list of them: the next model is
      * tried only when the previous one gives no usable answer.
      */
-    model: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]).optional(),
+    model: z
+      .union([
+        z.string().trim().min(1),
+        z
+          .array(z.string().trim().min(1))
+          .min(1)
+          .refine((list) => new Set(list).size === list.length, {
+            message: "routing.classifier.model lists a model twice",
+          }),
+      ])
+      .optional(),
     timeoutMs: z.number().int().positive().default(5_000),
     minConfidence: z.number().min(0).max(1).default(0.5),
     fallbackLevel: z.union([z.literal(1), z.literal(2), z.literal(3)]).default(2),

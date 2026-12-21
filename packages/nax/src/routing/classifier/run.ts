@@ -54,13 +54,14 @@ function decide(
   decidedAt: string,
 ): ClassifierDecision {
   const choice = chooseLevel(result, cc);
+  const model = modelOf(result, cc);
   const { level, answers, confidence, override } = choice;
   const rung = pickRung(buildLadder(config), level, choice.preferTrait);
   const fallback = choice.fallback ?? (rung === undefined ? "empty-ladder" : undefined);
 
   return {
     mode,
-    ...(modelOf(result, cc) !== undefined ? { model: modelOf(result, cc) } : {}),
+    ...(model !== undefined ? { model } : {}),
     level,
     complexity: levelToComplexity(level),
     ...(rung
@@ -160,6 +161,8 @@ export async function classifyPendingStories(
       complexity: decision.complexity,
       rung: decision.rung,
       fallback: decision.fallback,
+      model: decision.model,
+      failedModels: results[i]?.failed,
       plannedComplexity: story.routing?.complexity,
       plannedProfileId: story.routing?.agentProfileId,
       agreesWithPlan: agreesWithPlan(story, decision),

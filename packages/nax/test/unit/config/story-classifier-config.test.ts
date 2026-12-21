@@ -33,6 +33,12 @@ describe("story classifier configuration", () => {
     expect(StoryClassifierConfigSchema.safeParse({ model: ["p/m", ""] }).success).toBe(false);
   });
 
+  test("whitespace-only names and duplicate models are rejected", () => {
+    expect(StoryClassifierConfigSchema.safeParse({ model: "  " }).success).toBe(false);
+    expect(StoryClassifierConfigSchema.safeParse({ model: ["p/m", " "] }).success).toBe(false);
+    expect(StoryClassifierConfigSchema.safeParse({ model: ["p/m", "p/m"] }).success).toBe(false);
+  });
+
   test("minConfidence 1.5 is rejected", () => {
     expect(StoryClassifierConfigSchema.safeParse({ minConfidence: 1.5 }).success).toBe(false);
   });

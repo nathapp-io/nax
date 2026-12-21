@@ -25,20 +25,24 @@ function install(opts: { result: Result; unavailable?: "unknown_model" | "provid
   return { calls, restore: () => Object.assign(_storyClassifierDeps, orig) };
 }
 
-/** Per-model fakes: each model name maps to the result its classifier returns. */
-function installByModel(results: Record<string, Result | { unavailable: "unknown_model" | "provider" }>) {
+/** Per-model fakes: each model name maps to the result its classifier returns ("throw" = createClassify throws). */
+type Fake = Result | { unavailable: "unknown_model" | "provider" } | "throw";
+function installByModel(results: Record<string, Fake>) {
   const created: string[] = [];
+  const called: string[] = [];
   const orig = { ..._storyClassifierDeps };
   _storyClassifierDeps.createClassify = (o) => {
+    const r = results[o.model];
+    if (r === undefined) throw new Error(`no fake for ${o.model}`);
+    if (r === "throw") throw new Error("init failed");
     created.push(o.model);
     return async () => {
-      const r = results[o.model];
-      if (r === undefined) throw new Error(`no fake for ${o.model}`);
+      called.push(o.model);
       if ("unavailable" in r) return { status: "unavailable", error: r.unavailable };
       return Object.assign(Object.create(null), r);
     };
   };
-  return { created, restore: () => Object.assign(_storyClassifierDeps, orig) };
+  return { created, called, restore: () => Object.assign(_storyClassifierDeps, orig) };
 }
 
 const score = (s: number, c = 0.8) => ({ type: "score", score: s, confidence: c });
@@ -154,11 +158,100 @@ describe("createStoryClassify", () => {
       }
     });
 
-    test("when every model is unavailable the last model's error is reported", async () => {
-      const h = installByModel({ "p/one": { unavailable: "provider" }, "p/two": { status: "aborted" } });
+    test("when every model is unavailable the primary model's error is reported, with every failure", async () => {
+      const h = installByModel({ "p/one": { unavailable: "unknown_model" }, "p/two": { status: "aborted" } });
       const out = await createStoryClassify({ model: ["p/one", "p/two"], timeoutMs: 1 })(story);
       h.restore();
-      expect(out).toMatchObject({ status: "unavailable", error: "timeout" });
+      expect(out).toMatchObject({
+        status: "unavailable",
+        error: "unknown_model",
+        failed: [
+          { model: "p/one", error: "unknown_model" },
+          { model: "p/two", error: "timeout" },
+        ],
+      });
+    });
+
+    test("an answer from a fallback lists the models that failed before it", async () => {
+      const h = installByModel({
+        "p/one": { unavailable: "provider" },
+        "p/two": { status: "answered", answers: full },
+      });
+      const out = await createStoryClassify({ model: ["p/one", "p/two"], timeoutMs: 1 })(story);
+      h.restore();
+      expect(out).toMatchObject({
+        status: "answered",
+        model: "p/two",
+        failed: [{ model: "p/one", error: "provider" }],
+      });
+    });
+
+    test("a low-confidence answer does not fall through", async () => {
+      const low = { ...full, difficulty: score(2.0, 0.1) };
+      const h = installByModel({
+        "p/one": { status: "answered", answers: low },
+        "p/two": { status: "answered", answers: full },
+      });
+      const out = await createStoryClassify({ model: ["p/one", "p/two"], timeoutMs: 1 })(story);
+      h.restore();
+      expect(out).toMatchObject({ status: "answered", model: "p/one", confidence: 0.1 });
+      expect(h.called).toEqual(["p/one"]);
+    });
+
+    test("each model's classifier is created once across stories", async () => {
+      const h = installByModel({
+        "p/one": { unavailable: "provider" },
+        "p/two": { status: "answered", answers: full },
+      });
+      const fn = createStoryClassify({ model: ["p/one", "p/two"], timeoutMs: 1 });
+      await fn(story);
+      await fn(story);
+      h.restore();
+      expect(h.created).toEqual(["p/one", "p/two"]);
+    });
+
+    test("a classifier that cannot be created counts as a provider failure and falls through", async () => {
+      const h = installByModel({ "p/one": "throw", "p/two": { status: "answered", answers: full } });
+      const out = await createStoryClassify({ model: ["p/one", "p/two"], timeoutMs: 1 })(story);
+      h.restore();
+      expect(out).toMatchObject({
+        status: "answered",
+        model: "p/two",
+        failed: [{ model: "p/one", error: "provider" }],
+      });
+    });
+
+    test("a model that timed out or is unknown is skipped for later stories", async () => {
+      for (const first of [{ status: "aborted" }, { unavailable: "unknown_model" }] as const) {
+        const h = installByModel({ "p/one": first, "p/two": { status: "answered", answers: full } });
+        const fn = createStoryClassify({ model: ["p/one", "p/two"], timeoutMs: 1 });
+        await fn(story);
+        const second = await fn(story);
+        h.restore();
+        expect(h.called).toEqual(["p/one", "p/two", "p/two"]);
+        expect(second).toMatchObject({ status: "answered", model: "p/two" });
+      }
+    });
+
+    test("a provider or malformed failure is not skipped for later stories", async () => {
+      const h = installByModel({
+        "p/one": { unavailable: "provider" },
+        "p/two": { status: "answered", answers: full },
+      });
+      const fn = createStoryClassify({ model: ["p/one", "p/two"], timeoutMs: 1 });
+      await fn(story);
+      await fn(story);
+      h.restore();
+      expect(h.called).toEqual(["p/one", "p/two", "p/one", "p/two"]);
+    });
+
+    test("when every model is skipped, all are tried again", async () => {
+      const h = installByModel({ "p/one": { status: "aborted" }, "p/two": { status: "aborted" } });
+      const fn = createStoryClassify({ model: ["p/one", "p/two"], timeoutMs: 1 });
+      await fn(story);
+      await fn(story);
+      h.restore();
+      expect(h.called).toEqual(["p/one", "p/two", "p/one", "p/two"]);
     });
 
     test("a single model string still answers with that model recorded", async () => {
