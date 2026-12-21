@@ -18,9 +18,17 @@
  * before the tags were read would turn `&lt;script&gt;` back into a tag, and one that ran
  * before the collapse would leave `&nbsp;` runs uncollapsed. `pre` content is lifted out
  * before that pass and put back after it, which is what keeps its spacing intact.
+ *
+ * Every walk reads a tag through the tokenizer's tag-end table, and finds a `title` or a `pre`
+ * closing tag by walking the tags once rather than by a pattern that restarts inside them. A
+ * page the caller controls is the reason: `"<a '"` repeated is 200 KB of unterminated tags,
+ * every one of which the page's tail would otherwise be scanned for, once per `<`, and the
+ * whole conversion is synchronous -- neither the fetch deadline nor an abort signal can cut
+ * that short.
  */
 
 import { normalizeWebUrl } from "./content.ts";
+import { findTag, scanTags, type Tag, type TagScan } from "./html-tags.ts";
 
 /** What one page reduces to: a title when it has one, the readable text, and its links. */
 export interface HtmlText {
@@ -60,12 +68,6 @@ const MARK = "\uE000";
 /** Every marker the page arrived with, removed so a placeholder cannot be forged. */
 const MARK_IN_PAGE = /\uE000/g;
 
-/** The document title, up to its first closing tag. */
-const TITLE_ELEMENT = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i;
-
-/** A `pre` element with its contents, which are lifted out before the text is shaped. */
-const PRE_ELEMENT = /<pre\b[^>]*>([\s\S]*?)<\/pre\s*>/gi;
-
 /** The newline a `pre` block's own source indentation starts with, which browsers drop too. */
 const PRE_LEADING_NEWLINE = /^\r?\n/;
 
@@ -81,14 +83,21 @@ const BLOCK_TAGS: ReadonlySet<string> = new Set(["p", "div", "section", "article
 /** A heading, capturing its level. */
 const HEADING_TAG = /^h([1-6])$/;
 
-/** A tag name, allowing the closing slash to lead. */
-const TAG_NAME = /^\s*\/?\s*([a-zA-Z][a-zA-Z0-9:-]*)/;
+/**
+ * What an attribute name may start with, what it may continue with, and what ends a bare value.
+ * Character classes, not a pattern over the whole attribute run: a pattern that can restart its
+ * name at every position in `"a".repeat(200000)` re-reads the run a million times over.
+ */
+const ATTR_NAME_START = /[a-zA-Z_:]/;
 
-/** What may follow a `<` for a tag to start there; anything else makes the `<` text. */
-const TAG_START = /[a-zA-Z/!?]/;
+/** What an attribute name may continue with. */
+const ATTR_NAME_CHAR = /[-a-zA-Z0-9_:.]/;
 
-/** One attribute with a quoted or bare value, capturing the value in whichever form matched. */
-const ATTRIBUTE = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+/** What ends a bare attribute value. */
+const ATTR_BARE_END = /[\s"'=<>`]/;
+
+/** Any whitespace character, as the attribute grammar reads it. */
+const SPACE = /\s/;
 
 /** A character reference: decimal, hexadecimal, or a named entity. */
 const ENTITY = /&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);/g;
@@ -116,14 +125,6 @@ const LIST_ITEM_MARKER = "- ";
 
 /** The newline every block element emits on both sides of its contents. */
 const BREAK = "\n";
-
-/** A tag the tokenizer read: its name, its raw attribute text, and where it ends in the page. */
-interface Tag {
-  readonly name: string;
-  readonly attrs: string;
-  readonly closing: boolean;
-  readonly end: number;
-}
 
 /** Every open `<a>`, in document order; `null` for one whose href named no destination. */
 interface OpenLink {
@@ -182,16 +183,17 @@ function dropElement(html: string, tag: string): string {
  * follows is that element's own code or style, not page text, and none of it is a link.
  */
 function dropRawText(html: string): string {
+  const scan = scanTags(html);
   const out: string[] = [];
   let cursor = 0;
   let keepFrom = 0;
   while (cursor < html.length) {
-    const open = nextTag(html, cursor);
+    const open = scan.next(cursor);
     if (open === null) break;
     cursor = open.tag.end;
     if (!RAW_TEXT_TAGS.has(open.tag.name)) continue;
     out.push(html.slice(keepFrom, open.start));
-    const close = open.tag.closing ? open.tag.end : rawTextEnd(html, open.tag.end, open.tag.name);
+    const close = open.tag.closing ? open.tag.end : rawTextEnd(scan, open.tag.end, open.tag.name);
     // Never closed: everything from the opening tag on is the element's own contents.
     if (close === null) return out.join("");
     keepFrom = close;
@@ -208,13 +210,13 @@ function dropRawText(html: string): string {
  * Only an end tag of exactly that name counts: a browser ends raw text at `</script` followed by
  * whitespace, a slash or the tag's `>`, so `</scriptx>` stays part of the contents.
  */
-function rawTextEnd(html: string, from: number, tag: string): number | null {
+function rawTextEnd(scan: TagScan, from: number, tag: string): number | null {
   const closing = new RegExp(`</${tag}`, "gi");
   closing.lastIndex = from;
-  for (let found = closing.exec(html); found !== null; found = closing.exec(html)) {
-    const after = html.charAt(found.index + found[0].length);
+  for (let found = closing.exec(scan.html); found !== null; found = closing.exec(scan.html)) {
+    const after = scan.html.charAt(found.index + found[0].length);
     if (after !== "" && !/[\s/>]/.test(after)) continue;
-    const end = readTag(html, found.index);
+    const end = scan.read(found.index);
     if (end === null) return null;
     if (end.closing && end.name === tag) return end.end;
   }
@@ -227,11 +229,12 @@ function rawTextEnd(html: string, from: number, tag: string): number | null {
  * name that only starts with the tag's (`<script-demo>`) is a different element and is kept.
  */
 function dropLoneTags(html: string, tag: string): string {
+  const scan = scanTags(html);
   const out: string[] = [];
   let cursor = 0;
   let keepFrom = 0;
   while (cursor < html.length) {
-    const found = nextTag(html, cursor);
+    const found = scan.next(cursor);
     if (found === null) break;
     cursor = found.tag.end;
     if (found.tag.name !== tag) continue;
@@ -240,23 +243,6 @@ function dropLoneTags(html: string, tag: string): string {
   }
   out.push(html.slice(keepFrom));
   return out.join("");
-}
-
-/**
- * The first tag at or after `from`, with the index it starts at, or `null` when the page has no
- * tag left. The scan is the tokenizer's, so a `<` inside a quoted attribute is text and not the
- * start of another tag.
- */
-function nextTag(html: string, from: number): { readonly tag: Tag; readonly start: number } | null {
-  let cursor = from;
-  while (cursor < html.length) {
-    const start = html.indexOf("<", cursor);
-    if (start === -1) return null;
-    const tag = TAG_START.test(html.charAt(start + 1)) ? readTag(html, start) : null;
-    if (tag !== null) return { tag, start };
-    cursor = start + 1;
-  }
-  return null;
 }
 
 /**
@@ -272,13 +258,14 @@ function nextTag(html: string, from: number): { readonly tag: Tag; readonly star
  * tag-shaped value inside a quoted attribute is never mistaken for a tag boundary.
  */
 function dropPaired(html: string, tag: string): string {
+  const scan = scanTags(html);
   const out: string[] = [];
   let cursor = 0;
   let keepFrom = 0;
   let openedAt = 0;
   let depth = 0;
   while (cursor < html.length) {
-    const found = nextTag(html, cursor);
+    const found = scan.next(cursor);
     if (found === null) break;
     cursor = found.tag.end;
     if (found.tag.name !== tag) continue;
@@ -301,9 +288,12 @@ function dropPaired(html: string, tag: string): string {
 
 /** The document's title, decoded and on one line; `undefined` when it has none worth reading. */
 function readTitle(html: string): string | undefined {
-  const match = TITLE_ELEMENT.exec(html);
-  if (match === null) return undefined;
-  const title = collapseInline(decodeEntities(match[1]));
+  const scan = scanTags(html);
+  const open = findTag(scan, 0, "title", false);
+  if (open === null) return undefined;
+  const close = findTag(scan, open.tag.end, "title", true);
+  if (close === null) return undefined;
+  const title = collapseInline(decodeEntities(html.slice(open.tag.end, close.start)));
   return title === "" ? undefined : title;
 }
 
@@ -316,15 +306,29 @@ function collapseInline(text: string): string {
  * Lift every `pre` block out of the page, leaving a placeholder where it stood. The block is
  * rendered now, while its spacing is still its own; the placeholder survives text shaping,
  * which is the whole point of lifting it out first.
+ *
+ * A block ends at the first `</pre>` after its own opening tag, and a `pre` the page never
+ * closes is not a block: its contents stay in the text, as the page's other unterminated markup
+ * does.
  */
 function liftPres(html: string): { readonly body: string; readonly blocks: readonly string[] } {
+  const scan = scanTags(html);
   const blocks: string[] = [];
-  const body = html.replace(PRE_ELEMENT, (_match: string, content: string) => {
-    const token = preToken(blocks.length);
-    blocks.push(fencePre(content));
-    return `${BREAK}${token}${BREAK}`;
-  });
-  return { body, blocks };
+  const out: string[] = [];
+  let cursor = 0;
+  let keepFrom = 0;
+  while (cursor < html.length) {
+    const open = findTag(scan, cursor, "pre", false);
+    if (open === null) break;
+    const close = findTag(scan, open.tag.end, "pre", true);
+    if (close === null) break;
+    out.push(html.slice(keepFrom, open.start), `${BREAK}${preToken(blocks.length)}${BREAK}`);
+    blocks.push(fencePre(html.slice(open.tag.end, close.start)));
+    keepFrom = close.tag.end;
+    cursor = keepFrom;
+  }
+  out.push(html.slice(keepFrom));
+  return { body: out.join(""), blocks };
 }
 
 /** The placeholder standing in for the `index`-th lifted-out `pre` block. */
@@ -376,51 +380,16 @@ function decodeEntity(body: string): string | null {
 
 /** Walk the page, emitting text and line breaks, and collecting the links it names. */
 function renderInto(html: string, state: RenderState): void {
+  const scan = scanTags(html);
   let cursor = 0;
-  while (cursor < html.length) {
-    const start = html.indexOf("<", cursor);
-    if (start === -1) {
-      state.out.push(html.slice(cursor));
-      return;
-    }
-    if (start > cursor) state.out.push(html.slice(cursor, start));
-    const tag = TAG_START.test(html.charAt(start + 1)) ? readTag(html, start) : null;
-    if (tag === null) {
-      state.out.push("<");
-      cursor = start + 1;
-      continue;
-    }
-    applyTag(tag, state);
-    cursor = tag.end;
+  let hit = scan.next(cursor);
+  while (hit !== null) {
+    if (hit.start > cursor) state.out.push(html.slice(cursor, hit.start));
+    applyTag(hit.tag, state);
+    cursor = hit.tag.end;
+    hit = scan.next(cursor);
   }
-}
-
-/**
- * The tag starting at `start`, or `null` when the page ends before its `>`. A `>` inside a
- * quoted attribute value does not close the tag, which is what keeps `title="a>b"` whole.
- */
-function readTag(html: string, start: number): Tag | null {
-  let quote = "";
-  for (let index = start + 1; index < html.length; index++) {
-    const char = html.charAt(index);
-    if (quote !== "") {
-      if (char === quote) quote = "";
-      continue;
-    }
-    if (char === '"' || char === "'") {
-      quote = char;
-      continue;
-    }
-    if (char === ">") return buildTag(html.slice(start + 1, index), index + 1);
-  }
-  return null;
-}
-
-/** Split a tag's body into the name it opens or closes and the attributes behind it. */
-function buildTag(body: string, end: number): Tag {
-  const match = TAG_NAME.exec(body);
-  const name = match === null ? "" : match[1];
-  return { name: name.toLowerCase(), attrs: body, closing: body.trimStart().startsWith("/"), end };
+  if (cursor < html.length) state.out.push(html.slice(cursor));
 }
 
 /** Emit what one tag means for the text: a break, a heading, a list marker, or nothing. */
@@ -474,24 +443,71 @@ function closeAnchor(state: RenderState): void {
   state.out.push(text === "" ? open.url : ` (${open.url})`);
 }
 
-/** One attribute's value as the page wrote it; `null` when the attribute is absent. */
+/** One attribute as the page wrote it: its name, its value, and where that value ends. */
+interface Attribute {
+  readonly name: string;
+  readonly value: string;
+  readonly end: number;
+}
+
+/**
+ * One attribute's value as the page wrote it; `null` when the attribute is absent. An empty
+ * value counts as absent: it names no destination, so there is nothing to record. The first
+ * attribute of that name wins, and the scan resumes where each attribute it read ended, so the
+ * attribute text is walked once however long a run the page puts in it.
+ */
 function attributeValue(attrs: string, name: string): string | null {
-  for (const match of attrs.matchAll(ATTRIBUTE)) {
-    if (match[1].toLowerCase() !== name) continue;
-    return firstValue(match[2], match[3], match[4]);
+  let from = 0;
+  while (from < attrs.length) {
+    const eq = attrs.indexOf("=", from);
+    if (eq === -1) return null;
+    const attribute = attributeAt(attrs, eq, from);
+    if (attribute === null) {
+      from = eq + 1;
+      continue;
+    }
+    if (attribute.name.toLowerCase() === name) return attribute.value === "" ? null : attribute.value;
+    from = attribute.end;
   }
   return null;
 }
 
-/**
- * The first of an attribute's alternative value captures that actually matched. An empty
- * value counts as absent: it names no destination, so there is nothing to record.
- */
-function firstValue(...candidates: readonly (string | undefined)[]): string | null {
-  for (const candidate of candidates) {
-    if (candidate !== undefined && candidate !== "") return candidate;
+/** The attribute whose `=` stands at `eq`; `null` when no name leads to it or no value follows. */
+function attributeAt(attrs: string, eq: number, from: number): Attribute | null {
+  const name = attributeName(attrs, eq, from);
+  if (name === null) return null;
+  const valueAt = skipSpace(attrs, eq + 1);
+  const quote = attrs.charAt(valueAt);
+  if (quote === '"' || quote === "'") {
+    const close = attrs.indexOf(quote, valueAt + 1);
+    return close === -1 ? null : { name, value: attrs.slice(valueAt + 1, close), end: close + 1 };
   }
-  return null;
+  let end = valueAt;
+  while (end < attrs.length && !ATTR_BARE_END.test(attrs.charAt(end))) end++;
+  return end === valueAt ? null : { name, value: attrs.slice(valueAt, end), end };
+}
+
+/**
+ * The name of the attribute ending at the `=` in `eq`, or `null` when no name can reach it. The
+ * run of name characters is read once from the `=`: the name is the run's first character that
+ * may start one, which is the match a leftmost-first search would have found. Nothing before
+ * `from` counts, because the attribute before it consumed those characters as its own value.
+ */
+function attributeName(attrs: string, eq: number, from: number): string | null {
+  let end = eq - 1;
+  while (end >= from && SPACE.test(attrs.charAt(end))) end--;
+  if (end < from || !ATTR_NAME_CHAR.test(attrs.charAt(end))) return null;
+  let start = end;
+  while (start > from && ATTR_NAME_CHAR.test(attrs.charAt(start - 1))) start--;
+  while (start <= end && !ATTR_NAME_START.test(attrs.charAt(start))) start++;
+  return start > end ? null : attrs.slice(start, end + 1);
+}
+
+/** The first index at or after `from` that is not whitespace. */
+function skipSpace(text: string, from: number): number {
+  let at = from;
+  while (at < text.length && SPACE.test(text.charAt(at))) at++;
+  return at;
 }
 
 /**
