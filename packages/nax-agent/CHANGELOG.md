@@ -6,7 +6,12 @@ release may change the public API.
 
 ## [0.96.13] - 2026-12-21
 
-- No changes in this package. Released in lockstep with the other nax packages.
+### Added
+
+- `createNativeClassify(options)`: a model-backed classify on a nax-ai classifier model given as
+  `"provider/model"`, with once-only initialisation, a per-call timeout and a never-reject
+  contract (`unavailable` for an unknown model or provider). Exported with the `ClassifyQuestion`
+  and `ClassifyResult` types; nax's story classifier uses it (#3191, #3192).
 
 ## [0.96.12] - 2026-12-20
 
