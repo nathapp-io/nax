@@ -40,9 +40,9 @@ describe("approvalMemoryKey", () => {
       "RunCommand:go test ./pkg/a",
     ],
     [
-      "US-001 AC-12: compound command key stops at operator",
-      { tool: "Bash", command: "git push && echo done" },
-      "Bash:git push",
+      "US-001 AC-12: compound command key retains all words before operator",
+      { tool: "Bash", command: "git push origin main && echo done" },
+      "Bash:git push origin main",
     ],
     ["AC-4: key ignores later flags", { tool: "Bash", command: "npm test -- --watch" }, "Bash:npm test"],
     ["AC-5: bare command", { tool: "Bash", command: "ls" }, "Bash:ls"],
