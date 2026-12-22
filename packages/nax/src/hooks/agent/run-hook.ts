@@ -271,7 +271,15 @@ function logRun(
   });
 }
 
-/** Run one hook, mapping every failure onto an AgentHookRun. */
+/**
+ * Run one hook, mapping every failure onto an AgentHookRun.
+ *
+ * UN-CAPPED on purpose: the early returns below (empty command, trust refusal,
+ * lint rejection, empty argv, spawn failure) and `spawnHook`'s answer all name
+ * the configured command, so the model-bound cap is applied in ONE place — by
+ * `runAgentHook`, this function's only caller, before the run is logged or
+ * returned. `cappedRun` is not idempotent, so nothing here may cap on its own.
+ */
 async function executeAgentHook(
   entry: AgentHookEntry,
   payload: Readonly<Record<string, unknown>>,
