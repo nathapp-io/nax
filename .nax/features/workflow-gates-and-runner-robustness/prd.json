@@ -3,7 +3,7 @@
   "feature": "workflow-gates-and-runner-robustness",
   "branchName": "feat/workflow-gates-and-runner-robustness",
   "createdAt": "2026-12-22T02:47:46.191Z",
-  "updatedAt": "2026-12-22T03:21:31.408Z",
+  "updatedAt": "2026-12-22T04:06:10.487Z",
   "userStories": [
     {
       "id": "US-001",
@@ -237,14 +237,17 @@
         "US-001",
         "US-002"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Reuses the upstream window and reaper in existing hook modules and adds a small prefix-cap leaf; strict isolation remains appropriate because truncation must preserve fail-closed tool-blocking hook decisions."
+        "reasoning": "Reuses the upstream window and reaper in existing hook modules and adds a small prefix-cap leaf; strict isolation remains appropriate because truncation must preserve fail-closed tool-blocking hook decisions.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/hooks/agent/run-hook.ts",
@@ -309,7 +312,8 @@
         },
         "costUsd": 0.00007879200000000001,
         "decidedAt": "2026-12-22T02:56:07.570Z"
-      }
+      },
+      "storyGitRef": "c4c3184047960b66f5140e24bb59ecbec0d3e904"
     },
     {
       "id": "US-004",
