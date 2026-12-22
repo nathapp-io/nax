@@ -6,7 +6,12 @@ release may change the public API.
 
 ## [0.96.17] - 2026-12-22
 
-- No changes in this package. Released in lockstep with the other nax packages.
+### Fixed
+
+- A turn cancelled while `ask_human` waits for an answer ends at once. The question spends no
+  budget and is not recorded (#3209).
+- A memory pull applies nothing while an outbox entry cannot be read, and the sync fails naming the
+  file. Marking an unreadable entry reports the error instead of skipping it (#3209).
 
 ## [0.96.16] - 2026-12-22
 

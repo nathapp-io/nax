@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+
+- **Background processes left by hooks are stopped.** When a lifecycle or agent hook exits by itself, whatever is
+  still in its process group gets SIGTERM, then SIGKILL after 5 seconds. To keep a daemon or notifier running, the
+  hook must start it in its own session (for example with `setsid` on Linux) (#3208).
+
 ### Removed
 
 - **Pipeline mode (C1).** Workflow mode is the only execution mode. Removed with pipeline mode: the eight-stage
