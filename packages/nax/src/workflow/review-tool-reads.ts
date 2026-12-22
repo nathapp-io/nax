@@ -147,8 +147,9 @@ function flushWord(scan: WordScan): void {
   scan.quoted = false;
 }
 
-/** The `>` run starting at `index`: `>`, `>>`. */
+/** Consume the entire redirect operator: the pipe in `>|` is not a pipeline boundary. */
 function redirectRun(segment: string, index: number): string {
+  if (segment.startsWith(">|", index)) return ">|";
   let end = index;
   while (segment.charAt(end) === ">") end += 1;
   return segment.slice(index, end);

@@ -223,6 +223,12 @@ describe("toolReadPaths — Bash diff flags and redirects (US-004)", () => {
     },
   );
 
+  test("a stderr clobber redirect leaves the diff visible but cannot hide a later stdout redirect", () => {
+    const command = "git diff HEAD -- src/a.ts 2>|/dev/null";
+    expect(toolReadPaths([call("Bash", { command })], "/repo")).toEqual(["src/a.ts"]);
+    expect(toolReadPaths([call("Bash", { command: `${command} >/dev/null` })], "/repo")).toEqual([]);
+  });
+
   test("a stderr-only redirect is not a path and leaves the credit (US-004 AC-7)", () => {
     const bash = call("Bash", { command: "git diff -- src/a.ts 2>/dev/null" });
     expect(toolReadPaths([bash], "/repo")).toEqual(["src/a.ts"]);
