@@ -3,7 +3,7 @@
   "feature": "failure-path-handling",
   "branchName": "feat/failure-path-handling",
   "createdAt": "2026-12-22T11:26:46.491Z",
-  "updatedAt": "2026-12-22T12:14:46.295Z",
+  "updatedAt": "2026-12-22T12:39:57.097Z",
   "userStories": [
     {
       "id": "US-001",
@@ -239,14 +239,17 @@
         "concurrency"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd-lite",
-        "reasoning": "A required locked outbox safety snapshot integrates claim recovery, page application, cursors and dependency-aware draining across multiple modules; concurrent rename races and persistence outcomes need three-phase verification."
+        "reasoning": "A required locked outbox safety snapshot integrates claim recovery, page application, cursors and dependency-aware draining across multiple modules; concurrent rename races and persistence outcomes need three-phase verification.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax-agent/src/memory/outbox.ts",
@@ -313,7 +316,8 @@
         },
         "costUsd": 0.00006867,
         "decidedAt": "2026-12-22T11:40:45.304Z"
-      }
+      },
+      "storyGitRef": "464d82440c62cb7ca4f6db696fb8325b3971bf37"
     },
     {
       "id": "US-004",
