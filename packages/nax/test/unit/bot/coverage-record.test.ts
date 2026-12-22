@@ -14,22 +14,135 @@ import { NAX_WORKFLOW_PR_MARKER, withNaxBotMarker } from "@/forge";
 const HEAD = "3f786850e387550fdab836ed7e6dc881de23001b";
 const OTHER = "0123456789abcdef0123456789abcdef01234567";
 
+/** The payload line `renderCoverageRecord` writes, from a chosen base64 payload. */
+function payloadBody(headSha: string, declared: number, base64: string): string {
+  return `Review coverage at ${headSha}: ${declared} required file(s) not read\n<!-- nax-bot:coverage v1 ${base64} -->`;
+}
+
+/** A payload as the encoder writes it: canonical padded base64 of its JSON. */
+function b64(value: unknown): string {
+  return Buffer.from(JSON.stringify(value), "utf8").toString("base64");
+}
+
+/** The payload-form body for one record, the control each corrupt payload is measured against. */
+function payloadBodyFor(headSha: string, uncovered: readonly string[]): string {
+  return payloadBody(headSha, uncovered.length, b64({ headSha, uncovered }));
+}
+
+/**
+ * The same bytes in a base64 string that is not the canonical form: one padding bit is set, so the
+ * decoder reads the record back but the encoder never writes that payload.
+ */
+function nonCanonicalPadding(base64: string): string {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const at = base64.length - 3;
+  const skewed = alphabet.charAt((alphabet.indexOf(base64.charAt(at)) + 1) % alphabet.length);
+  return `${base64.slice(0, at)}${skewed}==`;
+}
+
 describe("renderCoverageRecord", () => {
   test("AC-1 starts with the head and the uncovered count", () => {
     const body = renderCoverageRecord({ headSha: HEAD, uncovered: ["a.ts"] });
     expect(body.startsWith(`Review coverage at ${HEAD}: 1 required file(s) not read`)).toBe(true);
   });
 
-  test("AC-1 lists one code-span line per uncovered file under the heading", () => {
-    expect(renderCoverageRecord({ headSha: HEAD, uncovered: ["a.ts", "b.ts"] })).toBe(
-      `Review coverage at ${HEAD}: 2 required file(s) not read\n- \`a.ts\`\n- \`b.ts\``,
-    );
+  test("US-005 AC-2 writes the heading and one canonical payload line", () => {
+    const body = renderCoverageRecord({ headSha: HEAD, uncovered: ["src/a.ts"] });
+    const [heading, payloadLine, ...rest] = body.split("\n");
+    expect(rest).toEqual([]);
+    expect(heading).toBe(`Review coverage at ${HEAD}: 1 required file(s) not read`);
+    expect(payloadLine).toMatch(/^<!-- nax-bot:coverage v1 [A-Za-z0-9+/]+={0,2} -->$/);
+    const payload = /^<!-- nax-bot:coverage v1 (.*) -->$/.exec(payloadLine ?? "")?.[1] ?? "";
+    expect(JSON.parse(Buffer.from(payload, "base64").toString("utf8"))).toEqual({
+      headSha: HEAD,
+      uncovered: ["src/a.ts"],
+    });
   });
 
-  test("AC-1 renders no file lines for a review that read everything", () => {
-    expect(renderCoverageRecord({ headSha: HEAD, uncovered: [] })).toBe(
-      `Review coverage at ${HEAD}: 0 required file(s) not read`,
-    );
+  test("US-005 AC-8 carries a payload line for a review that read everything", () => {
+    const [heading, payloadLine, ...rest] = renderCoverageRecord({ headSha: HEAD, uncovered: [] }).split("\n");
+    expect(rest).toEqual([]);
+    expect(heading).toBe(`Review coverage at ${HEAD}: 0 required file(s) not read`);
+    expect(payloadLine).toMatch(/^<!-- nax-bot:coverage v1 [A-Za-z0-9+/]+={0,2} -->$/);
+  });
+});
+
+describe("parseCoverageRecord payload form (US-005)", () => {
+  test("AC-1 round-trips a filename with a backtick and one with a newline", () => {
+    const record: CoverageRecord = { headSha: HEAD, uncovered: ["a`b.ts", "x\ny.ts"] };
+    expect(parseCoverageRecord(renderCoverageRecord(record))).toEqual(record);
+  });
+
+  test("AC-8 round-trips a record with no uncovered files", () => {
+    const record: CoverageRecord = { headSha: HEAD, uncovered: [] };
+    expect(parseCoverageRecord(renderCoverageRecord(record))).toEqual(record);
+  });
+
+  test("AC-4 returns null when the payload base64 is not canonical", () => {
+    const canonical = b64({ headSha: HEAD, uncovered: ["src/a.ts"] });
+    const unpadded = canonical.replace(/=+$/, "");
+    expect(unpadded).not.toBe(canonical);
+    // The same record in canonical form reads, so the padding is what the parse rejected.
+    expect(parseCoverageRecord(payloadBody(HEAD, 1, canonical))).toEqual({ headSha: HEAD, uncovered: ["src/a.ts"] });
+    expect(parseCoverageRecord(payloadBody(HEAD, 1, unpadded))).toBeNull();
+  });
+
+  test("returns null when the payload carries non-zero padding bits", () => {
+    const canonical = b64({ headSha: HEAD, uncovered: ["src/a.ts"] });
+    const skewed = nonCanonicalPadding(canonical);
+    expect(skewed).not.toBe(canonical);
+    expect(parseCoverageRecord(payloadBody(HEAD, 1, canonical))).toEqual({ headSha: HEAD, uncovered: ["src/a.ts"] });
+    expect(parseCoverageRecord(payloadBody(HEAD, 1, skewed))).toBeNull();
+  });
+
+  test("AC-5 returns null when the payload lists more files than the heading declares", () => {
+    expect(parseCoverageRecord(payloadBodyFor(HEAD, ["src/a.ts"]))).toEqual({
+      headSha: HEAD,
+      uncovered: ["src/a.ts"],
+    });
+    const payload = b64({ headSha: HEAD, uncovered: ["src/a.ts", "src/b.ts"] });
+    expect(parseCoverageRecord(payloadBody(HEAD, 1, payload))).toBeNull();
+  });
+
+  test("AC-6 returns null when the payload's head differs from the heading's", () => {
+    expect(parseCoverageRecord(payloadBodyFor(HEAD, ["src/a.ts"]))).toEqual({
+      headSha: HEAD,
+      uncovered: ["src/a.ts"],
+    });
+    const payload = b64({ headSha: OTHER, uncovered: ["src/a.ts"] });
+    expect(parseCoverageRecord(payloadBody(HEAD, 1, payload))).toBeNull();
+  });
+
+  test("AC-7 returns null when an uncovered entry is not a string", () => {
+    expect(parseCoverageRecord(payloadBodyFor(HEAD, ["src/a.ts"]))).toEqual({
+      headSha: HEAD,
+      uncovered: ["src/a.ts"],
+    });
+    const payload = b64({ headSha: HEAD, uncovered: [7] });
+    expect(parseCoverageRecord(payloadBody(HEAD, 1, payload))).toBeNull();
+  });
+
+  test("AC-9 returns null when the payload line is followed by a legacy file line", () => {
+    const record = renderCoverageRecord({ headSha: HEAD, uncovered: ["src/a.ts"] });
+    expect(parseCoverageRecord(record)).toEqual({ headSha: HEAD, uncovered: ["src/a.ts"] });
+    expect(parseCoverageRecord(`${record}\n- \`src/a.ts\``)).toBeNull();
+  });
+
+  test("returns null when the payload is not a record object", () => {
+    expect(parseCoverageRecord(payloadBody(HEAD, 1, b64("not an object")))).toBeNull();
+    expect(parseCoverageRecord(payloadBody(HEAD, 1, b64({ headSha: HEAD, uncovered: "src/a.ts" })))).toBeNull();
+  });
+});
+
+describe("parseCoverageRecord legacy list form (US-005)", () => {
+  test("AC-3 reads a legacy body written by an earlier version", () => {
+    const body = `Review coverage at ${HEAD}: 1 required file(s) not read\n- \`src/a.ts\``;
+    expect(parseCoverageRecord(body)).toEqual({ headSha: HEAD, uncovered: ["src/a.ts"] });
+  });
+
+  test("AC-10 reads a legacy heading-only body declaring no files", () => {
+    const body = `Review coverage at ${HEAD}: 0 required file(s) not read`;
+    expect(parseCoverageRecord(body)).toEqual({ headSha: HEAD, uncovered: [] });
   });
 });
 

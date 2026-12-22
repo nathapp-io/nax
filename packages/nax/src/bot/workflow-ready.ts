@@ -10,6 +10,12 @@ const CONFIRMED_WORK_HINT = "run nax bot review, then nax bot fix";
 const SHORT_SHA_LENGTH = 7;
 const COVERAGE_FILES_SHOWN = 5;
 const COVERAGE_HINT = "run nax bot review";
+/**
+ * US-005: the bot's own coverage record for this PR exists but will not parse, so readiness cannot tell
+ * whether it named unread files. `--full` because a default `nax bot review` of an already-reviewed head
+ * is conversation-only and writes no coverage record; only a full review rewrites it.
+ */
+export const COVERAGE_UNREADABLE_REASON = "bot review coverage record is unreadable; run nax bot review --full";
 
 /** Confirmed advisor changes no `nax bot fix` push has answered yet: the PR cannot be readied. */
 function confirmedWorkHold(confirmedWork: ConfirmedWork): WorkflowPrReadiness {
@@ -40,6 +46,8 @@ export function workflowPrReadiness(input: {
   headSha?: string;
   /** US-004: accept a CI whose checks never got a runner; never a CI that failed or is still running. */
   readonly waiveStarved?: boolean;
+  /** US-005: the bot's own coverage record will not parse, so readiness cannot read what it named. */
+  readonly coverageUnreadable?: boolean;
 }): WorkflowPrReadiness {
   const { outcome, ci } = input;
   if (!outcome) return { ready: false, reason: "rulings could not be read" };
@@ -60,6 +68,7 @@ export function workflowPrReadiness(input: {
       reason: `${outcome.open.length} open item(s): ${outcome.open.map((item) => item.itemId).join(", ")}`,
     };
   if (confirmedWork.length) return confirmedWorkHold(confirmedWork);
+  if (input.coverageUnreadable) return { ready: false, reason: COVERAGE_UNREADABLE_REASON };
   const hold = input.coverage ? coverageHold(input.coverage, input.headSha) : undefined;
   if (hold) return hold;
   if (!ciAllowsReady(ci.outcome, { waiveStarved: input.waiveStarved }))

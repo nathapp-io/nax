@@ -236,12 +236,19 @@ async function readReadyRulings(env: BotFixEnv) {
 
 /**
  * The bot review's own coverage record (US-013/US-014), read back from the PR's top-level comments.
- * Only an own marked comment is read, and a body the record grammar rejects reads as no record at all,
- * so a comment naming files no review skipped can never hold a draft.
+ * Only an own marked comment is read. A body the record grammar rejects is "unreadable", not "no
+ * record": readiness cannot tell which files that review skipped, so it fails closed (US-005) rather
+ * than releasing the draft — while another author's comment is not read at all.
  */
-function ownCoverage(comments: readonly PrComment[], login: string): CoverageRecord | undefined {
+function ownCoverage(comments: readonly PrComment[], login: string): CoverageRecord | "unreadable" | undefined {
   const own = ownComments(comments, login).find(({ key }) => key === COVERAGE_RECORD_KEY);
-  return own === undefined ? undefined : (parseCoverageRecord(own.comment.body) ?? undefined);
+  if (own === undefined) return undefined;
+  return parseCoverageRecord(own.comment.body) ?? "unreadable";
+}
+
+/** The coverage fields one readiness read takes: an unreadable own record holds, never releases. */
+function coverageReadiness(coverage: CoverageRecord | "unreadable" | undefined) {
+  return coverage === "unreadable" ? { coverageUnreadable: true } : { coverage };
 }
 
 /** The workflow readiness reads; `ciWaived` is set only when the pass posted a waiver record. */
@@ -254,7 +261,7 @@ async function workflowReadyHold(env: BotFixEnv, state: BotFixState): Promise<Ci
     const items = workflowPrReadiness({
       outcome: initial.outcome,
       ci: { outcome: "green", detail: "item preflight" },
-      coverage: ownCoverage(initial.comments, initial.user.login),
+      ...coverageReadiness(ownCoverage(initial.comments, initial.user.login)),
       headSha: initial.info.headSha,
     });
     if (!items.ready) return { held: items.reason };
@@ -268,7 +275,7 @@ async function workflowReadyHold(env: BotFixEnv, state: BotFixState): Promise<Ci
     const ready = workflowPrReadiness({
       outcome,
       ci,
-      coverage: ownCoverage(comments, user.login),
+      ...coverageReadiness(ownCoverage(comments, user.login)),
       headSha: info.headSha,
       // US-007: only an explicit `--waive-starved` widens the strict-green rule, and only for `starved`.
       ...(env.waiveStarved === undefined ? {} : { waiveStarved: true }),

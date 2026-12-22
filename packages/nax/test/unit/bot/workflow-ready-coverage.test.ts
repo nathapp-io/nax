@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import type { CoverageRecord } from "@/bot/coverage-record";
 import type { RecordRulingsOutcome } from "@/bot/rulings";
-import { type WorkflowPrReadiness, workflowPrReadiness } from "@/bot/workflow-ready";
+import { COVERAGE_UNREADABLE_REASON, type WorkflowPrReadiness, workflowPrReadiness } from "@/bot/workflow-ready";
 
 const HEAD = "abcdef1234567890abcdef1234567890abcdef12";
 const HEAD7 = HEAD.slice(0, 7);
@@ -103,5 +103,24 @@ describe("workflowPrReadiness with a current-head coverage record", () => {
     });
     expect(reasonOf(result)).toStartWith(`bot review did not read 2 required file(s) at ${HEAD7}: a.ts, b.ts`);
     expect(reasonOf(result)).not.toContain("CI failed");
+  });
+});
+
+describe("workflowPrReadiness with an unreadable own coverage record (US-005)", () => {
+  test("AC-11 a ready PR holds with the unreadable-coverage reason", () => {
+    const result = workflowPrReadiness({ outcome: complete, ci: green, coverageUnreadable: true });
+    expect(result).toEqual({ ready: false, reason: COVERAGE_UNREADABLE_REASON });
+    expect(COVERAGE_UNREADABLE_REASON).toEndWith("run nax bot review --full");
+  });
+
+  test("a readable record leaves the unreadable flag out of it", () => {
+    const result = workflowPrReadiness({
+      outcome: complete,
+      ci: green,
+      headSha: HEAD,
+      coverage: record([]),
+      coverageUnreadable: false,
+    });
+    expect(result).toEqual({ ready: true });
   });
 });

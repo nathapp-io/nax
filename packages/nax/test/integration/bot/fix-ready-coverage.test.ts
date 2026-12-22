@@ -5,6 +5,7 @@ import { COVERAGE_RECORD_KEY, type CoverageRecord, renderCoverageRecord } from "
 import { _fixReportDeps } from "@/bot/fix-report";
 import { _botFixDeps, runBotFix } from "@/bot/fix-run";
 import type { RecordRulingsOutcome } from "@/bot/rulings";
+import { COVERAGE_UNREADABLE_REASON } from "@/bot/workflow-ready";
 import { NAX_WORKFLOW_PR_MARKER, type PrComment, withNaxBotMarker } from "@/forge";
 
 const HEAD = "abcdef1234567890abcdef1234567890abcdef12";
@@ -98,9 +99,27 @@ describe("bot fix ready-only with a coverage record", () => {
     expect(f.wait).not.toHaveBeenCalled();
   });
 
-  test("AC-9 a w-coverage comment that does not parse holds nothing", async () => {
+  test("AC-12 US-005: the bot's own w-coverage comment that does not parse holds readiness", async () => {
     const body = withNaxBotMarker("Review coverage, honestly", COVERAGE_RECORD_KEY);
     const f = fixture([{ id: "c1", kind: "comment", author: BOT, body, createdAt: "" }]);
+    const result = await readyOnly();
+    expect(result.markedReady).toBe(false);
+    expect(result.readyHeld).toBe(COVERAGE_UNREADABLE_REASON);
+    expect(f.wait).not.toHaveBeenCalled();
+  });
+
+  test("AC-13 US-005: a record naming a backtick path holds, so the record round-tripped", async () => {
+    const f = fixture([coverageComment(BOT, HEAD, ["a`b.ts"])]);
+    const result = await readyOnly();
+    expect(result.markedReady).toBe(false);
+    expect(result.readyHeld).toStartWith("bot review did not read 1 required file(s)");
+    expect(result.readyHeld).toContain("a`b.ts");
+    expect(f.wait).not.toHaveBeenCalled();
+  });
+
+  test("AC-14 US-005: another author's unparseable w-coverage comment is still ignored", async () => {
+    const body = withNaxBotMarker("Review coverage, honestly", COVERAGE_RECORD_KEY);
+    const f = fixture([{ id: "c1", kind: "comment", author: "mallory", body, createdAt: "" }]);
     const result = await readyOnly();
     expect(result.markedReady).toBe(true);
     expect(result.readyHeld).toBeUndefined();
