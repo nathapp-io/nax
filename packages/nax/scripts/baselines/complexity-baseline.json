@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-21T06:24:09.454Z",
+  "updatedAt": "2026-12-22T14:38:00.850Z",
   "limit": 20,
   "byFile": {
     "scripts/analyze-adversarial-convergence.ts": { "collectStats": 27 },
@@ -95,7 +95,7 @@
     "src/test-runners/parse-bun.ts": { "extractBunFailureDetail": 22 },
     "src/test-runners/parse-mocha.ts": { "extractMochaFailures": 25 },
     "src/test-runners/parse-rust.ts": { "extractRustFailures": 23 },
-    "src/test-runners/parser.ts": { "parseJestOutput": 27, "parsePytestOutput": 22 },
+    "src/test-runners/parser.ts": { "parsePytestOutput": 22 },
     "src/test-runners/resolver.ts": { "resolveTestFilePatterns": 24 },
     "src/utils/command-argv.ts": { "parseCommandToArgv": 27 },
     "src/utils/llm-json.ts": { "scanContainers": 32, "findBalancedSpanEnd": 22 },

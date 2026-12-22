@@ -21,7 +21,8 @@
  *  1 fail
  * ```
  */
-import type { TestFailure, TestSummary } from "./types";
+import { isDroppedOutputLine } from "../utils/bounded-text";
+import { type TestFailure, type TestSummary, UNKNOWN_TEST_FILE } from "./types";
 
 /** Emitted when a `(fail)` line has no recoverable message block above it.
  *  An explicit admission beats a borrowed line: a stray line sends the agent
@@ -52,13 +53,15 @@ const FILE_HEADER_RE = /\.(?:test|spec)\.[cm]?[jt]sx?:$/;
  * True when `trimmed` ends the message block belonging to the failure below it.
  *
  * A block is bounded above by the previous failure's `(fail)` line, by a
- * per-test pass/fail glyph (verbose mode), or by the file header. Stopping at
- * these is what keeps one failure from borrowing another's message.
+ * per-test pass/fail glyph (verbose mode), by the file header, or by the line
+ * that stands where captured output was dropped. Stopping at these is what keeps
+ * one failure from borrowing another's message.
  */
 function isBlockBoundary(trimmed: string): boolean {
   if (/^\(fail\)\s/.test(trimmed)) return true;
   if (/[✓✔✗✘]/.test(trimmed)) return true;
   if (FILE_HEADER_RE.test(trimmed)) return true;
+  if (isDroppedOutputLine(trimmed)) return true;
   return false;
 }
 
@@ -130,6 +133,13 @@ export function parseBunOutput(output: string): TestSummary {
       continue;
     }
 
+    // The next failure's header may be in the dropped part: "unknown" beats naming the wrong file.
+    if (isDroppedOutputLine(line)) {
+      currentFile = "";
+      i++;
+      continue;
+    }
+
     // Count passed tests (✓ or ✔)
     if (line.includes("✓") || line.includes("✔")) {
       passed++;
@@ -155,7 +165,7 @@ export function parseBunOutput(output: string): TestSummary {
       const testName = failMatch[1].trim();
       const detail = extractBunFailureDetail(lines, i, testName);
       failures.push({
-        file: currentFile || "unknown",
+        file: currentFile || UNKNOWN_TEST_FILE,
         testName,
         error: detail.error,
         stackTrace: detail.stackTrace,

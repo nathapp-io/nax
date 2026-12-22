@@ -5,9 +5,12 @@
  * These types are re-exported from src/verification/types for backward compatibility.
  */
 
+/** `TestFailure.file` when the output does not say which file failed. Never a path to run. */
+export const UNKNOWN_TEST_FILE = "unknown";
+
 /** Structured test failure information */
 export interface TestFailure {
-  /** File path where the test failed */
+  /** File path where the test failed, or {@link UNKNOWN_TEST_FILE} */
   file: string;
   /** Full test name (including nested describe blocks) */
   testName: string;
