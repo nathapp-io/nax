@@ -8,6 +8,10 @@
  * those texts is cut to {@link HOOK_CONTEXT_MAX_CHARS} with a line naming how
  * many characters were dropped.
  *
+ * A failure message also echoes the hook's configured command, which has no
+ * length limit of its own, so {@link boundHookCommand} shortens that echo to a
+ * label — the reason has to survive inside the same budget (B3).
+ *
  * This is a leaf module on purpose: `common.ts` already value-imports
  * `run-hook.ts`, so a cap living there would close a runtime import cycle that
  * `check:import-cycles` rejects. Both read it from here instead.
@@ -15,6 +19,9 @@
 
 /** Characters of hook text a model-bound field keeps before it is truncated. */
 export const HOOK_CONTEXT_MAX_CHARS = 65_536;
+
+/** Characters of a configured command a failure message echoes: enough to identify the hook. */
+export const HOOK_COMMAND_MAX_CHARS = 256;
 
 const HIGH_SURROGATE_MIN = 0xd800;
 const HIGH_SURROGATE_MAX = 0xdbff;
@@ -41,15 +48,29 @@ function isLowSurrogate(code: number): boolean {
  */
 export function capHookContext(text: string): string {
   if (text.length <= HOOK_CONTEXT_MAX_CHARS) return text;
-  const kept = cutAtCodePointBoundary(text);
+  const kept = cutAtCodePointBoundary(text, HOOK_CONTEXT_MAX_CHARS);
   const dropped = text.length - kept.length;
   return `${kept}\n[nax] hook output truncated: ${dropped} characters dropped`;
 }
 
-/** The first {@link HOOK_CONTEXT_MAX_CHARS} units, giving up one when the cut splits a pair. */
-function cutAtCodePointBoundary(text: string): string {
-  const splitsPair =
-    isHighSurrogate(text.charCodeAt(HOOK_CONTEXT_MAX_CHARS - 1)) &&
-    isLowSurrogate(text.charCodeAt(HOOK_CONTEXT_MAX_CHARS));
-  return text.slice(0, splitsPair ? HOOK_CONTEXT_MAX_CHARS - 1 : HOOK_CONTEXT_MAX_CHARS);
+/**
+ * `command` as a short label for a failure message (US-003 B3).
+ *
+ * A configured command has no length limit, and a per-hook deadline is not the
+ * only budget it eats: the runner names the command in every failure reason and
+ * the loop handlers name it again in the feedback the model reads. Capping the
+ * whole message would leave a wall of command and cut the reason off its end, so
+ * the command itself is shortened here — cutting on a code-point boundary like
+ * the context cap — and the reason keeps the room.
+ */
+export function boundHookCommand(command: string): string {
+  if (command.length <= HOOK_COMMAND_MAX_CHARS) return command;
+  const kept = cutAtCodePointBoundary(command, HOOK_COMMAND_MAX_CHARS);
+  return `${kept}... (${command.length - kept.length} more characters)`;
+}
+
+/** The first `limit` units of `text`, giving up one when the cut splits a surrogate pair. */
+function cutAtCodePointBoundary(text: string, limit: number): string {
+  const splitsPair = isHighSurrogate(text.charCodeAt(limit - 1)) && isLowSurrogate(text.charCodeAt(limit));
+  return text.slice(0, splitsPair ? limit - 1 : limit);
 }

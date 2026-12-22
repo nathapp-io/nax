@@ -28,7 +28,7 @@ import { assertTrusted } from "@/trust";
 import { createBoundedText } from "@/utils/bounded-text";
 import { parseCommandToArgv } from "@/utils/command-argv";
 import { validateHookCommand } from "../runner";
-import { capHookContext } from "./context-cap";
+import { boundHookCommand, capHookContext } from "./context-cap";
 import type { AgentHookEntry, AgentHookRun } from "./types";
 
 /** Grace period after SIGTERM before a hook that ignored it is killed with SIGKILL. */
@@ -84,6 +84,13 @@ interface StreamCapture {
   done: Promise<void>;
   /** The bounded window's text: head, dropped-character marker and tail. */
   text: () => string;
+  /**
+   * The first non-whitespace character of the WHOLE stream, read as it arrived
+   * and so unaffected by the window: a cut can put the dropped-character marker
+   * in front of the text the window kept, and that marker is not what the hook
+   * answered.
+   */
+  firstChar: () => string | undefined;
   /** Stop reading; releases a pending read. */
   cancel: () => void;
 }
@@ -94,27 +101,42 @@ interface HookProcessOutcome {
   readonly stdout: string;
   readonly stderr: string;
   readonly timedOut: boolean;
+  /** The first non-whitespace character of the whole stdout, before any window cut. */
+  readonly stdoutOpensWith: string | undefined;
+}
+
+/** The first character of `text` that is not whitespace, or undefined when it has none. */
+function firstNonWhitespace(text: string): string | undefined {
+  const index = text.search(/\S/);
+  return index === -1 ? undefined : text.charAt(index);
 }
 
 function captureStream(stream: ReadableStream<Uint8Array>): StreamCapture {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   const output = createBoundedText();
+  let firstChar: string | undefined;
+  /** Append a decoded chunk, and note the stream's first real character exactly once. */
+  const record = (text: string): void => {
+    output.append(text);
+    if (firstChar === undefined) firstChar = firstNonWhitespace(text);
+  };
   const done = (async () => {
     try {
       for (;;) {
         const { done: eof, value } = await reader.read();
         if (eof) break;
-        output.append(decoder.decode(value, { stream: true }));
+        record(decoder.decode(value, { stream: true }));
       }
     } catch {
       // A read error ends the capture; what arrived before it is still returned.
     }
-    output.append(decoder.decode());
+    record(decoder.decode());
   })();
   return {
     done,
     text: () => output.text(),
+    firstChar: () => firstChar,
     cancel: () => {
       reader.cancel().catch(() => {});
     },
@@ -134,9 +156,13 @@ async function waitForDrain(capture: StreamCapture, deadlineMs: number): Promise
   }
 }
 
-/** How a command is named in a reason, so a multi-hook config says which one failed. */
+/**
+ * How a command is named in a reason, so a multi-hook config says which one
+ * failed. The command is labelled — a configured command has no length limit
+ * (see {@link boundHookCommand}) — so the reason stays readable within the cap.
+ */
 function describeCommand(command: string): string {
-  return `Agent hook command "${command}"`;
+  return `Agent hook command "${boundHookCommand(command)}"`;
 }
 
 /**
@@ -186,6 +212,20 @@ function parseJsonObject(text: string): Readonly<Record<string, unknown>> | unde
   return parsed as Record<string, unknown>;
 }
 
+/**
+ * Whether stdout that parsed to no object opened one anyway, so its answer is
+ * a broken JSON decision rather than plain text.
+ *
+ * The bounded text answers the un-cut case directly: an answer opens `{` and
+ * nothing was dropped. Once the capture window drops characters the marker line
+ * is the first text it keeps, so the character is read from the whole stream,
+ * which no cut can hide — a stdout that opened `{` and no longer parses is an
+ * answer the runner cannot read whole, and it fails closed.
+ */
+function opensJsonObject(outcome: HookProcessOutcome, stdout: string): boolean {
+  return stdout.startsWith("{") || outcome.stdoutOpensWith === "{";
+}
+
 /** Map one spawned hook's exit code and output onto the hook's answer. */
 function toRun(entry: AgentHookEntry, outcome: HookProcessOutcome): AgentHookRun {
   const command = describeCommand(entry.command);
@@ -203,7 +243,12 @@ function toRun(entry: AgentHookEntry, outcome: HookProcessOutcome): AgentHookRun
     if (json !== undefined) return { kind: "ok", stdout, json };
     // An answer that opens an object but does not parse is a broken decision,
     // not plain text: read as text, a truncated `PreToolUse` block would allow.
-    if (stdout.startsWith("{")) return { kind: "error", reason: `${command} printed stdout that is not valid JSON` };
+    // The `{` is read from the whole stdout, before the window cut: when the cut
+    // drops content the marker becomes the first text the bounded window holds,
+    // and reading THAT as plain text would allow the call a block refused.
+    if (opensJsonObject(outcome, stdout)) {
+      return { kind: "error", reason: `${command} printed stdout that is not valid JSON` };
+    }
     return { kind: "ok", stdout };
   }
   // 2 is the block code; the reason is the hook's own trimmed stderr, and a
@@ -221,8 +266,9 @@ function toRun(entry: AgentHookEntry, outcome: HookProcessOutcome): AgentHookRun
  * One place, at the runner's outer boundary, so no way a run can end escapes it:
  * an answer's `stdout`, a block's `reason`, and every error — an exit code, a
  * deadline, an unparseable answer, a trust refusal, a lint rejection, a spawn
- * failure. Each of those names the configured command, so without the cap a long
- * command line would reach model-facing failure feedback unbounded.
+ * failure. The command those failures name is already shortened to a label
+ * (`boundHookCommand`, B3); this cap is what bounds the rest of the reason,
+ * stderr included.
  *
  * `json` is deliberately untouched — its model-bound strings (`additionalContext`,
  * a block's `reason`) are capped where they are read, in `common.ts`, and
@@ -415,7 +461,13 @@ async function collectOutput(
   ]);
   stdoutCapture.cancel();
   stderrCapture.cancel();
-  return { exitCode, stdout: stdoutCapture.text(), stderr: stderrCapture.text(), timedOut };
+  return {
+    exitCode,
+    stdout: stdoutCapture.text(),
+    stderr: stderrCapture.text(),
+    timedOut,
+    stdoutOpensWith: stdoutCapture.firstChar(),
+  };
 }
 
 /**

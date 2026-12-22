@@ -29,6 +29,7 @@ import {
   type AgentHookRun,
   type AgentHooksConfig,
   createAgentHookHandlers,
+  HOOK_CONTEXT_MAX_CHARS,
 } from "@/hooks";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -272,6 +273,19 @@ describe("before_turn — a hook that fails", () => {
       expect(warnings).toHaveLength(1);
       expect(warnings[0][1]).toContain("guard.sh");
     });
+  });
+
+  test("B3: a chat prompt refusal is bounded when the configured command is oversized", async () => {
+    const command = `guard ${"g".repeat(100_000)}`;
+    const set = buildSet(hooksConfig({ UserPromptSubmit: [hook({ command })] }), "chat");
+
+    answerNext([{ kind: "error", reason: "exited 3" }]);
+    const patch = await callBeforeTurn(set, beforeTurnPayload({ prompt: "hello" }), handlerContext());
+
+    const reason = patch?.block?.reason ?? "";
+    expect(reason).toContain("more characters)");
+    expect(reason).toContain("exited 3");
+    expect(reason.length).toBeLessThanOrEqual(HOOK_CONTEXT_MAX_CHARS + 200);
   });
 
   test.each([

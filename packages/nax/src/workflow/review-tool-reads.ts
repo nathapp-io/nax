@@ -108,23 +108,113 @@ function isContentDiffFlag(word: string): boolean {
   return CONTENT_DIFF_FLAGS.some((flag) => flag === word) || CONTENT_DIFF_FLAG_SHAPES.some((re) => re.test(word));
 }
 
-/** A word with its wrapping quotes removed, or `undefined` when its quotes never close. */
-function unquote(word: string): string | undefined {
-  const quote = word.charAt(0);
-  if (quote !== "'" && quote !== '"') return word;
-  const end = word.indexOf(quote, 1);
-  return end === -1 ? undefined : word.slice(1, end);
+/** Whitespace: the boundary between two words outside a quote. */
+const WORD_BREAK = /\s/;
+
+/** The words of one shell segment as the scanner builds them, and its quote state. */
+interface WordScan {
+  /** The words emitted so far. */
+  readonly out: string[];
+  /** The word in progress, quotes already stripped. */
+  word: string;
+  /** Whether the word in progress has begun — an empty quoted word still counts. */
+  started: boolean;
+  /** Whether any unit of the word in progress came from inside quotes. */
+  quoted: boolean;
+  /** The quote the scanner stands inside, or `""` between them. */
+  quote: "" | '"' | "'";
 }
 
-/** One segment's words, quotes removed; a word whose quotes never close is dropped. */
-function words(segment: string): string[] {
-  const out: string[] = [];
-  for (const raw of segment.trim().split(/\s+/)) {
-    if (raw === "") continue;
-    const word = unquote(raw);
-    if (word !== undefined) out.push(word);
+function newScan(): WordScan {
+  return { out: [], word: "", started: false, quoted: false, quote: "" };
+}
+
+/** Push the word in progress, if any, and start a new one. */
+function flushWord(scan: WordScan): void {
+  if (scan.started) scan.out.push(scan.word);
+  scan.word = "";
+  scan.started = false;
+  scan.quoted = false;
+}
+
+/** The `>` run starting at `index`: `>`, `>>`. */
+function redirectRun(segment: string, index: number): string {
+  let end = index;
+  while (segment.charAt(end) === ">") end += 1;
+  return segment.slice(index, end);
+}
+
+/** Emit a redirect operator as a word of its own, closing the word in front of it. */
+function pushRedirect(scan: WordScan, operator: string): void {
+  scan.out.push(operator);
+  scan.word = "";
+  scan.started = false;
+  scan.quoted = false;
+}
+
+/** One character inside a quote: the closing quote ends it; anything else is literal text. */
+function quotedStep(ch: string, scan: WordScan): number {
+  if (ch === scan.quote) scan.quote = "";
+  else scan.word += ch;
+  return 1;
+}
+
+/**
+ * Consume one unit of `segment` at `index`, returning how many characters it
+ * took. A unit is a character, or a whole unquoted redirect operator — which is
+ * why `src/a.ts>/dev/null` is three words and not one. The digits in front of a
+ * `>` are its file descriptor only when they are the whole unquoted word (`2>`),
+ * so `foo2>x` is the word `foo2` and the operator `>`.
+ */
+function scanStep(segment: string, index: number, scan: WordScan): number {
+  const ch = segment.charAt(index);
+  if (scan.quote !== "") return quotedStep(ch, scan);
+  if (ch === '"' || ch === "'") {
+    scan.quote = ch;
+    scan.started = true;
+    scan.quoted = true;
+    return 1;
   }
-  return out;
+  if (ch === "&" && segment.charAt(index + 1) === ">") {
+    const run = redirectRun(segment, index + 1);
+    flushWord(scan);
+    pushRedirect(scan, `&${run}`);
+    return 1 + run.length;
+  }
+  if (ch === ">") {
+    const run = redirectRun(segment, index);
+    const fd = scan.quoted || !/^\d+$/.test(scan.word) ? "" : scan.word;
+    if (fd === "") flushWord(scan);
+    pushRedirect(scan, `${fd}${run}`);
+    return run.length;
+  }
+  if (WORD_BREAK.test(ch)) {
+    flushWord(scan);
+    return 1;
+  }
+  scan.word += ch;
+  scan.started = true;
+  return 1;
+}
+
+/**
+ * One segment's words, quotes removed.
+ *
+ * A whitespace split is not enough: shell syntax glues operators to their
+ * neighbours (`src/a.ts>/dev/null`), and a `>` inside a quoted span is literal
+ * text, not an operator. So the segment is scanned unit by unit, unquoting as
+ * it goes and emitting every unquoted redirect operator as a word of its own —
+ * `git diff -- "src/a.ts">/dev/null` reads as `git diff -- src/a.ts > /dev/null`
+ * and credits nothing. A word whose quote never closes is dropped: it opened a
+ * string the shell syntax could not redelimit, so nothing in it can be read as
+ * a path.
+ */
+function words(segment: string): string[] {
+  const scan = newScan();
+  let index = 0;
+  while (index < segment.length) index += scanStep(segment, index, scan);
+  if (scan.quote === "") flushWord(scan);
+  return scan.out;
 }
 
 /** A `cd` target as a directory prefix: no leading `./`, no trailing `/`. */

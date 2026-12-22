@@ -216,6 +216,46 @@ describe("toolReadPaths — Bash diff flags and redirects (US-004)", () => {
     const bash = call("Bash", { command: "git diff --numstat -- src/a.ts; git diff -- src/b.ts" });
     expect(toolReadPaths([bash], "/repo")).toEqual(["src/b.ts"]);
   });
+
+  test.each([
+    'git diff -- "src/a.ts">/dev/null',
+    "git diff -- src/a.ts src/b.ts>/dev/null",
+    "git diff -- src/a.ts>/dev/null",
+    "git diff -- src/a.ts>/dev/null | head -50",
+  ])("a stdout redirect glued to a path word still discards the diff: %s (B2)", (command) => {
+    // Shell syntax puts the operator straight after the path it follows, and a
+    // quoted word can end at the `>`. A whitespace split cannot see that, so the
+    // path was credited for a diff the model never saw.
+    expect(toolReadPaths([call("Bash", { command })], "/repo")).toEqual([]);
+  });
+
+  test.each([
+    ["git diff -- src/a.ts 2>err.log"],
+    ["git diff -- src/a.ts 2>/dev/null | head -50"],
+    ["git diff -- src/a.ts 2>&1"],
+  ])("a stderr-only redirect still leaves the pathspec's credit: %s (B2)", (command) => {
+    expect(toolReadPaths([call("Bash", { command })], "/repo")).toEqual(["src/a.ts"]);
+  });
+
+  test("an unquoted digit run is a file descriptor only at the start of a word (B2)", () => {
+    // Shell semantics: `"src/a.ts"2>/dev/null` is the word `src/a.ts2` followed by
+    // a stdout redirect, so the diff never reaches the model. `2>`, where the
+    // word is the digits alone, is stderr only and keeps the credit.
+    const glued = call("Bash", { command: 'git diff -- "src/a.ts"2>/dev/null' });
+    expect(toolReadPaths([glued], "/repo")).toEqual([]);
+    const stderrOnly = call("Bash", { command: "git diff -- src/a.ts 2>/dev/null" });
+    expect(toolReadPaths([stderrOnly], "/repo")).toEqual(["src/a.ts"]);
+  });
+
+  test("a quoted span keeps its literal text, and a quoted `>` is not an operator (B2)", () => {
+    // The quote closes and the word continues: `"src"` + `/a.ts` is one word.
+    const joined = call("Bash", { command: 'git diff -- "src"/a.ts' });
+    expect(toolReadPaths([joined], "/repo")).toEqual(["src/a.ts"]);
+
+    // A `>` inside quotes is a character of the name, not a redirection.
+    const literal = call("Bash", { command: "git diff -- 'src/a.ts 2>/dev/null'" });
+    expect(toolReadPaths([literal], "/repo")).toEqual(["src/a.ts 2>/dev/null"]);
+  });
 });
 
 describe("toolReadPaths — dedupe and result size", () => {

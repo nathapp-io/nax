@@ -13,17 +13,29 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanupTempDir, makeTempDir, waitForCondition, withDepsRestore } from "@test/helpers";
+import {
+  beforeToolPayload,
+  callBeforeTool,
+  cleanupTempDir,
+  handlerContext,
+  makeTempDir,
+  outcomeText,
+  waitForCondition,
+  withDepsRestore,
+} from "@test/helpers";
 import { NaxError } from "@/errors";
 import {
   _runAgentHookDeps,
   type AgentHookEntry,
   type AgentHookRun,
+  type AgentHooksConfig,
   capHookContext,
+  createAgentHookHandlers,
   HOOK_CONTEXT_MAX_CHARS,
   runAgentHook,
 } from "@/hooks";
 import { additionalContextOf, blockReason } from "@/hooks/agent/common";
+import { boundHookCommand, HOOK_COMMAND_MAX_CHARS } from "@/hooks/agent/context-cap";
 
 /** A payload shaped like the native loop's (US-004/US-005 build the real one). */
 const PAYLOAD = {
@@ -277,6 +289,113 @@ describe("runAgentHook — bounded capture and capped output", () => {
     },
     SPAWN_TEST_TIMEOUT_MS,
   );
+
+  test(
+    "B1: stdout whose JSON is led by enough whitespace to be cut is still a JSON error",
+    async () => {
+      // 1,100,000 spaces fill the head, so the capture's dropped-character marker
+      // becomes the first text the bounded window holds and the answer's `{` no
+      // longer opens it. Read as plain text that is an `ok` with no `json`, which
+      // `interpretPreToolRun` treats as permission to proceed.
+      const answer = `${" ".repeat(1_100_000)}{"decision":"block"}`;
+      const run = await runAgentHook({
+        entry: makeEntry({ command: printingHook(answer, "padded-block") }),
+        payload: PAYLOAD,
+        cwd: dir,
+      });
+
+      expect(run.kind).toBe("error");
+      expect(errorReason(run)).toContain("printed stdout that is not valid JSON");
+    },
+    SPAWN_TEST_TIMEOUT_MS,
+  );
+});
+
+describe("the model-facing answer a cut stdout produces (B1, B3)", () => {
+  const SPAWN_TEST_TIMEOUT_MS = 20_000;
+
+  /** A config whose only entry is `PreToolUse`. The five keys are spelled out; a loop cannot build the type. */
+  function preToolConfig(entry: AgentHookEntry): AgentHooksConfig {
+    return { PreToolUse: [entry], PostToolUse: [], UserPromptSubmit: [], SessionStart: [], Stop: [] };
+  }
+
+  test(
+    "B1: a whitespace-padded JSON block past the capture window still blocks the tool call",
+    async () => {
+      // The actual decision, not just the run: the handler must fail closed on a
+      // `{` the capture window could no longer show, rather than allow the call.
+      const answer = `${" ".repeat(1_100_000)}{"decision":"block"}`;
+      const set = createAgentHookHandlers({
+        config: preToolConfig(makeEntry({ command: printingHook(answer, "padded-decision") })),
+        surface: "run",
+        repoRoot: dir,
+      });
+
+      const outcome = await callBeforeTool(
+        set,
+        beforeToolPayload("Bash", { command: "git push" }),
+        handlerContext({ workdir: dir }),
+      );
+
+      expect(outcome).toMatchObject({ kind: "block", isError: true });
+      expect(outcomeText(outcome)).toContain("printed stdout that is not valid JSON");
+    },
+    SPAWN_TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "B3: an oversized command the lint rejects blocks with bounded feedback and keeps the reason",
+    async () => {
+      // The validation failure names the command too, and the handler used to
+      // prepend the whole configured command again — unbounded model-facing text.
+      const command = `echo ${"a".repeat(100_000)} && eval rm`;
+      const set = createAgentHookHandlers({
+        config: preToolConfig(makeEntry({ command })),
+        surface: "run",
+        repoRoot: dir,
+      });
+
+      const outcome = await callBeforeTool(
+        set,
+        beforeToolPayload("Bash", { command: "git push" }),
+        handlerContext({ workdir: dir }),
+      );
+
+      const text = outcomeText(outcome);
+      expect(outcome).toMatchObject({ kind: "block", isError: true });
+      expect(text).toContain(boundHookCommand(command));
+      expect(text).toContain("was rejected: Hook command contains dangerous pattern");
+      expect(text.length).toBeLessThanOrEqual(HOOK_CONTEXT_MAX_CHARS + 200);
+    },
+    SPAWN_TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "B3: an oversized command that could not be started blocks with bounded feedback and keeps the reason",
+    async () => {
+      // The runner caps its own reason and the handler used to prepend the whole
+      // configured command again — unbounded model-facing text.
+      const command = "x".repeat(100_000);
+      const set = createAgentHookHandlers({
+        config: preToolConfig(makeEntry({ command })),
+        surface: "run",
+        repoRoot: dir,
+      });
+
+      const outcome = await callBeforeTool(
+        set,
+        beforeToolPayload("Bash", { command: "git push" }),
+        handlerContext({ workdir: dir }),
+      );
+
+      const text = outcomeText(outcome);
+      expect(outcome).toMatchObject({ kind: "block", isError: true });
+      expect(text).toContain(boundHookCommand(command));
+      expect(text).toContain("could not be started");
+      expect(text.length).toBeLessThanOrEqual(HOOK_CONTEXT_MAX_CHARS + 200);
+    },
+    SPAWN_TEST_TIMEOUT_MS,
+  );
 });
 
 describe("runAgentHook — reaping the hook's process group", () => {
@@ -374,27 +493,35 @@ describe("runAgentHook — every failure reason is capped too", () => {
   }
 
   test(
-    "F1: an oversized command-validation rejection is capped",
+    "F1: an oversized command-validation rejection is bounded and still names the reason",
     async () => {
-      // `validateHookCommand` names the command it refused, so a long configured
-      // command would otherwise hand the model an unbounded reason.
+      // `validateHookCommand` names the command it refused, so an unbounded
+      // command would hand the model a wall of it. The command is labelled and
+      // the lint's own message survives inside the budget (B3).
       const command = `echo ${"a".repeat(100_000)} && eval rm`;
       const run = await runAgentHook({ entry: makeEntry({ command }), payload: PAYLOAD, cwd: dir });
 
+      const reason = errorReason(run);
       expect(run.kind).toBe("error");
-      expectCappedReason(errorReason(run), `Agent hook command "${command}" was rejected`);
+      expect(reason.startsWith(`Agent hook command "${boundHookCommand(command)}" was rejected`)).toBe(true);
+      expect(reason).toContain(`... (${command.length - HOOK_COMMAND_MAX_CHARS} more characters)`);
+      expect(reason).toContain("Hook command contains dangerous pattern");
+      expect(reason.length).toBeLessThanOrEqual(HOOK_CONTEXT_MAX_CHARS);
     },
     SPAWN_TEST_TIMEOUT_MS,
   );
 
   test(
-    "F1: an oversized spawn failure is capped",
+    "F1: an oversized spawn failure is bounded and still names the reason",
     async () => {
       const command = "x".repeat(100_000);
       const run = await runAgentHook({ entry: makeEntry({ command }), payload: PAYLOAD, cwd: dir });
 
+      const reason = errorReason(run);
       expect(run.kind).toBe("error");
-      expectCappedReason(errorReason(run), `Agent hook command "${command}" could not be started`);
+      expect(reason.startsWith(`Agent hook command "${boundHookCommand(command)}" could not be started`)).toBe(true);
+      expect(reason).toContain("could not be started");
+      expect(reason.length).toBeLessThanOrEqual(HOOK_CONTEXT_MAX_CHARS + 80);
     },
     SPAWN_TEST_TIMEOUT_MS,
   );
