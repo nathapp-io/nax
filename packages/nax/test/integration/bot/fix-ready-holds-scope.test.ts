@@ -31,7 +31,7 @@ const codeReview: BotReviewArtifact = {
   agreed: [{ kind: "finding", key, ...issue }],
 };
 
-function env(blockingTriggers?: readonly FindingTrigger[]): BotFixEnv {
+function env(blockingTriggers?: readonly FindingTrigger[], agreed: BotReviewArtifact["agreed"] = []): BotFixEnv {
   const base = makeBotFixDraftEnv({ url: "https://github.com/o/r/pull/42" });
   return {
     ...base,
@@ -39,7 +39,7 @@ function env(blockingTriggers?: readonly FindingTrigger[]): BotFixEnv {
     review: {
       ...codeReview,
       scope: "incremental",
-      agreed: [],
+      agreed,
       ...(blockingTriggers === undefined ? {} : { blockingTriggers }),
     },
   };
@@ -99,6 +99,24 @@ describe("readyStep findings under the live blocking scope", () => {
       findingThread("n2", "mallory"),
     ]);
     const base = env(["own-concurrency"]);
+    const run = spyOn(base.forge, "run");
+    const { patch } = await readyStep(base, readyPass);
+    expect(patch.markedReady).toBe(false);
+    expect(patch.readyHeld).toContain(key);
+    expect(run).not.toHaveBeenCalledWith(markReadyArgv(base.ref.forge, base.info.url), expect.anything());
+  });
+
+  test("a narrowed live scope still holds an artifact candidate the recorded policy blocks", async () => {
+    // The artifact raised a normal finding under the recorded policy; a writer narrowed the live scope
+    // to `own-concurrency`. The open non-writer sibling must keep vetoing the artifact's key.
+    spyOn(_blockingThreadsDeps, "hasWriteAccess").mockResolvedValue(true);
+    spyOn(_rulingsDeps, "hasWriteAccess").mockImplementation(async (_ref, who) => who.login === LOGIN);
+    spyOn(_fixReportDeps, "listPrComments").mockResolvedValue([scopeRuling("blocking triggers: own-concurrency")]);
+    spyOn(_fixReportDeps, "listReviewThreads").mockResolvedValue([
+      findingThread("n1", LOGIN),
+      findingThread("n2", "mallory"),
+    ]);
+    const base = env(undefined, codeReview.agreed);
     const run = spyOn(base.forge, "run");
     const { patch } = await readyStep(base, readyPass);
     expect(patch.markedReady).toBe(false);

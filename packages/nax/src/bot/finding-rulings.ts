@@ -142,16 +142,21 @@ async function resolve(input: FindingRulingsInput, thread: PrThread): Promise<bo
 }
 
 /**
- * Whether every occurrence of this key names an inline anchor, so the key's live thread is the thread
- * of each one. A single summary-only occurrence — a carry from another worker, say — is a raise the old
- * thread never reopened for, so an inline sibling must not lend it that thread's historical resolution.
+ * Whether every review that raised this key gave it an inline anchor, so the key's live thread is the
+ * thread each one reopens. Occurrences are grouped by their raising review: one review may report the
+ * same finding with and without a line, and its inline entry already owns the reopened thread, while an
+ * independent summary-only raise — a carry from another worker, say — is one the old thread never
+ * reopened for and must not borrow that thread's historical resolution.
  */
 export function everyOccurrenceInline(occurrences: readonly FindingOccurrence[] | undefined, key: string): boolean {
   const matching = (occurrences ?? []).filter((occurrence) => occurrence.key === key);
-  return (
-    matching.length > 0 &&
-    matching.every((occurrence) => occurrence.file !== undefined && occurrence.line !== undefined)
-  );
+  if (matching.length === 0) return false;
+  const inlineByReview = new Map<string | undefined, boolean>();
+  for (const occurrence of matching) {
+    const inline = occurrence.file !== undefined && occurrence.line !== undefined;
+    inlineByReview.set(occurrence.raisedBy, (inlineByReview.get(occurrence.raisedBy) ?? false) || inline);
+  }
+  return [...inlineByReview.values()].every(Boolean);
 }
 
 /**

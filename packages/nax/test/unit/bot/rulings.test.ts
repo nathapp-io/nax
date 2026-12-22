@@ -487,6 +487,15 @@ describe("readSettledKeys occurrence and shared-key rules", () => {
     expect(await readSettledKeys(settledInput([fixedThread("alice")], { occurrences: mixed }))).toEqual(new Set());
   });
 
+  test("one review's off-line duplicate of its own inline finding is covered by the inline thread", async () => {
+    // The same review reported the finding with and without a line: the inline entry owns the reopened
+    // thread, so the review's own duplicate must not read as a second, unanswered raise.
+    const duplicate = [...reRaisedInline, { key: fKey, raisedBy: "review-2" }] as const;
+    expect(await readSettledKeys(settledInput([fixedThread("alice")], { occurrences: duplicate }))).toEqual(
+      new Set([fKey]),
+    );
+  });
+
   test("a confirming ruling still needs a fix that answers the occurrence", async () => {
     const confirmed: PrThread = {
       ...fixedThread("bot"),

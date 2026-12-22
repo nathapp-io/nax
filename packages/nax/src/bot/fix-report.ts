@@ -409,6 +409,7 @@ type FindingSnapshot = Pick<Awaited<ReturnType<typeof readPrState>>, "user" | "t
 async function openKeys(
   env: BotFixEnv,
   occurrences: readonly FindingOccurrence[],
+  recordedBlocking: readonly FindingTrigger[],
   snapshot?: FindingSnapshot,
 ): Promise<readonly string[] | undefined> {
   const keys = [...new Set(occurrences.map(({ key }) => key))];
@@ -417,18 +418,15 @@ async function openKeys(
   try {
     const { user, threads, comments } = snapshot ?? (await readPrState(env));
     const input = { ref: env.ref, login: user.login, threads, comments, deps: env.forge, cwd: env.repoRoot };
-    // The live scope decides the shared-key veto: the settlement read and the blocker filter must
-    // judge an open sibling by the same set, so the scope is resolved before either runs. With no own
-    // finding thread there is nothing to veto and no scope read worth its permission checks.
+    // An open sibling vetoes on the policy that selected the key OR the live scope the blocker reader
+    // filters by: candidates came from the recorded review policy, so a writer narrowing the live scope
+    // must not lift their veto, and a widened live scope must still hold the live work it now blocks.
     const scope = { ...input, configured: configuredBlockingTriggers(env.config), requireReadableScope: true };
     const effective = hasOwnFindingThreads(threads, user.login) ? await resolveBlockingScope(scope) : undefined;
+    const blocking = [...new Set([...recordedBlocking, ...(effective?.triggers ?? [])])];
     // Incremental reviews omit resolved threads, including resolutions by non-writers. Reconcile
     // the live blockers against the very same settlement read as the artifact and carry.
-    const settledKeys = _fixReportDeps.readSettledKeys({
-      ...input,
-      occurrences,
-      ...(effective === undefined ? {} : { blocking: effective.triggers }),
-    });
+    const settledKeys = _fixReportDeps.readSettledKeys({ ...input, occurrences, blocking });
     const [settled, live, confirmed] = await Promise.all([
       settledKeys,
       readBlockingFindingThreads({ ...scope, ...(effective === undefined ? {} : { effective }), settledKeys }),
@@ -460,7 +458,7 @@ async function openFindingHold(env: BotFixEnv, snapshot?: FindingSnapshot): Prom
   for (const ruling of env.chainRulings ?? [])
     if (ruling.outcome === "held" && !candidates.some(({ key }) => key === ruling.key))
       candidates.push({ key: ruling.key });
-  const keys = await openKeys(env, candidates, snapshot);
+  const keys = await openKeys(env, candidates, blocking, snapshot);
   if (keys === undefined) return "finding threads could not be read";
   if (keys.length === 0) return undefined;
   const hidden = keys.length - READY_HOLD_FINDINGS_SHOWN;
