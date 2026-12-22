@@ -389,6 +389,23 @@ describe("runAskHumanCall — an abort while the question is on its way", () => 
     expect(outcome.result.content).toBe(CANCELLED);
   });
 
+  test("AC-9: a handler that aborts and then throws synchronously is still a cancelled question", async () => {
+    const controller = new AbortController();
+    const outcome = await askQuietly({
+      signal: controller.signal,
+      interactionHandler: {
+        onInteraction: () => {
+          controller.abort("operator pressed stop");
+          // Thrown before the handler returned a promise: there is no promise
+          // for the abort race to settle, so the call itself has to be caught.
+          throw new Error("the handler gave up synchronously");
+        },
+      },
+    });
+    expect(outcome.result.content).toBe(CANCELLED);
+    expect(outcome.exchange).toBeUndefined();
+  });
+
   test("AC-11: that ignored rejection is never reported as unhandled", async () => {
     const controller = new AbortController();
     const unhandled: unknown[] = [];
@@ -545,6 +562,20 @@ describe("runAskHumanCall — the unaborted paths are unchanged", () => {
       interactionHandler: { onInteraction: async () => ({ answer: "yes" }) },
     });
     expect(outcome.exchange).toEqual({ turnIndex: 1, question: "which db?", reply: "yes" });
+  });
+
+  test("a handler that throws with no abort still fails the call", async () => {
+    const controller = new AbortController();
+    await expect(
+      askQuietly({
+        signal: controller.signal,
+        interactionHandler: {
+          onInteraction: () => {
+            throw new Error("the handler is broken");
+          },
+        },
+      }),
+    ).rejects.toThrow("the handler is broken");
   });
 });
 

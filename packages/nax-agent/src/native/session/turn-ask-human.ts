@@ -227,7 +227,18 @@ export async function handleAskHumanCall(args: {
     signal,
   });
   const text = request.text;
-  const answer = await awaitAnswer({ work: interactionHandler.onInteraction(request), signal });
+  let work: Promise<AdapterInteractionResponse | null>;
+  try {
+    work = interactionHandler.onInteraction(request);
+  } catch (err) {
+    // A handler that aborts the turn and then throws SYNCHRONOUSLY — before it
+    // has returned a promise there is nothing for `awaitAnswer` to race — is
+    // still a cancelled question; any other synchronous throw is the handler's
+    // own error and propagates as it always did.
+    if (hasAborted(signal)) return cancelledOutcome(toolCallId);
+    throw err;
+  }
+  const answer = await awaitAnswer({ work, signal });
 
   // US-001: the wait ended on an abort — the call is answered with the
   // cancelled text and no exchange, so it spends no budget and is not recorded.
