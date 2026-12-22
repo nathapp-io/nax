@@ -105,6 +105,9 @@ export function createClassifier(options?: ClassifierOptions, piClassify?: PiCla
           ...(result.usage !== undefined ? { usage: toTokenUsage(result.usage) } : {}),
         };
       } catch (err) {
+        // An aborted caller gets the same answer whether pi-ai returned
+        // stopReason "aborted" or a classify function threw on the way out.
+        if (request.signal?.aborted) return { status: "aborted" };
         return { status: "error", message: err instanceof Error ? err.message : String(err) };
       }
     },

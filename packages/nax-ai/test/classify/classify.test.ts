@@ -84,6 +84,22 @@ describe("classify with a stubbed pi-ai", () => {
     expect(r).toEqual({ status: "error", message: "boom" });
   });
 
+  test("US-005 AC-16 a default classifier throw while the signal is aborted resolves to aborted", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const r = await createClassifier({}, stub(new Error("boom")).fn).classify(MODEL, {
+      ...request,
+      signal: controller.signal,
+    });
+    expect(r).toEqual({ status: "aborted" });
+  });
+
+  test("US-005 AC-17 a default classifier throw while the signal is not aborted resolves to error", async () => {
+    const signal = new AbortController().signal;
+    const r = await createClassifier({}, stub(new Error("boom")).fn).classify(MODEL, { ...request, signal });
+    expect(r).toEqual({ status: "error", message: "boom" });
+  });
+
   test("AC-12 signal is forwarded", async () => {
     const s = stub({});
     const signal = new AbortController().signal;

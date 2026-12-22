@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  AuthResolutionError,
   classifyHttpError,
   classifyProviderError,
   classifyThrown,
@@ -345,6 +346,11 @@ describe("classifyThrown", () => {
   it("classifies a setup error as bad-request: a retry cannot change it", () => {
     const cause = new ProtocolSetupError('Unknown model "x" in the pi-ai catalog.');
     expect(classifyThrown(cause)).toEqual({ kind: "bad-request", message: cause.message, cause });
+  });
+
+  it("US-005 AC-11 classifies an AuthResolutionError as auth, keeping its message and itself as cause", () => {
+    const thrown = new AuthResolutionError("openai-codex", new Error("login was refused"));
+    expect(classifyThrown(thrown)).toEqual({ kind: "auth", message: "login was refused", cause: thrown });
   });
 });
 

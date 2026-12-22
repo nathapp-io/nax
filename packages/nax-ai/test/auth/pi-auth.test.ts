@@ -1,12 +1,14 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OAuthFlowProhibitedError } from "../../src/auth/oauth-policy.ts";
 import { createPiAuthResolver, toPiCredentialStore } from "../../src/auth/pi-auth.ts";
+import { CredentialStoreError } from "../../src/credentials/errors.ts";
 import { createFileCredentialStore } from "../../src/credentials/file-store.ts";
 import { createMemoryCredentialStore as memoryStore } from "../../src/credentials/memory-store.ts";
+import { AuthResolutionError } from "../../src/protocols/errors.ts";
 
 describe("toPiCredentialStore", () => {
   it("presents an api-key credential in pi's shape", async () => {
@@ -210,5 +212,182 @@ describe("toPiCredentialStore with the real models and file store", () => {
     process.env.ANTHROPIC_API_KEY = "sk-env-test";
     const resolved = await (await resolverWithHiddenOAuth()).resolve({ provider: "anthropic", model: "claude-x" });
     expect(resolved.apiKey).toBe("sk-env-test");
+  });
+});
+
+describe("createPiAuthResolver login-failure classification (unit)", () => {
+  const REF = { provider: "openai-codex", model: "gpt-6-astra" } as const;
+
+  function rejectingModels(error: unknown) {
+    return {
+      getAuth: async (): Promise<never> => {
+        throw error;
+      },
+    } as unknown as Parameters<typeof createPiAuthResolver>[0];
+  }
+
+  async function rejection(promise: Promise<unknown>): Promise<unknown> {
+    try {
+      await promise;
+    } catch (error) {
+      return error;
+    }
+    throw new Error("expected the call to reject, but it resolved");
+  }
+
+  it("US-005 AC-7 propagates the original error when the chain holds a lock-lost store error", async () => {
+    const original = new Error("Credential store modify failed for openai-codex", {
+      cause: new CredentialStoreError("lock-lost", "the lock was lost"),
+    });
+    const resolver = createPiAuthResolver(rejectingModels(original));
+    await expect(resolver.resolve(REF)).rejects.toBe(original);
+  });
+
+  it("US-005 AC-8 sets the error from getAuth as the AuthResolutionError cause", async () => {
+    const original = new Error("Credential store read failed for openai-codex", {
+      cause: new CredentialStoreError("unreadable", "the file could not be parsed"),
+    });
+    const resolver = createPiAuthResolver(rejectingModels(original));
+    const error = await rejection(resolver.resolve(REF));
+    expect(error).toBeInstanceOf(AuthResolutionError);
+    expect((error as AuthResolutionError).cause).toBe(original);
+  });
+
+  it("US-005 AC-9 keeps the getAuth error's message on the AuthResolutionError", async () => {
+    const original = new Error("Credential store read failed for openai-codex", {
+      cause: new CredentialStoreError("unreadable", "the file could not be parsed"),
+    });
+    const resolver = createPiAuthResolver(rejectingModels(original));
+    const error = await rejection(resolver.resolve(REF));
+    expect(error).toBeInstanceOf(AuthResolutionError);
+    expect((error as AuthResolutionError).message).toBe(original.message);
+  });
+
+  it("US-005 AC-10 propagates a self-referential cause chain instead of looping", async () => {
+    const original = new Error("self-referential failure");
+    (original as Error & { cause?: unknown }).cause = original;
+    const resolver = createPiAuthResolver(rejectingModels(original));
+    await expect(resolver.resolve(REF)).rejects.toBe(original);
+  });
+});
+
+describe("createPiAuthResolver login-failure classification (real models and file store)", () => {
+  const REF = { provider: "openai-codex", model: "gpt-6-astra" } as const;
+  const EXPIRED = {
+    kind: "oauth",
+    access: "expired-access",
+    refresh: "expired-refresh",
+    expires: 1,
+  } as const;
+
+  let dir: string;
+  let path: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "nax-ai-pi-auth-login-"));
+    path = join(dir, "credentials.json");
+  });
+
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  async function expiredStore(lockTimeoutMs?: number) {
+    const store = createFileCredentialStore({
+      path,
+      ...(lockTimeoutMs !== undefined ? { lockTimeoutMs } : {}),
+    });
+    await store.modify("openai-codex", async () => EXPIRED);
+    return store;
+  }
+
+  function resolverFor(store: ReturnType<typeof createFileCredentialStore>) {
+    return createPiAuthResolver(builtinModels({ credentials: toPiCredentialStore(store) }));
+  }
+
+  function stubTokenEndpoint(status: number | "network-error") {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (input: string | URL | Request): Promise<Response> => {
+      urls.push(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      if (status === "network-error") throw new TypeError("fetch failed");
+      return new Response("refused", { status });
+    });
+    return urls;
+  }
+
+  async function rejection(promise: Promise<unknown>): Promise<unknown> {
+    try {
+      await promise;
+    } catch (error) {
+      return error;
+    }
+    throw new Error("expected the call to reject, but it resolved");
+  }
+
+  function barrier(): { promise: Promise<void>; resolve: () => void } {
+    let release = () => {};
+    const promise = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { promise, resolve: release };
+  }
+
+  it("US-005 AC-1 rejects a 400 token refresh with an AuthResolutionError for openai-codex", async () => {
+    stubTokenEndpoint(400);
+    const error = await rejection(resolverFor(await expiredStore()).resolve(REF));
+    expect(error).toBeInstanceOf(AuthResolutionError);
+    expect((error as AuthResolutionError).providerId).toBe("openai-codex");
+  });
+
+  it.each([401, 403])("US-005 AC-2 rejects a %s token refresh with an AuthResolutionError", async (status) => {
+    stubTokenEndpoint(status);
+    const error = await rejection(resolverFor(await expiredStore()).resolve(REF));
+    expect(error).toBeInstanceOf(AuthResolutionError);
+  });
+
+  it.each([408, 429, 503])(
+    "US-005 AC-3 rejects a %s token refresh with an error that is not an AuthResolutionError",
+    async (status) => {
+      stubTokenEndpoint(status);
+      const error = await rejection(resolverFor(await expiredStore()).resolve(REF));
+      expect(error).not.toBeInstanceOf(AuthResolutionError);
+    },
+  );
+
+  it("US-005 AC-4 rejects a network failure during refresh with an error that is not an AuthResolutionError", async () => {
+    stubTokenEndpoint("network-error");
+    const error = await rejection(resolverFor(await expiredStore()).resolve(REF));
+    expect(error).not.toBeInstanceOf(AuthResolutionError);
+  });
+
+  it("US-005 AC-5 rejects a credential file that is not JSON with an AuthResolutionError", async () => {
+    await writeFile(path, "{ not json", "utf8");
+    const store = createFileCredentialStore({ path });
+    const error = await rejection(resolverFor(store).resolve(REF));
+    expect(error).toBeInstanceOf(AuthResolutionError);
+  });
+
+  it("US-005 AC-6 rejects a lock timeout during refresh with an error that is not an AuthResolutionError", async () => {
+    await expiredStore();
+    stubTokenEndpoint(400);
+    const holder = createFileCredentialStore({ path, lockTimeoutMs: 2000 });
+    const entered = barrier();
+    const release = barrier();
+    const holding = holder.modify("openai-codex", async () => {
+      entered.resolve();
+      await release.promise;
+      return EXPIRED;
+    });
+    void holding.catch(() => {});
+    await entered.promise;
+    try {
+      const store = createFileCredentialStore({ path, lockTimeoutMs: 50 });
+      const error = await rejection(resolverFor(store).resolve(REF));
+      expect(error).not.toBeInstanceOf(AuthResolutionError);
+    } finally {
+      release.resolve();
+      await holding.catch(() => {});
+    }
   });
 });
