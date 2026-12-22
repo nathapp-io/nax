@@ -38,6 +38,11 @@ interface EarlierEntry {
   readonly verdict?: NonNullable<PostReviewInput["verdict"]["earlier"]>[number];
 }
 
+/** Nobody but the bot has commented on this thread, so no one with write access backed its latest state. */
+function botOnly(thread: PrThread, login: string): boolean {
+  return thread.comments.every(({ author }) => author === login);
+}
+
 /** Keep absent verdicts and re-raised findings open, including threads beyond the prompt cap. */
 export function effectiveEarlier(input: PostReviewInput): EarlierEntry[] {
   const raised = new Set(input.verdict.findings.map(findingKey));
@@ -54,6 +59,15 @@ export function effectiveEarlier(input: PostReviewInput): EarlierEntry[] {
     if (confirmed) return [{ thread, key, confirmed: true, reason: confirmed.reason }];
     const verdict = raised.has(key) ? undefined : input.verdict.earlier?.find(({ id }) => id === thread.id);
     if (key.startsWith("w-") && verdict?.status === "fixed" && input.itemFixedBlocked === true)
+      return [{ thread, key, verdict: { ...verdict, status: "open" }, blocked: true }];
+    // US-007: a withdrawal needs a reply from someone with write access. The threads are writer-filtered,
+    // so any other author is one; with no login there is nothing to compare and the withdrawal stands.
+    if (
+      key.startsWith("f-") &&
+      verdict?.status === "withdrawn" &&
+      input.login !== undefined &&
+      botOnly(thread, input.login)
+    )
       return [{ thread, key, verdict: { ...verdict, status: "open" }, blocked: true }];
     return [{ thread, key, verdict }];
   });
@@ -126,10 +140,10 @@ function warnSkippedEarlier(input: PostReviewInput, handledIds: readonly string[
 
 function warnBlockedEarlier({ thread, key, blocked }: EarlierEntry): void {
   if (!blocked) return;
-  getLogger()?.warn("bot-post", "Kept item open: the review read text from someone without write access", {
-    threadId: thread.id,
-    key,
-  });
+  const message = key.startsWith("f-")
+    ? "Kept finding open: a withdrawal needs a reply from someone with write access"
+    : "Kept item open: the review read text from someone without write access";
+  getLogger()?.warn("bot-post", message, { threadId: thread.id, key });
 }
 
 function fixedItemBody(input: { key: string; thread: PrThread; reason: string; sha: string }): string {

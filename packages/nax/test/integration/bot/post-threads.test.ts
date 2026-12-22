@@ -446,17 +446,25 @@ describe("postPrReview earlier findings", () => {
       expect(run.mock.calls[1]?.[0]).toContain(summaryEndpoint);
     },
   );
-  test.each(["fixed", "withdrawn"] as const)("US-008 AC-11/12/13: %s replies before resolving", async (status) => {
-    const verdict = { id: "T1", status, reason: "Corrected" };
+  test("US-008 AC-11/12/13: fixed replies before resolving", async () => {
+    const verdict = { id: "T1", status: "fixed" as const, reason: "Corrected" };
     await bot.postPrReview({ ...input, verdict: { ...input.verdict, earlier: [verdict] } });
     expect(run.mock.calls[0]?.[0]).toContain(replyEndpoint(0));
     expect(run.mock.calls[0]?.[0]).toContain(`body=${bot.renderEarlierReply(verdict, "T1")}`);
-    expect(bot.renderEarlierReply(verdict, "T1").replace(`${NAX_BOT_HEADER}\n\n`, "")).toStartWith(
-      status === "fixed" ? "Fixed: " : "Withdrawn: ",
-    );
+    expect(bot.renderEarlierReply(verdict, "T1").replace(`${NAX_BOT_HEADER}\n\n`, "")).toStartWith("Fixed: ");
     expect(run.mock.calls[1]?.[0]).toContain("id=T1");
     expect(run.mock.calls[2]?.[0]).toContain(summaryEndpoint);
     expect(await agreed()).toEqual([]);
+  });
+  // US-007: nobody with write access backed this withdrawal, so it neither replies nor resolves.
+  test("US-007: a withdrawn verdict on a bot-only thread calls only the summary and keeps the finding", async () => {
+    await bot.postPrReview({
+      ...input,
+      verdict: { ...input.verdict, earlier: [{ id: "T1", status: "withdrawn", reason: "Corrected" }] },
+    });
+    expect(run.mock.calls).toHaveLength(1);
+    expect(run.mock.calls[0]?.[0]).toContain(summaryEndpoint);
+    expect(await agreed()).toMatchObject([{ kind: "finding", key, severity: "minor", file: "old.ts", line: 17 }]);
   });
   test("US-010 AC-18: summary receives effective earlier counts", async () => {
     await bot.postPrReview({

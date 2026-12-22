@@ -23,6 +23,7 @@ import { type BotCheckSource, type BotChecks, checkCommands, reviewBuildSteps } 
 import { headCiInput } from "./ci-final-ready";
 import { type BotCostEnv, botCostEnv } from "./cost";
 import type { BotDecision } from "./decisions";
+import { earlierForReview } from "./earlier-writers";
 import { canonicalChecks, runBotInstall, setupSteps, withRanSteps } from "./install";
 import { featureIntentPaths } from "./intent";
 import { computeLineage } from "./lineage";
@@ -316,18 +317,15 @@ async function reviewEnvironment(
   });
   const settledIds = new Set(findings.settled.map(({ threadId }) => threadId));
   const confirmedIds = new Set(findings.confirmed.map(({ threadId }) => threadId));
-  const activeConfirmedIds = new Set(
-    findings.confirmed.filter(({ fixClosed }) => !fixClosed).map(({ threadId }) => threadId),
-  );
   // Triage omits resolved threads, but a later confirmation can restore their fix work.
-  const postEarlier = [
-    ...new Map(
-      [
-        ...items.earlier.filter(({ id }) => !settledIds.has(id)),
-        ...ownFindingThreads.filter(({ id }) => activeConfirmedIds.has(id)),
-      ].map((thread) => [thread.id, thread]),
-    ).values(),
-  ];
+  const { threads: postEarlier, unfilteredComments } = await earlierForReview({
+    earlier: items.earlier,
+    ownFindingThreads,
+    settledIds,
+    confirmed: findings.confirmed,
+    login: items.login,
+    isWriter: writerCheck,
+  });
   const { reviewedIndex, settled, ...recorded } = await readReviewRulings(
     {
       ref,
@@ -422,12 +420,9 @@ async function reviewEnvironment(
       // Includes itemConfirmed for fixes; the explicit review input above excludes it.
       ...recorded,
       ...((recorded.itemEarlier?.length ?? 0) > 0 && {
+        // US-007: the item guard keeps reading every reply, the writer filter on the reviewer's input aside.
         itemFixedBlocked: await hasNonWriterAuthor(
-          [
-            ...items.threads.flatMap((thread) => thread.comments),
-            ...items.comments,
-            ...postEarlier.flatMap((thread) => thread.comments),
-          ],
+          [...items.threads.flatMap((thread) => thread.comments), ...items.comments, ...unfilteredComments],
           items.login,
           writerCheck,
         ),
