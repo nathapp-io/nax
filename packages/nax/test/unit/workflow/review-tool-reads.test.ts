@@ -189,7 +189,33 @@ describe("toolReadPaths — Bash diff flags and redirects (US-004)", () => {
     expect(toolReadPaths([bash], "/repo")).toEqual(["src/a.ts"]);
   });
 
-  test.each(["> /dev/null", ">/dev/null", ">> out.txt", "1>out.txt", "&>out.txt"])(
+  test.each(["2\\>", "'2>'"])("a literal revision %s cannot consume a contentless flag", (revision) => {
+    const command = `git diff ${revision} --numstat -- src/a.ts`;
+    expect(toolReadPaths([call("Bash", { command })], "/repo")).toEqual([]);
+  });
+
+  test.each(["2>\\>errors", "2>'>errors'", "02>/dev/null", "002>>errors"])(
+    "a stderr redirect %s neither consumes stdout nor contributes a path",
+    (redirect) => {
+      const command = `git diff -- src/a.ts ${redirect}`;
+      expect(toolReadPaths([call("Bash", { command })], "/repo")).toEqual(["src/a.ts"]);
+    },
+  );
+
+  test.each(['"src/b;c.ts"', "'src/b|c.ts'", '"src/b&&c.ts"', "'src/b\nc.ts'", "src/b\\;c.ts", "\\\n"])(
+    "a quoted separator or continuation in %s cannot hide the stdout redirect",
+    (word) => {
+      const command = `git diff HEAD -- src/a.ts ${word} >/dev/null`;
+      expect(toolReadPaths([call("Bash", { command })], "/repo")).toEqual([]);
+    },
+  );
+
+  test("joins continued words and only cuts at unquoted pipes and segment boundaries", () => {
+    const command = 'git diff -- "src/a\\\n;b.ts" src/c\\|d.ts | head; git diff -- src/e.ts';
+    expect(toolReadPaths([call("Bash", { command })], "/repo")).toEqual(["src/a;b.ts", "src/c|d.ts", "src/e.ts"]);
+  });
+
+  test.each(["> /dev/null", ">/dev/null", ">> out.txt", "1>out.txt", "01>/dev/null", "001>>out", "&>out.txt"])(
     "a stdout redirect discards the diff, so '%s' credits nothing (US-004 AC-6)",
     (redirect) => {
       const bash = call("Bash", { command: `git diff -- src/a.ts ${redirect}` });
