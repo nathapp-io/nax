@@ -276,6 +276,70 @@ describe("readyStep open-finding hold reconciled with the PR now", () => {
     };
   }
 
+  const comment = (id: string, body: string, author: string, authorId: number, minute: number) => ({
+    id,
+    body,
+    author,
+    authorId,
+    kind: "thread" as const,
+    createdAt: `2026-01-01T00:0${minute}:00Z`,
+  });
+
+  function incrementalEnv(thread: PrThread, blockingTriggers?: readonly FindingTrigger[]): BotFixEnv {
+    spyOn(_fixReportDeps, "listReviewThreads").mockResolvedValue([thread]);
+    return {
+      ...draftEnv(),
+      threads: [thread],
+      review: { ...codeReview, scope: "incremental", agreed: [], blockingTriggers },
+    };
+  }
+
+  test.each([
+    ["bot", "fix", true],
+    ["alice", "fix", true],
+    ["mallory", "fix", false],
+    ["bot", "reconfirmation", false],
+    ["bot", "advisor hold", false],
+  ] as const)("a confirmed finding resolved by %s with a final %s", async (resolver, last, ready) => {
+    settledSpy.mockRestore();
+    spyOn(_rulingsDeps, "hasWriteAccess").mockImplementation(async (_, who) => who.login === "alice");
+    const thread = resolvedFindingThread(resolver);
+    const comments = [
+      ...thread.comments,
+      comment("c2", "confirm", "alice", 8, 1),
+      comment("c3", withNaxBotMarker("pushed fix", "fix-f-9"), "bot", 7, 2),
+    ];
+    if (last === "reconfirmation") comments.push(comment("c4", "confirm", "alice", 8, 3));
+    if (last === "advisor hold")
+      comments.push(comment("c4", withNaxBotMarker("Advisor ruling — held: needs review", "cr-9"), "bot", 7, 3));
+    const env = incrementalEnv({ ...thread, comments });
+    const run = spyOn(env.forge, "run");
+    const { patch } = await readyStep(env, readyPass);
+    expect(patch.markedReady).toBe(ready);
+    if (!ready) expect(patch.readyHeld).toContain("f-9");
+    expect(run).toHaveBeenCalledTimes(ready ? 1 : 0);
+  });
+
+  test("removing the writer's narrowing scope restores configured blockers omitted from the review", async () => {
+    settledSpy.mockRestore();
+    spyOn(_rulingsDeps, "hasWriteAccess").mockResolvedValue(false);
+    const env = incrementalEnv(resolvedFindingThread("mallory"), ["own-concurrency"]);
+    const run = spyOn(env.forge, "run");
+    const { patch } = await readyStep(env, readyPass);
+    expect(patch.markedReady).toBe(false);
+    expect(patch.readyHeld).toContain("f-9");
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  test("unreadable live settlement holds readiness even without agreed or carried keys", async () => {
+    const env = incrementalEnv(resolvedFindingThread("bot"));
+    settledSpy.mockRejectedValue(new Error("offline"));
+    const run = spyOn(env.forge, "run");
+    const { patch } = await readyStep(env, readyPass);
+    expect(patch).toEqual({ markedReady: false, readyHeld: "finding threads could not be read" });
+    expect(run).not.toHaveBeenCalled();
+  });
+
   test.each(["plain", "workflow"])("a new blocking thread during CI holds an empty %s review", async (kind) => {
     settledSpy.mockRestore();
     const base = draftEnv();
@@ -325,14 +389,6 @@ describe("readyStep open-finding hold reconciled with the PR now", () => {
   // never reached the hold.
   test("B5: a withdrawal followed by an authorized reconfirmation still holds readiness", async () => {
     settledSpy.mockRestore();
-    const comment = (id: string, body: string, author: string, authorId: number, minute: number) => ({
-      id,
-      body,
-      author,
-      authorId,
-      kind: "thread" as const,
-      createdAt: `2026-01-01T00:0${minute}:00Z`,
-    });
     spyOn(_fixReportDeps, "listReviewThreads").mockResolvedValue([
       {
         id: "n1",

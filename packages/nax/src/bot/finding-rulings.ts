@@ -139,6 +139,17 @@ async function resolve(input: FindingRulingsInput, thread: PrThread): Promise<bo
   }
 }
 
+/** Only the bot's own matching fix reply after the latest confirmation can close that work. */
+export function hasClosingFix(
+  login: string,
+  thread: PrThread,
+  { key, index }: { key: string; index: number },
+): boolean {
+  return (
+    thread.resolved && ownComments(thread.comments.slice(index + 1), login).some((own) => own.key === `fix-${key}`)
+  );
+}
+
 async function recordThread(
   input: FindingRulingsInput,
   thread: PrThread,
@@ -164,10 +175,7 @@ async function recordThread(
     }
     if (!confirming && !(await resolve(input, thread))) failed++;
   }
-  const fixClosed =
-    confirming &&
-    thread.resolved &&
-    ownComments(thread.comments.slice(index + 1), input.login).some((own) => own.key === `fix-${key}`);
+  const fixClosed = confirming && hasClosingFix(input.login, thread, { key, index });
   return { entry: { threadId: thread.id, ruling, ...(fixClosed && { fixClosed: true }) }, confirming, echoed, failed };
 }
 

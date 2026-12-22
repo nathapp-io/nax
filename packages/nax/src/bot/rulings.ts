@@ -39,7 +39,7 @@ import {
   planCallerRulings,
 } from "./caller-rulings";
 import { parseChainRuling } from "./chain-rulings";
-import { isConfirmingRuling, latestFindingRuling, newestOwnChainIndex } from "./finding-rulings";
+import { hasClosingFix, isConfirmingRuling, latestFindingRuling, newestOwnChainIndex } from "./finding-rulings";
 import { writerCheck } from "./writers";
 
 export const MAX_RULING_ITEMS = 20;
@@ -410,9 +410,9 @@ export type SettlementReadInput = Omit<RecordRulingsInput, "readModel" | "caller
  * - an authorized non-confirming ruling (waive, override, fixed) settles the finding whether or not the
  *   thread was resolved, so a waiver whose presentation-only resolve failed still lifts the hold (B1);
  * - a confirmed or verified ruling reconfirms outstanding work, so a resolved thread does not settle a
- *   finding an authorized writer has since reconfirmed (B5).
+ *   finding an authorized writer has since reconfirmed (B5) unless the bot posted a matching fix later.
  *
- * Without an authorized ruling, a resolution settles the thread — but only when the resolver is the
+ * After such a fix or without an authorized ruling, a resolution settles only when the resolver is the
  * bot itself or a writer: GitHub lets a contributor resolve a conversation without write access, so a
  * bare resolve by anyone else lifts nothing. Only own openers count, and an indexed item is skipped:
  * its ruling echo settles it, never a bare thread resolution.
@@ -424,10 +424,14 @@ async function settledFindingKeys(
 ): Promise<string[]> {
   const findings = await ownFindingThreads(threads, login, canRule);
   const settled = await Promise.all(
-    findings.map(async ({ thread, ruling }) => {
+    findings.map(async ({ key, thread, ruling }) => {
       // A hold posted after the newest ruling (or after a fix resolved the thread) keeps the finding open.
       if (newestOwnChainIndex(login, thread, "held") > (ruling?.index ?? -1)) return false;
-      return ruling === null ? resolvedByTrustedParty(thread, login, canRule) : !isConfirmingRuling(ruling.keyword);
+      if (ruling !== null) {
+        if (!isConfirmingRuling(ruling.keyword)) return true;
+        if (!hasClosingFix(login, thread, { key, index: ruling.index })) return false;
+      }
+      return resolvedByTrustedParty(thread, login, canRule);
     }),
   );
   return findings.filter((_, index) => settled[index]).map(({ key }) => key);

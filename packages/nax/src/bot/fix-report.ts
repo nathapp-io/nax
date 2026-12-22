@@ -21,7 +21,7 @@ import {
 } from "@/forge";
 import { getLogger } from "@/logger";
 import type { StepResult } from "@/step-graph";
-import { type FindingTrigger, isBlockingFinding } from "../workflow/blocking-findings";
+import { configuredBlockingTriggers, type FindingTrigger, isBlockingFinding } from "../workflow/blocking-findings";
 // Workflow leaves avoid pulling orchestration dependencies into the bot nodes.
 import { type CiWaitResult, ciAllowsReady, waitForChecks } from "../workflow/ci-wait";
 import { type DecisionEntry, sidecarKindFor } from "../workflow/decisions-sidecar";
@@ -417,7 +417,7 @@ async function openKeys(
     const settledKeys = _fixReportDeps.readSettledKeys(input);
     const [settled, live, confirmed] = await Promise.all([
       settledKeys,
-      readBlockingFindingThreads({ ...input, configured: reviewBlockingTriggers(env), settledKeys }),
+      readBlockingFindingThreads({ ...input, configured: configuredBlockingTriggers(env.config), settledKeys }),
       withdrawn.size === 0 ? new Set<string>() : _fixReportDeps.readConfirmedKeys(input),
     ]);
     env.ctx.callCtx.runtime.signal.throwIfAborted();
