@@ -480,6 +480,13 @@ describe("readSettledKeys occurrence and shared-key rules", () => {
     );
   });
 
+  test("an inline sibling cannot lend its thread to an outstanding summary-only carry of the key", async () => {
+    // Two reviews raised this key: an inline artifact and a summary-only carry from another worker.
+    // Only the inline one owns the reopened thread; the carry was never answered.
+    const mixed = [...reRaisedInline, { key: fKey, raisedBy: "review-0" }] as const;
+    expect(await readSettledKeys(settledInput([fixedThread("alice")], { occurrences: mixed }))).toEqual(new Set());
+  });
+
   test("a confirming ruling still needs a fix that answers the occurrence", async () => {
     const confirmed: PrThread = {
       ...fixedThread("bot"),

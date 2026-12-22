@@ -48,6 +48,8 @@ export interface BlockingFindingThreadsInput {
   readonly settledKeys?: Promise<ReadonlySet<string>>;
   /** Readiness cannot fall back to config when the current scope might be a writer ruling. */
   readonly requireReadableScope?: boolean;
+  /** A scope already resolved for this snapshot, so one permission read decides both veto and filter. */
+  readonly effective?: EffectiveBlockingTriggers;
   readonly deps: ForgeDeps;
   readonly cwd: string;
 }
@@ -128,17 +130,20 @@ function toOpenItem({ key, thread, text }: OwnFindingThread): OpenItem {
   };
 }
 
+/** Whether the snapshot carries an own finding thread at all: the reader's own gate, shared with readiness. */
+export function hasOwnFindingThreads(threads: readonly PrThread[], login: string): boolean {
+  return ownFindingThreads(threads, login).length > 0;
+}
+
 /**
- * Every own, unresolved, unsettled finding thread that blocks under the PR's effective set, as the open
- * items `nax workflow status` appends to the index's own. The read costs one settlement read and one
- * permission answer per ruling-comment author; a PR with no own finding thread costs neither.
+ * The blocking set the PR's live scope states: a writer's scope ruling when there is one, else the
+ * configured set. Settlement's shared-key veto must be computed under this same set — a reader given
+ * a settlement read computed under another policy could be handed a key its own scope never released.
  */
-export async function readBlockingFindingThreads(input: BlockingFindingThreadsInput): Promise<readonly OpenItem[]> {
-  const candidates = ownFindingThreads(input.threads, input.login);
-  if (candidates.length === 0) return [];
+export async function resolveBlockingScope(input: BlockingFindingThreadsInput): Promise<EffectiveBlockingTriggers> {
   const unreadable = new Set<string>();
   const writers = await readWriters(rulingComments(input.comments), permissionCheck(input, unreadable));
-  const effective: EffectiveBlockingTriggers = effectiveBlockingTriggers({
+  const effective = effectiveBlockingTriggers({
     comments: input.comments,
     // Include unknowns only to detect whether a failed check could decide scope. Never apply
     // such a ruling; unrelated comments and superseded candidates do not hold readiness.
@@ -151,6 +156,18 @@ export async function readBlockingFindingThreads(input: BlockingFindingThreadsIn
       commentId: effective.source.commentId,
     });
   }
+  return effective;
+}
+
+/**
+ * Every own, unresolved, unsettled finding thread that blocks under the PR's effective set, as the open
+ * items `nax workflow status` appends to the index's own. The read costs one settlement read and one
+ * permission answer per ruling-comment author; a PR with no own finding thread costs neither.
+ */
+export async function readBlockingFindingThreads(input: BlockingFindingThreadsInput): Promise<readonly OpenItem[]> {
+  const candidates = ownFindingThreads(input.threads, input.login);
+  if (candidates.length === 0) return [];
+  const effective = input.effective ?? (await resolveBlockingScope(input));
   // The settlement read's shared-key veto must judge open siblings by the set this reader reports
   // blockers under, or a class the policy excludes could hold a key it never blocks on.
   const settled = await (input.settledKeys ??

@@ -141,10 +141,16 @@ async function resolve(input: FindingRulingsInput, thread: PrThread): Promise<bo
   }
 }
 
-/** Whether an occurrence of this key names an inline anchor, so its live thread is its own thread. */
-export function hasInlineOccurrence(occurrences: readonly FindingOccurrence[] | undefined, key: string): boolean {
-  return (occurrences ?? []).some(
-    (occurrence) => occurrence.key === key && occurrence.file !== undefined && occurrence.line !== undefined,
+/**
+ * Whether every occurrence of this key names an inline anchor, so the key's live thread is the thread
+ * of each one. A single summary-only occurrence — a carry from another worker, say — is a raise the old
+ * thread never reopened for, so an inline sibling must not lend it that thread's historical resolution.
+ */
+export function everyOccurrenceInline(occurrences: readonly FindingOccurrence[] | undefined, key: string): boolean {
+  const matching = (occurrences ?? []).filter((occurrence) => occurrence.key === key);
+  return (
+    matching.length > 0 &&
+    matching.every((occurrence) => occurrence.file !== undefined && occurrence.line !== undefined)
   );
 }
 

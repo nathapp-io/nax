@@ -42,7 +42,7 @@ import {
 import { parseChainRuling } from "./chain-rulings";
 import {
   closingFix,
-  hasInlineOccurrence,
+  everyOccurrenceInline,
   isConfirmingRuling,
   latestFindingRuling,
   newestOwnChainIndex,
@@ -485,7 +485,7 @@ async function settledFindingKeys(input: SettlementReadInput, canRule: Settlemen
       // decides, and an inline re-raise reopened this very thread, so the resolution is the current
       // occurrence's. A summary-only re-raise left the old thread resolved and untouched: it is not
       // this occurrence's thread, and its historical fix must not settle what the review just raised.
-      const inline = ruling === null && hasInlineOccurrence(input.occurrences, key);
+      const inline = ruling === null && everyOccurrenceInline(input.occurrences, key);
       return inline ? "settled" : "other-occurrence";
     }),
   );

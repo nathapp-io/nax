@@ -27,7 +27,7 @@ import { type CiWaitResult, ciAllowsReady, waitForChecks } from "../workflow/ci-
 import { type DecisionEntry, sidecarKindFor } from "../workflow/decisions-sidecar";
 import { isOpenItemKind, parseItemOpener } from "../workflow/item-threads";
 import { evidenceComment, markReadyArgv } from "../workflow/promote";
-import { readBlockingFindingThreads } from "./blocking-threads";
+import { hasOwnFindingThreads, readBlockingFindingThreads, resolveBlockingScope } from "./blocking-threads";
 import { carriedReadiness } from "./carried-hold";
 import { isFinalCiMode, waitForFinalCi } from "./ci-final-ready";
 import {
@@ -409,7 +409,6 @@ type FindingSnapshot = Pick<Awaited<ReturnType<typeof readPrState>>, "user" | "t
 async function openKeys(
   env: BotFixEnv,
   occurrences: readonly FindingOccurrence[],
-  blocking: readonly FindingTrigger[],
   snapshot?: FindingSnapshot,
 ): Promise<readonly string[] | undefined> {
   const keys = [...new Set(occurrences.map(({ key }) => key))];
@@ -418,17 +417,21 @@ async function openKeys(
   try {
     const { user, threads, comments } = snapshot ?? (await readPrState(env));
     const input = { ref: env.ref, login: user.login, threads, comments, deps: env.forge, cwd: env.repoRoot };
+    // The live scope decides the shared-key veto: the settlement read and the blocker filter must
+    // judge an open sibling by the same set, so the scope is resolved before either runs. With no own
+    // finding thread there is nothing to veto and no scope read worth its permission checks.
+    const scope = { ...input, configured: configuredBlockingTriggers(env.config), requireReadableScope: true };
+    const effective = hasOwnFindingThreads(threads, user.login) ? await resolveBlockingScope(scope) : undefined;
     // Incremental reviews omit resolved threads, including resolutions by non-writers. Reconcile
     // the live blockers against the very same settlement read as the artifact and carry.
-    const settledKeys = _fixReportDeps.readSettledKeys({ ...input, occurrences, blocking });
+    const settledKeys = _fixReportDeps.readSettledKeys({
+      ...input,
+      occurrences,
+      ...(effective === undefined ? {} : { blocking: effective.triggers }),
+    });
     const [settled, live, confirmed] = await Promise.all([
       settledKeys,
-      readBlockingFindingThreads({
-        ...input,
-        configured: configuredBlockingTriggers(env.config),
-        requireReadableScope: true,
-        settledKeys,
-      }),
+      readBlockingFindingThreads({ ...scope, ...(effective === undefined ? {} : { effective }), settledKeys }),
       withdrawn.size === 0 ? new Set<string>() : _fixReportDeps.readConfirmedKeys(input),
     ]);
     env.ctx.callCtx.runtime.signal.throwIfAborted();
@@ -457,7 +460,7 @@ async function openFindingHold(env: BotFixEnv, snapshot?: FindingSnapshot): Prom
   for (const ruling of env.chainRulings ?? [])
     if (ruling.outcome === "held" && !candidates.some(({ key }) => key === ruling.key))
       candidates.push({ key: ruling.key });
-  const keys = await openKeys(env, candidates, blocking, snapshot);
+  const keys = await openKeys(env, candidates, snapshot);
   if (keys === undefined) return "finding threads could not be read";
   if (keys.length === 0) return undefined;
   const hidden = keys.length - READY_HOLD_FINDINGS_SHOWN;
