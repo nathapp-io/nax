@@ -149,8 +149,11 @@ function flushWord(scan: WordScan): void {
 
 /** Consume the entire redirect operator: the pipe in `>|` is not a pipeline boundary. */
 function redirectRun(segment: string, index: number): string {
-  if (segment.startsWith(">|", index)) return ">|";
-  let end = index;
+  let end = index + 1;
+  // The shell removes unquoted continuations before recognizing the operator. Count their
+  // source characters too, so the segment scanner resumes after the clobber pipe.
+  while (segment.startsWith("\\\n", end)) end += 2;
+  if (segment.charAt(end) === "|") return segment.slice(index, end + 1);
   while (segment.charAt(end) === ">") end += 1;
   return segment.slice(index, end);
 }
