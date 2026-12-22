@@ -97,20 +97,8 @@ describe("loadHooksConfig — normalising the global hooks map (US-002)", () => 
 
 describe("executeHook — the group a normally exited hook leaves behind (US-002)", () => {
   let dir = "";
-  const strays: number[] = [];
 
-  afterEach(() => {
-    // Only a child a failed case left alive is still listed: it must not outlive this file.
-    for (const pid of strays.splice(0)) {
-      if (!Number.isInteger(pid) || pid <= 1 || !isAlive(pid)) continue;
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {
-        // Already gone: the case these tests expect.
-      }
-    }
-    cleanupTempDir(dir);
-  });
+  afterEach(() => cleanupTempDir(dir));
 
   test("US-002 AC-7: a background child the hook started is gone once executeHook returns", async () => {
     dir = makeTempDir();
@@ -123,7 +111,7 @@ describe("executeHook — the group a normally exited hook leaves behind (US-002
 
     const childPid = Number((await Bun.file(pidFile).text()).trim());
     expect(Number.isInteger(childPid) && childPid > 1).toBe(true);
-    strays.push(childPid);
+    // The sleep outlasts the test timeout but exits on its own even if reaping regresses.
     expect(result.success).toBe(true);
     expect(isAlive(childPid)).toBe(false);
   }, 20_000);
