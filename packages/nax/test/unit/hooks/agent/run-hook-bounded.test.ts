@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanupTempDir, makeTempDir, waitForCondition, withDepsRestore } from "@test/helpers";
+import { NaxError } from "@/errors";
 import {
   _runAgentHookDeps,
   type AgentHookEntry,
@@ -355,6 +356,66 @@ describe("runAgentHook — reaping the hook's process group", () => {
       });
 
       expect(run).toEqual({ kind: "ok", stdout: "hello" });
+    },
+    SPAWN_TEST_TIMEOUT_MS,
+  );
+});
+
+describe("runAgentHook — every failure reason is capped too", () => {
+  withDepsRestore(_runAgentHookDeps, ["assertTrusted"]);
+
+  const SPAWN_TEST_TIMEOUT_MS = 20_000;
+
+  /** A reason that leaves the runner over the cap is 65,536 characters plus one marker line. */
+  function expectCappedReason(reason: string, uncappedStart: string): void {
+    expect(reason.startsWith(uncappedStart.slice(0, HOOK_CONTEXT_MAX_CHARS))).toBe(true);
+    expect(reason).toMatch(/^[\s\S]{65536}\n\[nax\] hook output truncated: \d+ characters dropped$/);
+    expect(reason.length).toBeLessThanOrEqual(HOOK_CONTEXT_MAX_CHARS + 80);
+  }
+
+  test(
+    "F1: an oversized command-validation rejection is capped",
+    async () => {
+      // `validateHookCommand` names the command it refused, so a long configured
+      // command would otherwise hand the model an unbounded reason.
+      const command = `echo ${"a".repeat(100_000)} && eval rm`;
+      const run = await runAgentHook({ entry: makeEntry({ command }), payload: PAYLOAD, cwd: dir });
+
+      expect(run.kind).toBe("error");
+      expectCappedReason(errorReason(run), `Agent hook command "${command}" was rejected`);
+    },
+    SPAWN_TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "F1: an oversized spawn failure is capped",
+    async () => {
+      const command = "x".repeat(100_000);
+      const run = await runAgentHook({ entry: makeEntry({ command }), payload: PAYLOAD, cwd: dir });
+
+      expect(run.kind).toBe("error");
+      expectCappedReason(errorReason(run), `Agent hook command "${command}" could not be started`);
+    },
+    SPAWN_TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "F1: an oversized trust refusal is capped",
+    async () => {
+      _runAgentHookDeps.assertTrusted = () =>
+        Promise.reject(
+          new NaxError(`[trust] refused: ${"t".repeat(100_000)}`, "PROJECT_UNTRUSTED", { stage: "trust" }),
+        );
+      const command = runScript(scriptFile("exit 0"));
+      const run = await runAgentHook({
+        entry: makeEntry({ command, origin: "project" }),
+        payload: PAYLOAD,
+        cwd: dir,
+      });
+
+      const uncapped = `Agent hook command "${command}" was refused by the trust check: [trust] refused: ${"t".repeat(100_000)}`;
+      expect(run.kind).toBe("error");
+      expectCappedReason(errorReason(run), uncapped);
     },
     SPAWN_TEST_TIMEOUT_MS,
   );

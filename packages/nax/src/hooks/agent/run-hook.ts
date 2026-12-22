@@ -188,11 +188,6 @@ function parseJsonObject(text: string): Readonly<Record<string, unknown>> | unde
 
 /** Map one spawned hook's exit code and output onto the hook's answer. */
 function toRun(entry: AgentHookEntry, outcome: HookProcessOutcome): AgentHookRun {
-  return cappedRun(readOutcome(entry, outcome));
-}
-
-/** The answer an exit code and its output mean, before the model-bound cap. */
-function readOutcome(entry: AgentHookEntry, outcome: HookProcessOutcome): AgentHookRun {
   const command = describeCommand(entry.command);
   if (outcome.timedOut) return { kind: "error", reason: `${command} timed out after ${entry.timeoutMs}ms` };
 
@@ -202,7 +197,8 @@ function readOutcome(entry: AgentHookEntry, outcome: HookProcessOutcome): AgentH
   if (outcome.exitCode === 0) {
     // The JSON is read from the WHOLE captured stdout, not from the capped text:
     // a valid answer longer than the cap would otherwise be cut mid-object and
-    // fail to parse. The cap applies to what the model is handed, below.
+    // fail to parse. The cap applies to what the model is handed, in
+    // `runAgentHook`, once every path has answered.
     const json = parseJsonObject(stdout);
     if (json !== undefined) return { kind: "ok", stdout, json };
     // An answer that opens an object but does not parse is a broken decision,
@@ -222,11 +218,18 @@ function readOutcome(entry: AgentHookEntry, outcome: HookProcessOutcome): AgentH
 /**
  * Cap the text fields a handler hands to the model (US-003).
  *
- * One place, so no variant of the result escapes it: `stdout` on an `ok` run and
- * `reason` on a `block` or `error`, the command/exit-code prefix included.
+ * One place, at the runner's outer boundary, so no way a run can end escapes it:
+ * an answer's `stdout`, a block's `reason`, and every error — an exit code, a
+ * deadline, an unparseable answer, a trust refusal, a lint rejection, a spawn
+ * failure. Each of those names the configured command, so without the cap a long
+ * command line would reach model-facing failure feedback unbounded.
+ *
  * `json` is deliberately untouched — its model-bound strings (`additionalContext`,
  * a block's `reason`) are capped where they are read, in `common.ts`, and
  * `updatedInput` replaces tool input rather than adding model text.
+ *
+ * Applied exactly once: `capHookContext` is not idempotent (its own marker line
+ * puts an already-capped text back over the limit).
  */
 function cappedRun(run: AgentHookRun): AgentHookRun {
   if (run.kind === "ok") return { ...run, stdout: capHookContext(run.stdout) };
@@ -247,7 +250,7 @@ export async function runAgentHook(input: {
   readonly cwd: string;
 }): Promise<AgentHookRun> {
   const startedAt = performance.now();
-  const run = await executeAgentHook(input.entry, input.payload, input.cwd);
+  const run = cappedRun(await executeAgentHook(input.entry, input.payload, input.cwd));
   logRun(input.entry, input.payload, run, Math.round(performance.now() - startedAt));
   return run;
 }
