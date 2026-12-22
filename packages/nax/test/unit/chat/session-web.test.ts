@@ -5,6 +5,7 @@
  * must be a value, so a caller holding one cannot see it change under itself.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import type { SessionEvent } from "@nathapp/nax-agent";
 import { createSessionWeb } from "@nathapp/nax-agent/internal";
 import { assertDefined, makeChatWebHarness, turnEndEvent } from "@test/helpers";
 import { sessionWebSnapshot } from "@/chat/session-web";
@@ -56,7 +57,7 @@ async function openExposedSession() {
 }
 
 async function sendAll(session: Awaited<ReturnType<typeof openExposedSession>>["handle"]["session"]) {
-  const events = [];
+  const events: SessionEvent[] = [];
   for await (const event of session.send("hello")) events.push(event);
   return events;
 }
