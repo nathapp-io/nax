@@ -87,6 +87,8 @@ interface GithubThread {
   path: string;
   line: number | null;
   originalLine: number | null;
+  /** Typed `User` in the GitHub schema, so it is never a `Bot`: not mapped through `githubAuthor`. */
+  resolvedBy?: { login: string } | null;
   comments: {
     pageInfo?: { hasNextPage: boolean };
     nodes: GithubThreadComment[];
@@ -125,6 +127,8 @@ export interface GitlabDiscussion {
     id: number;
     system: boolean;
     resolved?: boolean;
+    /** The user who resolved the discussion: the author on a manual resolve, the pusher on an auto-resolve. */
+    resolved_by?: { id: number; username: string } | null;
     author: { username: string; id: number };
     body: string;
     created_at: string;
@@ -142,7 +146,7 @@ const REVIEW_THREADS_QUERY = `query($owner: String!, $name: String!, $number: In
     pullRequest(number: $number) {
       reviewThreads(first: 100, after: $endCursor) {
         pageInfo { hasNextPage endCursor }
-        nodes { id isResolved isOutdated path line originalLine
+        nodes { id isResolved isOutdated resolvedBy { login } path line originalLine
           comments(first: 100) { pageInfo { hasNextPage } nodes { databaseId author { login __typename } body createdAt } }
         }
       }
@@ -175,6 +179,8 @@ function githubThread(node: GithubThread): PrThread {
   const first = node.comments.nodes[0];
   if (!first)
     throw new NaxError("[forge] Review thread has no reply target", "FORGE_RESPONSE_UNPARSEABLE", { stage: "forge" });
+  // A null resolver (a GitHub App resolved the thread) or an empty login records nobody.
+  const resolvedBy = node.resolvedBy?.login;
   return {
     id: node.id,
     replyTo: String(first.databaseId),
@@ -182,6 +188,7 @@ function githubThread(node: GithubThread): PrThread {
     line: node.line ?? node.originalLine ?? undefined,
     resolved: node.isResolved,
     outdated: node.isOutdated,
+    ...(resolvedBy ? { resolvedBy } : {}),
     comments: node.comments.nodes.map((comment) => ({
       id: String(comment.databaseId),
       kind: "thread",
@@ -234,6 +241,7 @@ function isRepliedTopLevelNote(discussion: GitlabDiscussion): boolean {
 function gitlabThread(discussion: GitlabDiscussion): PrThread {
   const first = discussion.notes[0];
   const position = first?.position;
+  const resolver = first?.resolved_by ?? null;
   return {
     id: discussion.id,
     replyTo: discussion.id,
@@ -241,6 +249,7 @@ function gitlabThread(discussion: GitlabDiscussion): PrThread {
     line: position?.new_line ?? position?.old_line ?? undefined,
     resolved: first?.resolved === true,
     outdated: false,
+    ...(resolver === null ? {} : { resolvedBy: resolver.username, resolvedById: resolver.id }),
     comments: discussion.notes
       .filter((note) => !note.system)
       .map((note) => ({

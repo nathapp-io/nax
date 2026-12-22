@@ -60,6 +60,13 @@ export interface PrThread {
   readonly resolved: boolean;
   /** GitHub isOutdated; always false on GitLab. */
   readonly outdated: boolean;
+  /**
+   * Login of whoever resolved the thread. Unset when the forge reports no resolver — a thread GitHub
+   * reports as resolved by a GitHub App carries none, and an unresolved thread has none.
+   */
+  readonly resolvedBy?: string;
+  /** GitLab resolver's user id; unset on GitHub. */
+  readonly resolvedById?: number;
   readonly comments: readonly PrComment[];
 }
 

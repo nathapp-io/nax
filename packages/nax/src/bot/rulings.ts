@@ -88,20 +88,23 @@ function warn(message: string, data: Record<string, unknown>): void {
 }
 
 /**
- * The permission gate settlement checks need; the input is any of the recorder's shapes.
- * Cache the promise, not just the result: settlement checks replies concurrently.
+ * The permission gate settlement checks need; the input is any of the recorder's shapes — a comment,
+ * or the bare `{ login, id }` a thread's resolver is recorded as. Cache the promise, not just the
+ * result: settlement checks replies and resolvers concurrently.
  */
+type SettlementGate = (who: PrComment | { readonly login: string; readonly id?: number }) => Promise<boolean>;
+
 function permissionReader(input: {
   readonly ref: RecordRulingsInput["ref"];
   readonly deps: RecordRulingsInput["deps"];
   readonly cwd: string;
-}): (comment: PrComment) => Promise<boolean> {
+}): SettlementGate {
   const check = writerCheck(
     input,
     (...args) => _rulingsDeps.hasWriteAccess(...args),
     (login, error) => warn("Could not check ruling permission", { login, error }),
   );
-  return (comment) => check({ login: comment.author, id: comment.authorId });
+  return (who) => check("author" in who ? { login: who.author, id: who.authorId } : { login: who.login, id: who.id });
 }
 
 async function resolve(input: RecordRulingsInput, item: ItemThread): Promise<void> {
@@ -409,21 +412,38 @@ export type SettlementReadInput = Omit<RecordRulingsInput, "readModel" | "caller
  * - a confirmed or verified ruling reconfirms outstanding work, so a resolved thread does not settle a
  *   finding an authorized writer has since reconfirmed (B5).
  *
- * Without an authorized ruling, resolution alone settles the thread, as before. Only own openers count,
- * and an indexed item is skipped: its ruling echo settles it, never a bare thread resolution.
+ * Without an authorized ruling, a resolution settles the thread — but only when the resolver is the
+ * bot itself or a writer: GitHub lets a contributor resolve a conversation without write access, so a
+ * bare resolve by anyone else lifts nothing. Only own openers count, and an indexed item is skipped:
+ * its ruling echo settles it, never a bare thread resolution.
  */
 async function settledFindingKeys(
   threads: readonly PrThread[],
   login: string,
-  canRule: (comment: PrComment) => Promise<boolean>,
+  canRule: SettlementGate,
 ): Promise<string[]> {
   const settled: string[] = [];
   for (const { key, thread, ruling } of await ownFindingThreads(threads, login, canRule)) {
     // A hold posted after the newest ruling (or after a fix resolved the thread) keeps the finding open.
     if (newestOwnChainIndex(login, thread, "held") > (ruling?.index ?? -1)) continue;
-    if (ruling === null ? thread.resolved : !isConfirmingRuling(ruling.keyword)) settled.push(key);
+    const closed =
+      ruling === null ? await resolvedByTrustedParty(thread, login, canRule) : !isConfirmingRuling(ruling.keyword);
+    if (closed) settled.push(key);
   }
   return settled;
+}
+
+/**
+ * True when the thread is resolved by the bot itself or by someone who may rule. The logins are
+ * compared exactly — no `[bot]` normalisation: GitHub reports the resolver as a `User` login, and
+ * stripping a suffix could match a different account of the same name. A missing resolver settles
+ * nothing, which is the fail-closed answer for a GitHub App's resolution and for an unresolved thread.
+ */
+async function resolvedByTrustedParty(thread: PrThread, login: string, canRule: SettlementGate): Promise<boolean> {
+  const resolver = thread.resolvedBy;
+  if (!thread.resolved || resolver === undefined) return false;
+  if (resolver === login) return true;
+  return canRule({ login: resolver, id: thread.resolvedById });
 }
 
 interface FindingThreadRuling {
@@ -436,7 +456,7 @@ interface FindingThreadRuling {
 async function ownFindingThreads(
   threads: readonly PrThread[],
   login: string,
-  canRule: (comment: PrComment) => Promise<boolean>,
+  canRule: SettlementGate,
 ): Promise<FindingThreadRuling[]> {
   const found: FindingThreadRuling[] = [];
   for (const thread of threads) {

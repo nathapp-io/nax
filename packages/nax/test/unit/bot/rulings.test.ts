@@ -342,10 +342,16 @@ describe("recordPrRulings index refresh", () => {
 // so this read must settle what a durable ruling or a closed finding thread has closed — and write nothing.
 describe("readSettledKeys", () => {
   const findingKey = "f-1a2b3c4d";
-  const findingThread = (resolved: boolean, author = "bot"): PrThread => ({
+  interface FindingOptions {
+    readonly author?: string;
+    /** The resolver the forge reported; omitted when it reported none (US-006). */
+    readonly resolvedBy?: string;
+  }
+  const findingThread = (resolved: boolean, { author = "bot", resolvedBy }: FindingOptions = {}): PrThread => ({
     id: "finding-thread",
     replyTo: "2",
     resolved,
+    ...(resolvedBy === undefined ? {} : { resolvedBy }),
     outdated: false,
     comments: [
       comment("5", withNaxBotMarker("leaks the token", findingKey), author),
@@ -359,8 +365,10 @@ describe("readSettledKeys", () => {
     return { ...base, comments: [...base.comments, comment("7", body, author)] };
   };
 
+  // US-006: a bare resolution settles an own finding only when the bot itself or a writer resolved it,
+  // so the resolved fixture records the bot's own login.
   test("a resolved own finding thread settles its key; an open one does not", async () => {
-    expect(await readSettledKeys(input([findingThread(true)]))).toEqual(new Set([findingKey]));
+    expect(await readSettledKeys(input([findingThread(true, { resolvedBy: "bot" })]))).toEqual(new Set([findingKey]));
     expect(await readSettledKeys(input([findingThread(false)]))).toEqual(new Set());
   });
 
@@ -398,7 +406,7 @@ describe("readSettledKeys", () => {
   });
 
   test("a finding thread someone else opened settles nothing", async () => {
-    expect(await readSettledKeys(input([findingThread(true, "alice")]))).toEqual(new Set());
+    expect(await readSettledKeys(input([findingThread(true, { author: "alice" })]))).toEqual(new Set());
   });
 
   test("an indexed item with a ruling echo is settled; a writer reply reopens it", async () => {

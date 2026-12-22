@@ -11,7 +11,7 @@ import {
 } from "@/bot";
 import { carriedRecordBody, carriedRecordKey, carryWidenKey } from "@/bot/carried-record";
 import { _rulingsDeps } from "@/bot/rulings";
-import { NAX_WORKFLOW_PR_MARKER, withNaxBotMarker } from "@/forge";
+import { NAX_WORKFLOW_PR_MARKER, type PrThread, withNaxBotMarker } from "@/forge";
 import type { FindingTrigger } from "@/workflow/blocking-findings";
 import { markReadyArgv } from "@/workflow/promote";
 
@@ -255,6 +255,27 @@ describe("readyStep open-finding hold reconciled with the PR now", () => {
     expect(run).toHaveBeenCalledWith(markReadyArgv(env.ref.forge, env.info.url), { cwd: env.repoRoot });
   });
 
+  /** A resolved own f-9 finding thread with the forge's resolver recorded and no ruling on it. */
+  function resolvedFindingThread(resolvedBy: string): PrThread {
+    return {
+      id: "n1",
+      replyTo: "c1",
+      resolved: true,
+      resolvedBy,
+      outdated: false,
+      comments: [
+        {
+          id: "c1",
+          body: withNaxBotMarker("leaks the token", "f-9"),
+          author: "bot",
+          authorId: 7,
+          kind: "thread",
+          createdAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+    };
+  }
+
   const withdrawnReview: BotReviewArtifact = {
     ...conversationOnly,
     events: [
@@ -383,6 +404,36 @@ describe("readyStep open-finding hold reconciled with the PR now", () => {
       },
     ]);
     spyOn(_rulingsDeps, "hasWriteAccess").mockResolvedValue(true);
+    const env = reconciledEnv(conversationOnly);
+    const run = spyOn(env.forge, "run").mockResolvedValue({ exitCode: 0, stdout: "", stderr: "" });
+    expect(await readyStep(env, readyPass)).toEqual({ patch: { markedReady: true }, exit: "report" });
+    expect(run).toHaveBeenCalledWith(markReadyArgv(env.ref.forge, env.info.url), { cwd: env.repoRoot });
+  });
+
+  // US-006: GitHub lets a contributor resolve a review conversation without write access, so the
+  // resolved flag alone lifts nothing — the resolver has to be the bot or a writer.
+  test("US-006 AC-11 a non-writer's resolution still holds the blocking finding", async () => {
+    settledSpy.mockRestore();
+    spyOn(_fixReportDeps, "listReviewThreads").mockResolvedValue([resolvedFindingThread("mallory")]);
+    spyOn(_rulingsDeps, "hasWriteAccess").mockResolvedValue(false);
+    const env = reconciledEnv(conversationOnly);
+    const run = spyOn(env.forge, "run");
+    expect(await readyStep(env, readyPass)).toEqual({
+      patch: {
+        markedReady: false,
+        readyHeld: "1 open critical/important finding(s) in the bot review of abc1234: f-9",
+      },
+      exit: "report",
+    });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  // The same fixture with the bot's own login as resolver: the resolver, not the resolved flag, is what
+  // decides, so the hold above is the resolver check's answer rather than the fixture's.
+  test("US-006 the bot's own resolution of the finding readies the PR", async () => {
+    settledSpy.mockRestore();
+    spyOn(_fixReportDeps, "listReviewThreads").mockResolvedValue([resolvedFindingThread("bot")]);
+    spyOn(_rulingsDeps, "hasWriteAccess").mockResolvedValue(false);
     const env = reconciledEnv(conversationOnly);
     const run = spyOn(env.forge, "run").mockResolvedValue({ exitCode: 0, stdout: "", stderr: "" });
     expect(await readyStep(env, readyPass)).toEqual({ patch: { markedReady: true }, exit: "report" });
