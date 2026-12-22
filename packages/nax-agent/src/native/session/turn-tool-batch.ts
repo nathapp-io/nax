@@ -171,6 +171,11 @@ export async function runToolBatch(args: ToolBatchArgs): Promise<ToolBatchResult
           maxInteractions,
           roundTrips,
           interactionHandler: opts.interactionHandler,
+          // US-001: a plain `signal: deps.signal` property — a conditional
+          // spread would grow this function's complexity, and it sits at its
+          // `check:complexity` baseline. The ask branch reads `undefined` as
+          // "no signal in scope" and leaves the request shape untouched.
+          signal: deps.signal,
         });
         if (outcome.exchange !== undefined) {
           interactions.push(outcome.exchange);
