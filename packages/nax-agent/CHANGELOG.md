@@ -6,7 +6,22 @@ release may change the public API.
 
 ## [0.96.16] - 2026-12-22
 
-- No changes in this package. Released in lockstep with the other nax packages.
+### Changed
+
+- The MCP lock is now version 2: it also pins each tool's description and each server's
+  instructions. A version-1 lock fails closed until it is refreshed with `nax mcp lock` (#3206).
+
+### Fixed
+
+- `htmlToText` runs in linear time on hostile pages (unterminated tags, unclosed `<title>` and
+  `<pre>`, long attributes), which were quadratic (#3206).
+- A url MCP connection whose session is lost (HTTP 404) is reconnected (#3206).
+- Tool policy hardening (#3205): a remembered approval covers only its exact plain-word command;
+  a tool outside an operation's advertised set is refused; a redirected scratchpad directory is
+  refused; gated Bash tracks `builtin cd`, `command cd`, `pushd` and keyword-prefixed `cd`;
+  install commands containment-check `..`, specifier schemes and flag-attached values; `-i` and
+  `-g` are refused only in package-manager commands; a `.nax/` symlink to a glob-named path no
+  longer disables the sandbox.
 
 ## [0.96.15] - 2026-12-21
 

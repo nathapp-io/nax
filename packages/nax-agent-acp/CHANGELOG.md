@@ -5,7 +5,10 @@ step with `@nathapp/nax-agent`.
 
 ## [0.96.16] - 2026-12-22
 
-- No changes in this package. Released in lockstep with the other nax packages.
+### Fixed
+
+- The ACP permission broker re-asks a command that differs from the remembered one (#3205).
+- The ACP backend writes policy files only into a directory the current user owns (#3206).
 
 ## [0.96.15] - 2026-12-21
 
