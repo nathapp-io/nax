@@ -17,8 +17,10 @@
 import { randomUUID } from "node:crypto";
 import { chmod, link, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import lockfile from "proper-lockfile";
 import type { CredentialStore, ProviderId, StoredCredential } from "../types.ts";
+import { CredentialStoreError } from "./errors.ts";
 
 /** Owner-only, on both the file and the directory holding it. */
 const FILE_MODE = 0o600;
@@ -87,16 +89,23 @@ async function readShape(path: string): Promise<FileShape> {
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw new Error(`The credential file at ${path} could not be parsed. Refusing to overwrite it.`);
+    throw new CredentialStoreError(
+      "unreadable",
+      `The credential file at ${path} could not be parsed. Refusing to overwrite it.`,
+    );
   }
 
   if (!isRecord(parsed) || !isRecord(parsed.credentials)) {
-    throw new Error(
+    throw new CredentialStoreError(
+      "unreadable",
       `The credential file at ${path} could not be parsed as a credential store. Refusing to overwrite it.`,
     );
   }
   if (parsed.version !== 1) {
-    throw new Error(`The credential file at ${path} is not a version 1 credential store. Refusing to overwrite it.`);
+    throw new CredentialStoreError(
+      "unreadable",
+      `The credential file at ${path} is not a version 1 credential store. Refusing to overwrite it.`,
+    );
   }
   // The entries themselves are not validated: a store that cannot read back one
   // provider's credential is a different failure, and this gate is about the
@@ -108,8 +117,40 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/**
+ * One provider's entry, and only its own: an absent provider is absent.
+ *
+ * ProviderId is an unrestricted string and a credential map parsed from JSON
+ * inherits Object.prototype, so a bare `credentials[id]` answers "constructor",
+ * "toString" or "__proto__" with an inherited member instead. That is not a
+ * credential: `fn` would be handed a function, `structuredClone` would throw
+ * DataCloneError on it, and the provider could never be stored — or, in the
+ * lost-lock comparison, an inherited function would look like another writer's
+ * change. Every lookup of a provider's entry goes through here.
+ */
+function readCredential(
+  credentials: Readonly<Record<string, StoredCredential>>,
+  providerId: ProviderId,
+): StoredCredential | undefined {
+  return Object.hasOwn(credentials, providerId) ? credentials[providerId] : undefined;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** How a staged write may publish, and when it must not. */
+interface StageOptions {
+  /** Publish by link, never replacing a file that already exists. */
+  readonly createOnly?: boolean;
+  /**
+   * Whether the caller's lock has been reported lost. Staging takes two awaits
+   * and the lock can be reported lost during either, leaving another writer
+   * free to take it and save credentials this write has not read; so ownership
+   * is asked again immediately before the snapshot is published, not once when
+   * the write starts.
+   */
+  readonly isLockLost?: () => boolean;
 }
 
 /**
@@ -117,15 +158,19 @@ function sleep(ms: number): Promise<void> {
  * atomic within a filesystem, so a reader never observes a half-written file
  * and a crash mid-write leaves the previous credentials intact. That is what
  * lets read() skip the lock entirely.
+ *
+ * Answers false when `isLockLost` reported a loss at the publish point and the
+ * write was abandoned: the snapshot is then not renamed over whatever another
+ * writer has saved since, and the temporary file is removed by the `finally`.
  */
-async function writeShape(path: string, shape: FileShape, createOnly = false): Promise<void> {
+async function writeShape(path: string, shape: FileShape, options: StageOptions = {}): Promise<boolean> {
   const temp = join(dirname(path), `.${process.pid}-${randomUUID()}.tmp`);
   try {
     await writeFile(temp, `${JSON.stringify(shape, null, 2)}\n`, { encoding: "utf8", mode: FILE_MODE, flag: "wx" });
     // writeFile's mode applies only when it creates the file, and rename
     // preserves the source's mode, so set it explicitly.
     await chmod(temp, FILE_MODE);
-    if (createOnly) {
+    if (options.createOnly === true) {
       // Publish complete JSON without replacing a concurrent initializer or
       // writer. Opening the destination with wx would expose partial JSON.
       try {
@@ -133,9 +178,11 @@ async function writeShape(path: string, shape: FileShape, createOnly = false): P
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       }
-    } else {
-      await rename(temp, path);
+      return true;
     }
+    if (options.isLockLost?.() === true) return false;
+    await rename(temp, path);
+    return true;
   } finally {
     await unlink(temp).catch(() => {});
   }
@@ -151,6 +198,38 @@ function releaseQuietly(release: () => Promise<void>): void {
   release().catch(() => {});
 }
 
+/**
+ * A copy of one provider's entry, taken before the callback runs. The callback
+ * receives the live entry and may change it in place, so comparing against the
+ * entry it was handed would mistake its own mutation for another writer's.
+ */
+function copyCredential(credential: StoredCredential | undefined): StoredCredential | undefined {
+  return credential === undefined ? undefined : structuredClone(credential);
+}
+
+/** Replaces one provider's entry, or removes it when `next` is undefined. */
+function withCredential(shape: FileShape, providerId: ProviderId, next: StoredCredential | undefined): FileShape {
+  const credentials =
+    next === undefined
+      ? Object.fromEntries(Object.entries(shape.credentials).filter(([id]) => id !== providerId))
+      : { ...shape.credentials, [providerId]: next };
+  return { ...shape, credentials };
+}
+
+/** The file and provider, never a credential value. */
+function lockLostError(path: string, providerId: ProviderId): CredentialStoreError {
+  return new CredentialStoreError(
+    "lock-lost",
+    `The lock for the credential file at ${path} was lost before ${providerId} could be written.`,
+  );
+}
+
+/** A lock this store holds, and whether proper-lockfile has reported it lost. */
+interface HeldLock {
+  readonly release: () => Promise<void>;
+  readonly isLost: () => boolean;
+}
+
 export function createFileCredentialStore(options: FileCredentialStoreOptions): CredentialStore {
   const { path } = options;
   const lockTimeoutMs = options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
@@ -158,12 +237,14 @@ export function createFileCredentialStore(options: FileCredentialStoreOptions): 
   /** proper-lockfile locks an existing path, so the file must be there first. */
   async function ensureFile(): Promise<void> {
     await mkdir(dirname(path), { recursive: true, mode: DIR_MODE });
-    await writeShape(path, EMPTY, true);
+    // No lock is held here, so there is no ownership to lose; link-based
+    // creation keeps a concurrent initializer's file anyway.
+    await writeShape(path, EMPTY, { createOnly: true });
   }
 
   /** What one bounded lock() call came to. */
   type Attempt =
-    | { readonly kind: "acquired"; readonly release: () => Promise<void> }
+    | { readonly kind: "acquired"; readonly lock: HeldLock }
     | { readonly kind: "held"; readonly error: unknown }
     | { readonly kind: "deadline" };
 
@@ -181,7 +262,17 @@ export function createFileCredentialStore(options: FileCredentialStoreOptions): 
    * is swallowed for the same reason: the caller has already been answered.
    */
   function attemptLock(remainingMs: number): Promise<Attempt> {
-    const pending = lockfile.lock(path, { realpath: false, stale: STALE_MS, retries: 0 });
+    let lost = false;
+    const pending = lockfile.lock(path, {
+      realpath: false,
+      stale: STALE_MS,
+      retries: 0,
+      // proper-lockfile's default throws here, which kills the process. Record
+      // the loss instead: modify decides whether it can still reconcile.
+      onCompromised: () => {
+        lost = true;
+      },
+    });
     return new Promise<Attempt>((resolve) => {
       const timer = setTimeout(() => {
         pending.then(releaseQuietly, () => {});
@@ -191,7 +282,7 @@ export function createFileCredentialStore(options: FileCredentialStoreOptions): 
       pending.then(
         (release) => {
           clearTimeout(timer);
-          resolve({ kind: "acquired", release });
+          resolve({ kind: "acquired", lock: { release, isLost: () => lost } });
         },
         (error: unknown) => {
           clearTimeout(timer);
@@ -213,7 +304,7 @@ export function createFileCredentialStore(options: FileCredentialStoreOptions): 
    * attempt succeeds — the last one because lock() can answer just past the
    * deadline on a busy event loop that delayed the timer.
    */
-  async function acquire(): Promise<() => Promise<void>> {
+  async function acquire(): Promise<HeldLock> {
     const deadline = Date.now() + lockTimeoutMs;
     let backoff = ACQUIRE_BACKOFF_START_MS;
     let lastError: unknown;
@@ -231,8 +322,8 @@ export function createFileCredentialStore(options: FileCredentialStoreOptions): 
         // file locked for everyone else. The release is not awaited for the
         // same reason the abandoned attempt's is not: it is cleanup, and the
         // caller's answer is already overdue.
-        if (Date.now() < deadline) return attempt.release;
-        releaseQuietly(attempt.release);
+        if (Date.now() < deadline) return attempt.lock;
+        releaseQuietly(attempt.lock.release);
         throw lockTimeout(lastError);
       }
 
@@ -245,19 +336,71 @@ export function createFileCredentialStore(options: FileCredentialStoreOptions): 
     }
   }
 
-  function lockTimeout(cause: unknown): Error {
-    return new Error(`Timed out waiting for the credential file lock at ${path}. Another process is holding it.`, {
-      cause,
-    });
+  function lockTimeout(cause: unknown): CredentialStoreError {
+    return new CredentialStoreError(
+      "lock-timeout",
+      `Timed out waiting for the credential file lock at ${path}. Another process is holding it.`,
+      { cause },
+    );
   }
 
-  async function withLock<T>(fn: () => Promise<T>): Promise<T> {
-    await ensureFile();
-    const release = await acquire();
+  /**
+   * Releases a held lock, skipping the call entirely once proper-lockfile has
+   * reported the lock lost: the lock is no longer ours, and releasing it could
+   * delete the lock another process has since taken. A release that still
+   * answers `ERELEASED` or `ECOMPROMISED` is ignored for the same reason; any
+   * other failure is the caller's business.
+   */
+  async function releaseLock(lock: HeldLock): Promise<void> {
+    if (lock.isLost()) return;
     try {
-      return await fn();
+      await lock.release();
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ERELEASED" || code === "ECOMPROMISED") return;
+      throw error;
+    }
+  }
+
+  async function withLock<T>(fn: (lock: HeldLock) => Promise<T>): Promise<T> {
+    await ensureFile();
+    const lock = await acquire();
+    try {
+      return await fn(lock);
     } finally {
-      await release();
+      await releaseLock(lock);
+    }
+  }
+
+  /**
+   * The second half of a lost-lock modify. The first lock was lost while the
+   * callback ran, so this takes a fresh one, re-reads the file and only writes
+   * if the provider's entry is still what the callback was given: entries for
+   * other providers written meanwhile are kept. If this provider's entry also
+   * changed, writing would discard another writer's value, so it refuses.
+   */
+  async function writeAfterLostLock(
+    providerId: ProviderId,
+    original: StoredCredential | undefined,
+    next: StoredCredential | undefined,
+  ): Promise<StoredCredential | undefined> {
+    const lock = await acquire();
+    try {
+      const latest = await readShape(path);
+      if (!isDeepStrictEqual(readCredential(latest.credentials, providerId), original)) {
+        throw lockLostError(path, providerId);
+      }
+      if (lock.isLost()) throw lockLostError(path, providerId);
+      const published = await writeShape(path, withCredential(latest, providerId, next), {
+        isLockLost: () => lock.isLost(),
+      });
+      // The second lock went while this snapshot was staged: the file may
+      // already hold another writer's credentials, so the abandoned write is
+      // reported as the loss it is rather than reconciled a third time.
+      if (!published) throw lockLostError(path, providerId);
+      return next;
+    } finally {
+      await releaseLock(lock);
     }
   }
 
@@ -266,22 +409,32 @@ export function createFileCredentialStore(options: FileCredentialStoreOptions): 
     // write is either wholly visible or not visible at all. Taking the lock
     // here would make every read create the file and contend with refreshes.
     async read(providerId: ProviderId): Promise<StoredCredential | undefined> {
-      return (await readShape(path)).credentials[providerId];
+      return readCredential((await readShape(path)).credentials, providerId);
     },
 
     async modify(
       providerId: ProviderId,
       fn: (current: StoredCredential | undefined) => Promise<StoredCredential | undefined>,
     ): Promise<StoredCredential | undefined> {
-      return withLock(async () => {
+      return withLock(async (lock) => {
         const shape = await readShape(path);
-        const next = await fn(shape.credentials[providerId]);
-        const credentials =
-          next === undefined
-            ? Object.fromEntries(Object.entries(shape.credentials).filter(([id]) => id !== providerId))
-            : { ...shape.credentials, [providerId]: next };
-        await writeShape(path, { ...shape, credentials });
-        return next;
+        // Copied before fn so an in-place change by fn is not mistaken for
+        // another writer's change if the lock turns out to have been lost.
+        const current = readCredential(shape.credentials, providerId);
+        const original = copyCredential(current);
+        const next = await fn(current);
+        if (!lock.isLost()) {
+          const published = await writeShape(path, withCredential(shape, providerId, next), {
+            isLockLost: () => lock.isLost(),
+          });
+          // Abandoned: the lock went while the snapshot was staged, so the
+          // write neither happened nor may be reported as having happened.
+          if (published) return next;
+        }
+        // A lost lock with nothing to save needs no second acquisition. `fn`
+        // is never called again: it may have spent a single-use refresh token.
+        if (isDeepStrictEqual(next, original)) return next;
+        return writeAfterLostLock(providerId, original, next);
       });
     },
 

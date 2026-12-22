@@ -14,6 +14,8 @@ import type {
   Provider as PiProvider,
 } from "@earendil-works/pi-ai";
 import { defaultProviderAuthContext } from "@earendil-works/pi-ai";
+import { CredentialStoreError } from "../credentials/errors.ts";
+import { AuthResolutionError } from "../protocols/errors.ts";
 import type { CredentialStore, ModelRef, ProviderId, StoredCredential } from "../types.ts";
 import { AuthMethodUnavailableError, LoginFailedError } from "./login-errors.ts";
 import type { LoginEvent, LoginInteraction, LoginPrompt } from "./login-types.ts";
@@ -104,7 +106,15 @@ export function toPiCredentialStore(store: CredentialStore): PiCredentialStore {
 export function createPiAuthResolver(models: MutableModels): AuthResolver {
   return {
     async resolve(ref: ModelRef): Promise<ResolvedAuth> {
-      const result = await models.getAuth(ref.provider);
+      let result: Awaited<ReturnType<MutableModels["getAuth"]>>;
+      try {
+        result = await models.getAuth(ref.provider);
+      } catch (error) {
+        // Clear login failures become terminal auth; every other failure keeps
+        // its original shape (and so stays a retryable transport fault).
+        if (isLoginFailure(error)) throw new AuthResolutionError(ref.provider, error);
+        throw error;
+      }
       const auth = result?.auth;
       if (auth === undefined) return {};
       return {
@@ -119,6 +129,43 @@ export function createPiAuthResolver(models: MutableModels): AuthResolver {
       };
     },
   };
+}
+
+/** pi-ai's refresh refusal text: `... token refresh failed (<status>) ...`. */
+const REFRESH_FAILURE_PATTERN = /token refresh failed \((\d{3})\)/i;
+
+function causeOf(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || !("cause" in value)) return undefined;
+  return (value as { readonly cause?: unknown }).cause;
+}
+
+/**
+ * Whether an error thrown by pi-ai's getAuth is a changeable login failure.
+ *
+ * Walks the cause chain (stopping on a cycle). The first CredentialStoreError
+ * decides: an unreadable store is a login failure, while lock-timeout and
+ * lock-lost are transient races that must stay retryable. Only with none in
+ * the chain does a provider refresh refusal count: a 4xx other than 408 or 429
+ * means the provider rejected the refresh itself, whereas 408, 429 and 5xx (or
+ * a network error, which carries no status) are worth retrying. Anything else
+ * is not a login failure.
+ */
+function isLoginFailure(error: unknown): boolean {
+  const chain: unknown[] = [];
+  const seen = new Set<unknown>();
+  for (let current = error; current !== undefined && !seen.has(current); current = causeOf(current)) {
+    seen.add(current);
+    chain.push(current);
+  }
+
+  const storeError = chain.find((entry): entry is CredentialStoreError => entry instanceof CredentialStoreError);
+  if (storeError !== undefined) return storeError.code === "unreadable";
+
+  return chain.some((entry) => {
+    if (!(entry instanceof Error)) return false;
+    const status = Number(REFRESH_FAILURE_PATTERN.exec(entry.message)?.[1]);
+    return status >= 400 && status < 500 && status !== 408 && status !== 429;
+  });
 }
 
 export interface LoginRunner {

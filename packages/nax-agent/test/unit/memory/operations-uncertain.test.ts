@@ -39,6 +39,7 @@ import {
   saveMemoryNote,
   syncMemory,
 } from "@nathapp/nax-agent";
+import { _memoryStoreDeps } from "#src/memory/store";
 import {
   assertDefined,
   type FakeClock,
@@ -48,6 +49,7 @@ import {
   makeLogger,
   makeMemoryProvider,
   waitForCondition,
+  withDepsRestore,
   withTempDir,
 } from "#test/helpers/index";
 
@@ -192,6 +194,8 @@ function syncWith(h: Harness, provider: MemoryProviderMock): ReturnType<typeof s
 }
 
 describe("saveMemoryNote when the provider may have committed the write", () => {
+  withDepsRestore(_memoryStoreDeps);
+
   test("AC-5: a timed-out non-replayable save reports unknown delivery and holds its entry", async () => {
     await withTempDir(async (dir) => {
       const h = harness(dir, { replay: NON_REPLAYABLE_SAVES, push: "hang" });
@@ -305,6 +309,28 @@ describe("saveMemoryNote when the provider may have committed the write", () => 
       // Nothing can arrive after the deadline, so the write is definitely unsent, not unknown.
       expect(result).toMatchObject({ delivered: false, pending: { clientId: stored.id, delivery: "queued" } });
       expect(await soleEntry(h)).toMatchObject({ clientId: stored.id, state: "queued" });
+    });
+  });
+
+  test("AC-6: a save whose entry cannot be opened when it is marked rejects instead of reporting unknown delivery", async () => {
+    await withTempDir(async (dir) => {
+      const h = harness(dir, { replay: NON_REPLAYABLE_SAVES, push: new Error("connection reset by peer") });
+      const realOpen = _memoryStoreDeps.open;
+      const denied = Object.assign(new Error("permission denied"), { code: "EACCES" });
+      _memoryStoreDeps.open = async (target, flags) => {
+        if (target.startsWith(h.store.paths.outboxDir) && target.endsWith(".json")) throw denied;
+        return realOpen(target, flags);
+      };
+
+      const error = await h.save().then(
+        () => null,
+        (reason: unknown) => reason,
+      );
+
+      // The hold could not be persisted, so the write is still `queued` on disk: answering
+      // `delivery: "unknown"` would claim a hold the outbox does not carry.
+      expect(error).toBe(denied);
+      expect(h.provider.push).toHaveBeenCalledTimes(1);
     });
   });
 });

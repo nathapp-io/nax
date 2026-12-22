@@ -267,19 +267,32 @@ type AwaitsOutcome =
  * with it. `nax memory requeue` runs in another process: the entry it puts back in the queue is
  * one the view still lists as refused, and refusing this one along with a refusal that no longer
  * stands would leave its note retired with no replacement.
+ *
+ * A re-read that fails — an entry file that cannot be read, the awaited one or the waiter's own —
+ * is waited for rather than refused: its fate is unknown, so the write is neither pushed nor
+ * refused, and the drain carries on with the entries behind it.
  */
 async function awaitsOutcome(run: DrainRun, entry: MemoryOutboxEntry): Promise<AwaitsOutcome> {
   const awaitedId = entry.awaits;
   if (awaitedId === undefined || run.delivered.has(awaitedId)) return { kind: "free" };
-  const seen = run.outbox.held(awaitedId);
-  const awaited = seen === undefined || seen.state === "rejected" ? await run.outbox.refresh(awaitedId) : seen;
-  if (awaited === undefined) {
-    // Delivery and discard both remove the dependency. Only delivery leaves its waiter queued.
-    const current = await run.outbox.refresh(entry.clientId);
-    return { kind: current?.state === "queued" && current.seq === entry.seq ? "free" : "waiting" };
+  try {
+    const seen = run.outbox.held(awaitedId);
+    const awaited = seen === undefined || seen.state === "rejected" ? await run.outbox.refresh(awaitedId) : seen;
+    if (awaited === undefined) {
+      // Delivery and discard both remove the dependency. Only delivery leaves its waiter queued.
+      const current = await run.outbox.refresh(entry.clientId);
+      return { kind: current?.state === "queued" && current.seq === entry.seq ? "free" : "waiting" };
+    }
+    if (awaited.state !== "rejected") return { kind: "waiting" };
+    return { kind: "refused", slug: awaited.slug };
+  } catch (error) {
+    warnQuietly(run.input.logger, "memory sync could not re-read an outbox entry", {
+      clientId: entry.clientId,
+      awaits: awaitedId,
+      error: errorMessage(error),
+    });
+    return { kind: "waiting" };
   }
-  if (awaited.state !== "rejected") return { kind: "waiting" };
-  return { kind: "refused", slug: awaited.slug };
 }
 
 /**

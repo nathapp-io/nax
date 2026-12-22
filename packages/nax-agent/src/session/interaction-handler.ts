@@ -16,6 +16,13 @@ export type AdapterInteraction =
       prompt?: string;
       /** US-002: present when the ask carries structured choice questions. */
       questions?: readonly ChoiceQuestion[];
+      /**
+       * US-001: the turn's abort signal, present only when the turn has one.
+       * The handler forwards it to the ask port so the pending ask settles
+       * cancelled with the turn rather than waiting on a person who will not
+       * answer. Absent keeps the pre-feature request shape exactly.
+       */
+      signal?: AbortSignal;
     }
   // Coding tools get their own kind rather than riding "context-tool": that
   // channel is the context engine's pull-tool vocabulary, with PullToolBudget
@@ -34,8 +41,9 @@ export type AdapterInteraction =
        * The turn's single abort signal (US-002). Native only, sent on every
        * coding-tool request; the handler forwards it into the tool's
        * `ToolCallContext` so an in-flight Bash/Exec can SIGKILL its process
-       * group when the turn is cancelled. Absent on the other kinds, which
-       * never run a tool.
+       * group when the turn is cancelled. Absent when no signal is in scope
+       * (the no-signal regression shape). The question kind carries the same
+       * signal since US-001; `context-tool` never does, since it runs no tool.
        */
       signal?: AbortSignal;
       /**

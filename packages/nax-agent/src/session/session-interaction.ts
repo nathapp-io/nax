@@ -11,6 +11,7 @@
  */
 import { getLogger } from "#src/infra/index";
 import { NaxError } from "#src/infra/nax-error";
+import { raceAbort } from "#src/internal/race-abort";
 import { capStrings, redactSecrets } from "#src/internal/redact";
 import { askDenyReason } from "#src/tools/ask-request";
 import type { CodingTool } from "#src/tools/registry";
@@ -281,29 +282,10 @@ export function abandonedToolMessage(name: string, signal: AbortSignal): string 
 }
 
 /**
- * Settle with `work`, or with `onAbort()` the moment `signal` aborts. The tool
- * batch awaits interaction handlers with no abort race of its own, so a tool
- * that ignores its signal would otherwise hang the turn (and `close()`, which
- * awaits the turn). The abandoned work's late settlement is ignored.
- */
-async function raceAbort<T>(work: Promise<T>, signal: AbortSignal, onAbort: () => T): Promise<T> {
-  let listener = (): void => {};
-  const aborted = new Promise<T>((resolve) => {
-    listener = () => resolve(onAbort());
-    signal.addEventListener("abort", listener, { once: true });
-  });
-  try {
-    return await Promise.race([work, aborted]);
-  } finally {
-    signal.removeEventListener("abort", listener);
-  }
-}
-
-/**
  * Runs the tool, but answers at once when the turn aborts: the batch awaits
  * this handler with no abort race of its own, so a run that ignores its signal
- * would otherwise hang the turn. See `raceAbort`. The run is held by
- * `admitted` first, so US-001's close can wait for it.
+ * would otherwise hang the turn. See `#src/internal/race-abort`. The run is
+ * held by `admitted` first, so US-001's close can wait for it.
  */
 async function invoke(
   tool: EmbedderTool,
@@ -475,17 +457,30 @@ async function runCodingTool(
  * a form does; `text` already carries the rendered options, so every other
  * consumer (koda, the ACP server, the run-time ACP port, Telegram) keeps
  * today's `askQuestion(text)` and loses nothing.
+ *
+ * US-001: a request carrying the turn's signal forwards it to the port as the
+ * last argument, so the underlying pending ask settles cancelled with the turn.
+ * Without a signal the call is made with its old arity — no options argument
+ * at all, not even `undefined`.
  */
 async function answerQuestion(
   deps: SessionInteractionDeps,
   request: Extract<AdapterInteraction, { kind: "question" }>,
 ): Promise<AdapterInteractionResponse | null> {
+  const signal = request.signal;
   const askChoices = deps.asks.askChoices?.bind(deps.asks);
   if (request.questions !== undefined && askChoices !== undefined) {
-    const result = await askChoices(request.prompt ?? request.text, request.questions);
+    const prompt = request.prompt ?? request.text;
+    const result =
+      signal === undefined
+        ? await askChoices(prompt, request.questions)
+        : await askChoices(prompt, request.questions, { signal });
     return result === null ? null : { answer: result.text };
   }
-  const answer = await deps.asks.askQuestion(request.text);
+  const answer =
+    signal === undefined
+      ? await deps.asks.askQuestion(request.text)
+      : await deps.asks.askQuestion(request.text, { signal });
   return answer === null ? null : { answer };
 }
 

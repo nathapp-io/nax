@@ -150,11 +150,13 @@ describe("drainOutbox: a retirement waiting on a discarded replacement", () => {
         return open(path, flags);
       };
       try {
-        await expect(memoryDrainDrain(h)).rejects.toThrow();
+        // The re-read cannot answer, so the waiter is neither pushed nor refused: it waits.
+        expect(await memoryDrainDrain(h)).toMatchObject({ pushed: 0 });
         expect(memoryDrainPushed(h)).toEqual([]);
       } finally {
         _memoryStoreDeps.open = open;
       }
+      expect(await h.outbox.held(DRAIN_FORGET_ID)).toMatchObject({ state: "queued" });
     });
   });
 

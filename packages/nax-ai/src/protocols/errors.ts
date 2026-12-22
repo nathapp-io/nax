@@ -6,6 +6,7 @@
  * different source and should not carry a second copy of this table.
  */
 
+import type { ProviderId } from "../types.ts";
 import type { ProtocolError, ProtocolErrorKind } from "./types.ts";
 
 export function classifyHttpError(status: number | undefined): ProtocolErrorKind {
@@ -276,6 +277,25 @@ export class ProtocolSetupError extends Error {
 }
 
 /**
+ * A credential that cannot be used as stored: the provider refused a refresh,
+ * or the credential file could not be read as a store. A login failure is
+ * terminal -- the consumer re-authenticates, which retrying cannot replace.
+ *
+ * The provider id stays internal to the package (it is not re-exported from
+ * the entry point); the message and cause are the getAuth error's own, so the
+ * operator sees what actually went wrong.
+ */
+export class AuthResolutionError extends Error {
+  readonly providerId: ProviderId;
+
+  constructor(providerId: ProviderId, cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "AuthResolutionError";
+    this.providerId = providerId;
+  }
+}
+
+/**
  * Normalises an arbitrary thrown value into a `ProtocolError`.
  *
  * A throw carrying an HTTP status is classified from it, exactly as an error
@@ -294,6 +314,9 @@ export class ProtocolSetupError extends Error {
  */
 export function classifyThrown(cause: unknown): ProtocolError {
   const message = cause instanceof Error ? cause.message : String(cause);
+  // A login failure is terminal: retrying cannot turn a refused refresh or an
+  // unreadable credential file into a usable credential.
+  if (cause instanceof AuthResolutionError) return { kind: "auth", message, cause };
   if (cause instanceof ProtocolSetupError) return { kind: "bad-request", message, cause };
   const status = thrownStatus(cause) ?? statusFromSdkMessage(message);
   if (status === undefined) return { kind: "transport", message, cause };
