@@ -50,8 +50,63 @@ function gitPaths(input: Record<string, unknown>): string[] {
 /** Characters that make a word a glob, a variable or a bracket expression — never a path. */
 const NON_PATH_CHARS = ["$", "*", "?", "["] as const;
 
-/** `git diff` flags that list files without their content. */
-const CONTENTLESS_DIFF_FLAGS = ["--name-only", "--name-status", "--stat"] as const;
+/**
+ * `git diff` options that still print file content. A segment credits its pathspec only when every
+ * option word before the standalone `--` is one of these — an option that prints counts, names or
+ * nothing (`--numstat`, `--name-only`, `--output=f`) has to fall outside the list to lose its
+ * credit, so an unknown flag fails closed.
+ */
+const CONTENT_DIFF_FLAGS = [
+  "--cached",
+  "--staged",
+  "--patch",
+  "-p",
+  "-u",
+  "--no-color",
+  "--color",
+  "--no-ext-diff",
+  "--ignore-all-space",
+  "-w",
+  "--ignore-space-change",
+  "-b",
+  "--ignore-blank-lines",
+  "--no-renames",
+  "--find-renames",
+  "-M",
+  "--minimal",
+  "--patience",
+  "--histogram",
+  "--word-diff",
+  "--full-index",
+  "--no-prefix",
+  "-R",
+  "--text",
+  "-a",
+  "--function-context",
+  "-W",
+  "--merge-base",
+] as const;
+
+/**
+ * The same options spelled with a value attached: `--color=always`, `--unified=3`, `-U10`,
+ * `--find-renames=50%`, `-M90`, `--diff-algorithm=histogram`, `--word-diff=plain`. Matched by shape
+ * so a bare option (`--color`, `--word-diff`) is covered by the exact list and a value form is
+ * covered here.
+ */
+const CONTENT_DIFF_FLAG_SHAPES = [
+  /^--color=[a-z-]+$/,
+  /^--unified=\d+$/,
+  /^-U\d+$/,
+  /^--find-renames=\d+%?$/,
+  /^-M\d+%?$/,
+  /^--diff-algorithm=[a-z-]+$/,
+  /^--word-diff=[a-z-]+$/,
+] as const;
+
+/** One option word: an allow-listed flag, bare or with its value attached. */
+function isContentDiffFlag(word: string): boolean {
+  return CONTENT_DIFF_FLAGS.some((flag) => flag === word) || CONTENT_DIFF_FLAG_SHAPES.some((re) => re.test(word));
+}
 
 /** A word with its wrapping quotes removed, or `undefined` when its quotes never close. */
 function unquote(word: string): string | undefined {
@@ -89,18 +144,75 @@ function isDiffCommand(parts: readonly string[]): boolean {
   return parts[0] === "rtk" && parts[1] === "git" && parts[2] === "diff";
 }
 
-/** `--name-only` / `--name-status` / `--stat` show no content, so the call credits nothing. */
-function hasContentlessFlag(parts: readonly string[]): boolean {
-  return parts.some((part) => CONTENTLESS_DIFF_FLAGS.some((flag) => part === flag || part.startsWith(`${flag}=`)));
+/** A redirect operator: `>`, `&>`, or a file descriptor (`1>`, `2>`) followed by `>`. */
+const REDIRECT_OPERATOR = /^(?:&>|\d+>|>)/;
+
+/** A word that sends stdout away from the model: `>`, `>>`, `>file`, `1>file`, `&>file`. */
+const STDOUT_REDIRECT = /^(?:>|1>|&>)/;
+
+/** A redirect word is never a path, whatever it redirects. */
+function isRedirectWord(word: string): boolean {
+  return REDIRECT_OPERATOR.test(word);
 }
 
-/** The words after a standalone `--` that can name a file, joined to the current directory. */
+/** A redirect with no target glued on (`>`, `>>`, `2>`, `1>`, `&>`) — its target is the next word. */
+function isBareRedirect(word: string): boolean {
+  const rest = word.replace(REDIRECT_OPERATOR, "");
+  return rest === "" || /^>+$/.test(rest);
+}
+
+/**
+ * The segment's words with every redirect and its target removed: a redirect word is never a path,
+ * and a bare one's next word is its target rather than a pathspec.
+ */
+function nonRedirectWords(parts: readonly string[]): string[] {
+  const out: string[] = [];
+  let skipTarget = false;
+  for (const word of parts) {
+    if (skipTarget) {
+      skipTarget = false;
+      continue;
+    }
+    if (isRedirectWord(word)) skipTarget = isBareRedirect(word);
+    else out.push(word);
+  }
+  return out;
+}
+
+/**
+ * Whether the segment's stdout went to a file instead of the model. A `2>` redirect only carries
+ * stderr, so it leaves the credit of the pathspec words alone.
+ */
+function discardsStdout(parts: readonly string[]): boolean {
+  return parts.some((word) => STDOUT_REDIRECT.test(word));
+}
+
+/**
+ * Every option word before the standalone `--` still prints file content. Words there that do not
+ * start with `-` are revisions, and a revision cannot rescue an unknown flag.
+ */
+function hasOnlyContentFlags(before: readonly string[]): boolean {
+  return before.filter((word) => word.startsWith("-")).every(isContentDiffFlag);
+}
+
+/** A word that can name a file: not an option, not a glob, a variable or a bracket expression. */
+function isPathWord(word: string): boolean {
+  return !word.startsWith("-") && !NON_PATH_CHARS.some((char) => word.includes(char));
+}
+
+/**
+ * The paths one `git diff` segment's words showed, joined to the current directory. Nothing when a
+ * redirect word sends stdout away, when there is no standalone `--`, or when an option before `--`
+ * falls outside `CONTENT_DIFF_FLAGS` — an unreadable option fails closed.
+ */
 function diffPaths(parts: readonly string[], dir: string): string[] {
-  const dash = parts.indexOf("--");
-  if (dash === -1 || hasContentlessFlag(parts)) return [];
-  return parts
+  if (discardsStdout(parts)) return [];
+  const kept = nonRedirectWords(parts);
+  const dash = kept.indexOf("--");
+  if (dash === -1 || !hasOnlyContentFlags(kept.slice(0, dash))) return [];
+  return kept
     .slice(dash + 1)
-    .filter((part) => !part.startsWith("-") && !NON_PATH_CHARS.some((char) => part.includes(char)))
+    .filter(isPathWord)
     .map((path) => joinDir(dir, path));
 }
 

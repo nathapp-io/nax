@@ -112,6 +112,112 @@ describe("toolReadPaths — Bash", () => {
   });
 });
 
+describe("toolReadPaths — Bash diff flags and redirects (US-004)", () => {
+  test("a numstat diff prints counts, not content, so it credits nothing (US-004 AC-1)", () => {
+    const bash = call("Bash", { command: "git diff --numstat -- src/a.ts" });
+    expect(toolReadPaths([bash], "/repo")).toEqual([]);
+  });
+
+  test.each([
+    "--shortstat",
+    "--summary",
+    "--raw",
+    "--dirstat",
+    "--check",
+    "-q",
+    "--quiet",
+    "-s",
+    "--no-patch",
+    "--output=out.txt",
+  ])("a %s diff prints no file content, so it credits nothing (US-004 AC-2)", (flag) => {
+    const bash = call("Bash", { command: `git diff ${flag} -- src/a.ts` });
+    expect(toolReadPaths([bash], "/repo")).toEqual([]);
+  });
+
+  test("an unknown flag fails closed — the credit cannot be established (US-004 AC-3)", () => {
+    const bash = call("Bash", { command: "git diff --frobnicate -- src/a.ts" });
+    expect(toolReadPaths([bash], "/repo")).toEqual([]);
+  });
+
+  test("an allow-listed flag still credits the pathspec (US-004 AC-4)", () => {
+    const bash = call("Bash", { command: "git diff --cached -- src/a.ts" });
+    expect(toolReadPaths([bash], "/repo")).toEqual(["src/a.ts"]);
+  });
+
+  test("a revision plus allow-listed flags with values still credits the pathspec (US-004 AC-5)", () => {
+    const bash = call("Bash", { command: "git diff -U10 --no-color --word-diff=plain main...HEAD -- src/a.ts" });
+    expect(toolReadPaths([bash], "/repo")).toEqual(["src/a.ts"]);
+  });
+
+  test.each([
+    "--staged",
+    "--patch",
+    "-p",
+    "-u",
+    "--color",
+    "--color=always",
+    "--no-ext-diff",
+    "--unified=3",
+    "-U10",
+    "--ignore-all-space",
+    "-w",
+    "--ignore-space-change",
+    "-b",
+    "--ignore-blank-lines",
+    "--no-renames",
+    "--find-renames",
+    "--find-renames=50%",
+    "-M",
+    "-M90",
+    "-M50%",
+    "--minimal",
+    "--patience",
+    "--histogram",
+    "--diff-algorithm=histogram",
+    "--word-diff",
+    "--word-diff=porcelain",
+    "--full-index",
+    "--no-prefix",
+    "-R",
+    "--text",
+    "-a",
+    "--function-context",
+    "-W",
+    "--merge-base",
+  ])("every CONTENT_DIFF_FLAGS entry keeps the credit: %s", (flag) => {
+    const bash = call("Bash", { command: `git diff ${flag} -- src/a.ts` });
+    expect(toolReadPaths([bash], "/repo")).toEqual(["src/a.ts"]);
+  });
+
+  test.each(["> /dev/null", ">/dev/null", ">> out.txt", "1>out.txt", "&>out.txt"])(
+    "a stdout redirect discards the diff, so '%s' credits nothing (US-004 AC-6)",
+    (redirect) => {
+      const bash = call("Bash", { command: `git diff -- src/a.ts ${redirect}` });
+      expect(toolReadPaths([bash], "/repo")).toEqual([]);
+    },
+  );
+
+  test("a stderr-only redirect is not a path and leaves the credit (US-004 AC-7)", () => {
+    const bash = call("Bash", { command: "git diff -- src/a.ts 2>/dev/null" });
+    expect(toolReadPaths([bash], "/repo")).toEqual(["src/a.ts"]);
+  });
+
+  test("a 2>&1 redirect is not a path and leaves the credit (US-004 AC-8)", () => {
+    const bash = call("Bash", { command: "git diff -- src/a.ts 2>&1" });
+    expect(toolReadPaths([bash], "/repo")).toEqual(["src/a.ts"]);
+  });
+
+  test("a bare 2> drops its target word too, so only the real pathspec is credited (US-004 AC-9)", () => {
+    const bash = call("Bash", { command: "git diff -- src/a.ts 2> src/b.ts" });
+    expect(toolReadPaths([bash], "/repo")).toEqual(["src/a.ts"]);
+  });
+
+  test("a contentless segment does not affect the segment after it (US-004 AC-10)", () => {
+    const bash = call("Bash", { command: "git diff --numstat -- src/a.ts; git diff -- src/b.ts" });
+    expect(toolReadPaths([bash], "/repo")).toEqual(["src/b.ts"]);
+  });
+});
+
 describe("toolReadPaths — dedupe and result size", () => {
   test("a path two calls both read is credited once (AC-13)", () => {
     const git = call("Git", { subcommand: "diff", paths: ["src/a.ts"] });
