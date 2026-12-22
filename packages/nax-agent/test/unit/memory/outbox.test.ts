@@ -518,14 +518,17 @@ describe("memory outbox", () => {
       const path = join(outDir, "00000002-bad.json");
       await writeFixture(path, stored({ seq: 2, clientId: "bad" }));
       const realOpen = _memoryStoreDeps.open;
+      const denied = Object.assign(new Error("permission denied"), { code: "EACCES" });
       _memoryStoreDeps.open = async (target, flags) => {
-        if (target === path) throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+        if (target === path) throw denied;
         return realOpen(target, flags);
       };
 
       expect((await outbox.list()).map((entry) => entry.clientId)).toHaveLength(1);
       expect(await outbox.listInvalid()).toEqual(["00000002-bad.json"]);
-      await expect(outbox.markRejected("bad", "note kind not available")).resolves.toBeUndefined();
+      // The mark cannot rewrite an entry it could not read, so it reports the failure instead of
+      // letting the caller believe the write was held.
+      expect(await caught(outbox.markRejected("bad", "note kind not available"))).toBe(denied);
       // The rewrite is not attempted on an entry it could not read: the file is left for a caller.
       expect(existsSync(path)).toBe(true);
     });

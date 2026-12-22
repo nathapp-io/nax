@@ -272,6 +272,21 @@ export function createMemoryOutbox(input: { readonly dir: string; readonly now?:
   async function readEntry(file: EntryFile): Promise<MemoryOutboxEntry | null> {
     return readEntryAt(join(dir, file.name));
   }
+  /**
+   * One entry file a mark must rewrite: read strictly, because a skipped mark would leave the
+   * write queued on disk while the caller reported it held. An I/O fault propagates, and
+   * content that is not an entry is `MEMORY_OUTBOX_INVALID` — the bytes are left as they are.
+   */
+  async function readEntryForRewrite(file: EntryFile): Promise<MemoryOutboxEntry> {
+    const entry = await readEntryStrict(join(dir, file.name));
+    if (entry === null) {
+      throw new NaxError("memory outbox entry cannot be read as an entry", "MEMORY_OUTBOX_INVALID", {
+        stage: ERROR_STAGE,
+        clientId: file.clientId,
+      });
+    }
+    return entry;
+  }
   /** The whole directory: readable entries in sequence order, plus the names that are not. */
   async function scan(): Promise<OutboxScan> {
     const entries: MemoryOutboxEntry[] = [];
@@ -426,16 +441,18 @@ export function createMemoryOutbox(input: { readonly dir: string; readonly now?:
   }
 
   /**
-   * Rewrite every readable entry file of `clientId` as `state` with `reason`.
+   * Rewrite every entry file of `clientId` as `state` with `reason`.
    *
-   * A file whose content is not an entry is left exactly as it is: `listInvalid` names it, and a
-   * rewrite would invent content for it.
+   * Each entry file is read strictly before it is rewritten: an entry that cannot be opened
+   * throws that I/O error, and content that is not an entry throws `MEMORY_OUTBOX_INVALID` and
+   * is left exactly as it is (`listInvalid` names it, and a rewrite would invent content for
+   * it). A mark that cannot be persisted must reach its caller — skipping the file would leave
+   * the write `queued` on disk while the caller reported it held. Only a client id the outbox
+   * holds no file for is a no-op.
    */
   async function markEntry(clientId: string, state: "rejected" | "uncertain", reason: string): Promise<void> {
     for (const file of await filesFor(clientId)) {
-      const entry = await readEntry(file);
-      // An entry that cannot be read cannot be rewritten either; it stays for listInvalid.
-      if (entry === null) continue;
+      const entry = await readEntryForRewrite(file);
       await writeFileAtomic(join(dir, file.name), `${JSON.stringify(undelivered(entry, state, reason))}\n`);
     }
   }
@@ -448,12 +465,18 @@ export function createMemoryOutbox(input: { readonly dir: string; readonly now?:
     await markEntry(clientId, "uncertain", reason);
   }
 
+  /**
+   * Count one bad response against an entry and keep its message.
+   *
+   * The entry file is read strictly, as a mark's is: an I/O fault propagates and content that is
+   * not an entry throws `MEMORY_OUTBOX_INVALID`, so a response is never counted against a file
+   * the outbox could not read as an entry. Only a client id the outbox holds no file for
+   * answers 0 — nothing was counted because there was nothing to count against.
+   */
   async function recordBadResponse(clientId: string, error: string): Promise<number> {
     let count = 0;
     for (const file of await filesFor(clientId)) {
-      const entry = await readEntry(file);
-      // An entry that cannot be read cannot be rewritten either; it stays for listInvalid.
-      if (entry === null) continue;
+      const entry = await readEntryForRewrite(file);
       count = (entry.badResponses ?? 0) + 1;
       const counted: MemoryOutboxEntry = { ...entry, badResponses: count, lastError: error };
       await writeFileAtomic(join(dir, file.name), `${JSON.stringify(counted)}\n`);

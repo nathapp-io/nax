@@ -85,13 +85,25 @@ export interface MemoryOutbox {
    * note. It keeps its key too, so no later write of the same note is dispatched on the guess
    * that this one failed; `nax memory requeue` puts it back in the queue once a human decides the
    * duplicate risk is acceptable, and `nax memory discard` drops it.
+   *
+   * The entry file is read strictly: an I/O failure propagates, and content that is not an entry
+   * throws `MEMORY_OUTBOX_INVALID` without rewriting the file. A mark that could not be persisted
+   * must reach the caller, because skipping the file would leave the write `queued` on disk while
+   * the caller reported it held. A client id the outbox holds no file for is a no-op.
    */
   markUncertain(clientId: string, reason: string): Promise<void>;
+  /**
+   * Mark an entry as refused for good, with the reason the provider gave. Read and rewritten
+   * like `markUncertain`: an unreadable entry file throws rather than being skipped, and a client
+   * id the outbox holds no file for is a no-op.
+   */
   markRejected(clientId: string, reason: string): Promise<void>;
   /**
    * Count one bad response against a queued entry and keep its message; answers the entry's new
-   * count, or 0 when the outbox holds no readable entry under that id. Delivery removes the
-   * entry, so a count never outlives a success.
+   * count, or 0 when the outbox holds no entry under that id. The entry file is read strictly —
+   * an I/O failure propagates and content that is not an entry throws `MEMORY_OUTBOX_INVALID` —
+   * so a response is never counted against a file the outbox could not read. Delivery removes
+   * the entry, so a count never outlives a success.
    */
   recordBadResponse(clientId: string, error: string): Promise<number>;
   /**
