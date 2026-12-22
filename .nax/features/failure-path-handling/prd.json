@@ -1,0 +1,368 @@
+{
+  "project": "nax-monorepo",
+  "feature": "failure-path-handling",
+  "branchName": "feat/failure-path-handling",
+  "createdAt": "2026-12-22T11:26:46.491Z",
+  "updatedAt": "2026-12-22T11:26:46.491Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Cancel a pending ask_human when the turn ends",
+      "description": "**Goal** — End a pending native ask_human wait when the turn is cancelled, including handlers that ignore cancellation.\n\n**Motivation** — When nobody answers, the turn deadline and the idle watchdog have nothing to abort.\n\n**Approach** — Cancelling a question (US-001):\n\n- A signal that is already aborted when `handleAskHumanCall` runs asks nobody.\n- An abort raised while `onInteraction` is being called, before it returns its promise, ends the wait too:\n  `raceAbort` only listens for a later abort, so `handleAskHumanCall` checks the signal itself after the call. The\n  handler's promise is always observed. However the wait ends, by value or by rejection, an aborted signal means the\n  cancelled result.\n- While the question is pending, an abort ends the wait at once. The call is answered with an error result,\n  `Not run: the turn was cancelled.`, the text the batch already uses for cancelled calls.\n- A cancelled question is not an exchange: it spends no budget and is not recorded.\n- When the handler itself answers `null` because the turn was aborted, the result is also the cancelled text, not the\n  \"No human operator\" text. With no abort, `null` keeps its current meaning.\n- An answer or a rejection that arrives after the abort is ignored.\n- The budget check stays first: a spent budget answers with the budget text whether or not the signal is aborted.\n\nPass `deps.signal` from `runToolBatch` to `runAskHumanCall` and `handleAskHumanCall`, and end the wait when it aborts,\nfollowing \"Cancelling a question\". Pass it as a plain `signal: deps.signal` argument: `runToolBatch` is at its\n`check:complexity` baseline (57) and must not grow. Put the signal on the question request, and forward it from `answerQuestion` to the\nask port. Move `raceAbort` to `src/internal/race-abort.ts` so both callers share it (M11).\n\n`raceAbort`: Target: moved unchanged to the new leaf `packages/nax-agent/src/internal/race-abort.ts` and exported from there, so\n`session-interaction.ts` and `turn-ask-human.ts` can both use it.\n\n`answerQuestion`: Target: passes `{ signal: request.signal }` as the last argument when the request carries a signal, and no options\nargument when it does not.\n\n**Scope** — In: native question cancellation, shared abort race extraction, optional question signal and ask-port forwarding; regression tests in the new turn-ask-human.test.ts and existing batch/session/choice/turn harnesses. Out: US-002 web durability, US-003/006 outbox behavior, and US-004/005 credential handling. US-001 only: the interaction bridge used by `nax run` (`onQuestionDetected`) takes no signal, so a question already sent to an operator is not withdrawn; an answer that arrives after the abort is ignored. US-001 only: a pending native question still does not tell the idle watchdog that the turn is waiting on a person.\n\n**Interface** — `AdapterInteraction`, `kind: \"question\"` member: Target: adds `signal?: AbortSignal`, the turn's abort signal, present only when the turn has one.\n`runAskHumanCall(args)` and `handleAskHumanCall(args)`: Target: `args` adds `readonly signal?: AbortSignal | undefined`; the wait ends when it aborts (rules under Approach above).\nExisting entry point: `runToolBatch(args: ToolBatchArgs): Promise<ToolBatchResult>`. Existing ask-port signatures: `SessionAskPort.askQuestion(text, opts?: { readonly signal?: AbortSignal })` and `askChoices?(prompt, questions, opts?: { readonly signal?: AbortSignal })`: both already accept a signal. Preserve no-signal request shapes and no-options call arity. The shared leaf exports the existing generic helper signature `raceAbort<T>(work: Promise<T>, signal: AbortSignal, onAbort: () => T): Promise<T>` without changing its implementation.",
+      "acceptanceCriteria": [
+        "[unit] runToolBatch with one ask_human call and an onInteraction promise that never settles resolves with a messages entry for that call's toolCallId whose content is `Not run: the turn was cancelled.` when deps.signal aborts while the question is pending.",
+        "[unit] With one ask_human call whose handler never settles and deps.signal aborted while the question is pending, runToolBatch resolves with that call's tool-result in messages having isError equal to true.",
+        "[unit] With one ask_human call whose handler never settles and deps.signal aborted while the question is pending, runToolBatch resolves with an empty interactions array.",
+        "[unit] runToolBatch with two ask_human calls, aborted while the first is pending, returns tool-result entries in messages with content `Not run: the turn was cancelled.` for both call ids.",
+        "[unit] runToolBatch with two ask_human calls, aborted while the first is pending, calls onInteraction once.",
+        "[unit] runAskHumanCall given an already aborted signal returns an outcome whose result.content is `Not run: the turn was cancelled.`.",
+        "[unit] runAskHumanCall given an already aborted signal does not call onInteraction.",
+        "[unit] runAskHumanCall given an already aborted signal and interactionsSoFar equal to maxInteractions returns an outcome whose result.content is `The human Q&A budget for this turn is spent. Proceed on your best judgement.`.",
+        "[unit] runAskHumanCall whose handler aborts signal synchronously inside onInteraction and returns a promise that never settles returns an outcome whose result.content is `Not run: the turn was cancelled.`.",
+        "[unit] runAskHumanCall whose handler aborts signal synchronously inside onInteraction and whose returned promise then rejects returns an outcome whose result.content is `Not run: the turn was cancelled.`.",
+        "[unit] When runAskHumanCall's handler aborts signal synchronously and its returned promise then rejects, the process emits no unhandledRejection event.",
+        "[unit] runAskHumanCall whose handler rejects from its own abort listener on request.signal returns an outcome whose result.content is `Not run: the turn was cancelled.`.",
+        "[unit] When onInteraction fulfills with { answer: \"yes\" } after runAskHumanCall was cancelled by signal, the returned outcome keeps result.content equal to `Not run: the turn was cancelled.` and has no exchange.",
+        "[unit] runAskHumanCall whose handler answers null after signal has aborted returns an outcome whose result.content is `Not run: the turn was cancelled.`.",
+        "[unit] runAskHumanCall whose handler answers null while signal is not aborted returns an outcome whose result.content is `No human operator is available for this run. Proceed on your best judgement.`.",
+        "[unit] runAskHumanCall given an unaborted signal and onInteraction fulfilling with { answer: \"yes\" } returns an outcome whose result.content is `yes`.",
+        "[unit] runAskHumanCall given an unaborted signal and onInteraction fulfilling with { answer: \"yes\" } returns an exchange whose reply is `yes`.",
+        "[unit] When the handler's promise rejects after runAskHumanCall was cancelled by signal, the process emits no unhandledRejection event.",
+        "[unit] runToolBatch with a deps.signal passes that same signal object as signal on the kind: question request.",
+        "[unit] runToolBatch without a deps.signal sends a plain ask to onInteraction as exactly { kind: \"question\", text }.",
+        "[unit] The handler from createSessionInteractionHandler, given a plain question request with a signal, calls asks.askQuestion with the text and { signal } holding that same signal.",
+        "[unit] The handler from createSessionInteractionHandler, given a question request with questions and a signal, calls asks.askChoices with { signal } holding that same signal as its third argument.",
+        "[unit] The handler from createSessionInteractionHandler, given a plain question request without a signal, calls asks.askQuestion with the text as its only argument.",
+        "[integration] runNativeTurn whose model asks ask_human once, with a handler that never settles and a turn signal aborted while the question is pending, settles, and the saved transcript holds a tool-result for that call with content `Not run: the turn was cancelled.`."
+      ],
+      "tags": [
+        "failure-path-handling",
+        "cancellation",
+        "native-agent",
+        "sessions"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Five bounded source files reuse an existing abort race and optional-signal interfaces with a prescribed cancellation flow; session-critical behavior still requires strict isolated TDD despite the medium implementation scope."
+      },
+      "contextFiles": [
+        "packages/nax-agent/src/native/session/turn-ask-human.ts",
+        "packages/nax-agent/src/native/session/turn-tool-batch.ts",
+        "packages/nax-agent/src/session/interaction-handler.ts",
+        "packages/nax-agent/src/session/session-interaction.ts",
+        "packages/nax-agent/test/unit/native/session/ask-human-choices.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax-agent/src/internal/race-abort.ts",
+        "packages/nax-agent/test/unit/native/session/turn-ask-human.test.ts"
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-002",
+      "title": "Heal web-exposure persistence after a later durable write",
+      "description": "**Goal** — Let chat sends and release recover once a later exposure write has actually persisted the full snapshot.\n\n**Motivation** — Every write saves the whole snapshot, so a later success heals the stored state, but `drain` keeps throwing the old error.\n\n**Approach** — `persistSessionWeb(input)` (`packages/nax/src/chat/session-web.ts:71`).\nBaseline: `failed` is set on a failed write and never cleared.\nTarget: a later write that actually stored the snapshot clears it.\n\nIn `persistSessionWeb` (`src/chat/session-web.ts`), clear the retained failure when a later queued write stored the\nsnapshot. A write that found no stored metadata stored nothing and clears nothing (M12).\n\nFailure handling:\n- Exposure write fails, no later write: Every send and the release keep failing (fail closed).\n- Exposure write fails, a later write stores the snapshot: Sends and the release succeed again.\n- A later write finds no stored session metadata: Nothing was stored, so the earlier failure stands.\n\nUse the existing HostQueue's ordered tasks and clear failed only after writeMeta fulfills for non-null stored metadata. Preserve observation of queued rejections, the latest retained error, warning logging, send draining and release subscription retirement. Extend session-web.test.ts and retain open-chat-session-web.test.ts's failed-write teardown regression.\n\n**Scope** — In: retained-failure lifecycle inside persistSessionWeb and its send/release regressions. Out: US-001 native ask cancellation, US-003/006 memory outbox handling, and US-004/005 credentials. US-002 only: a failed exposure write is not retried on its own; the state heals at the next exposure change. US-002 only: a send that is already waiting on a failed write still fails, even if another write is queued behind it.\n\n**Interface** — Preserve `persistSessionWeb(input)` and the existing return contract `{ wrap(session: AgentSession): AgentSession; release(): Promise<void> }`; no caller, metadata schema, queue API or session API change is required.",
+      "acceptanceCriteria": [
+        "[unit] With persistSessionWeb, after one exposure change whose writeMeta rejects and a second exposure change whose writeMeta succeeds, iterating send() on the wrapped session yields every event without throwing.",
+        "[unit] After that same failed-then-successful sequence, release() resolves.",
+        "[unit] After one exposure change whose writeMeta rejects with `disk full` and no later change, iterating send() on the wrapped session throws `disk full`.",
+        "[unit] After one exposure change whose writeMeta rejects with `disk full` and no later change, two successive send() iterations both throw `disk full`.",
+        "[unit] After an exposure change whose writeMeta rejects with `disk full`, followed by a change for which readMeta returns null, iterating send() throws `disk full`.",
+        "[unit] After an exposure change whose write succeeds, followed by one whose writeMeta rejects with `disk full`, release() rejects with `disk full`.",
+        "[unit] After two exposure changes whose writeMeta calls reject with `first` and then `second`, release() rejects with `second`.",
+        "[unit] After one exposure change whose writeMeta rejects with `disk full` and no later write, release() rejects with `disk full` (fail closed)."
+      ],
+      "tags": [
+        "failure-path-handling",
+        "chat",
+        "sessions",
+        "durability"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "simple",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "A localized retained-state fix uses existing serialization without new abstractions, but session web-exposure durability is security-critical and requires strict isolated TDD."
+      },
+      "contextFiles": [
+        "packages/nax/src/chat/session-web.ts",
+        "packages/nax/src/chat/host-queue.ts",
+        "packages/nax/test/unit/chat/session-web.test.ts",
+        "packages/nax/test/unit/chat/open-chat-session-web.test.ts",
+        "packages/nax/src/chat/open-chat-session.ts"
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-003",
+      "title": "Hold memory pulls behind unreadable outbox entries",
+      "description": "**Goal** — Push readable queued writes but prevent pulled pages from overwriting local memory while any outbox entry cannot be read.\n\n**Motivation** — The file name carries no slug, so the note's key is unknown.\n\n**Approach** — Unreadable outbox entries (US-003):\n\n`pullHolds()` runs under the outbox lock, the same lock that covers every write and removal, so no entry can be\nbetween names while it reads. \"Unreadable\" covers both an I/O fault and content that is not an entry.\n\n`applyPulledPage` reads it after each page arrives. When `unreadable` is not empty it throws a `NaxError` with code\n`MEMORY_OUTBOX_UNREADABLE` before it touches a note, the decisions or the cursor. `pullScope` already turns a throw\ninto the pull's failure, so the run ends `failed`, `sync.json` records the message in `lastError`, and no other scope\nis asked. The message is:\n\n`memory pull skipped: <N> outbox entry file(s) could not be read (first: <path>); repair or delete the file, then sync again`\n\nReadable entries are pushed first, as today. The drain changes in one place: a write that `awaits` an entry which cannot\nbe read waits (it is not pushed and not refused), and the drain carries on with the entries behind it. Without this the\nre-read throws, nothing else is pushed, and the run never reaches the check that names the file.\n\n`awaitsOutcome`: Target: it answers `{ kind: \"waiting\" }`, so the waiter is neither pushed nor refused and the\ndrain carries on. `sync-drain.ts` is at 581 lines and must end at 600 or fewer. This applies to a failed re-read of the awaited entry, or of the waiting entry itself.\n\n`outbox.ts` is at 583 of 600 allowed lines. The `MemoryOutbox` interface and its doc comments therefore move to\n`outbox-types.ts`, and `outbox.ts` re-exports the type so existing import paths keep working. Move its request type with it. Every other method keeps its signature. Use the existing writer/recovery lock, not the claim-detecting best-effort read wrapper, for pullHolds. An absent directory returns empty holds without artifacts.\n\nUpdate the test \"an unreadable replacement cannot release its readable waiter\" in test/unit/memory/sync-drain-discard.test.ts: the drain must now resolve with `pushed: 0`, and the waiter must still be `queued`. Its assertion that nothing was pushed stays. Extend outbox.test.ts for ordered unreadable paths and a cross-instance lock barrier before a removal's claim rename, and sync-pull.test.ts for the real syncMemory failure/recovery paths.\n\n**Scope** — In: locked pull-safety snapshot, type extraction, page-application guard and conservative awaitsOutcome read failures (M19, L85). Out: US-006 strict markUncertain/markRejected/recordBadResponse mutations and comments about their changed semantics; US-001/002 sessions and US-004/005 credentials. US-003 only: the display reads (`list`, `listInvalid`, `heldKeys`) stay best-effort and may run without the lock. US-003 only: per-note order across an unreadable entry is not enforced; a later readable write of the same note is still pushed. US-003 only: a run that stops before the pull (provider unreachable, or a drain stopped by an outage) does not name an unreadable entry. US-003 only: there is no command to repair or discard an unreadable entry; the operator fixes or deletes the file the message names.\n\n**Interface** — `MemoryOutbox`: Target: adds the required method `pullHolds(): Promise<MemoryPullHolds>`. Every other method keeps its signature. Existing entry point: `syncMemory(input: MemorySyncInput): Promise<MemorySyncResult>`.\n\n```ts\n// packages/nax-agent/src/memory/outbox-types.ts holds the MemoryOutbox interface, its request type and:\nexport interface MemoryPullHolds {\n  /** Keys of every readable entry that is not `rejected`: what heldKeys() answers. */\n  readonly keys: ReadonlySet<string>;\n  /** Full paths of the entry files that could not be read as an entry, in sequence order. */\n  readonly unreadable: readonly string[];\n}\n```",
+      "acceptanceCriteria": [
+        "[unit] pullHolds() on an outbox with one queued save, one uncertain entry and one rejected entry returns keys holding the first two notes' keys only.",
+        "[unit] In that queued/uncertain/rejected case, pullHolds() returns an empty unreadable array.",
+        "[unit] pullHolds() on an outbox holding two entry files that are not JSON returns both full paths in unreadable, in sequence order.",
+        "[unit] pullHolds() on an outbox where opening one entry file fails with EACCES returns that file's full path in unreadable.",
+        "[unit] pullHolds() for an outbox directory that does not exist returns empty keys and empty unreadable.",
+        "[unit] pullHolds() for an outbox directory that does not exist does not create the directory.",
+        "[unit] pullHolds() called while removeIfRejected in a second outbox instance holds the outbox lock, and has not yet renamed the queued entry to its claim name, does not resolve until that removal finishes.",
+        "[unit] After that removeIfRejected finishes with the queued entry retained, the waiting pullHolds() returns the entry's key in keys.",
+        "[integration] syncMemory with an unreadable outbox entry and a provider page that carries a changed version of a local note leaves that note's stored content unchanged.",
+        "[integration] syncMemory with an unreadable outbox entry and a provider page that carries a tombstone for a local note leaves that note in the store.",
+        "[integration] syncMemory with an unreadable outbox entry returns outcome: failed.",
+        "[integration] In that unreadable-entry run, syncMemory returns an error containing `memory pull skipped: 1 outbox entry file(s) could not be read` and the file's full path.",
+        "[integration] After that run, lastError in sync.json equals the returned error.",
+        "[integration] After that run, the project cursor in sync.json is the one stored before the run.",
+        "[integration] syncMemory with an unreadable outbox entry and a provider page that carries decisions leaves the stored decisions unchanged.",
+        "[integration] syncMemory with one unreadable entry and one readable queued save pushes the readable save and returns pushed: 1 and pulled: 0.",
+        "[integration] syncMemory with an unreadable entry that a readable queued forget awaits, followed by an unrelated readable queued save, pushes the save.",
+        "[integration] In that same run, the waiting forget is not pushed.",
+        "[integration] In that same run, the waiting forget is still queued afterwards.",
+        "[integration] In that same run, the returned error contains the unreadable file's full path.",
+        "[integration] syncMemory on a store with a user directory and an unreadable outbox entry asks the provider to pull the project scope only.",
+        "[integration] After the unreadable file is deleted, the next syncMemory returns outcome: synced.",
+        "[integration] After the unreadable file is deleted, that next syncMemory stores the pulled note."
+      ],
+      "tags": [
+        "failure-path-handling",
+        "memory",
+        "durability",
+        "concurrency"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "A required locked outbox safety snapshot integrates claim recovery, page application, cursors and dependency-aware draining across multiple modules; concurrent rename races and persistence outcomes need three-phase verification."
+      },
+      "contextFiles": [
+        "packages/nax-agent/src/memory/outbox.ts",
+        "packages/nax-agent/src/memory/sync.ts",
+        "packages/nax-agent/src/memory/sync-drain.ts",
+        "packages/nax-agent/test/unit/memory/outbox.test.ts",
+        "packages/nax-agent/test/unit/memory/sync-pull.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax-agent/src/memory/outbox-types.ts"
+      ],
+      "suggestedCriteria": [
+        "When the waiting entry's own re-read fails while awaitsOutcome is deciding whether a vanished dependency permits dispatch, drainOutbox leaves the waiter queued and still pushes a later unrelated readable write."
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/test/unit/memory/sync-drain-discard.test.ts",
+          "reason": "the test \"an unreadable replacement cannot release its readable waiter\" asserts that the drain rejects when the awaited entry cannot be opened. The drain must now resolve with `pushed: 0`, and the waiter must still be `queued`. Its assertion that nothing was pushed stays."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-004",
+      "title": "Recover credential updates safely after lock loss",
+      "description": "**Goal** — Prevent compromised credential locks from crashing the process or discarding a single-use refresh result when it can be safely reconciled.\n\n**Motivation** — After a lost lock, `release()` rejects with code `ERELEASED`, which replaces the result of a write that succeeded.\n\n**Approach** — Losing the credential lock (US-004):\n\n`attemptLock` passes an `onCompromised` that records the loss and never throws. `modify` then follows this order:\n\n1. Take the lock, read the file, and call `fn` once with the provider's current entry.\n2. If the lock was not lost, write and return, as today.\n3. If it was lost and `fn` returned an entry equal in value to the one it was given (or both are absent), there is\n   nothing to save: return it.\n4. Otherwise take the lock again under a new deadline and re-read the file. If that provider's entry still equals the\n   one `fn` was given, apply the new value to the file as it is now, so other providers' newer entries are kept.\n5. If that entry has changed, write nothing and throw `CredentialStoreError` with code `lock-lost`.\n6. If the second lock is also lost before the write, write nothing and throw the same code.\n\n`fn` is never called a second time: it may have spent a single-use refresh token.\n\n\"Equal\" means deep equality, ignoring key order, against a copy of the entry taken before `fn` ran, so an `fn` that\nchanges its argument in place does not look like another writer. If the second lock cannot be taken in time, the\n`lock-timeout` error is thrown and nothing is written.\n\nAfter a lost lock, `withLock` does not call `release`. A `release` that rejects with code `ERELEASED` or `ECOMPROMISED`\nis ignored. That is defensive: proper-lockfile 4.1.2 calls `onCompromised` before `release` can answer `ERELEASED`. Any other release failure still rejects.\n\nMessages carry the file path and the provider id, never a credential value.\n\n`lockTimeout` and the three refusals in `readShape`: Target: `CredentialStoreError` with the same message text; the timeout keeps its `cause`. Preserve the exact timeout and shape-refusal messages rather than adding provider text to those existing messages. Keep parser causes out of unreadable-file refusals so they cannot reveal file contents. The public `CredentialStore` interface is unchanged. The package runs on Node and uses no Bun API.\n\nUse test/credentials/file-store-lock-deadline.test.ts's proper-lockfile mock harness as the model for the new file-store-lost-lock.test.ts. To simulate a loss, remove the `<path>.lock` directory and then call the captured `onCompromised`; calling it alone leaves the directory, and the second lock times out. Retain existing deadline/late-acquisition cleanup and atomic-write behavior.\n\n**Scope** — In: onCompromised ownership recording, at-most-once callback, fresh-deadline re-lock and provider-scoped compare/merge, release error rules and typed store errors (M21). Out: US-005 auth cause-chain classification and classifier cancellation, US-001/002 sessions, and US-003/006 outbox handling. L105 (credential entries are cast, not validated) is deferred to the LOW sweep; `file-store.ts` documents the trade-off. US-004 only: a lost lock that proper-lockfile has not reported yet is not detected; its check runs on a timer. US-004 only: a release failure other than `ERELEASED` or `ECOMPROMISED` still rejects. US-004 only: the lock's 10-second stale window and the acquisition timeout are unchanged. US-005 only: `AuthResolutionError` and `CredentialStoreError` are not exported from the package entry.\n\n**Interface** — Add the internal error module exactly with this contract; preserve `CredentialStore` and its read/modify/delete signatures.\n\n```ts\n// packages/nax-ai/src/credentials/errors.ts\nexport type CredentialStoreErrorCode = \"lock-timeout\" | \"lock-lost\" | \"unreadable\";\nexport class CredentialStoreError extends Error {\n  readonly code: CredentialStoreErrorCode;\n  constructor(code: CredentialStoreErrorCode, message: string, options?: { cause?: unknown });\n}\n```",
+      "acceptanceCriteria": [
+        "[unit] When proper-lockfile reports the lock lost by calling its onCompromised option while modify's callback is running, the option returns without throwing.",
+        "[integration] modify(\"openai\", fn) whose lock is lost during fn, where fn takes longer than lockTimeoutMs and the file is unchanged since, resolves with the value fn returned, and read(\"openai\") returns that value.",
+        "[integration] In that same case, fn is called exactly once.",
+        "[integration] modify(\"openai\", fn) whose lock is lost during fn, while another writer adds a deepseek entry, leaves both the new openai value and the deepseek entry in the file.",
+        "[integration] modify(\"openai\", fn) whose lock is lost during fn, while another writer replaces the openai entry, rejects with a CredentialStoreError whose code is lock-lost, and read(\"openai\") returns the other writer's value.",
+        "[unit] The message of that lock-lost error contains the file path and openai and contains neither credential value.",
+        "[integration] modify(\"openai\", fn) whose lock is lost during fn, where fn returns an entry equal to the one it was given and another writer has replaced the entry, resolves with fn's value.",
+        "[integration] In that equal-result/no-op case, modify leaves the other writer's entry in the file.",
+        "[integration] modify(\"openai\", fn) whose first and second locks are both lost before the second write rejects with a CredentialStoreError whose code is lock-lost.",
+        "[integration] In that twice-lost-lock case, the file is unchanged.",
+        "[integration] modify(\"openai\", fn) whose lock is lost during fn, where another holder then keeps the lock past lockTimeoutMs, rejects with a CredentialStoreError whose code is lock-timeout.",
+        "[integration] In that second-acquisition timeout case, the file is unchanged.",
+        "[integration] modify(\"openai\", fn) whose lock is lost during fn, where fn changes its argument in place and returns it, with the file unchanged since, resolves.",
+        "[integration] In that in-place mutation case, modify stores the changed value.",
+        "[integration] delete(\"openai\") whose lock is lost before the write, with the file unchanged since, removes the openai entry.",
+        "[unit] modify whose write succeeded and whose release rejects with code ERELEASED resolves with the written value.",
+        "[unit] modify whose write succeeded and whose release rejects with code ECOMPROMISED resolves with the written value.",
+        "[unit] modify whose write succeeded and whose release rejects with code EACCES rejects with that error.",
+        "[unit] modify whose callback rejects with `refresh refused` after the lock was lost rejects with `refresh refused`.",
+        "[integration] modify that cannot take the lock before lockTimeoutMs rejects with a CredentialStoreError whose code is lock-timeout and whose message starts with `Timed out waiting for the credential file lock`.",
+        "[unit] The cause of a lock-timeout error raised while another holder keeps the lock is proper-lockfile's ELOCKED error.",
+        "[unit] read on a file that is not JSON rejects with a CredentialStoreError whose code is unreadable.",
+        "[unit] read on a file whose credentials value is an array rejects with a CredentialStoreError whose code is unreadable.",
+        "[unit] read on a file whose version is 2 rejects with a CredentialStoreError whose code is unreadable."
+      ],
+      "tags": [
+        "failure-path-handling",
+        "credentials",
+        "security",
+        "concurrency"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "The existing store and lock API support the prescribed two-acquisition reconciliation without an architectural redesign, but cross-process ownership and single-use refresh results make it complex; credential security mandates strict isolated TDD."
+      },
+      "contextFiles": [
+        "packages/nax-ai/src/credentials/file-store.ts",
+        "packages/nax-ai/test/credentials/file-store-lock-deadline.test.ts",
+        "packages/nax-ai/test/credentials/file-store-shape.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax-ai/src/credentials/errors.ts",
+        "packages/nax-ai/test/credentials/file-store-lost-lock.test.ts"
+      ],
+      "suggestedCriteria": [
+        "When the lock is lost, fn changes its argument in place, and another process changes the same provider's entry, modify rejects with CredentialStoreError code lock-lost.",
+        "In that in-place-mutation/competing-writer case, the other process's value is kept.",
+        "When the first lock is lost and fn returns an entry equal to its input except for object key order, modify resolves with fn's result without replacing another writer's entry.",
+        "When the first lock is lost and fn receives and returns undefined, modify resolves undefined without replacing a provider entry concurrently added by another writer."
+      ],
+      "workdir": "packages/nax-ai",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-005",
+      "title": "Distinguish login failures and cancelled classifications",
+      "description": "**Goal** — Stop retrying clear login failures as transport faults and return aborted for a classifier throw after caller cancellation.\n\n**Motivation** — pi-ai rethrows a failed refresh and a failed store read as an error with no HTTP status, `classifyThrown` files it as `transport`, and `retryTransportFaults` repeats it twice.\n\n**Approach** — Which failures are login failures (US-005):\n\n`resolve` walks the error's `cause` chain, stopping if it repeats:\n\n1. The first `CredentialStoreError` found decides. Code `unreadable` is a login failure; `lock-timeout` and\n   `lock-lost` are not.\n2. With none found, the message of any error in the chain matching `token refresh failed (<status>)` with a 4xx status\n   other than 408 and 429 is a login failure. This is the text pi-ai's `openai-codex` flow produces, the only permitted flow that refreshes over\n   the network.\n3. Anything else is not a login failure and propagates unchanged, so it stays `transport` and is retried.\n\n`createPiAuthResolver(models).resolve(ref)`: Target: a clear login failure is rethrown as `AuthResolutionError`; every other error propagates unchanged.\n`classifyThrown(cause)`: Target: an `AuthResolutionError` is `{ kind: \"auth\", message, cause }`.\n`retryTransportFaults` (`packages/nax-ai/src/protocols/retry.ts`): unchanged. It retries only kind `transport`.\n\nAdd `AuthResolutionError` in `src/protocols/errors.ts`, throw it from `createPiAuthResolver(...).resolve` for a clear\nlogin failure, and map it to kind `auth` in `classifyThrown` (M20). In `src/classify/pi-classifier.ts`, return\n`{ status: \"aborted\" }` when the call throws and the caller's signal is aborted (L102).\n\nL102: `classify` (`pi-classifier.ts:107`) maps every throw to `status: \"error\"`, even when the caller's signal is\naborted. pi-ai 1.10.0's `classify` does not throw (it returns `stopReason: \"aborted\"`), so today only an injected\n`piClassify` reaches this catch. The fix keeps the answer right if a classify function throws instead.\n\nUS-004 → US-005: `resolve` reads `CredentialStoreError.code` through pi-ai's error wrapping. US-005 proves it with a real file store and pi-ai's real models, not a hand-built cause chain. Use intercepted token-endpoint responses over expired openai-codex credentials, restore environment/network seams, and use existing createPiDeps authResolver injection and createPiProtocol/retryTransportFaults to prove one versus three resolution attempts. Add identity, cause, message and cycle tests in pi-auth.test.ts, error-kind tests in protocols/errors.test.ts, and cancellation regressions in classify/classify.test.ts.\n\n**Scope** — In: internal AuthResolutionError, conservative cause-chain classification, protocol auth mapping and classifier throw cancellation (M20, L102). Out: US-004 store locking and CredentialStoreError creation, US-001/002 session handling and US-003/006 memory outbox changes; transport retry policy is unchanged. US-005 only: credential faults raised by an embedder's own store (for example nax-agent's change guard) are not recognised here; they stay `transport`, and nax-agent already maps them to a login failure. US-005 only: a raw file-system error on the credential file, such as a permission error, stays `transport`. US-005 only: a refresh reply with missing fields, and a failed API-key lookup, stay `transport`. US-005 only: `AuthResolutionError` and `CredentialStoreError` are not exported from the package entry. US-005 only: the classifier path resolves credentials inside pi-ai, so its credential failures are still reported as `status: \"error\"`.\n\n**Interface** — Keep `createPiAuthResolver(models).resolve(ref)`, `classifyThrown(cause)`, `createPiProtocol(name, deps)` and `createPiDeps(options, stream, authResolver)` signatures unchanged. Read the internal CredentialStoreError from US-004.\n\n```ts\n// packages/nax-ai/src/protocols/errors.ts, beside ProtocolSetupError\nexport class AuthResolutionError extends Error {\n  readonly providerId: ProviderId;\n  constructor(providerId: ProviderId, cause: unknown); // message is the cause's own message\n}\n```",
+      "acceptanceCriteria": [
+        "[integration] createPiAuthResolver over pi-ai's real models and a file store holding an expired openai-codex OAuth credential, with the token endpoint answering 400, rejects from resolve with an AuthResolutionError whose providerId is openai-codex.",
+        "[integration] The same real-model/file-store setup with the token endpoint answering each of 401 and 403 rejects with an AuthResolutionError.",
+        "[integration] The same real-model/file-store setup with the token endpoint answering each of 408, 429 and 503 rejects with an error that is not an AuthResolutionError.",
+        "[integration] The same real-model/file-store setup with the token request failing with a network error rejects with an error that is not an AuthResolutionError.",
+        "[integration] resolve over pi-ai's real models and a credential file that is not JSON rejects with an AuthResolutionError.",
+        "[integration] resolve over an expired openai-codex credential whose file lock another holder keeps past lockTimeoutMs rejects with an error that is not an AuthResolutionError.",
+        "[unit] resolve whose getAuth rejects with an error whose cause chain holds a CredentialStoreError with code lock-lost rejects with that original error object.",
+        "[unit] An AuthResolutionError thrown by resolve has the error from getAuth as its cause.",
+        "[unit] An AuthResolutionError thrown by resolve has the same message as the error from getAuth.",
+        "[unit] resolve whose getAuth rejects with an error whose cause refers back to itself rejects with that original error object.",
+        "[unit] classifyThrown(new AuthResolutionError(...)) returns kind: auth, the error's message, and the error itself as cause.",
+        "[integration] A createPiProtocol stream wrapped in retryTransportFaults with 2 retries, whose auth resolver throws an AuthResolutionError, yields one error event of kind auth.",
+        "[integration] In that wrapped AuthResolutionError stream, the resolver is called once.",
+        "[integration] The same wrapped stream whose auth resolver throws a CredentialStoreError with code lock-timeout yields one error event of kind transport.",
+        "[integration] In that wrapped lock-timeout stream, the resolver is called three times.",
+        "[unit] classify on createClassifier(options, piClassify) whose piClassify throws while request.signal is aborted returns { status: \"aborted\" }.",
+        "[unit] classify on createClassifier(options, piClassify) whose piClassify throws boom while request.signal is present and not aborted returns { status: \"error\", message: \"boom\" }.",
+        "[integration] When pi-ai's real models fail an expired openai-codex token refresh because the token endpoint answers 400, a createPiProtocol stream using createPiAuthResolver and wrapped in retryTransportFaults with 2 retries emits one error event of kind auth, and the token endpoint is called once."
+      ],
+      "tags": [
+        "failure-path-handling",
+        "authentication",
+        "security",
+        "retry",
+        "classification"
+      ],
+      "dependencies": [
+        "US-004"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Conservative authentication categorization crosses real pi-ai wrapping, internal typed errors and transport retry behavior, with a classifier cancellation ride-along; authentication requires strict isolated TDD."
+      },
+      "contextFiles": [
+        "packages/nax-ai/src/auth/pi-auth.ts",
+        "packages/nax-ai/src/protocols/errors.ts",
+        "packages/nax-ai/src/credentials/errors.ts",
+        "packages/nax-ai/src/classify/pi-classifier.ts",
+        "packages/nax-ai/test/auth/pi-auth.test.ts"
+      ],
+      "suggestedCriteria": [
+        "When a cause chain contains a token refresh failed (400) message and a CredentialStoreError with code lock-timeout, resolve rejects with the original getAuth error rather than an AuthResolutionError.",
+        "When a cause chain contains multiple CredentialStoreError instances, resolve classifies the failure according to the first one encountered from the outer error."
+      ],
+      "workdir": "packages/nax-ai",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-006",
+      "title": "Report unreadable outbox mutation failures",
+      "description": "**Goal** — Make failed outbox marks and bad-response rewrites reject instead of falsely reporting that unreadable writes were held.\n\n**Motivation** — A mark that skips an unreadable entry lets the caller report a write as held when the file still says `queued`.\n\n**Approach** — `markEntry` and `recordBadResponse` (`packages/nax-agent/src/memory/outbox.ts:521, 542`).\nBaseline: an entry that cannot be read is skipped.\nTarget: a read fault is rethrown, and content that is not an entry throws `NaxError` with code\n`MEMORY_OUTBOX_INVALID`. An id the outbox holds no file for is still a no-op (`recordBadResponse` answers 0).\n\nIn `src/memory/outbox.ts`, make `markUncertain`, `markRejected` and `recordBadResponse` throw when the entry they must\nrewrite cannot be read: an I/O error is rethrown, and content that is not an entry throws `MEMORY_OUTBOX_INVALID`\n(L81). Update the doc comments that describe the old skipping behaviour. US-003 moves the interface out of `outbox.ts`\nfirst, which leaves room under the 600-line limit.\n\nMirror held's existing strict read and NaxError behavior without changing best-effort display reads. Leave malformed file bytes unchanged; distinguish absence of a matching filename from failure to read a matching file. Update the moved interface comments in src/memory/outbox-types.ts. Let the mark rejection propagate through operations.ts's undeliveredPush so saveMemoryNote never returns an unknown-delivery result when it failed to persist uncertain.\n\nUpdate the test \"an entry file that cannot be read is reported invalid, and cannot be rewritten as rejected\" in test/unit/memory/outbox.test.ts: it currently asserts that `markRejected(\"bad\", ...)` resolves `undefined` when opening the entry fails with `EACCES`. It must now reject with that same error. Its other assertions stay: `list` leaves the entry out, `listInvalid` names it, and the file is still there. Extend test/unit/memory/operations-uncertain.test.ts's non-replayable provider harness to prove failed marking rejects instead of claiming a hold.\n\n**Scope** — In: strict reads and reported errors for markUncertain/markRejected/recordBadResponse and their interface comments (L81). Out: US-003 pullHolds and dependency-read waiting logic, US-001/002 sessions, and US-004/005 credentials. US-006 only: an entry that could not be marked `uncertain` stays `queued`, so a later sync may send that write again; the failure is reported, not prevented. For a `direct` forget, the deleted note is not put back in the mirror in that case. US-006 only: a run that fails because a mark threw reports zero counters, as any unexpected sync failure does today. US-006 only: `requeue`, `discardUndelivered` and `removeIfRejected` keep their current handling of an unreadable entry.\n\n**Interface** — Every MemoryOutbox method keeps its signature. Preserve `markUncertain(clientId: string, reason: string): Promise<void>`, `markRejected(clientId: string, reason: string): Promise<void>`, and `recordBadResponse(clientId: string, error: string): Promise<number>`; only their unreadable-entry rejection behavior changes. `saveMemoryNote(input)` remains the operation-level integration entry point.",
+      "acceptanceCriteria": [
+        "[unit] markUncertain for an entry whose file cannot be opened with EACCES rejects with that same error.",
+        "[unit] markRejected for an entry whose file content is not an entry rejects with a NaxError whose code is MEMORY_OUTBOX_INVALID.",
+        "[unit] In that malformed-entry markRejected case, the file's bytes are unchanged.",
+        "[unit] recordBadResponse for an entry whose file cannot be opened with EACCES rejects with that same error.",
+        "[unit] markUncertain for a client id the outbox holds no file for resolves.",
+        "[integration] saveMemoryNote with a non-replayable provider that fails without an answer, where the entry can no longer be opened when it is marked, rejects instead of returning an unknown-delivery result.",
+        "[unit] recordBadResponse for a client id the outbox holds no file for resolves 0."
+      ],
+      "tags": [
+        "failure-path-handling",
+        "memory",
+        "durability",
+        "error-reporting"
+      ],
+      "dependencies": [
+        "US-003"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "After the upstream type extraction, strict mutation reads reuse existing held/readEntryStrict and NaxError patterns, with an operation-level rejection regression and no new abstraction."
+      },
+      "contextFiles": [
+        "packages/nax-agent/src/memory/outbox.ts",
+        "packages/nax-agent/src/memory/outbox-types.ts",
+        "packages/nax-agent/src/memory/operations.ts",
+        "packages/nax-agent/test/unit/memory/outbox.test.ts",
+        "packages/nax-agent/test/unit/memory/operations-uncertain.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax-agent/test/unit/memory/outbox.test.ts",
+          "reason": "the test \"an entry file that cannot be read is reported invalid, and cannot be rewritten as rejected\" asserts that `markRejected(\"bad\", ...)` resolves `undefined` when opening the entry fails with `EACCES`. It must now reject with that same error. Its other assertions stay: `list` leaves the entry out, `listInvalid` names it, and the file is still there."
+        }
+      ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated"
+    }
+  ],
+  "analysis": "Scope and delivery: this is a hardening change to existing production paths, not a greenfield subsystem. Preserve exactly six stories and the binding workdirs: US-001/003/006 in packages/nax-agent, US-002 in packages/nax, US-004/005 in packages/nax-ai. Only US-005 depends on US-004 and US-006 on US-003. Findings M11, M12, M19, M20, M21 and ride-alongs L81, L85, L102 are included; L105 is deferred. The source spec is .nax/features/failure-path-handling/spec.md:1. No codebase-memory MCP tools were exposed, so discovery used direct reads and targeted searches. This analysis reports source inspection, not executed tests or independently reproduced runtime failures.\n\nArchitecture and constraints: docs/architecture/ARCHITECTURE.md:136 describes the package dependency direction and Node library/Bun CLI split; its quick reference at :146 sets the 600-line source ceiling. nax-agent and nax-ai shipped code must remain Node-compatible, use explicit .ts extensions for relative source imports, and introduce no Bun APIs. nax-agent uses #src/ imports and bun:test; nax uses @/ and bun:test; nax-ai uses Vitest and exact optional properties. packages/nax-ai/package.json:23 defines its actual package commands, and :38 pins pi-ai 1.10.0 and proper-lockfile 4.1.2; do not upgrade these as part of this feature. Dependency boundaries remain nax-ai -> nax-agent -> nax, with no changes required in nax-agent-acp. Work package-locally and use existing filesystem, timer, provider and injected-call seams rather than monkey-patching globals in nax-agent. Every regression must first be demonstrated against old behavior; a planning run has not supplied that evidence. Standard build/typecheck/lint/API gates are validation work, not acceptance criteria or separate stories. Authentication, credential and session stories use strict three-session-tdd, including the small US-002 change.\n\nUS-001 source path and behavior: packages/nax-agent/src/native/session/turn-ask-human.ts:54 parses optional choice questions in runAskHumanCall; :86 implements handleAskHumanCall. The budget refusal at :104 precedes dispatch, but :122 constructs a question request without a signal and :124 awaits the handler directly. A null reply is currently no-operator, not an exchange; retain that meaning only when not cancelled. packages/nax-agent/src/native/session/turn-tool-batch.ts:95 owns the batch; :119 tracks recorded exchanges, :135 answers all outstanding ids on cancellation, and :174 invokes runAskHumanCall without deps.signal. Pass signal: deps.signal directly to preserve the specified complexity baseline of 57; do not add branching in runToolBatch. Its existing top-of-loop cancellation handling can answer the second and later calls after the first pending question is interrupted. Question cancellation must produce the existing exact text and isError true, without an exchange, budget consumption, or late answer mutation. packages/nax-agent/src/session/interaction-handler.ts:7 defines the question union member; :39 already gives coding tools an optional signal. Adding an optional question signal is source-compatible but observable request shape is significant: omit it entirely when absent rather than adding signal: undefined. packages/nax-agent/src/session/session-interaction.ts:289 contains raceAbort, also used at :319 and :427 for coding tools. Move its implementation unchanged into the internal leaf and update both existing callers as well as the new question caller; it only observes future abort events, so handleAskHumanCall needs pre-call and post-call aborted checks and must observe the handler promise even if the handler aborts synchronously. An abort must win on either fulfillment or rejection; non-aborted handler behavior must not be accidentally relabelled. answerQuestion at :479 currently calls asks without options. packages/nax-agent/src/session/session-backend.ts:73 and :80 already accept optional signal options for plain and choice asks, so no ask-port API change is needed. packages/nax/src/agents/run-interaction-handler.ts:82 forwards questions to onQuestionDetected without cancellation support; do not change that bridge or attempt to retract an operator question. Cancellation belongs at the native wait boundary so arbitrary embedders benefit. packages/nax-agent/src/native/session/turn-loop.ts:334 and :393 already save transcript state on failing and ordinary endings; exercise runNativeTurn end to end without redesigning that persistence. Existing packages/nax-agent/test/unit/native/session/ask-human-choices.test.ts:135 supplies a real production handler over fake asks and :159 a scripted runNativeTurn harness, with transcript lookup at :177. Preserve exact plain and structured request assertions there, add the specified turn-ask-human.test.ts, and extend existing session-handler/turn harness coverage for forwarded signal identity. Use deterministic deferred promises and restore rejection listeners; synchronous abort plus late rejection is the critical unhandled-rejection risk.\n\nUS-002 durability: packages/nax/src/chat/session-web.ts:44 wraps send iteration and drains before yielding events and on iterator cleanup; :72 subscribes exposure changes, :82 serializes each read/write, :88 retains errors, and :93 drain checks both pending and failed. A fulfilled queue task that read no metadata is not a durable success. Clear the retained failure only after writeMeta has fulfilled for a non-null stored record, never merely when the queued callback or readMeta resolves. Keep catch observation and warning logging and preserve latest-failure semantics. packages/nax/src/chat/host-queue.ts:19 continues the serialization tail even after rejection, so recovery requires no queue change or autonomous retry. packages/nax/src/chat/open-chat-session.ts:405 creates persistence on the host metadata queue and :413 registers its release before opening the native brain; maintain teardown ordering and proxy method binding. packages/nax/test/unit/chat/session-web.test.ts:30 currently tests snapshot copying only, so add direct persistence/send/release cases there rather than mistaking it for recovery coverage. packages/nax/test/unit/chat/open-chat-session-web.test.ts:201 already asserts a failed metadata write does not unlock before command-shadow work drains; retain that fail-closed release regression, along with subscription retirement at :231. No schema or stored-data migration is needed: each successful write persists the entire exposure snapshot.\n\nUS-003 memory safety: packages/nax-agent/src/memory/outbox.ts is 583 lines. OutboxRequest at :99 and the MemoryOutbox interface and comments at :126 move to outbox-types.ts; keep the existing outbox.ts MemoryOutbox import path working by type re-export and preserve every existing method signature. MemoryPullHolds is a new exported leaf type and pullHolds is required, not optional. Display reads should not become locked safety reads globally. reading at :299 only locks after spotting a claim, leaving the specified pre-claim race; locked at :312 and underLock at :322 already implement the writer/recovery lock and missing-directory no-artifact behavior. pullHolds must always use that lock for an existing directory and recover claims before scanning. readEntryStrict at :342 distinguishes malformed contents from I/O errors; readEntryAt at :351 swallows both into null for best-effort scanning. scan at :363 preserves invalid filenames in sequence order while readable entries are sorted by entry order. Build unreadable full paths from ordered entry filenames and keys from all readable non-rejected entries; do not infer a key from a filename, which contains no slug. heldKeys at :555 intentionally remains best-effort for display and forget-index callers.\n\npackages/nax-agent/src/memory/sync.ts:272 currently obtains heldKeys after receiving each provider page, then mutates notes, tombstones and decisions. Replace that safety read with pullHolds and throw NaxError MEMORY_OUTBOX_UNREADABLE with the exact operator-repair message before any page mutation. pullScope at :316 already catches application failures before checkpointPull; pullAll at :352 stops on the first failed scope; failRun at :379 records lastError while preserving completed drain counts. Keep this path inside the pull failure machinery rather than throwing before the drain or into syncMemory's outer catch at :452, which reports zero counters and does not record lastError. syncMemory at :438 drains before pulling, which is why readable queued writes can still be delivered while the pull is blocked. finish at :398 still uses heldKeys(\"forget\") for index rendering and need not adopt the safety read. sync-drain.ts is 581 lines and must remain <=600. awaitsOutcome at :271 refreshes a missing or remembered-rejected dependency and sometimes the waiter itself; catch unreadability at this decision boundary and return waiting, without swallowing write/mark failures elsewhere. Readable entries behind the waiter must continue to drain. Outbox types have many existing importers: packages/nax-agent/src/memory/sync-drain.ts:39, delivery.ts:23, operations.ts:87, compaction-* modules and refusal.ts:16; memory/index.ts:42 and src/index.ts:105 already re-export MemoryOutbox. Preserve those paths and named public exports; the spec does not require adding a new package-root error or helper export. Existing test helpers commonly construct actual outboxes or spread them, so preserve those seams and account for required pullHolds in any hand-built implementations. No outbox file format or note/cursor migration is intended. The only type-compatibility risk is external structural MemoryOutbox implementations, which must supply the required safety method.\n\nUS-003 tests: packages/nax-agent/test/unit/memory/sync-pull.test.ts:106 has a real store/outbox/provider harness with optional user scope and :146 reads sync.json; reuse it for note, tombstone, decisions, cursor, error persistence, project-only pull and recovery assertions. packages/nax-agent/test/unit/memory/outbox.test.ts:512 uses _memoryStoreDeps.open to inject entry EACCES. For pullHolds add deterministic cross-instance lock barriers around removeIfRejected before its rename, not merely after a claim is visible. packages/nax-agent/test/unit/memory/sync-drain-discard.test.ts:143 currently requires an unreadable replacement to reject the drain; change :153 to a resolved pushed:0 result, retain the no-push assertion and assert the waiter remains queued. This is an intentional behavioral migration, not a test to keep green unchanged.\n\nUS-004 credential lock recovery: packages/nax-ai/src/credentials/file-store.ts:78 readShape allows missing files, refuses corrupt/incompatible stores and intentionally leaves entry validation deferred. Its three refusal errors at :92, :96 and :101 must become unreadable CredentialStoreError without changing their text or attaching JSON parser causes that could expose credential material. Raw filesystem failures still propagate. writeShape at :125 uses same-directory temporary files, atomic publication, restrictive modes and cleanup; retain that. attemptLock at :183 currently supplies no onCompromised; acquire at :223 already enforces a whole-acquisition deadline, releases late acquisitions asynchronously, retains ELOCKED as timeout cause and cannot be replaced by proper-lockfile's retry mechanism. withLock at :261 unconditionally releases in finally; modify at :278 runs fn once against the read provider entry and writes the old full snapshot. Refactor internal lock ownership to record compromise non-throwingly and propagate ownership state into modify and cleanup. When loss is observed, compare the returned entry to a deep copy taken before fn to distinguish no-op from mutation; deep equality must ignore object key order and include in-place changes. Reacquire with a fresh acquisition deadline only for a changed result, re-read the complete current store, compare only this provider against the original copy, and merge into the freshly read shape to retain other providers. Never rerun fn: a single-use refresh token may already have been consumed. An observed second loss prevents that attempt's write. Skip release after known compromise; ignore ERELEASED/ECOMPROMISED cleanup errors but retain every other release failure and callback failure. delete at :288 delegates to modify, so cover recovery of deletion without changing CredentialStore. Error messages must name path/provider without credentials; timeout and read-shape messages retain their exact existing text as specifically required.\n\npackages/nax-ai/test/credentials/file-store-lock-deadline.test.ts:16 has a Vitest-hoisted proper-lockfile wrapper that can delay or gate actual acquisition and :91 supplies callback barriers. Mirror it in the new lost-lock test file, capture onCompromised, remove the real <path>.lock directory before invoking the captured callback, and then use actual competing writers; callback-only loss leaves the directory held and makes the second acquisition time out. Preserve the existing late-acquisition/deadline regressions. packages/nax-ai/test/credentials/file-store-shape.test.ts:99 pins exact refusal text and secret exclusion; keep it while adding typed-code assertions. CredentialStoreError is an internal-module class, not a new package entry export. No credential schema, stale-window, timeout-default or dependency migration is involved.\n\nUS-005 auth/error seam: packages/nax-ai/src/auth/pi-auth.ts:104 awaits models.getAuth without a catch. Its toPiCredentialStore at :65 preserves a single modify transaction and translates pi-ai's undefined callback result to unchanged; retain that adapter behavior. Catch getAuth errors at resolve, walk causes cycle-safely and let the first CredentialStoreError take precedence over every message match in the chain. Only unreadable is auth; lock-timeout/lock-lost propagate as the original outer error object. With no store error, recognize the specified token-refresh 4xx message except 408/429; leave all other errors untouched. Add AuthResolutionError next to ProtocolSetupError in protocols/errors.ts:271 with providerId, original getAuth error as cause and that error's own message; classifyThrown at :295 must return auth with the wrapper itself as cause. Do not broaden generic HTTP status inference or alter retryTransportFaults. packages/nax-ai/src/protocols/pi-client.ts:1333 already exposes createPiDeps(..., authResolver), :1372 resolves inside the stream, and :676 normalizes stream throws; exercise these existing seams. retry.ts:80 and :106 only retry transport faults before emission, so auth must produce one final error/resolution while lock failures still make three attempts with two retries. Direct auth tests need real pi-ai models + real file store + intercepted token-endpoint responses, not only constructed chains: packages/nax-ai/test/auth/pi-auth.test.ts:179 already establishes a real-model/store harness, and :89 tests resolver mapping with fake models. This validates that CredentialStoreError codes survive pi-ai wrapping across US-004 -> US-005. Add unit tests for identity, cause, message and cycles, and extend existing protocols/errors and retry/protocol test suites for end-to-end categorization.\n\nL102 belongs in US-005 despite a different call path: packages/nax-ai/src/classify/pi-classifier.ts:79 builds classify, already forwards request.signal at :92, handles stopReason aborted at :97 and currently converts all throws to error at :107. In that catch alone, an aborted caller returns aborted. packages/nax-ai/test/classify/classify.test.ts:23 supplies an injectable throwing PiClassify, :78 already tests returned aborted, :83 tests a non-aborted throw and :88 signal forwarding; extend those cases without claiming pi-ai 1.10.0 actually throws on cancellation. Credential classification inside pi-ai's classifier is explicitly not rerouted through the new resolver error mapping.\n\nUS-006 strict mutation reads: outbox.ts:515 documents skipping unreadable entries; markEntry at :521 and recordBadResponse at :540 currently call best-effort readEntry and continue on null. Use strict reads for these mutators only, rethrow the same I/O fault and throw NaxError MEMORY_OUTBOX_INVALID on malformed content, leaving bytes intact. held at :445 is the existing strict-read/NaxError pattern to mirror. A client id with no matching file remains a no-op/0, distinct from a matching file that cannot be read. Update moved interface comments in US-003's outbox-types.ts, especially recordBadResponse's current \"no readable entry\" description. This story depends on the extraction for line-count headroom, not on a new error wrapper. packages/nax-agent/src/memory/operations.ts:327 undeliveredPush awaits markUncertain before returning unknownDelivery; allowing the mark error to propagate prevents a false hold result without changing operation signatures. sync-drain.ts:304/:331/:568 and holdUnknown also call the marks; do not catch their failures under US-003's dependency-read fallback. packages/nax-agent/test/unit/memory/outbox.test.ts:527 currently expects unreadable markRejected to resolve; change it to the same injected EACCES rejection while preserving list exclusion, listInvalid naming and file existence checks. packages/nax-agent/test/unit/memory/operations-uncertain.test.ts:120 has the non-replayable provider/save harness to reuse for rejection rather than unknown-delivery reporting. Intentionally leave requeue/discard/removeIfRejected handling unchanged.\n\nMigration and execution risks: there are no database, note, credential or metadata format changes, no new library dependencies, no version bumps, no new repair command and no release work. Preserve public import paths while moving types and helpers; respect named API gates without unnecessarily expanding package-root exports. Changes are deliberately limited to cancellation settlement, durable-success recovery, locked pull safety, strict failed mutation reporting, lock-loss reconciliation and error categorization. Highest risks are a synchronous abort gap causing a hang/unhandled rejection, clearing web failure on a non-write, swallowing outbox mutation faults while making dependency reads conservative, throwing through the wrong sync failure path and losing lastError/counts, saving an old cross-provider credential snapshot, rerunning a one-shot refresh, cleanup replacing a persisted result, and overclassifying network/lock errors as auth. The detailed story descriptions carry the governing algorithms and tests; top-level exclusions remain binding.\n\nRefine audit: enumerated all 84 explicit spec acceptance criteria in original story order (US-001: 19, US-002: 7, US-003: 17, US-004: 20, US-005: 15, US-006: 6) and matched every assertion and regression qualifier to the same story's acceptanceCriteria, splitting compound assertions without removing either outcome. All 15 Failure Handling rows remain represented, and all 20 feature-level exclusions remain verbatim at top level with nearby story Scope echoes. Each story has observable negative-path and backwards-compatibility criteria. Context arrays include all 27 spec-recommended files, with only the extra existing open-chat-session caller in US-002; the upstream-created context files in US-005 and US-006 match their dependencies' expectedFiles. No binding id, workdir or dependency changed. Source re-reads confirmed AskHumanOutcome.result.content and ToolBatchResult.messages, so US-001 criteria now name those actual fields and use the handler response object rather than implying a raw-string reply. runNativeTurn is still required to settle, not necessarily resolve, because abort rejection after transcript persistence remains permitted. US-005's failure-table criteria now distinguish wrapped token-resolution failures from model-API HTTP errors and raw filesystem faults, preserving existing generic HTTP classification. Routing was reduced to medium for US-001 (existing abort helper and optional-signal plumbing across five bounded source files) and complex for US-004 (a prescribed reconciliation algorithm inside the existing store rather than a new architecture); mandatory strict session/credential test isolation remains unchanged. No new scenario was promoted from suggestedCriteria to acceptanceCriteria, no production file was changed during this audit, and no runtime tests were executed.",
+  "outOfScope": [
+    "L105 (credential entries are cast, not validated) is deferred to the LOW sweep; `file-store.ts` documents the trade-off.",
+    "US-001 only: the interaction bridge used by `nax run` (`onQuestionDetected`) takes no signal, so a question already sent to an operator is not withdrawn; an answer that arrives after the abort is ignored.",
+    "US-001 only: a pending native question still does not tell the idle watchdog that the turn is waiting on a person.",
+    "US-002 only: a failed exposure write is not retried on its own; the state heals at the next exposure change.",
+    "US-002 only: a send that is already waiting on a failed write still fails, even if another write is queued behind it.",
+    "US-003 only: the display reads (`list`, `listInvalid`, `heldKeys`) stay best-effort and may run without the lock.",
+    "US-003 only: per-note order across an unreadable entry is not enforced; a later readable write of the same note is still pushed.",
+    "US-003 only: a run that stops before the pull (provider unreachable, or a drain stopped by an outage) does not name an unreadable entry.",
+    "US-003 only: there is no command to repair or discard an unreadable entry; the operator fixes or deletes the file the message names.",
+    "US-006 only: an entry that could not be marked `uncertain` stays `queued`, so a later sync may send that write again; the failure is reported, not prevented. For a `direct` forget, the deleted note is not put back in the mirror in that case.",
+    "US-006 only: a run that fails because a mark threw reports zero counters, as any unexpected sync failure does today.",
+    "US-006 only: `requeue`, `discardUndelivered` and `removeIfRejected` keep their current handling of an unreadable entry.",
+    "US-004 only: a lost lock that proper-lockfile has not reported yet is not detected; its check runs on a timer.",
+    "US-004 only: a release failure other than `ERELEASED` or `ECOMPROMISED` still rejects.",
+    "US-004 only: the lock's 10-second stale window and the acquisition timeout are unchanged.",
+    "US-005 only: credential faults raised by an embedder's own store (for example nax-agent's change guard) are not recognised here; they stay `transport`, and nax-agent already maps them to a login failure.",
+    "US-005 only: a raw file-system error on the credential file, such as a permission error, stays `transport`.",
+    "US-005 only: a refresh reply with missing fields, and a failed API-key lookup, stay `transport`.",
+    "US-005 only: `AuthResolutionError` and `CredentialStoreError` are not exported from the package entry.",
+    "US-005 only: the classifier path resolves credentials inside pi-ai, so its credential failures are still reported as `status: \"error\"`."
+  ],
+  "routingProfile": "native-codex-ds"
+}
