@@ -3,7 +3,7 @@
   "feature": "workflow-gates-and-runner-robustness",
   "branchName": "feat/workflow-gates-and-runner-robustness",
   "createdAt": "2026-12-22T02:47:46.191Z",
-  "updatedAt": "2026-12-22T03:06:59.488Z",
+  "updatedAt": "2026-12-22T03:21:31.408Z",
   "userStories": [
     {
       "id": "US-001",
@@ -129,14 +129,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Uses established bounded-text and group-reaper patterns in two source files; config normalization and best-effort cleanup do not change trust authorization. Test default reaping with real script children and injected failures."
+        "reasoning": "Uses established bounded-text and group-reaper patterns in two source files; config normalization and best-effort cleanup do not change trust authorization. Test default reaping with real script children and injected failures.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/hooks/runner.ts",
@@ -200,7 +203,8 @@
         },
         "costUsd": 0.00007438200000000001,
         "decidedAt": "2026-12-22T02:56:07.570Z"
-      }
+      },
+      "storyGitRef": "5a3a44dd84e21ebcaf40df79e9b950f800e04eda"
     },
     {
       "id": "US-003",
