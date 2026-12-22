@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { makeLogger } from "@test/helpers";
 import { chainRulingKey, renderChainRuling } from "@/bot/chain-rulings";
+import { pushRecordBody } from "@/bot/push-ledger";
 import {
   _rulingsDeps,
   type RecordRulingsInput,
@@ -8,6 +9,7 @@ import {
   readSettledKeys,
   readWriterSettledKeys,
   recordPrRulings,
+  type SettlementReadInput,
 } from "@/bot/rulings";
 import { withNaxBotMarker } from "@/forge";
 import type { PrComment, PrInfo, PrThread } from "@/forge/pr-types";
@@ -421,6 +423,105 @@ describe("readSettledKeys", () => {
     expect(edit).not.toHaveBeenCalled();
     expect(tick).not.toHaveBeenCalled();
     expect(readModel).not.toHaveBeenCalled();
+  });
+});
+
+// US-004/US-006: a re-raised finding reuses the thread its key already had, and a scope ruling or a
+// `manual` class can put two threads of one key on different sides of the blocking policy. The
+// settlement read credits the current occurrence's own resolution and must not let a thread the policy
+// excludes veto a settled sibling.
+describe("readSettledKeys occurrence and shared-key rules", () => {
+  const fKey = "f-1a2b3c4d";
+  const oldSha = "b".repeat(40);
+  const opening = comment("f1", withNaxBotMarker("**Important** (quality): leaks the token", fKey), "bot");
+  const fixedReply = marked("f2", `Fixed in ${oldSha.slice(0, 7)}: leaks the token`, `fix-${fKey}`);
+  /** The push ledger that answers the historical fix, recorded against `raisedBy`. */
+  const ledger = (raisedBy: string): PrComment => ({
+    ...comment(
+      "ledger",
+      pushRecordBody({
+        base: oldSha,
+        sha: oldSha,
+        at: "",
+        items: [{ key: fKey, issue: "leaks the token", raisedBy, generation: 0 }],
+      }),
+    ),
+    kind: "comment",
+  });
+  const settledInput = (threads: PrThread[], extra: Partial<SettlementReadInput> = {}): SettlementReadInput => ({
+    ...input(threads),
+    comments: [ledger("review-1")],
+    ...extra,
+  });
+  /** A finding thread the bot fixed and resolved, with no ruling on it. */
+  const fixedThread = (resolver: string): PrThread => ({
+    id: "f-thread",
+    replyTo: "f1",
+    resolved: true,
+    resolvedBy: resolver,
+    outdated: false,
+    comments: [opening, fixedReply],
+  });
+  const reRaisedInline = [{ key: fKey, raisedBy: "review-2", file: "src/a.ts", line: 7 }] as const;
+  const reRaisedSummaryOnly = [{ key: fKey, raisedBy: "review-2" }] as const;
+
+  test("a trusted bare resolution of a re-raised inline finding settles it despite the historical fix", async () => {
+    // Re-raising an inline finding reopened this very thread, so the writer's later resolution is the
+    // current occurrence's answer, not the older fix's.
+    expect(await readSettledKeys(settledInput([fixedThread("alice")], { occurrences: reRaisedInline }))).toEqual(
+      new Set([fKey]),
+    );
+  });
+
+  test("a summary-only re-raise keeps the old thread's fix from settling what the review just raised", async () => {
+    // No line, so the re-raise never reopened this thread: its resolution predates the new occurrence.
+    expect(await readSettledKeys(settledInput([fixedThread("alice")], { occurrences: reRaisedSummaryOnly }))).toEqual(
+      new Set(),
+    );
+  });
+
+  test("a confirming ruling still needs a fix that answers the occurrence", async () => {
+    const confirmed: PrThread = {
+      ...fixedThread("bot"),
+      comments: [opening, comment("f2", "confirm", "alice"), { ...fixedReply, id: "f3" }],
+    };
+    expect(await readSettledKeys(settledInput([confirmed], { occurrences: reRaisedInline }))).toEqual(new Set());
+    expect(
+      await readSettledKeys(settledInput([confirmed], { comments: [ledger("review-2")], occurrences: reRaisedInline })),
+    ).toEqual(new Set([fKey]));
+  });
+
+  test("an open thread outside the blocking policy cannot veto a settled sibling of its key", async () => {
+    const manual: PrThread = {
+      id: "manual-thread",
+      replyTo: "m1",
+      resolved: false,
+      outdated: false,
+      comments: [
+        comment(
+          "m1",
+          withNaxBotMarker("**Important** (quality): leaks\n\nTrigger: manual - a person asked", fKey),
+          "bot",
+        ),
+      ],
+    };
+    expect(await readSettledKeys(settledInput([fixedThread("bot"), manual]))).toEqual(new Set([fKey]));
+    // A policy that includes the class still withholds the key from its open sibling.
+    expect(
+      await readSettledKeys(settledInput([fixedThread("bot"), manual], { blocking: ["normal", "manual"] })),
+    ).toEqual(new Set());
+  });
+
+  test("an open blocking sibling still vetoes the shared key whatever order the forge lists them", async () => {
+    const normal: PrThread = {
+      id: "normal-thread",
+      replyTo: "n1",
+      resolved: false,
+      outdated: false,
+      comments: [comment("n1", withNaxBotMarker("**Important** (quality): leaks the token", fKey), "bot")],
+    };
+    expect(await readSettledKeys(settledInput([fixedThread("bot"), normal]))).toEqual(new Set());
+    expect(await readSettledKeys(settledInput([normal, fixedThread("bot")]))).toEqual(new Set());
   });
 });
 

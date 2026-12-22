@@ -15,6 +15,7 @@ import type { PrComment, PrInfo, PrRef, PrThread } from "@/forge/pr-types";
 import { getLogger } from "@/logger";
 import { RULING_SHA_PATTERN } from "@/utils/ruling-sha";
 import type { BotRulingReadInput, BotRulingReadVerdict } from "../operations/bot-ruling-read";
+import { DEFAULT_BLOCKING_TRIGGERS, type FindingTrigger } from "../workflow/blocking-findings";
 import { type DecisionEntry, sidecarKindFor } from "../workflow/decisions-sidecar";
 import type { ItemThread, ReadItemThreads, SettledItems } from "../workflow/item-thread-state";
 // Workflow leaves avoid pulling feature orchestration into the bot recorder.
@@ -39,7 +40,14 @@ import {
   planCallerRulings,
 } from "./caller-rulings";
 import { parseChainRuling } from "./chain-rulings";
-import { closingFix, isConfirmingRuling, latestFindingRuling, newestOwnChainIndex } from "./finding-rulings";
+import {
+  closingFix,
+  hasInlineOccurrence,
+  isConfirmingRuling,
+  latestFindingRuling,
+  newestOwnChainIndex,
+  vetoesSharedKey,
+} from "./finding-rulings";
 import { ownLedgerEntries } from "./push-record";
 import { writerCheck } from "./writers";
 
@@ -404,11 +412,20 @@ export async function recordPrRulings(input: RecordRulingsInput): Promise<Record
 export type SettlementReadInput = Omit<RecordRulingsInput, "readModel" | "callerRulings" | "info"> & {
   /** Artifact and carry may each assert work under the same stable finding key. */
   readonly occurrences?: readonly FindingOccurrence[];
+  /**
+   * The trigger classes that block readiness. An open finding thread outside the set never vetoes a
+   * shared key: it cannot hold readiness itself, so it must not undo a settled sibling's answer.
+   * Absent means the default set, the same one an unclassified finding is judged by.
+   */
+  readonly blocking?: readonly FindingTrigger[];
 };
 
 export interface FindingOccurrence {
   readonly key: string;
   readonly raisedBy?: string;
+  /** The inline anchor a finding was raised with; a re-raise reuses and reopens the thread that holds it. */
+  readonly file?: string;
+  readonly line?: number;
 }
 
 /**
@@ -452,6 +469,7 @@ function fixMatcher(input: SettlementReadInput) {
  */
 async function settledFindingKeys(input: SettlementReadInput, canRule: SettlementGate): Promise<string[]> {
   const { login, threads } = input;
+  const blocking = input.blocking ?? DEFAULT_BLOCKING_TRIGGERS;
   const findings = await ownFindingThreads(threads, login, canRule);
   const answers = fixMatcher(input);
   const outcomes = await Promise.all(
@@ -461,12 +479,24 @@ async function settledFindingKeys(input: SettlementReadInput, canRule: Settlemen
       const fix = closingFix(login, thread, { key, index: ruling?.index ?? 0 });
       if (ruling && !fix) return "open";
       if (!(await resolvedByTrustedParty(thread, login, canRule))) return "open";
-      return fix && !answers(key, fix) ? "other-occurrence" : "settled";
+      if (!fix || answers(key, fix)) return "settled";
+      // The fix belongs to an earlier occurrence of this key. A confirming ruling is released only by a
+      // fix that answers the work it confirmed; after a bare trusted resolution the thread itself
+      // decides, and an inline re-raise reopened this very thread, so the resolution is the current
+      // occurrence's. A summary-only re-raise left the old thread resolved and untouched: it is not
+      // this occurrence's thread, and its historical fix must not settle what the review just raised.
+      const inline = ruling === null && hasInlineOccurrence(input.occurrences, key);
+      return inline ? "settled" : "other-occurrence";
     }),
   );
-  // An old fix is neutral for a re-raised occurrence. An outstanding thread vetoes settlement
-  // of the shared key, regardless of the order the forge returned the threads in.
-  const open = new Set(findings.filter((_, i) => outcomes[i] === "open").map(({ key }) => key));
+  // An old fix is neutral for a re-raised occurrence. An outstanding blocking thread vetoes settlement
+  // of the shared key, regardless of the order the forge returned the threads in; one outside the
+  // blocking policy never does.
+  const open = new Set(
+    findings
+      .filter(({ thread }, i) => outcomes[i] === "open" && vetoesSharedKey(thread, blocking))
+      .map(({ key }) => key),
+  );
   return findings.flatMap(({ key }, i) => (outcomes[i] === "settled" && !open.has(key) ? [key] : []));
 }
 

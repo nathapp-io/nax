@@ -11,11 +11,13 @@ import {
 import type { PrComment, PrRef, PrThread } from "@/forge/pr-types";
 import { getLogger } from "@/logger";
 import type { BotSettledRuling } from "@/prompts";
+import { type FindingTrigger, isBlockingFinding, readFindingThreadFacts } from "@/workflow/blocking-findings";
 import { type PrRuling, renderRulingEcho } from "../workflow/item-threads";
 import { parseRulingKeyword, type RulingKeyword } from "../workflow/ruling-keyword";
 import { parseChainRuling } from "./chain-rulings";
 import { earlierIssue } from "./post-earlier";
 import { earlierKey } from "./render";
+import type { FindingOccurrence } from "./rulings";
 
 export interface FindingRulingsInput {
   readonly ref: PrRef;
@@ -137,6 +139,25 @@ async function resolve(input: FindingRulingsInput, thread: PrThread): Promise<bo
     warn("Could not resolve settled finding", thread, error);
     return false;
   }
+}
+
+/** Whether an occurrence of this key names an inline anchor, so its live thread is its own thread. */
+export function hasInlineOccurrence(occurrences: readonly FindingOccurrence[] | undefined, key: string): boolean {
+  return (occurrences ?? []).some(
+    (occurrence) => occurrence.key === key && occurrence.file !== undefined && occurrence.line !== undefined,
+  );
+}
+
+/**
+ * Whether an open finding thread would block readiness under `blocking`. A thread whose finding the
+ * policy never blocks on (a minor, a `manual` class, a `fix-gap` origin) cannot veto the shared key:
+ * it lifts nothing itself, so withholding a settled sibling's key would hold a PR on work the policy
+ * does not ask for. Facts the thread cannot state fail closed.
+ */
+export function vetoesSharedKey(thread: PrThread, blocking: readonly FindingTrigger[]): boolean {
+  const first = thread.comments[0];
+  if (first === undefined) return true;
+  return isBlockingFinding(readFindingThreadFacts(earlierIssue(thread)), blocking);
 }
 
 /** Only the bot's own matching fix reply after the latest confirmation can close that work. */

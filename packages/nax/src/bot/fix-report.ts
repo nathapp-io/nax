@@ -409,6 +409,7 @@ type FindingSnapshot = Pick<Awaited<ReturnType<typeof readPrState>>, "user" | "t
 async function openKeys(
   env: BotFixEnv,
   occurrences: readonly FindingOccurrence[],
+  blocking: readonly FindingTrigger[],
   snapshot?: FindingSnapshot,
 ): Promise<readonly string[] | undefined> {
   const keys = [...new Set(occurrences.map(({ key }) => key))];
@@ -419,7 +420,7 @@ async function openKeys(
     const input = { ref: env.ref, login: user.login, threads, comments, deps: env.forge, cwd: env.repoRoot };
     // Incremental reviews omit resolved threads, including resolutions by non-writers. Reconcile
     // the live blockers against the very same settlement read as the artifact and carry.
-    const settledKeys = _fixReportDeps.readSettledKeys({ ...input, occurrences });
+    const settledKeys = _fixReportDeps.readSettledKeys({ ...input, occurrences, blocking });
     const [settled, live, confirmed] = await Promise.all([
       settledKeys,
       readBlockingFindingThreads({
@@ -456,7 +457,7 @@ async function openFindingHold(env: BotFixEnv, snapshot?: FindingSnapshot): Prom
   for (const ruling of env.chainRulings ?? [])
     if (ruling.outcome === "held" && !candidates.some(({ key }) => key === ruling.key))
       candidates.push({ key: ruling.key });
-  const keys = await openKeys(env, candidates, snapshot);
+  const keys = await openKeys(env, candidates, blocking, snapshot);
   if (keys === undefined) return "finding threads could not be read";
   if (keys.length === 0) return undefined;
   const hidden = keys.length - READY_HOLD_FINDINGS_SHOWN;

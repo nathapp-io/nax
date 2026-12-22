@@ -137,18 +137,7 @@ export async function readBlockingFindingThreads(input: BlockingFindingThreadsIn
   const candidates = ownFindingThreads(input.threads, input.login);
   if (candidates.length === 0) return [];
   const unreadable = new Set<string>();
-  const [settled, writers] = await Promise.all([
-    input.settledKeys ??
-      _blockingThreadsDeps.readSettledKeys({
-        ref: input.ref,
-        login: input.login,
-        threads: input.threads,
-        comments: input.comments,
-        deps: input.deps,
-        cwd: input.cwd,
-      }),
-    readWriters(rulingComments(input.comments), permissionCheck(input, unreadable)),
-  ]);
+  const writers = await readWriters(rulingComments(input.comments), permissionCheck(input, unreadable));
   const effective: EffectiveBlockingTriggers = effectiveBlockingTriggers({
     comments: input.comments,
     // Include unknowns only to detect whether a failed check could decide scope. Never apply
@@ -162,6 +151,18 @@ export async function readBlockingFindingThreads(input: BlockingFindingThreadsIn
       commentId: effective.source.commentId,
     });
   }
+  // The settlement read's shared-key veto must judge open siblings by the set this reader reports
+  // blockers under, or a class the policy excludes could hold a key it never blocks on.
+  const settled = await (input.settledKeys ??
+    _blockingThreadsDeps.readSettledKeys({
+      ref: input.ref,
+      login: input.login,
+      threads: input.threads,
+      comments: input.comments,
+      deps: input.deps,
+      cwd: input.cwd,
+      blocking: effective.triggers,
+    }));
   return candidates
     .filter(({ key, text }) => !settled.has(key) && isBlockingFinding(readFindingThreadFacts(text), effective.triggers))
     .map(toOpenItem);

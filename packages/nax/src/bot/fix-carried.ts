@@ -23,7 +23,8 @@ function candidates(env: BotFixEnv, blocking: readonly FindingTrigger[]): Carrie
 
 /** An incomplete rerun may omit a blocker from its artifact while the PR still preserves it. */
 export async function withCarriedFixFindings(env: BotFixEnv): Promise<BotFixEnv> {
-  const carry = candidates(env, reviewBlockingTriggers(env));
+  const blocking = reviewBlockingTriggers(env);
+  const carry = candidates(env, blocking);
   if (carry.length === 0) return env;
   const input = {
     ref: env.ref,
@@ -38,7 +39,7 @@ export async function withCarriedFixFindings(env: BotFixEnv): Promise<BotFixEnv>
   );
   // An unreadable ruling aborts preparation rather than sending potentially settled work to a fixer.
   const [settled, confirmed] = await Promise.all([
-    _fixCarriedDeps.readSettledKeys({ ...input, occurrences: carry }),
+    _fixCarriedDeps.readSettledKeys({ ...input, occurrences: carry, blocking }),
     withdrawn.size === 0 ? new Set<string>() : _fixCarriedDeps.readConfirmedKeys(input),
   ]);
   // Deduplicate only after settlement has seen every raising review for a shared key.
