@@ -17,6 +17,7 @@ import {
   acpSubagentSessionOptions,
 } from "@/chat/acp/acp-subagent-session";
 import type { ChatAcpTools } from "@/chat/acp/acp-tools";
+import { acpStateDir } from "@/config/paths";
 import { NaxError } from "@/errors";
 import { buildAcpSubagentInstructions } from "@/prompts";
 import { type AgentResource, buildResourceCatalog, createSkillsProvider, type SkillResource } from "@/resources";
@@ -137,7 +138,9 @@ describe("acpSubagentSessionOptions backend", () => {
       "env",
       "inheritEnv",
       "model",
+      "stateDir",
     ]);
+    expect(arg?.stateDir).toBe(acpStateDir());
     expect(Object.values(arg?.env ?? {}).every((value) => typeof value === "string")).toBe(true);
   });
 
@@ -145,7 +148,8 @@ describe("acpSubagentSessionOptions backend", () => {
     await options({ acp: { agent: "cursor" } });
     const arg = acpBackendMock.mock.calls[0]?.[0];
     expect(arg).toMatchObject({ agent: "cursor", allowUnsandboxed: true, inheritEnv: false });
-    expect(Object.keys(arg ?? {}).sort()).toEqual(["agent", "allowUnsandboxed", "env", "inheritEnv"]);
+    expect(Object.keys(arg ?? {}).sort()).toEqual(["agent", "allowUnsandboxed", "env", "inheritEnv", "stateDir"]);
+    expect(arg?.stateDir).toBe(acpStateDir());
     expect(Object.values(arg?.env ?? {}).every((value) => typeof value === "string")).toBe(true);
   });
 

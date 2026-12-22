@@ -242,9 +242,12 @@ describe("backend sandbox plan wiring", () => {
       hosts++;
       return original.createToolHost(...args);
     };
-    sandbox._shellSandboxDeps[method] = async () => {
+    // US-007: the mkdir is the policy-file seam's now, the owner check shell-sandbox calls through it.
+    const refuse = async () => {
       throw new Error("state refused");
     };
+    if (method === "mkdir") files._policyFilesDeps.mkdir = refuse;
+    else sandbox._shellSandboxDeps.realpath = refuse;
     // A tool ensures a host would be created if planning ran too late.
     const ctx = openContext(dir, {
       profile: "review",

@@ -1259,6 +1259,7 @@ MCP_CONNECT_TIMEOUT_MS
 MCP_DEFAULT_REPLAY_SAFETY
 MCP_DEFAULT_RETRY
 MCP_DEFAULT_TIMEOUT_MS
+MCP_LOCK_VERSION
 MCP_MAX_RECONNECTS
 MCP_SERVER_ID_RE
 MENTION_FILE_MAX_CHARS
@@ -1348,6 +1349,7 @@ finishMcpOAuthSignIn
 formatMentionMessage
 formatMentionToken
 hasPromptContent
+instructionsHash
 isPromptNameSafe
 lineCount
 lockedReadOnlyTools
@@ -1370,6 +1372,7 @@ resourceRefusal
 resultText
 safeOAuthFetch
 schemaHash
+toolHash
 wellFormedReadOnly
 
 [./mcp-config]

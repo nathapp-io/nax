@@ -4,7 +4,7 @@ import { assertDefined } from "@test/helpers";
 import type { McpServerConfig } from "@/config";
 import { _mcpClientDeps } from "@/mcp/client";
 import type { McpLockFile } from "@/mcp/lock";
-import { schemaHash } from "@/mcp/lock";
+import { MCP_LOCK_VERSION, toolHash } from "@/mcp/lock";
 import { createMcpPool } from "@/mcp/pool";
 import { createMcpProviders } from "@/mcp/provider";
 
@@ -12,15 +12,17 @@ const original = { ..._mcpClientDeps };
 afterEach(() => Object.assign(_mcpClientDeps, original));
 
 const schema = { type: "object" };
+/** The one tool the fake connection advertises, and the pin a version-2 lock carries for it. */
+const tool = { name: "t", description: "d", inputSchema: schema };
 const server: McpServerConfig = { command: "fake", args: [], env: {}, stages: ["*"], timeoutMs: 50, enabled: true };
-const lock: McpLockFile = { version: 1, servers: { memory: { t: schemaHash(schema) } } };
+const lock: McpLockFile = { version: MCP_LOCK_VERSION, servers: { memory: { t: toolHash(tool) } } };
 
 /** Fake of the SHARED connection at `_mcpClientDeps.connect`; `onCall` throws or hangs per test. */
 function sdk(behaviour: { onCall?: () => never | Promise<never> } = {}): void {
   const connection: McpConnection = {
     kind: "stdio",
     pid: 7,
-    tools: [{ name: "t", description: "d", inputSchema: schema }],
+    tools: [tool],
     call: async () => (behaviour.onCall ? behaviour.onCall() : { text: "ok", isError: false, bytesBeforeCap: 2 }),
     onClose: () => {},
     close: async () => {},
@@ -112,7 +114,7 @@ describe("US-006 failure behaviour", () => {
         return {
           kind: "stdio",
           pid: 7,
-          tools: [{ name: "t", description: "d", inputSchema: schema }],
+          tools: [tool],
           call: async () => ({ text: "", isError: false, bytesBeforeCap: 0 }),
           onClose: () => {},
           close: async () => {},
@@ -128,7 +130,7 @@ describe("US-006 failure behaviour", () => {
       pool,
       projectRoot: "/proj",
       readLock: async (): Promise<McpLockFile> => ({
-        version: 1,
+        version: MCP_LOCK_VERSION,
         servers: { bad: lock.servers.memory, memory: lock.servers.memory },
       }),
     });

@@ -117,7 +117,7 @@ describe("resolveCatalogMcpConfig", () => {
     const lockWith =
       (...ids: string[]) =>
       async () => ({
-        version: 1 as const,
+        version: 2 as const,
         servers: Object.fromEntries(ids.map((id) => [id, {}])),
       });
 

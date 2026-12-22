@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { cleanupTempDir, makeTempDir } from "@test/helpers";
 import { _mcpLockCommandDeps, runMcpLockCommand } from "@/cli/mcp";
 import { _mcpClientDeps } from "@/mcp/client";
-import { schemaHash } from "@/mcp/lock";
+import { MCP_LOCK_VERSION, toolHash } from "@/mcp/lock";
 
 const original = { ..._mcpClientDeps };
 const originalLockEnv = _mcpLockCommandDeps.env;
@@ -95,9 +95,11 @@ describe("runMcpLockCommand keeps readOnly grants (F1)", () => {
     Object.assign(_mcpClientDeps, {
       connect: async () => httpConn(names.map((name) => ({ name, description: "d", inputSchema: schema }))),
     });
+  /** `get` is pinned at its current tool hash; `put`'s pin is stale, so its grant cannot carry. */
+  const getPin = toolHash({ description: "d", inputSchema: schema });
   const previousLock = {
-    version: 1,
-    servers: { docs: { get: schemaHash(schema), put: "stale" } },
+    version: MCP_LOCK_VERSION,
+    servers: { docs: { get: getPin, put: "stale" } },
     readOnly: { docs: ["get", "put"] },
   };
 

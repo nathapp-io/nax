@@ -20,12 +20,26 @@
  * replay safety is declared per dispatch (`McpReplaySafety`), never inferred from
  * a tool's name, so a write whose reply was lost answers an error the caller can
  * record as an unknown outcome rather than becoming a second write.
+ *
+ * A url connection is evicted the same way — one count, one replacement — for a
+ * session that is gone while the connection object is not: an HTTP 404 answer to
+ * a call, which is how a restarted streamable-HTTP server says it has forgotten
+ * the session id (M10), or a transport close the shared layer reports as an
+ * unasked close.
  */
 
 import { getSafeLogger } from "#src/infra/agent-logger";
 import type { McpServerConfig } from "#src/mcp/config-types";
 import { cancellableDelay } from "#src/mcp/delay";
 import { McpAuthRequiredError } from "#src/mcp/errors";
+import {
+  type AttemptRequest,
+  attemptOf,
+  rejectionResult,
+  SESSION_LOST_REASON,
+  sessionLostIn,
+  unavailableForHop,
+} from "#src/mcp/pool-attempt";
 import { createPromptOperations, type McpPromptOperations } from "#src/mcp/pool-prompts";
 import { createResourceOperations, type McpResourceListing, type McpResourceOperations } from "#src/mcp/pool-resources";
 import { redactMcpReason } from "#src/mcp/redact";
@@ -124,67 +138,13 @@ interface Entry {
    * the registration would then never be undone (B1).
    */
   pid: number | null;
-}
-
-/** One dispatch's outcome: a rejected `callTool` is handed back, never thrown. */
-type Attempt = { readonly ok: true; readonly result: McpCallResult } | { readonly ok: false; readonly error: unknown };
-
-interface AttemptRequest {
-  readonly serverId: string;
-  readonly tool: string;
-  readonly input: Record<string, unknown>;
-  readonly callOpts: { timeoutMs: number; maxBytes: number };
-  readonly connection: McpConnection;
-}
-
-/**
- * The per-hop failure a call answers when no live connection could take it (spec R8).
- *
- * `dispatch: "never"` is what the answer says beyond the error: no connection existed to send
- * the call on, so nothing reached the server — the fact a caller that may not repeat its write
- * needs in order to know a retry cannot duplicate anything. `dispatched` is the opposite case: a
- * replay-safe call whose first attempt WAS sent and whose replacement could not connect. It
- * answers this same pinned message, without the marker, because that write's fate is unknown.
- */
-function unavailableForHop(serverId: string, dispatched = false): McpCallResult {
-  const content = `MCP server "${serverId}" is unavailable; its tools cannot be called for this hop.`;
-  const answer = { content, isError: true, bytesPreTruncation: Buffer.byteLength(content, "utf8") };
-  return dispatched ? answer : { ...answer, dispatch: "never" };
-}
-
-/** Error AS DATA for a call a connection rejected (ADR-029 section 5, spec US-006). */
-function rejectionResult(serverId: string, error: unknown, server: McpServerConfig | undefined): McpCallResult {
-  const detail = server === undefined ? String(error) : redactMcpReason(String(error), server);
-  const content = `MCP server "${serverId}" is unavailable: ${detail}`;
-  return { content, isError: true, bytesPreTruncation: Buffer.byteLength(content, "utf8") };
-}
-
-/**
- * Send one call under its OWN deadline, reporting a rejection instead of
- * throwing it: the caller decides whether it is retryable. The deadline lives
- * here so each retry gets a fresh one, and so the `finally` clears
- * `cancellableDelay`'s timer whichever side of the race wins (MEM-5).
- */
-async function attemptOf(request: AttemptRequest): Promise<Attempt> {
-  // Belt and braces: the SDK honours `timeout` per request, but a transport
-  // wedged below the protocol layer (a child that accepted the write and never
-  // answers) would otherwise hold the hop open.
-  const deadlineController = new AbortController();
-  const deadline = cancellableDelay(request.callOpts.timeoutMs, deadlineController.signal).catch(() => {});
-  try {
-    const timedOut = (): McpCallResult => ({
-      content: `MCP call ${request.serverId}__${request.tool} exceeded ${request.callOpts.timeoutMs}ms`,
-      isError: true,
-      bytesPreTruncation: 0,
-    });
-    // A deadline is a RESULT, not a rejection: it is never retried.
-    const sent = request.connection.callTool(request.tool, request.input, request.callOpts);
-    return { ok: true, result: await Promise.race([sent, deadline.then(timedOut)]) };
-  } catch (error) {
-    return { ok: false, error };
-  } finally {
-    deadlineController.abort();
-  }
+  /**
+   * The open token this connection was created under (M10). Kept on the entry so a
+   * session-lost eviction carries the same token the connection's own close listener would:
+   * a late 404 from a connection that has already been replaced is then a no-op, like a late
+   * exit report.
+   */
+  token: number;
 }
 
 /** One open's host credential, resolved at most once (a retry re-opens the same server). A resolver
@@ -278,8 +238,9 @@ export function createMcpPool(opts: {
   };
 
   /**
-   * A connection's stdio process exited. Everything that decides the key's fate
-   * happens synchronously, before any await: the exit may be reported from
+   * A connection is gone: its stdio process exited, a url transport closed unasked,
+   * or a url call was answered HTTP 404 (M10). Everything that decides the key's
+   * fate happens synchronously, before any await: a close may be reported from
    * inside `open()` itself (before it returns), and the next `entry()` runs in
    * that same turn.
    */
@@ -329,6 +290,25 @@ export function createMcpPool(opts: {
     // already gone above, and a failing cleanup must not undo that.
     void args.connection.close().catch(() => {});
     if (args.pid !== null) void opts.pidRegistry?.unregister(args.pid).catch(() => {});
+  }
+
+  /**
+   * Evict a connection the server answered HTTP 404 for (M10), under the open token it was
+   * created with: a late 404 from an already-replaced connection is then a no-op. Every failed
+   * attempt applies this, the retry included, so a replacement that also answers 404 does not
+   * stay cached as a live session.
+   */
+  function evictSessionLost(entry: Entry, error: unknown, serverId: string, workdir: string): void {
+    if (!sessionLostIn(error, opts.servers[serverId])) return;
+    evict({
+      key: keyOf(serverId, workdir),
+      serverId,
+      workdir,
+      connection: entry.connection,
+      pid: entry.pid,
+      token: entry.token,
+      reason: SESSION_LOST_REASON,
+    });
   }
 
   /** What one connect attempt left behind when it failed, for `reportConnectFailure`. */
@@ -454,7 +434,7 @@ export function createMcpPool(opts: {
         // Nothing writes the entry back after this point: a listener that fired
         // synchronously above already evicted the key, and reinstalling it here
         // would resurrect the dead connection.
-        return { connection: connected, tools, pid };
+        return { connection: connected, tools, pid, token };
       } catch (error) {
         const failed = { serverId, workdir, server, attempt, error, connection, registration, spawnedPid };
         if (await reportConnectFailure(failed, key)) return undefined;
@@ -527,6 +507,11 @@ export function createMcpPool(opts: {
       if (resolved === undefined) return unavailableForHop(serverId);
       const first = await attemptOf(request(resolved.connection));
       if (first.ok) return first.result;
+      // A url server answering 404 has forgotten the session (M10): this connection is dead
+      // for every later call too, so it is evicted exactly as an unasked close evicts it —
+      // under the token it was opened with, so a late 404 from a connection already replaced
+      // is a no-op — and the call goes on down the reported-close path below.
+      evictSessionLost(resolved, first.error, serverId, workdir);
       // A rejection on a connection that REPORTED a close is the only retryable
       // kind: a deadline is a result, and a transport error on an open connection
       // keeps today's answer with no eviction and no retry.
@@ -561,9 +546,11 @@ export function createMcpPool(opts: {
       // write keeps treating the call as one that may have committed.
       if (replacement === undefined) return unavailableForHop(serverId, true);
       // Retried once and only once: whatever this attempt returns is the answer,
-      // so a second exit cannot buy a third dispatch.
+      // so a second exit cannot buy a third dispatch. A 404 on the replacement
+      // evicts it too, so the next call connects instead of dispatching to it.
       const retried = await attemptOf(request(replacement.connection));
       if (retried.ok) return retried.result;
+      evictSessionLost(replacement, retried.error, serverId, workdir);
       return rejectionResult(serverId, retried.error, opts.servers[serverId]);
     },
 

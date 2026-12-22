@@ -11,16 +11,15 @@ import type { ToolProvider } from "@nathapp/nax-agent";
 import { assertDefined, cleanupTempDir, makeTempDir } from "@test/helpers";
 import type { McpServerConfig } from "@/config";
 import type { McpLockFile } from "@/mcp/lock";
-import { readMcpLock, schemaHash } from "@/mcp/lock";
+import { MCP_LOCK_VERSION, readMcpLock, toolHash } from "@/mcp/lock";
 import type { McpPool } from "@/mcp/pool";
 import { createMcpProviders, type McpWithheldEntry } from "@/mcp/provider";
 import type { McpToolDescriptor } from "@/mcp/types";
 
 const schema = { type: "object", properties: { q: { type: "string" } } };
-const descriptors: McpToolDescriptor[] = [
-  { name: "search_graph", description: "Search the graph", inputSchema: schema },
-  { name: "delete_project", description: "Danger", inputSchema: schema },
-];
+const searchGraph: McpToolDescriptor = { name: "search_graph", description: "Search the graph", inputSchema: schema };
+const deleteProject: McpToolDescriptor = { name: "delete_project", description: "Danger", inputSchema: schema };
+const descriptors: McpToolDescriptor[] = [searchGraph, deleteProject];
 
 const server: McpServerConfig = {
   command: "fake",
@@ -60,7 +59,10 @@ afterEach(() => {
 async function writeGlobalLock(): Promise<void> {
   await Bun.write(
     join(globalDir, "mcp-lock.json"),
-    JSON.stringify({ version: 1, servers: { memory: { search_graph: schemaHash(schema) } } }),
+    JSON.stringify({
+      version: MCP_LOCK_VERSION,
+      servers: { memory: { search_graph: toolHash(searchGraph) } },
+    }),
   );
 }
 
@@ -101,7 +103,7 @@ describe("createMcpProviders default lock read", () => {
         name: "delete_project",
         reason: "absent-from-lock",
         lockSource: "global",
-        schemaHash: schemaHash(schema),
+        schemaHash: toolHash(deleteProject),
         description: "Danger",
       },
     ]);

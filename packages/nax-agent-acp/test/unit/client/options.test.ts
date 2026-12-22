@@ -205,10 +205,13 @@ describe("resolveAcpOptions: shellSandbox", () => {
 const OPENCODE = { agent: "opencode", allowUnsandboxed: true } as const;
 
 describe("resolveAcpOptions: rules and stateDir (SPEC-cursor-pi-acp-read-only US-002)", () => {
-  test("rules default to none and stateDir to the package's temp directory", () => {
+  test("rules default to none and stateDir to the per-user temp directory", () => {
     const resolved = resolveAcpOptions(OPENCODE, SOURCE);
     expect(resolved.rules).toEqual(NO_RULES);
-    expect(resolved.stateDir).toBe(join(tmpdir(), "nax-agent-acp"));
+    // US-007 (M22): one directory per user where the platform has a uid, the plain name otherwise.
+    const uid = process.getuid;
+    const name = uid === undefined ? "nax-agent-acp" : `nax-agent-acp-${uid()}`;
+    expect(resolved.stateDir).toBe(join(tmpdir(), name));
   });
 
   test("rules are kept with the absent lists empty, and an absolute stateDir is kept", () => {

@@ -25,11 +25,14 @@ export { connectMcp, DEFAULT_CLOSE_GRACE_MS } from "#src/mcp/connect";
 export { McpAuthRequiredError, McpCallError, McpConnectError } from "#src/mcp/errors";
 export {
   applyLock,
+  instructionsHash,
   lockedReadOnlyTools,
+  MCP_LOCK_VERSION,
   type McpLockFile,
   parseMcpLock,
   readMcpLockAt,
   schemaHash,
+  toolHash,
   type WithheldTool,
   wellFormedReadOnly,
 } from "#src/mcp/lock";

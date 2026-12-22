@@ -55,6 +55,7 @@ import type { JSONSchema } from "#src/session/tool-descriptor";
 
 export const DEFAULT_CLOSE_GRACE_MS = 3000;
 const EXIT_REASON = "the server process exited";
+const TRANSPORT_CLOSED_REASON = "the server connection closed";
 const CLOSED_REASON = "the connection is closed";
 /** JSON-RPC method-not-found: a server that declares resources may still have no templates. */
 const METHOD_NOT_FOUND = -32601;
@@ -75,7 +76,7 @@ async function within(promise: Promise<unknown>, ms: number): Promise<void> {
   clearTimeout(timer);
 }
 
-/** Process-exit bookkeeping for one connection. stdio only reports an exit nobody asked for. */
+/** Exit bookkeeping for one connection. A close nobody asked for is reported once. */
 interface Life {
   exited: boolean;
   closing: boolean;
@@ -83,13 +84,21 @@ interface Life {
   readonly listeners: ((reason: string) => void)[];
 }
 
+/**
+ * What an unasked close is called for a transport: a stdio process is gone, a url connection
+ * ended. Both leave every later request unanswered, and only the transport knows (M10).
+ */
+function unaskedCloseReason(kind: McpTransportConfig["kind"]): string {
+  return kind === "stdio" ? EXIT_REASON : TRANSPORT_CLOSED_REASON;
+}
+
 function trackLife(client: Client, kind: McpTransportConfig["kind"]): Life {
   const life: Life = { exited: false, closing: false, exitReason: undefined, listeners: [] };
   client.onclose = () => {
     life.exited = true;
-    if (life.closing || kind !== "stdio" || life.exitReason !== undefined) return;
-    life.exitReason = EXIT_REASON;
-    for (const listener of life.listeners) listener(EXIT_REASON);
+    if (life.closing || life.exitReason !== undefined) return;
+    life.exitReason = unaskedCloseReason(kind);
+    for (const listener of life.listeners) listener(life.exitReason);
   };
   return life;
 }
@@ -396,8 +405,19 @@ async function callTool(
     assertErrorStructuredContent(name, raw, definition, validation);
     return resultText(raw, opts.maxBytes);
   } catch (error) {
-    throw error instanceof McpCallError ? error : new McpCallError(`MCP call ${name} failed: ${messageOf(error)}`);
+    throw error instanceof McpCallError
+      ? error
+      : new McpCallError(`MCP call ${name} failed: ${messageOf(error)}`, callContext(error));
   }
+}
+
+/**
+ * The error behind a failed call, plus the HTTP status the SDK's `SdkHttpError` exposes when there
+ * was one — the number the pool decides a lost session on (M10), never read from the message.
+ */
+function callContext(error: unknown): { cause: unknown; status?: number } {
+  const status = typeof error === "object" && error !== null ? (error as { status?: unknown }).status : undefined;
+  return { cause: error, ...(typeof status === "number" ? { status } : {}) };
 }
 
 /**

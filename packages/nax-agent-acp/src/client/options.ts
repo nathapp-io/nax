@@ -22,8 +22,18 @@ import type { ShellSandboxPlan } from "#src/client/shell-sandbox";
 export const DEFAULT_CANCEL_GRACE_MS = 10_000;
 export const DEFAULT_INITIALIZE_TIMEOUT_MS = 60_000;
 
-/** Where rule-policy files go when the caller names no directory (rule-policy.ts, US-004 writes them). */
-export const DEFAULT_STATE_DIR = join(tmpdir(), "nax-agent-acp");
+/**
+ * Where rule-policy files go when the caller names no directory (rule-policy.ts,
+ * US-004 writes them). Per user (M22): one shared `<tmpdir>/nax-agent-acp` lets
+ * another user pre-create the directory nax then writes into; a platform without
+ * `process.getuid` has no owner check and keeps the plain name.
+ */
+function defaultStateDirName(): string {
+  const uid = process.getuid;
+  return uid === undefined ? "nax-agent-acp" : `nax-agent-acp-${uid()}`;
+}
+
+export const DEFAULT_STATE_DIR = join(tmpdir(), defaultStateDirName());
 
 export type AcpAgentSpec =
   | AcpAgentName

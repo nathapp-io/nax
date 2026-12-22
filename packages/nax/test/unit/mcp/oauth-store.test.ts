@@ -10,8 +10,16 @@ import { readdir, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { _atomicWriteDeps, errorMessage } from "@nathapp/nax-agent/internal";
 import { cleanupTempDir, makeTempDir } from "@test/helpers";
+import { NaxError } from "@/errors";
 import type { McpOAuthEntry } from "@/mcp";
-import { _oauthStoreDeps, deleteMcpOAuthEntry, mcpCredentialsPath, readMcpOAuthEntry, writeMcpOAuthEntry } from "@/mcp";
+import {
+  _oauthStoreDeps,
+  deleteMcpOAuthEntry,
+  MCP_OAUTH_STORE_UNREADABLE,
+  mcpCredentialsPath,
+  readMcpOAuthEntry,
+  writeMcpOAuthEntry,
+} from "@/mcp";
 
 let globalDir: string;
 let extraDirs: string[];
@@ -93,12 +101,16 @@ describe("writeMcpOAuthEntry / readMcpOAuthEntry", () => {
     expect(await readMcpOAuthEntry("s", MCP_URL)).toBeUndefined();
   });
 
-  test("AC-7: a write over an unparseable store succeeds and reads back", async () => {
+  test("AC-7: a write over an unparseable store rejects and leaves the file unchanged", async () => {
     await Bun.write(mcpCredentialsPath(), "not json");
 
-    await writeMcpOAuthEntry("s", entry());
+    const caught = await writeMcpOAuthEntry("s", entry()).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
 
-    expect((await readMcpOAuthEntry("s", MCP_URL))?.url).toBe(MCP_URL);
+    expect(caught instanceof NaxError ? caught.code : undefined).toBe(MCP_OAUTH_STORE_UNREADABLE);
+    expect(await Bun.file(mcpCredentialsPath()).text()).toBe("not json");
   });
 
   test("an unreadable store reads as absent instead of throwing", async () => {

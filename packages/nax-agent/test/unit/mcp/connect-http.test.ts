@@ -1,16 +1,27 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { ProtocolError, SdkHttpError } from "@modelcontextprotocol/client";
 import { connectMcp } from "#src/mcp/connect";
-import { McpConnectError } from "#src/mcp/errors";
-import { type HttpFixture, httpServer } from "#test/helpers/mcp-servers";
+import { McpCallError, McpConnectError } from "#src/mcp/errors";
+import { _mcpTransportDeps } from "#src/mcp/transport";
+import { type HttpFixture, httpServer, type TransportProbe, transportProbe } from "#test/helpers/mcp-servers";
 
 const OPTS = { signal: new AbortController().signal, timeoutMs: 5000, clientInfo: { name: "t", version: "0" } };
 const CALL = { signal: new AbortController().signal, timeoutMs: 5000, maxBytes: 10_000 };
 
 let fixture: HttpFixture | undefined;
+const realTransportCreate = _mcpTransportDeps.create;
 afterEach(async () => {
+  _mcpTransportDeps.create = realTransportCreate;
   await fixture?.close();
   fixture = undefined;
 });
+
+/** Routes the connection's transport through a probe whose `closeUnasked` fires its `onclose`. */
+function armTransport(): TransportProbe {
+  const probe = transportProbe();
+  _mcpTransportDeps.create = probe.create;
+  return probe;
+}
 
 describe("connectMcp over streamable HTTP", () => {
   test("sends the configured headers on every request and calls a tool", async () => {
@@ -76,15 +87,63 @@ describe("connectMcp over streamable HTTP", () => {
     expect(Date.now() - started).toBeLessThan(3000);
   });
 
-  test("an HTTP connection never reports onClose", async () => {
+  test("a session the server forgot rejects with an McpCallError carrying status 404", async () => {
     fixture = await httpServer();
     const connection = await connectMcp({ kind: "http", url: fixture.url, headers: {} }, OPTS);
-    const reasons: string[] = [];
-    connection.onClose((r) => reasons.push(r));
-    await fixture.close();
-    fixture = undefined;
-    await new Promise((r) => setTimeout(r, 100));
-    expect(reasons).toEqual([]);
+    fixture.invalidateSessions();
+    const error = await connection.call("echo", { a: 1 }, CALL).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(McpCallError);
+    if (!(error instanceof McpCallError)) return;
+    expect(error.context?.status).toBe(404);
     await connection.close();
+  });
+
+  test("a session the server forgot keeps the SDK's HTTP error as the rejection's cause", async () => {
+    fixture = await httpServer();
+    const connection = await connectMcp({ kind: "http", url: fixture.url, headers: {} }, OPTS);
+    fixture.invalidateSessions();
+    const error = await connection.call("echo", { a: 1 }, CALL).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(McpCallError);
+    if (!(error instanceof McpCallError)) return;
+    expect(error.context?.cause).toBeInstanceOf(SdkHttpError);
+    await connection.close();
+  });
+
+  test("a JSON-RPC error answer carries no HTTP status in the rejection", async () => {
+    fixture = await httpServer({ failCalls: { code: -32000, message: "the tool refused" } });
+    const connection = await connectMcp({ kind: "http", url: fixture.url, headers: {} }, OPTS);
+    const error = await connection.call("echo", {}, CALL).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(McpCallError);
+    if (!(error instanceof McpCallError)) return;
+    // The rejection keeps the protocol error it came from...
+    expect(error.context?.cause).toBeInstanceOf(ProtocolError);
+    // ...and no HTTP status: nothing in this answer was about a session.
+    expect(Object.hasOwn(error.context ?? {}, "status")).toBe(false);
+    expect(error.message).toContain("the tool refused");
+    await connection.close();
+  });
+
+  test("a transport that closes unasked reports one close, naming the connection", async () => {
+    fixture = await httpServer();
+    const probe = armTransport();
+    const connection = await connectMcp({ kind: "http", url: fixture.url, headers: {} }, OPTS);
+    const reasons: string[] = [];
+    connection.onClose((reason) => reasons.push(reason));
+    probe.closeUnasked();
+    // The transport reports its close once; the connection must not report it a second time.
+    probe.closeUnasked();
+    expect(reasons).toEqual(["the server connection closed"]);
+    await connection.close();
+  });
+
+  test("a connection whose close() was called reports nothing when the transport closes", async () => {
+    fixture = await httpServer();
+    const probe = armTransport();
+    const connection = await connectMcp({ kind: "http", url: fixture.url, headers: {} }, OPTS);
+    const reasons: string[] = [];
+    connection.onClose((reason) => reasons.push(reason));
+    await connection.close();
+    probe.closeUnasked();
+    expect(reasons).toEqual([]);
   });
 });

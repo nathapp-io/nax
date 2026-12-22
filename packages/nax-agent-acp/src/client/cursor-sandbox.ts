@@ -1,7 +1,7 @@
 /** Cursor reads hooks only beneath HOME; isolate that HOME, not the command's home. */
 import { dirname, join } from "node:path";
 import { backendUnavailable } from "#src/client/errors";
-import { digest, writeStateFile } from "#src/client/policy-files";
+import { _policyFilesDeps, digest, writeStateFile } from "#src/client/policy-files";
 import { _shellSandboxDeps, type ShellSandboxPlan, sandboxWrapSnippet, shellQuote } from "#src/client/shell-sandbox";
 
 /** A malformed hook event fails closed; non-command tools need no rewrite. */
@@ -27,7 +27,7 @@ async function linkKeychains(home: string, realHome: string): Promise<void> {
   const path = join(home, "Library", "Keychains");
   const target = join(realHome, "Library", "Keychains");
   try {
-    await _shellSandboxDeps.mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    await _policyFilesDeps.mkdir(dirname(path), { recursive: true, mode: 0o700 });
     try {
       await _shellSandboxDeps.symlink(target, path);
     } catch (cause) {

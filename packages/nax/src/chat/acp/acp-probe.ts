@@ -1,6 +1,7 @@
 import { createAgentSession, createMemoryTranscriptStore } from "@nathapp/nax-agent";
 import { acpBackend } from "@nathapp/nax-agent-acp/client";
 import { buildAcpChatEnv } from "@/agents/shared";
+import { acpStateDir } from "@/config/paths";
 import type { AcpChatAgent } from "./acp-model";
 
 export const ACP_PROBE_TIMEOUT_MS = 20_000;
@@ -19,6 +20,7 @@ export async function probeAcpAgent(input: {
       inheritEnv: false,
       env: buildAcpChatEnv(input.agent),
       initializeTimeoutMs: ACP_PROBE_TIMEOUT_MS,
+      stateDir: acpStateDir(),
     }),
     profile: "ask",
     workdir: input.cwd,

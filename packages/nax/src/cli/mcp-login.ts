@@ -58,6 +58,7 @@ import {
   carriesAuthorization,
   createStoreOAuthProvider,
   deleteMcpOAuthEntry,
+  MCP_OAUTH_STORE_UNREADABLE,
   type McpOAuthEntry,
   safeOAuthFetch,
   writeMcpOAuthEntry,
@@ -140,11 +141,25 @@ export async function runMcpLoginCommand(
  * Deletes the local entry only — the authorization server keeps its grant, because revoking it
  * (RFC 7009) is out of scope. Nothing here needs repository trust or the server's config: the
  * session is global and deleting it is local, so this runs from any directory.
+ *
+ * A store this build cannot read safely is answered, not thrown: the refusal's own message names
+ * the file to remove, which is all the person can act on — and a stack would bury it.
  */
 export async function runMcpLogoutCommand(serverId: string): Promise<void> {
-  const removed = await deleteMcpOAuthEntry(serverId);
-  process.exitCode = 0;
-  console.log(removed ? `Signed out of ${serverId}.` : `No stored sign-in for ${serverId}.`);
+  try {
+    const removed = await deleteMcpOAuthEntry(serverId);
+    process.exitCode = 0;
+    console.log(removed ? `Signed out of ${serverId}.` : `No stored sign-in for ${serverId}.`);
+  } catch (error) {
+    if (!isUnreadableStore(error)) throw error;
+    process.exitCode = 1;
+    console.error(errorMessage(error));
+  }
+}
+
+/** Whether a logout refusal is the store's own: only that one is reported instead of thrown. */
+function isUnreadableStore(error: unknown): boolean {
+  return error instanceof NaxError && error.code === MCP_OAUTH_STORE_UNREADABLE;
 }
 
 /** What `nax mcp login <id>` may do with a resolved id: sign in, refuse it, or have nothing to do. */

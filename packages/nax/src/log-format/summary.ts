@@ -7,6 +7,7 @@
  * (aggregate counts vs. a log entry).
  */
 
+import { stripControlChars } from "@nathapp/nax-agent/internal";
 import chalk from "chalk";
 import type { AdvisoryFindingSummaryEntry } from "../review/review-audit.js";
 // Leaf import (not the ../review barrel): the barrel does `export * from "./runner"`,
@@ -85,7 +86,7 @@ export function formatRunSummary(summary: RunSummary, options: FormatterOptions)
   lines.push(`  ${c.gray("Success:")}  ${statusColor(c.bold(`${successRate}%`))}`);
   if (summary.authRelogins?.length) {
     lines.push("  Re-login needed:");
-    for (const hint of summary.authRelogins) lines.push(`    ${hint}`);
+    for (const hint of summary.authRelogins) lines.push(`    ${stripControlChars(hint)}`);
   }
   lines.push(c.blue("─".repeat(60)));
   const split = durationSplit(summary);
@@ -155,23 +156,26 @@ export function formatAdvisorySummary(
   }
   lines.push(c.yellow("─".repeat(60)));
 
-  for (const f of sorted) {
-    const location = f.file ? `${f.file}${f.line ? `:${f.line}` : ""}` : undefined;
-    const parts = [
-      `[${f.severity}]`,
-      f.storyId ?? "unknown",
-      location,
-      f.category,
-      f.coverageGap ? "coverage-gap" : undefined,
-      f.acDropped ? "ac-dropped" : undefined,
-      f.actionRequired === false ? "no-action" : undefined,
-    ].filter((v): v is string => typeof v === "string" && v.length > 0);
-    lines.push(`  ${c.gray(parts.join(" · "))}`);
-    lines.push(`    ${f.issue}`);
-  }
+  for (const f of sorted) lines.push(...advisoryFindingLines(f, c));
 
   lines.push(c.yellow("─".repeat(60)));
   lines.push("");
 
   return lines.join("\n");
+}
+
+/** One advisory finding's tag row and issue line; untrusted fields are stripped (US-009). */
+function advisoryFindingLines(f: AdvisoryFindingSummaryEntry, c: ChalkLike): string[] {
+  const file = f.file ? stripControlChars(f.file) : undefined;
+  const location = file ? `${file}${f.line ? `:${f.line}` : ""}` : undefined;
+  const parts = [
+    `[${f.severity}]`,
+    stripControlChars(f.storyId ?? "unknown"),
+    location,
+    f.category ? stripControlChars(f.category) : undefined,
+    f.coverageGap ? "coverage-gap" : undefined,
+    f.acDropped ? "ac-dropped" : undefined,
+    f.actionRequired === false ? "no-action" : undefined,
+  ].filter((v): v is string => typeof v === "string" && v.length > 0);
+  return [`  ${c.gray(parts.join(" · "))}`, `    ${stripControlChars(f.issue)}`];
 }

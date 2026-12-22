@@ -10,8 +10,8 @@
  * A server that refused the connect because someone has to sign in advertises no
  * tools — which is not the same as a server that advertises nothing. Writing the
  * empty entry would revoke every grant approved at the last sign-in, so that
- * server keeps the entry and the `readOnly` grants the previous lock recorded for
- * it, and the run says why it was skipped (US-012).
+ * server keeps the entry, its instruction pin and the `readOnly` grants the
+ * previous lock recorded for it, and the run says why it was skipped (US-012).
  */
 import { loadConfig, type McpServerConfig } from "@/config";
 // The BARREL, not `@/mcp/pool` — `check:alias-internals` forbids a value import
@@ -20,12 +20,14 @@ import {
   carryReadOnlyGrants,
   createMcpPool,
   globalMcpLockPath,
+  instructionsHash,
+  MCP_LOCK_VERSION,
   type McpLockFile,
   type McpServerEvent,
   mcpLockPath,
   readMcpLockAt,
   redactMcpUrl,
-  schemaHash,
+  toolHash,
   writeMcpLockAt,
 } from "@/mcp";
 import { loadResourceCatalog, resolveCatalogMcpConfig } from "@/resources";
@@ -82,14 +84,21 @@ export async function runMcpLockCommand(
   const pool = deps.createMcpPool({ servers, retry: opts?.retry });
   try {
     const locked: Record<string, Record<string, string>> = {};
+    const pinnedText: Record<string, string> = {};
     const hinted: Record<string, string[]> = {};
     for (const [id, server] of enabled) {
       const contribution = await lockOneServer({ pool, serverId: id, server, workdir, previous });
       if (contribution.tools !== undefined) locked[id] = contribution.tools;
+      if (contribution.instructions !== undefined) pinnedText[id] = contribution.instructions;
       if (contribution.readOnly !== undefined) hinted[id] = contribution.readOnly;
     }
     const readOnly = mergeReadOnly(carryReadOnlyGrants(previous, locked), hinted);
-    const lock = { version: 1 as const, servers: locked, ...(readOnly === undefined ? {} : { readOnly }) };
+    const lock: McpLockFile = {
+      version: MCP_LOCK_VERSION,
+      servers: locked,
+      ...(Object.keys(pinnedText).length === 0 ? {} : { instructions: pinnedText }),
+      ...(readOnly === undefined ? {} : { readOnly }),
+    };
     await writeMcpLockAt(target, lock);
     console.log(`Wrote ${target}`);
   } finally {
@@ -99,11 +108,12 @@ export async function runMcpLockCommand(
 
 /**
  * What one server's listing contributes to the refreshed lock: the tools to pin
- * (absent when this server contributes no entry at all) and the names it hinted
- * read-only.
+ * (absent when this server contributes no entry at all), the pin for its own
+ * `initialize` instructions, and the names it hinted read-only.
  */
 interface LockContribution {
   readonly tools?: Record<string, string>;
+  readonly instructions?: string;
   readonly readOnly?: string[];
 }
 
@@ -119,16 +129,56 @@ async function lockOneServer(args: {
   const refusal = signInRefusal(args.pool.events(), args.serverId);
   if (refusal !== undefined) {
     console.log(`${args.serverId}: not locked: ${refusal}`);
-    const carried = pinnedTools(args.previous, args.serverId);
-    // Carrying the tools keeps the previous `readOnly` grants with them:
+    // Carrying the pins keeps the previous `readOnly` grants with them:
     // `carryReadOnlyGrants` re-checks each grant against the hash it pins.
-    return carried === undefined ? {} : { tools: carried };
+    return carriedEntry(args.previous, args.serverId);
   }
-  const pinned = Object.fromEntries(tools.map((tool) => [tool.name, schemaHash(tool.inputSchema)]));
+  const pinned = Object.fromEntries(tools.map((tool) => [tool.name, toolHash(tool)]));
+  const instructions = await pinnedInstructions(args.pool, args.serverId, args.workdir);
   const readOnly = sortedNames(tools.filter((tool) => tool.readOnly === true).map((tool) => tool.name));
   console.log(`${args.serverId}: ${tools.length} tool(s) locked`);
   if (tools.length === 0) console.log(`  (server advertised nothing - check \`${serverTarget(args.server)}\` runs)`);
-  return { tools: pinned, ...(readOnly.length === 0 ? {} : { readOnly }) };
+  return {
+    tools: pinned,
+    ...(instructions === undefined ? {} : { instructions }),
+    ...(readOnly.length === 0 ? {} : { readOnly }),
+  };
+}
+
+/**
+ * The pin for a server's own `initialize` instructions, or `undefined` when it sent none: text the
+ * server does not send is nothing to pin, and an empty pin must not be written as `""`.
+ */
+async function pinnedInstructions(
+  pool: ReturnType<typeof createMcpPool>,
+  serverId: string,
+  workdir: string,
+): Promise<string | undefined> {
+  const text = await pool.instructions?.(serverId, workdir);
+  return text === undefined || text.length === 0 ? undefined : instructionsHash(text);
+}
+
+/**
+ * What a server that needs a sign-in contributes: the pins the previous lock already
+ * held for it — its tools and its instructions — copied. Absent stays absent: a
+ * server that never locked tools is not written as an empty entry on its way
+ * through a sign-in failure.
+ */
+function carriedEntry(previous: McpLockFile | undefined, serverId: string): LockContribution {
+  const tools = pinnedTools(previous, serverId);
+  const instructions = pinnedString(previous?.instructions, serverId);
+  return {
+    ...(tools === undefined ? {} : { tools }),
+    ...(instructions === undefined ? {} : { instructions }),
+  };
+}
+
+/** One server's value in a previous lock's string map, or `undefined` when it holds none. */
+function pinnedString(map: Readonly<Record<string, string>> | undefined, serverId: string): string | undefined {
+  // Own property only: a server id such as `constructor` is a legal id and must not reach Object.prototype.
+  if (map === undefined || !Object.hasOwn(map, serverId)) return undefined;
+  const value: unknown = map[serverId];
+  return typeof value === "string" ? value : undefined;
 }
 
 /**

@@ -10,7 +10,7 @@ import type { McpPromptAnswer, McpPromptInfo } from "@nathapp/nax-agent/mcp";
 import { assertDefined, makeNaxConfig } from "@test/helpers";
 import { _chatMcpDeps, createChatMcp } from "@/chat";
 import type { McpServerConfig } from "@/config";
-import { type McpLockFile, type McpPool, schemaHash } from "@/mcp";
+import { MCP_LOCK_VERSION, type McpLockFile, type McpPool, toolHash } from "@/mcp";
 import { buildResourceCatalog } from "@/resources";
 
 const originals = { ..._chatMcpDeps };
@@ -340,22 +340,28 @@ describe("createChatMcp state.prompts — the gate is asked, not remembered", ()
 describe("createChatMcp state.prompts over the real createMcpProviders", () => {
   const SCHEMA = { type: "object" };
 
+  /** The tool this server discovered. */
+  const SEARCH = { name: "search", description: "search", inputSchema: SCHEMA };
+
   /** The pool 2a's provider reads: one tool this server discovered, `search`. */
   function poolWithSearch() {
     const stub = stubPool();
-    stub.listTools.mockImplementation(async () => [{ name: "search", description: "search", inputSchema: SCHEMA }]);
+    stub.listTools.mockImplementation(async () => [SEARCH]);
     return stub;
   }
 
-  /** A lock listing `docs`, admitting the given names at their schema hash. */
+  /** A lock listing `docs`, admitting the given names at their tool hash. */
   function lockAdmitting(...names: readonly string[]): McpLockFile {
-    return { version: 1, servers: { docs: Object.fromEntries(names.map((name) => [name, schemaHash(SCHEMA)])) } };
+    return {
+      version: MCP_LOCK_VERSION,
+      servers: { docs: Object.fromEntries(names.map((name) => [name, toolHash(SEARCH)])) },
+    };
   }
 
   test("AC-15 a lock admitting none of the server's tools leaves the prompts unoffered", async () => {
     const stub = poolWithSearch();
     install({ pool: stub });
-    _chatMcpDeps.readLock = async () => ({ version: 1, servers: { docs: {} } });
+    _chatMcpDeps.readLock = async () => ({ version: MCP_LOCK_VERSION, servers: { docs: {} } });
     const chat = await createChatMcp(input({ docs: server() }));
     // The precondition this test is about: the pool DOES list a tool, so the refusal is the lock's.
     expect(await stub.listTools("docs", "/w")).toHaveLength(1);

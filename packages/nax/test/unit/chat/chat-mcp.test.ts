@@ -4,7 +4,7 @@ import type { McpConnection } from "@nathapp/nax-agent/mcp";
 import { assertDefined, makeNaxConfig } from "@test/helpers";
 import { _chatMcpDeps, CHAT_MCP_RETRY, createChatMcp } from "@/chat";
 import type { McpServerConfig } from "@/config";
-import { _mcpClientDeps, type McpLockFile, type McpPool, schemaHash } from "@/mcp";
+import { _mcpClientDeps, MCP_LOCK_VERSION, type McpLockFile, type McpPool, toolHash } from "@/mcp";
 import { buildResourceCatalog, type McpServerResource, type ResourcePackage } from "@/resources";
 
 const originals = { ..._chatMcpDeps };
@@ -150,7 +150,7 @@ describe("createChatMcp", () => {
   });
   test("AC-10/11 a catalog server absent from the lock is not attached or pooled but has a row", async () => {
     const f = install();
-    _chatMcpDeps.readLock = async () => ({ version: 1, servers: {} });
+    _chatMcpDeps.readLock = async () => ({ version: MCP_LOCK_VERSION, servers: {} });
     const chat = await createChatMcp(input({}, projectCatalog("ctx")));
     expect(chat.providers.map((p) => p.id)).not.toContain("ctx");
     expect(f.createMcpPool).not.toHaveBeenCalled();
@@ -158,7 +158,7 @@ describe("createChatMcp", () => {
   });
   test("a catalog server the lock lists is attached and its row is locked", async () => {
     const f = install();
-    _chatMcpDeps.readLock = async () => ({ version: 1, servers: { ctx: {} } });
+    _chatMcpDeps.readLock = async () => ({ version: MCP_LOCK_VERSION, servers: { ctx: {} } });
     const chat = await createChatMcp(input({}, projectCatalog("ctx")));
     expect(chat.providers.map((p) => p.id)).toEqual(["ctx"]);
     expect(Object.keys(f.createMcpPool.mock.calls[0]?.[0].servers ?? {})).toEqual(["ctx"]);
@@ -272,7 +272,7 @@ describe("createChatMcp", () => {
   test("withheld() records each withheld tool once across repeated tools() calls", async () => {
     const f = install();
     f.pool.listTools = async () => [{ name: "t", description: "d", inputSchema: { type: "object" } }];
-    _chatMcpDeps.readLock = async () => ({ version: 1, servers: { docs: {} } });
+    _chatMcpDeps.readLock = async () => ({ version: MCP_LOCK_VERSION, servers: { docs: {} } });
     const chat = await createChatMcp(input({ docs: server() }));
     const provider = chat.providers[0];
     assertDefined(provider, "provider");
@@ -340,7 +340,7 @@ describe("createChatMcp", () => {
   });
   test("a discovered sse server is attached with its transport kept when chat sets stages [*]", async () => {
     const f = install();
-    _chatMcpDeps.readLock = async () => ({ version: 1, servers: { s: {} } });
+    _chatMcpDeps.readLock = async () => ({ version: MCP_LOCK_VERSION, servers: { s: {} } });
     const origin = { kind: "claude-project" } as const;
     const entry: McpServerResource = {
       kind: "mcp",
@@ -370,7 +370,7 @@ describe("createChatMcp", () => {
   });
   test("US-008 AC-7 a plugin catalog server row carries the plugin name", async () => {
     install();
-    _chatMcpDeps.readLock = async () => ({ version: 1, servers: { "chrome-server": {} } });
+    _chatMcpDeps.readLock = async () => ({ version: MCP_LOCK_VERSION, servers: { "chrome-server": {} } });
     const origin = { kind: "claude-plugin", plugin: "chrome", marketplace: "m" } as const;
     const entry: McpServerResource = {
       kind: "mcp",
@@ -416,12 +416,16 @@ describe("createChatMcp", () => {
 describe("createChatMcp connection failure", () => {
   test("AC-24 session open resolves without a server that fails to connect", async () => {
     const schema = { type: "object" };
-    const lock: McpLockFile = { version: 1, servers: { good: { t: schemaHash(schema) }, dead: {} } };
+    const goodTool = { name: "t", description: "d", inputSchema: schema };
+    const lock: McpLockFile = {
+      version: MCP_LOCK_VERSION,
+      servers: { good: { t: toolHash(goodTool) }, dead: {} },
+    };
     _chatMcpDeps.readLock = async () => lock;
     const connection: McpConnection = {
       kind: "stdio",
       pid: 7,
-      tools: [{ name: "t", description: "d", inputSchema: schema }],
+      tools: [goodTool],
       call: async () => ({ text: "ok", isError: false, bytesBeforeCap: 2 }),
       onClose: () => {},
       close: async () => {},

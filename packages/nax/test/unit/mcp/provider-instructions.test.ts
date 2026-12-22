@@ -12,7 +12,7 @@ import { createTurnSlot } from "@/agents/acp/turn-slot";
 import { resolveCodingToolSupport } from "@/agents/coding-tool-support-resolve";
 import { McpServerSchema } from "@/config/schemas-mcp";
 import { _mcpClientDeps, connectMcpServer } from "@/mcp/client";
-import { schemaHash } from "@/mcp/lock";
+import { instructionsHash, MCP_LOCK_VERSION, toolHash } from "@/mcp/lock";
 import { createMcpPool, type McpPool } from "@/mcp/pool";
 import { createMcpProviders } from "@/mcp/provider";
 import { openSessionExtras } from "@/session/open-session-extras";
@@ -50,9 +50,13 @@ function provider(poolText?: string, configText?: string, allowedTools?: string[
     config: { servers: { memory: { ...server, instructions: configText, allowedTools } } },
     pool,
     projectRoot: "/repo",
+    // Version 2 pins each tool by `toolHash` and the server's own text by `instructionsHash`: the
+    // lock pins exactly the text this provider's pool returns, so the server text is delivered and
+    // the AC-11/12/13 warning counts are about the instructions naming a withheld tool.
     readLock: async () => ({
-      version: 1,
-      servers: { memory: Object.fromEntries(tools.map((t) => [t.name, schemaHash(schema)])) },
+      version: MCP_LOCK_VERSION,
+      servers: { memory: Object.fromEntries(tools.map((t) => [t.name, toolHash(t)])) },
+      ...(poolText === undefined ? {} : { instructions: { memory: instructionsHash(poolText) } }),
     }),
   });
   assertDefined(result, "provider");

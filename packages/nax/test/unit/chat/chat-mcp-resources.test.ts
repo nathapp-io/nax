@@ -9,7 +9,7 @@ import type { McpResourceList, McpServerCallResult } from "@nathapp/nax-agent/mc
 import { assertDefined, makeNaxConfig } from "@test/helpers";
 import { _chatMcpDeps, createChatMcp } from "@/chat";
 import type { McpServerConfig } from "@/config";
-import { type McpLockFile, type McpPool, schemaHash } from "@/mcp";
+import { MCP_LOCK_VERSION, type McpLockFile, type McpPool, toolHash } from "@/mcp";
 import { buildResourceCatalog, type McpServerResource, type ResourcePackage } from "@/resources";
 
 const originals = { ..._chatMcpDeps };
@@ -183,7 +183,7 @@ describe("createChatMcp state.resources — attached ids", () => {
 
   test("AC-3 a catalog server the lock does not list is not one of the ids", async () => {
     install({});
-    _chatMcpDeps.readLock = async () => ({ version: 1, servers: {} });
+    _chatMcpDeps.readLock = async () => ({ version: MCP_LOCK_VERSION, servers: {} });
     const chat = await createChatMcp(input({ docs: server() }, projectCatalog("ctx")));
     const resources = chat.state.resources;
     assertDefined(resources, "state.resources");
@@ -360,10 +360,16 @@ describe("createChatMcp state.resources — a server tool that takes a built-in'
 describe("createChatMcp state.resources over the real createMcpProviders", () => {
   const SCHEMA = { type: "object" };
 
+  /** The tool a scenario's pool advertises: `search`, or a server's own tool of that name. */
+  const toolNamed = (name: string) =>
+    name === "search"
+      ? { name: "search", description: "search", inputSchema: SCHEMA }
+      : { name, description: `${name} of its own`, inputSchema: SCHEMA };
+
   /** The pool 2a's `resourcePoolOf` needs all of: tool discovery, the capability, and its verbs. */
   function resourceCapablePool() {
     const stub = stubPool();
-    stub.listTools.mockImplementation(async () => [{ name: "search", description: "search", inputSchema: SCHEMA }]);
+    stub.listTools.mockImplementation(async () => [toolNamed("search")]);
     const listResources = mock<NonNullable<McpPool["listResources"]>>(async () => ANSWER);
     return { ...stub, pool: { ...stub.pool, resources: async () => true, listResources } };
   }
@@ -371,17 +377,17 @@ describe("createChatMcp state.resources over the real createMcpProviders", () =>
   /** The same pool, for a server that ALSO discovered a tool of its own named `name`. */
   function poolWithOwnTool(name: string) {
     const stub = stubPool();
-    stub.listTools.mockImplementation(async () => [
-      { name: "search", description: "search", inputSchema: SCHEMA },
-      { name, description: `${name} of its own`, inputSchema: SCHEMA },
-    ]);
+    stub.listTools.mockImplementation(async () => [toolNamed("search"), toolNamed(name)]);
     const listResources = mock<NonNullable<McpPool["listResources"]>>(async () => ANSWER);
     return { ...stub, pool: { ...stub.pool, resources: async () => true, listResources } };
   }
 
-  /** A lock admitting the named tools for `docs`, at their schema hash. */
+  /** A lock admitting the named tools for `docs`, at their tool hash. */
   function lockAdmitting(...names: readonly string[]): McpLockFile {
-    return { version: 1, servers: { docs: Object.fromEntries(names.map((name) => [name, schemaHash(SCHEMA)])) } };
+    return {
+      version: MCP_LOCK_VERSION,
+      servers: { docs: Object.fromEntries(names.map((name) => [name, toolHash(toolNamed(name))])) },
+    };
   }
 
   /** The local names the chat's own provider advertises, as a precondition reads them. */
@@ -394,7 +400,7 @@ describe("createChatMcp state.resources over the real createMcpProviders", () =>
   test("AC-20/21 a lock admitting none of the server's tools leaves read_resource unoffered", async () => {
     const stub = resourceCapablePool();
     install({ pool: stub });
-    const lock: McpLockFile = { version: 1, servers: { docs: {} } };
+    const lock: McpLockFile = { version: MCP_LOCK_VERSION, servers: { docs: {} } };
     _chatMcpDeps.readLock = async () => lock;
     const chat = await createChatMcp(input({ docs: server() }));
     const resources = chat.state.resources;
@@ -408,7 +414,10 @@ describe("createChatMcp state.resources over the real createMcpProviders", () =>
   test("AC-22 a lock admitting search offers read_resource and the read reaches the pool", async () => {
     const stub = resourceCapablePool();
     install({ pool: stub });
-    const lock: McpLockFile = { version: 1, servers: { docs: { search: schemaHash(SCHEMA) } } };
+    const lock: McpLockFile = {
+      version: MCP_LOCK_VERSION,
+      servers: { docs: { search: toolHash(toolNamed("search")) } },
+    };
     _chatMcpDeps.readLock = async () => lock;
     const chat = await createChatMcp(input({ docs: server() }));
     const resources = chat.state.resources;

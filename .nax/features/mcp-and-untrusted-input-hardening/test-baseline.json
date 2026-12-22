@@ -1,0 +1,18 @@
+{
+  "kind": "captured",
+  "source": "preflight",
+  "capturedAt": "2026-12-21T15:30:54.957Z",
+  "baseRef": "e11a4e913272aa18b6363acaca725e1ee3b1d72a",
+  "packageDirs": [
+    "packages/nax",
+    "packages/nax-agent",
+    "packages/nax-agent-acp"
+  ],
+  "entries": [
+    {
+      "file": "unknown",
+      "testName": "writes under a literal /tmp path",
+      "packageDir": "packages/nax-agent"
+    }
+  ]
+}

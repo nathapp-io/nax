@@ -8,11 +8,14 @@ import {
   applyLock,
   carryReadOnlyGrants,
   globalMcpLockPath,
+  instructionsHash,
   lockedReadOnlyTools,
+  MCP_LOCK_VERSION,
   mcpLockPath,
   readMcpLock,
   resolveMcpLock,
   schemaHash,
+  toolHash,
   writeMcpLock,
   writeMcpLockAt,
 } from "@/mcp/lock";
@@ -45,9 +48,9 @@ describe("schemaHash", () => {
 });
 
 describe("applyLock", () => {
-  test("admits a tool whose name and schema hash match", () => {
+  test("admits a tool whose name and tool hash match", () => {
     const t = tool("search_graph");
-    const result = applyLock({ search_graph: schemaHash(t.inputSchema) }, [t]);
+    const result = applyLock({ search_graph: toolHash(t) }, [t]);
     expect(result.admitted.map((x) => x.name)).toEqual(["search_graph"]);
     expect(result.withheld).toEqual([]);
   });
@@ -60,13 +63,13 @@ describe("applyLock", () => {
       {
         name: "delete_project",
         reason: "absent-from-lock",
-        schemaHash: schemaHash(deleteProject.inputSchema),
+        schemaHash: toolHash(deleteProject),
         description: deleteProject.description,
       },
     ]);
   });
 
-  test("withholds a tool whose schema hash changed", () => {
+  test("withholds a tool whose pin changed", () => {
     const searchGraph = tool("search_graph");
     const result = applyLock({ search_graph: "deadbeef" }, [searchGraph]);
     expect(result.admitted).toEqual([]);
@@ -74,7 +77,7 @@ describe("applyLock", () => {
       {
         name: "search_graph",
         reason: "schema-changed",
-        schemaHash: schemaHash(searchGraph.inputSchema),
+        schemaHash: toolHash(searchGraph),
         description: searchGraph.description,
       },
     ]);
@@ -88,7 +91,7 @@ describe("applyLock", () => {
 describe("read/write", () => {
   test("round-trips and is byte-identical for an unchanged tool set", async () => {
     const dir = await tempDir();
-    const lock = { version: 1 as const, servers: { memory: { b: "2", a: "1" } } };
+    const lock: McpLockFile = { version: MCP_LOCK_VERSION, servers: { memory: { b: "2", a: "1" } } };
     await writeMcpLock(dir, lock);
     const first = await Bun.file(mcpLockPath(dir)).text();
     await writeMcpLock(dir, JSON.parse(JSON.stringify(lock)));
@@ -98,7 +101,7 @@ describe("read/write", () => {
 
   test("keys are sorted so a re-run produces no diff noise", async () => {
     const dir = await tempDir();
-    await writeMcpLock(dir, { version: 1, servers: { z: { b: "2", a: "1" }, a: { c: "3" } } });
+    await writeMcpLock(dir, { version: MCP_LOCK_VERSION, servers: { z: { b: "2", a: "1" }, a: { c: "3" } } });
     const text = await Bun.file(mcpLockPath(dir)).text();
     expect(text.indexOf('"a"')).toBeLessThan(text.indexOf('"z"'));
   });
@@ -117,32 +120,36 @@ describe("read/write", () => {
 describe("readOnly section", () => {
   test("round-trips through write and read, sorted", async () => {
     const dir = await tempDir();
-    await writeMcpLock(dir, { version: 1, servers: { docs: { a: "1" } }, readOnly: { docs: ["b", "a"] } });
+    await writeMcpLock(dir, {
+      version: MCP_LOCK_VERSION,
+      servers: { docs: { a: "1" } },
+      readOnly: { docs: ["b", "a"] },
+    });
     expect((await readMcpLock(dir))?.readOnly).toEqual({ docs: ["a", "b"] });
   });
 
   test("a lock with no readOnly reads with no readOnly key", async () => {
     const dir = await tempDir();
-    await writeMcpLock(dir, { version: 1, servers: { docs: { a: "1" } } });
+    await writeMcpLock(dir, { version: MCP_LOCK_VERSION, servers: { docs: { a: "1" } } });
     expect(Object.keys((await readMcpLock(dir)) ?? {})).toEqual(["version", "servers"]);
   });
 
   test("a malformed readOnly is dropped on read", async () => {
     const dir = await tempDir();
-    await Bun.write(mcpLockPath(dir), JSON.stringify({ version: 1, servers: {}, readOnly: "x" }));
+    await Bun.write(mcpLockPath(dir), JSON.stringify({ version: MCP_LOCK_VERSION, servers: {}, readOnly: "x" }));
     expect((await readMcpLock(dir))?.readOnly).toBeUndefined();
   });
 
   test("F4: an inherited property name as server id reads as empty, not a throw", () => {
-    const lock = { version: 1 as const, servers: {}, readOnly: { docs: ["get"] } };
+    const lock: McpLockFile = { version: MCP_LOCK_VERSION, servers: {}, readOnly: { docs: ["get"] } };
     for (const id of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
       expect([...lockedReadOnlyTools(lock, id)]).toEqual([]);
     }
   });
 
   test("F1: carryReadOnlyGrants keeps a grant only for a tool still pinned to the same hash", () => {
-    const previous = {
-      version: 1 as const,
+    const previous: McpLockFile = {
+      version: MCP_LOCK_VERSION,
       servers: { docs: { get: "h1", put: "h2", gone: "h3" } },
       readOnly: { docs: ["get", "put", "gone"], old: ["x"] },
     };
@@ -153,18 +160,18 @@ describe("readOnly section", () => {
   test("F1: carryReadOnlyGrants is undefined when nothing carries", () => {
     expect(carryReadOnlyGrants(undefined, { docs: { get: "h" } })).toBeUndefined();
     expect(
-      carryReadOnlyGrants({ version: 1, servers: { docs: { get: "h" } } }, { docs: { get: "h" } }),
+      carryReadOnlyGrants({ version: MCP_LOCK_VERSION, servers: { docs: { get: "h" } } }, { docs: { get: "h" } }),
     ).toBeUndefined();
   });
 
   test("M1: carryReadOnlyGrants does not throw on a malformed previous lock with a null server entry", () => {
     // JSON.parse yields the shape a hand-edited lock file would: servers.docs is null.
-    const previous: McpLockFile = JSON.parse('{"version":1,"servers":{"docs":null},"readOnly":{"docs":["get"]}}');
+    const previous: McpLockFile = JSON.parse('{"version":2,"servers":{"docs":null},"readOnly":{"docs":["get"]}}');
     expect(carryReadOnlyGrants(previous, { docs: { get: "h" } })).toBeUndefined();
   });
 
   test("lockedReadOnlyTools reads a malformed or missing entry as empty", () => {
-    const lock = { version: 1 as const, servers: {}, readOnly: { docs: ["get"] } };
+    const lock: McpLockFile = { version: MCP_LOCK_VERSION, servers: {}, readOnly: { docs: ["get"] } };
     expect([...lockedReadOnlyTools(lock, "docs")]).toEqual(["get"]);
     expect([...lockedReadOnlyTools(lock, "other")]).toEqual([]);
     expect([...lockedReadOnlyTools(undefined, "docs")]).toEqual([]);
@@ -176,11 +183,11 @@ async function writeLockFile(path: string, lock: unknown): Promise<void> {
   await Bun.write(path, JSON.stringify(lock));
 }
 
-const toolHash = schemaHash({ type: "object" });
-const projectLock: McpLockFile = { version: 1, servers: { memory: { search_graph: toolHash } } };
+const pin = toolHash({ description: "d", inputSchema: { type: "object" } });
+const projectLock: McpLockFile = { version: MCP_LOCK_VERSION, servers: { memory: { search_graph: pin } } };
 const globalLock: McpLockFile = {
-  version: 1,
-  servers: { memory: { search_graph: toolHash, delete_project: toolHash } },
+  version: MCP_LOCK_VERSION,
+  servers: { memory: { search_graph: pin, delete_project: pin } },
 };
 
 describe("globalMcpLockPath", () => {
@@ -224,10 +231,22 @@ describe("resolveMcpLock", () => {
   test("AC-3: a malformed project lock fails closed rather than falling through to the global lock", async () => {
     const root = await tempDir();
     const globalDir = await tempDir();
-    await writeLockFile(mcpLockPath(root), { version: 2, servers: {} });
+    // Version 3 is this build's next lock: it is not version 2, so it reads as no lock.
+    await writeLockFile(mcpLockPath(root), { version: 3, servers: {} });
     await writeLockFile(join(globalDir, "mcp-lock.json"), globalLock);
 
     expect(await resolveMcpLock(root, globalDir)).toBeUndefined();
+  });
+
+  test("AC-12: a version-1 project lock reads as no lock, even though a version-2 one resolves", async () => {
+    const root = await tempDir();
+    const globalDir = await tempDir();
+    await writeLockFile(mcpLockPath(root), { version: 1, servers: { memory: { search_graph: schemaHash({}) } } });
+
+    // The contrast that makes this discriminating: the same directory with a version-2 lock resolves.
+    expect(await resolveMcpLock(root, globalDir)).toBeUndefined();
+    await writeLockFile(mcpLockPath(root), projectLock);
+    expect(await resolveMcpLock(root, globalDir)).toEqual({ ...projectLock, source: "project" });
   });
 
   test("AC-4: a malformed global lock resolves to undefined", async () => {
@@ -287,6 +306,58 @@ describe("resolveMcpLock", () => {
 });
 
 describe("writeMcpLockAt", () => {
+  test("AC-1: writes a file whose parsed version is 2", async () => {
+    const dir = await tempDir();
+    await writeMcpLock(dir, projectLock);
+
+    expect(JSON.parse(await Bun.file(mcpLockPath(dir)).text()).version).toBe(2);
+  });
+
+  test("AC-2: writes an instructions object with its keys in sorted order", async () => {
+    const dir = await tempDir();
+    const path = join(dir, "mcp-lock.json");
+    await writeMcpLockAt(path, {
+      version: MCP_LOCK_VERSION,
+      servers: {},
+      instructions: { b: "h2", a: "h1" },
+    });
+
+    const text = await Bun.file(path).text();
+    expect(Object.keys(JSON.parse(text).instructions)).toEqual(["a", "b"]);
+    expect(text.indexOf('"a": "h1"')).toBeLessThan(text.indexOf('"b": "h2"'));
+  });
+
+  test("AC-3: writes no instructions key when the lock pins none", async () => {
+    const dir = await tempDir();
+    const path = join(dir, "mcp-lock.json");
+    await writeMcpLockAt(path, { version: MCP_LOCK_VERSION, servers: { a: { t: pin } } });
+
+    const text = await Bun.file(path).text();
+    expect(text).not.toContain("instructions");
+    // The whole file, so the no-instructions claim is about a version-2 lock and not about a writer
+    // that never writes instructions at all.
+    expect(JSON.parse(text)).toEqual({ version: 2, servers: { a: { t: pin } } });
+  });
+
+  test("an empty instructions map is omitted too", async () => {
+    const dir = await tempDir();
+    const path = join(dir, "mcp-lock.json");
+    await writeMcpLockAt(path, { version: MCP_LOCK_VERSION, servers: {}, instructions: {} });
+
+    expect(JSON.parse(await Bun.file(path).text())).toEqual({ version: 2, servers: {} });
+  });
+
+  test("pinned instructions round-trip through write and read", async () => {
+    const dir = await tempDir();
+    await writeMcpLock(dir, {
+      version: MCP_LOCK_VERSION,
+      servers: { memory: { search_graph: pin } },
+      instructions: { memory: instructionsHash("use the index") },
+    });
+
+    expect((await readMcpLock(dir))?.instructions).toEqual({ memory: instructionsHash("use the index") });
+  });
+
   test("AC-13: never serialises the resolver's source field", async () => {
     const dir = await tempDir();
     const path = join(dir, "nested", "mcp-lock.json");
@@ -295,22 +366,22 @@ describe("writeMcpLockAt", () => {
 
     const text = await Bun.file(path).text();
     expect(text).not.toContain("source");
-    expect(JSON.parse(text)).toEqual({ version: 1, servers: globalLock.servers });
+    expect(JSON.parse(text)).toEqual({ version: 2, servers: globalLock.servers });
   });
 
   test("AC-17: writeMcpLock still writes key-sorted version-and-servers JSON with a trailing newline", async () => {
     const dir = await tempDir();
-    await writeMcpLock(dir, { version: 1, servers: { z: { b: "2", a: "1" }, a: { c: "3" } } });
+    await writeMcpLock(dir, { version: MCP_LOCK_VERSION, servers: { z: { b: "2", a: "1" }, a: { c: "3" } } });
 
     expect(await Bun.file(mcpLockPath(dir)).text()).toBe(
-      `${JSON.stringify({ version: 1, servers: { a: { c: "3" }, z: { a: "1", b: "2" } } }, null, 2)}\n`,
+      `${JSON.stringify({ version: 2, servers: { a: { c: "3" }, z: { a: "1", b: "2" } } }, null, 2)}\n`,
     );
   });
 
   test("AC-9: serialises readOnly with server ids and tool names sorted", async () => {
     const dir = await tempDir();
     const path = join(dir, "mcp-lock.json");
-    await writeMcpLockAt(path, { version: 1, servers: { a: {} }, readOnly: { a: ["z", "b"] } });
+    await writeMcpLockAt(path, { version: MCP_LOCK_VERSION, servers: { a: {} }, readOnly: { a: ["z", "b"] } });
 
     expect(JSON.parse(await Bun.file(path).text()).readOnly.a).toEqual(["b", "z"]);
   });

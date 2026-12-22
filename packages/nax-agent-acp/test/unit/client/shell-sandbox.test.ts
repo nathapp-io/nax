@@ -5,12 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentSessionProfile, SandboxPolicy, SessionSandbox } from "@nathapp/nax-agent";
 import { resolveAcpOptions } from "#src/client/options";
+import { _policyFilesDeps } from "#src/client/policy-files";
 import { _shellSandboxDeps, shellQuote, shellSandboxPlan } from "#src/client/shell-sandbox";
 
 const SHELL = { runtime: "/runtime with space/bun", runner: ["/opt/it's nax.js", "sandbox", "exec"] };
 const POLICY: SandboxPolicy = { writeRoots: ["/w"], denyWrite: ["/locked"], denyRead: ["/private"], network: {} };
 const SANDBOX: SessionSandbox = { kind: "policy", policy: POLICY };
 const original = { ..._shellSandboxDeps };
+const originalFiles = { ..._policyFilesDeps };
 let home: string;
 let stateDir: string;
 
@@ -21,6 +23,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   Object.assign(_shellSandboxDeps, original);
+  Object.assign(_policyFilesDeps, originalFiles);
   await rm(home, { recursive: true, force: true });
 });
 function options(agent = "opencode", extra = {}) {
@@ -62,7 +65,10 @@ describe("shellSandboxPlan", () => {
     ["codex", "review", "codex", SANDBOX, {}],
     ["gemini", "review", "gemini", SANDBOX, {}],
   ])("%s skips without filesystem calls", async (_ac, profile, agent, sandbox, extra) => {
-    _shellSandboxDeps.mkdir = async () => {
+    _policyFilesDeps.mkdir = async () => {
+      throw new Error("must not touch disk");
+    };
+    _policyFilesDeps.lstat = async () => {
       throw new Error("must not touch disk");
     };
     expect(await shellSandboxPlan(profile, options(agent, extra), sandbox, "/w")).toBeUndefined();
@@ -106,8 +112,17 @@ describe("shellSandboxPlan", () => {
     const result = await shellSandboxPlan("review", options("cursor", { env }), SANDBOX, "/w");
     expect(result?.stripEnv).toEqual(["CURSOR_API_KEY", "OPENROUTER_API_KEY"]);
   });
-  test.each(["realpath", "mkdir"] as const)("AC-24 %s failure names stateDir", async (operation) => {
-    _shellSandboxDeps[operation] = async () => {
+  test("AC-24 realpath failure names stateDir", async () => {
+    _shellSandboxDeps.realpath = async () => {
+      throw new Error("disk refused");
+    };
+    await expect(plan()).rejects.toMatchObject({
+      code: "AGENT_SESSION_BACKEND_UNAVAILABLE",
+      message: expect.stringContaining(stateDir),
+    });
+  });
+  test("AC-24 mkdir failure names stateDir", async () => {
+    _policyFilesDeps.mkdir = async () => {
       throw new Error("disk refused");
     };
     await expect(plan()).rejects.toMatchObject({

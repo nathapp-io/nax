@@ -7,7 +7,7 @@ import { assertDefined } from "@test/helpers";
 import { _mcpLockCommandDeps, runMcpLockCommand } from "@/cli/mcp";
 import type { McpServerConfig } from "@/config";
 import type { McpLockFile } from "@/mcp/lock";
-import { schemaHash } from "@/mcp/lock";
+import { MCP_LOCK_VERSION, toolHash } from "@/mcp/lock";
 import { createMcpPool } from "@/mcp/pool";
 import { createMcpProviders } from "@/mcp/provider";
 
@@ -50,9 +50,9 @@ async function lockFor(
   const servers: McpLockFile["servers"] = {};
   for (const id of ids) {
     const tools = await p.listTools(id, dir);
-    servers[id] = Object.fromEntries(tools.map((tool) => [tool.name, schemaHash(tool.inputSchema)]));
+    servers[id] = Object.fromEntries(tools.map((tool) => [tool.name, toolHash(tool)]));
   }
-  return { version: 1, servers };
+  return { version: MCP_LOCK_VERSION, servers };
 }
 
 function pool(env: Record<string, string> = {}) {

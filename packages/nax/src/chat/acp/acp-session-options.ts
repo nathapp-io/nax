@@ -15,6 +15,7 @@ import { join } from "node:path";
 import type { CreateAgentSessionOptions, ToolProvider } from "@nathapp/nax-agent";
 import { acpBackend } from "@nathapp/nax-agent-acp/client";
 import { buildAcpChatEnv } from "@/agents/shared";
+import { acpStateDir } from "@/config/paths";
 import { NaxError } from "@/errors";
 import { buildChatAcpInstructions } from "@/prompts";
 import type { ChatMode } from "../chat-mode";
@@ -72,6 +73,7 @@ export async function acpSessionOptions(
       env: buildAcpChatEnv(acp.agent),
       ...(acp.model !== undefined ? { model: acp.model } : {}),
       ...(acp.effort !== undefined ? { effort: acp.effort } : {}),
+      stateDir: acpStateDir(),
     }),
     sessionId: input.sessionId,
     profile: input.mode === "full" ? "full" : "ask",

@@ -24,6 +24,7 @@ test("the mcp entry exports exactly the connection, config, lock, pool, prompt, 
       "MCP_CONNECT_TIMEOUT_MS",
       "MCP_DEFAULT_REPLAY_SAFETY",
       "MCP_DEFAULT_RETRY",
+      "MCP_LOCK_VERSION",
       "MCP_MAX_RECONNECTS",
       "MENTION_FILE_MAX_CHARS",
       "MENTION_REFUSAL_PREFIX",
@@ -53,6 +54,7 @@ test("the mcp entry exports exactly the connection, config, lock, pool, prompt, 
       "formatMentionMessage",
       "formatMentionToken",
       "hasPromptContent",
+      "instructionsHash",
       "isPromptNameSafe",
       "lineCount",
       "lockedReadOnlyTools",
@@ -72,9 +74,15 @@ test("the mcp entry exports exactly the connection, config, lock, pool, prompt, 
       "resourceRefusal",
       "resultText",
       "schemaHash",
+      "toolHash",
       "wellFormedReadOnly",
     ].sort(),
   );
+});
+
+test("AC-5: the mcp entry exports the lock version and both hashing functions", () => {
+  expect(mcp.MCP_LOCK_VERSION).toBe(2);
+  expect([typeof mcp.toolHash, typeof mcp.instructionsHash]).toEqual(["function", "function"]);
 });
 
 test("the mcp-config entry exports exactly the config schema names, the same values as the mcp entry", () => {

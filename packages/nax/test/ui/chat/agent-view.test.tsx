@@ -41,8 +41,8 @@ function agentTask(patch: Partial<BackgroundTask> = {}): BackgroundTask {
   };
 }
 
-function shellTask(): BackgroundTask {
-  return { ...agentTask(), id: SHELL_ID, command: "bun test", kind: undefined };
+function shellTask(patch: Partial<BackgroundTask> = {}): BackgroundTask {
+  return { ...agentTask(), id: SHELL_ID, command: "bun test", kind: undefined, ...patch };
 }
 
 /** A registry whose one agent run can be changed and announced while the screen is mounted. */
@@ -189,7 +189,15 @@ describe("the agent strip click", () => {
   });
 
   test("two tasks leave the jobs picker as the way in, and Enter on the agent row opens the view", async () => {
-    const { ui } = withAgent({ rows: [agentTask(), shellTask()] });
+    // The picker lists newest first, so which row Enter lands on is decided by `startedAt`. Both
+    // starts are pinned with the AGENT newest: two `new Date()` reads a millisecond apart put the
+    // shell first and Enter listed its output instead.
+    const { ui } = withAgent({
+      rows: [
+        agentTask({ startedAt: "2000-01-01T00:01:00.000Z" }),
+        shellTask({ startedAt: "2000-01-01T00:00:00.000Z" }),
+      ],
+    });
     ui.press(CTRL_G);
     await flush(ui);
     expect(text(ui)).toContain("Jobs and tasks");
@@ -200,7 +208,13 @@ describe("the agent strip click", () => {
   });
 
   test("Enter on a shell row still lists its output", async () => {
-    const { ui, tasks } = withAgent({ rows: [shellTask(), agentTask({ startedAt: "2000-01-01T00:00:00.000Z" })] });
+    // Pinned for the same reason as the case above: the shell is the newer row, so Enter lands on it.
+    const { ui, tasks } = withAgent({
+      rows: [
+        shellTask({ startedAt: "2000-01-01T00:01:00.000Z" }),
+        agentTask({ startedAt: "2000-01-01T00:00:00.000Z" }),
+      ],
+    });
     ui.press(CTRL_G);
     await flush(ui);
     ui.press(RETURN);

@@ -56,7 +56,7 @@ describe("setupRun → resources.mcpInRun", () => {
 
   async function drive(
     config: NaxConfig,
-    lock: McpLockFile | null = { version: 1, servers: { ctx: { t: "h" } } },
+    lock: McpLockFile | null = { version: 2, servers: { ctx: { t: "h" } } },
   ): Promise<void> {
     received = [];
     catalogLoads = 0;
@@ -113,7 +113,7 @@ describe("setupRun → resources.mcpInRun", () => {
   });
 
   test("AC-13 withholds a catalog server the lock does not list", async () => {
-    await drive(makeNaxConfig({ resources: { mcpInRun: true } }), { version: 1, servers: { other: {} } });
+    await drive(makeNaxConfig({ resources: { mcpInRun: true } }), { version: 2, servers: { other: {} } });
 
     expect(received[0]?.mcp?.servers.ctx).toBeUndefined();
   });
@@ -126,7 +126,7 @@ describe("setupRun → resources.mcpInRun", () => {
 
   test("configured servers survive the merge whatever the lock says", async () => {
     const config = makeNaxConfig({ resources: { mcpInRun: true }, mcp: { servers: { a: configuredServer } } });
-    await drive(config, { version: 1, servers: {} });
+    await drive(config, { version: 2, servers: {} });
 
     expect(received[0]?.mcp?.servers.a).toEqual(configuredServer);
   });
