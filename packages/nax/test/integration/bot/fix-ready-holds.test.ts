@@ -276,6 +276,30 @@ describe("readyStep open-finding hold reconciled with the PR now", () => {
     };
   }
 
+  test.each(["plain", "workflow"])("a new blocking thread during CI holds an empty %s review", async (kind) => {
+    settledSpy.mockRestore();
+    const base = draftEnv();
+    const env = { ...base, info: { ...base.info, body: kind === "workflow" ? NAX_WORKFLOW_PR_MARKER : "" } };
+    spyOn(_fixReportDeps, "recordPrRulings").mockResolvedValue({
+      recorded: [],
+      settled: [],
+      open: [],
+      asked: 0,
+      failed: 0,
+      index: { keys: [] },
+    });
+    spyOn(_fixReportDeps, "waitForChecks").mockImplementation(async () => {
+      spyOn(_fixReportDeps, "listReviewThreads").mockResolvedValue([resolvedFindingThread("mallory")]);
+      return greenCi;
+    });
+    spyOn(_rulingsDeps, "hasWriteAccess").mockResolvedValue(false);
+    const run = spyOn(env.forge, "run");
+    const result = await readyStep(env, readyPass);
+    expect(result.patch.markedReady).toBe(false);
+    expect(result.patch.readyHeld).toContain("f-9");
+    expect(run).not.toHaveBeenCalled();
+  });
+
   const withdrawnReview: BotReviewArtifact = {
     ...conversationOnly,
     events: [

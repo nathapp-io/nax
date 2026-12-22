@@ -43,6 +43,8 @@ export interface BlockingFindingThreadsInput {
   readonly login: string;
   /** `bot.blockingTriggers`, or whatever the config resolved to. */
   readonly configured: readonly FindingTrigger[];
+  /** Readiness already checks the same snapshot for artifact keys. Share that settlement read. */
+  readonly settledKeys?: Promise<ReadonlySet<string>>;
   readonly deps: ForgeDeps;
   readonly cwd: string;
 }
@@ -130,14 +132,15 @@ export async function readBlockingFindingThreads(input: BlockingFindingThreadsIn
   const candidates = ownFindingThreads(input.threads, input.login);
   if (candidates.length === 0) return [];
   const [settled, writers] = await Promise.all([
-    _blockingThreadsDeps.readSettledKeys({
-      ref: input.ref,
-      login: input.login,
-      threads: input.threads,
-      comments: input.comments,
-      deps: input.deps,
-      cwd: input.cwd,
-    }),
+    input.settledKeys ??
+      _blockingThreadsDeps.readSettledKeys({
+        ref: input.ref,
+        login: input.login,
+        threads: input.threads,
+        comments: input.comments,
+        deps: input.deps,
+        cwd: input.cwd,
+      }),
     readWriters(rulingComments(input.comments), permissionCheck(input)),
   ]);
   const effective: EffectiveBlockingTriggers = effectiveBlockingTriggers({

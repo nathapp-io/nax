@@ -20,6 +20,7 @@ import {
   runBotReview,
 } from "@/bot";
 import { findingKey } from "@/bot/render";
+import { _rulingsDeps } from "@/bot/rulings";
 import { NAX_WORKFLOW_PR_MARKER, type PrComment, type PrInfo, type PrThread, withNaxBotMarker } from "@/forge";
 import { initLogger, resetLogger } from "@/logger";
 import type { PrReviewVerdict } from "@/operations";
@@ -314,6 +315,45 @@ describe("runBotReview writer-filtered earlier input (US-007)", () => {
     expect((await review()).outcome).toBe("posted");
     expect(forgeBodies().join("\n")).not.toContain("key=wr-fixed-");
     expect(forgeResolves("W")).toHaveLength(0);
+  });
+
+  test("a non-writer's resolution still holds ready-only after an incremental review omits the finding", async () => {
+    info = { ...info, body: NAX_WORKFLOW_PR_MARKER };
+    threads = [{ ...ownFinding([]), resolved: true, resolvedBy: "mallory" }];
+    const reviewedHead = "b".repeat(40);
+    const outcome = {
+      index: { reviewedHead, reviewedBase: "c".repeat(40), keys: [] },
+      recorded: [],
+      settled: [],
+      open: [],
+      asked: 0,
+      failed: 0,
+    };
+    _botReviewDeps.recordPrRulings = async () => outcome;
+    _botReviewDeps.isAncestor = async () => true;
+    _botReviewDeps.loadLatestCarry = async () => ({ findings: [{ ...finding, kind: "finding", key }], widen: false });
+    expect((await review()).outcome).toBe("posted");
+    if (artifact === undefined) throw new Error("no review artifact was written");
+    expect(artifact).toMatchObject({ scope: "incremental", incrementalSince: reviewedHead, agreed: [] });
+
+    const env = { ...makeBotFixDraftEnv(), info, threads, review: artifact, ref: artifact.pr };
+    try {
+      spyOn(_fixReportDeps, "readPrInfo").mockResolvedValue(info);
+      spyOn(_fixReportDeps, "readCurrentUser").mockResolvedValue(env.user);
+      spyOn(_fixReportDeps, "listReviewThreads").mockResolvedValue(threads);
+      spyOn(_fixReportDeps, "listPrComments").mockResolvedValue([]);
+      spyOn(_fixReportDeps, "readHeadGateNames").mockResolvedValue([]);
+      spyOn(_fixReportDeps, "recordPrRulings").mockResolvedValue(outcome);
+      spyOn(_fixReportDeps, "waitForChecks").mockResolvedValue({ outcome: "green", detail: "passed" });
+      spyOn(_rulingsDeps, "hasWriteAccess").mockResolvedValue(false);
+      const run = spyOn(env.forge, "run");
+      const result = await readyStep(env, readyPass);
+      expect(result.patch.markedReady).toBe(false);
+      expect(result.patch.readyHeld).toContain(key);
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      mock.restore();
+    }
   });
 
   test("AC-12 holds readiness on the finding the unbacked withdrawal could not release", async () => {

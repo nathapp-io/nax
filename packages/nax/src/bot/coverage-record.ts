@@ -141,9 +141,11 @@ export async function postCoverageRecord(input: PostReviewInput): Promise<boolea
       renderCoverageRecord({ headSha: input.info.headSha, uncovered: input.unreadFiles ?? [] }),
       COVERAGE_RECORD_KEY,
     );
-    const own = input.own.find(({ key }) => key === COVERAGE_RECORD_KEY);
-    if (own) await editComment(input.ref, own.comment, body, input.deps, input.cwd);
-    else await postPrComment(input.ref, body, input.deps, input.cwd);
+    // Concurrent first reviews can both post. Keep every copy in sync so a full review repairs
+    // unreadable or conflicting records without depending on the forge's comment order.
+    const own = input.own.filter(({ key, threadId }) => key === COVERAGE_RECORD_KEY && threadId === undefined);
+    if (own.length === 0) await postPrComment(input.ref, body, input.deps, input.cwd);
+    else await Promise.all(own.map(({ comment }) => editComment(input.ref, comment, body, input.deps, input.cwd)));
     return true;
   } catch (cause) {
     getLogger()?.warn("bot-post", "Could not write the review coverage record", {

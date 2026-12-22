@@ -78,8 +78,8 @@ function fixture(comments: PrComment[] = []) {
   const wait = spyOn(_fixReportDeps, "waitForChecks").mockResolvedValue(green);
   spyOn(_fixReportDeps, "postPrComment").mockResolvedValue({ id: "new" });
   spyOn(_fixReportDeps, "editComment").mockImplementation(async () => {});
-  spyOn(_botFixDeps.forge, "run").mockResolvedValue({ exitCode: 0, stdout: "", stderr: "" });
-  return { env, notes, wait };
+  const run = spyOn(_botFixDeps.forge, "run").mockResolvedValue({ exitCode: 0, stdout: "", stderr: "" });
+  return { env, notes, wait, run };
 }
 
 /** Run the ready-only path and return the fix state it ended in. */
@@ -141,6 +141,39 @@ describe("bot fix ready-only with a coverage record", () => {
     expect(result.markedReady).toBe(false);
     expect(result.readyHeld).toStartWith("bot review did not read 2 required file(s)");
     expect(f.wait).toHaveBeenCalledTimes(1);
+  });
+
+  const valid = coverageComment(BOT, HEAD, []);
+  const broken = { ...valid, id: "c2", body: withNaxBotMarker("broken", COVERAGE_RECORD_KEY) };
+  const conflicting = { ...coverageComment(BOT, HEAD, ["missing.ts"]), id: "c3" };
+
+  test.each([
+    ["broken last", valid, broken],
+    ["broken first", broken, valid],
+    ["conflicting last", valid, conflicting],
+    ["conflicting first", conflicting, valid],
+  ] as const)("inconsistent own records hold regardless of order: %s", async (_, first, second) => {
+    const f = fixture([first, second]);
+    const result = await readyOnly();
+    expect(result.markedReady).toBe(false);
+    expect(result.readyHeld).toBe(COVERAGE_UNREADABLE_REASON);
+    expect(f.wait).not.toHaveBeenCalled();
+    expect(f.run).not.toHaveBeenCalled();
+  });
+
+  test("matching copies after a full review no longer hold", async () => {
+    fixture([valid, { ...valid, id: "c2" }]);
+    expect((await readyOnly()).markedReady).toBe(true);
+  });
+
+  test("an unreadable own record published only after CI prevents the mark-ready write", async () => {
+    const f = fixture();
+    f.notes.mockResolvedValueOnce([]).mockResolvedValue([broken]);
+    const result = await readyOnly();
+    expect(f.wait).toHaveBeenCalledTimes(1);
+    expect(result.markedReady).toBe(false);
+    expect(result.readyHeld).toBe(COVERAGE_UNREADABLE_REASON);
+    expect(f.run).not.toHaveBeenCalled();
   });
 
   test("a record for another head holds nothing", async () => {
