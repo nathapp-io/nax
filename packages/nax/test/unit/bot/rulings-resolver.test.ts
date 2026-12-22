@@ -115,6 +115,26 @@ describe("readSettledKeys resolver authorization", () => {
     expect(access.mock.calls[0]?.[1]).toEqual({ login: "alice", id: undefined });
   });
 
+  test("checks distinct resolvers concurrently but returns keys in thread order", async () => {
+    const started: string[] = [];
+    const finished: string[] = [];
+    access.mockImplementation(async (_ref, { login }) => {
+      started.push(login);
+      if (login === "alice") await Promise.resolve();
+      finished.push(login);
+      return true;
+    });
+    const second = {
+      ...findingThread({ resolvedBy: "bob" }),
+      id: "second",
+      comments: [comment("2", withNaxBotMarker("another finding", "f-second"))],
+    };
+    const settled = await readSettledKeys(input([findingThread({ resolvedBy: "alice" }), second]));
+    expect(started).toEqual(["alice", "bob"]);
+    expect(finished).toEqual(["bob", "alice"]);
+    expect([...settled]).toEqual([KEY, "f-second"]);
+  });
+
   test("US-006 AC-8 a non-writer's resolution settles nothing", async () => {
     access.mockImplementation(async () => false);
     expect(await readSettledKeys(input([findingThread({ resolvedBy: "mallory" })]))).toEqual(new Set());

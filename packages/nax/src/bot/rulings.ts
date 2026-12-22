@@ -422,15 +422,15 @@ async function settledFindingKeys(
   login: string,
   canRule: SettlementGate,
 ): Promise<string[]> {
-  const settled: string[] = [];
-  for (const { key, thread, ruling } of await ownFindingThreads(threads, login, canRule)) {
-    // A hold posted after the newest ruling (or after a fix resolved the thread) keeps the finding open.
-    if (newestOwnChainIndex(login, thread, "held") > (ruling?.index ?? -1)) continue;
-    const closed =
-      ruling === null ? await resolvedByTrustedParty(thread, login, canRule) : !isConfirmingRuling(ruling.keyword);
-    if (closed) settled.push(key);
-  }
-  return settled;
+  const findings = await ownFindingThreads(threads, login, canRule);
+  const settled = await Promise.all(
+    findings.map(async ({ thread, ruling }) => {
+      // A hold posted after the newest ruling (or after a fix resolved the thread) keeps the finding open.
+      if (newestOwnChainIndex(login, thread, "held") > (ruling?.index ?? -1)) return false;
+      return ruling === null ? resolvedByTrustedParty(thread, login, canRule) : !isConfirmingRuling(ruling.keyword);
+    }),
+  );
+  return findings.filter((_, index) => settled[index]).map(({ key }) => key);
 }
 
 /**
