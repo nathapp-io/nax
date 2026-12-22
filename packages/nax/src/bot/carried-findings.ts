@@ -56,7 +56,17 @@ export function carriedOpen(input: PostReviewInput): CarriedFinding[] {
   if (earlier.length === 0) return [];
   const blocking = input.blockingTriggers ?? DEFAULT_BLOCKING_TRIGGERS;
   const raised = new Set(input.verdict.findings.map(findingKey));
-  const threaded = new Set(input.own.flatMap(({ key, threadId }) => (threadId === undefined ? [] : [key])));
+  // A fixed thread cannot take over a later summary-only occurrence. Only the in-range push
+  // check below can prove the fix answered the carry. Bare resolutions still defer to the thread.
+  const fixed = new Map<string, string>();
+  for (const { key, threadId } of input.own) {
+    if (threadId && input.resolvedThreadIds?.has(threadId) && key.startsWith("fix-")) fixed.set(threadId, key);
+  }
+  const threaded = new Set(
+    input.own.flatMap(({ key, threadId }) =>
+      threadId === undefined || fixed.get(threadId) === `fix-${key}` ? [] : [key],
+    ),
+  );
   const pushed = (input.carriedFixPushes ?? []).flatMap(({ items }) => items);
   const kept: CarriedFinding[] = [];
   const seen = new Set<string>();

@@ -140,14 +140,13 @@ async function resolve(input: FindingRulingsInput, thread: PrThread): Promise<bo
 }
 
 /** Only the bot's own matching fix reply after the latest confirmation can close that work. */
-export function hasClosingFix(
+export function closingFix(
   login: string,
   thread: PrThread,
   { key, index }: { key: string; index: number },
-): boolean {
-  return (
-    thread.resolved && ownComments(thread.comments.slice(index + 1), login).some((own) => own.key === `fix-${key}`)
-  );
+): PrComment | undefined {
+  if (!thread.resolved) return undefined;
+  return ownComments(thread.comments.slice(index + 1), login).findLast((own) => own.key === `fix-${key}`)?.comment;
 }
 
 async function recordThread(
@@ -175,7 +174,7 @@ async function recordThread(
     }
     if (!confirming && !(await resolve(input, thread))) failed++;
   }
-  const fixClosed = confirming && hasClosingFix(input.login, thread, { key, index });
+  const fixClosed = confirming && closingFix(input.login, thread, { key, index }) !== undefined;
   return { entry: { threadId: thread.id, ruling, ...(fixClosed && { fixClosed: true }) }, confirming, echoed, failed };
 }
 

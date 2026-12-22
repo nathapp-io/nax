@@ -13,6 +13,7 @@
  * foreign opener is not a finding at all. Resolution is not read here: the shared settlement reader
  * owns that question, and it keeps a resolved finding a writer has since reconfirmed open.
  */
+import { NaxError } from "@/errors";
 import {
   type ForgeDeps,
   hasWriteAccess,
@@ -45,6 +46,8 @@ export interface BlockingFindingThreadsInput {
   readonly configured: readonly FindingTrigger[];
   /** Readiness already checks the same snapshot for artifact keys. Share that settlement read. */
   readonly settledKeys?: Promise<ReadonlySet<string>>;
+  /** Readiness cannot fall back to config when the current scope might be a writer ruling. */
+  readonly requireReadableScope?: boolean;
   readonly deps: ForgeDeps;
   readonly cwd: string;
 }
@@ -95,15 +98,17 @@ function ownFindingThreads(threads: readonly PrThread[], login: string): OwnFind
 }
 
 /** The permission reader, warned once per login when the forge cannot answer. */
-function permissionCheck(input: BlockingFindingThreadsInput) {
+function permissionCheck(input: BlockingFindingThreadsInput, unreadable: Set<string>) {
   return writerCheck(
     { ref: input.ref, deps: input.deps, cwd: input.cwd },
     (...args) => _blockingThreadsDeps.hasWriteAccess(...args),
-    (login, error) =>
+    (login, error) => {
+      unreadable.add(login);
       _blockingThreadsDeps.getLogger()?.warn("bot-blocking-threads", "Could not check finding-thread permission", {
         login,
         error,
-      }),
+      });
+    },
   );
 }
 
@@ -131,6 +136,7 @@ function toOpenItem({ key, thread, text }: OwnFindingThread): OpenItem {
 export async function readBlockingFindingThreads(input: BlockingFindingThreadsInput): Promise<readonly OpenItem[]> {
   const candidates = ownFindingThreads(input.threads, input.login);
   if (candidates.length === 0) return [];
+  const unreadable = new Set<string>();
   const [settled, writers] = await Promise.all([
     input.settledKeys ??
       _blockingThreadsDeps.readSettledKeys({
@@ -141,13 +147,21 @@ export async function readBlockingFindingThreads(input: BlockingFindingThreadsIn
         deps: input.deps,
         cwd: input.cwd,
       }),
-    readWriters(rulingComments(input.comments), permissionCheck(input)),
+    readWriters(rulingComments(input.comments), permissionCheck(input, unreadable)),
   ]);
   const effective: EffectiveBlockingTriggers = effectiveBlockingTriggers({
     comments: input.comments,
-    writers,
+    // Include unknowns only to detect whether a failed check could decide scope. Never apply
+    // such a ruling; unrelated comments and superseded candidates do not hold readiness.
+    writers: input.requireReadableScope ? new Set([...writers, ...unreadable]) : writers,
     configured: input.configured,
   });
+  if (effective.source !== "config" && unreadable.has(effective.source.author)) {
+    throw new NaxError("[bot] Could not verify the blocking scope ruling", "BOT_SCOPE_UNREADABLE", {
+      stage: "bot-blocking-threads",
+      commentId: effective.source.commentId,
+    });
+  }
   return candidates
     .filter(({ key, text }) => !settled.has(key) && isBlockingFinding(readFindingThreadFacts(text), effective.triggers))
     .map(toOpenItem);

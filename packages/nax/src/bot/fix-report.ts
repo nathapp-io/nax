@@ -48,7 +48,13 @@ import { recordPush } from "./push-record";
 import { safeText } from "./render";
 import { reviewBlockingTriggers } from "./review-blocking";
 import { rulingModelReader } from "./ruling-reader";
-import { type RecordRulingsOutcome, readConfirmedKeys, readSettledKeys, recordPrRulings } from "./rulings";
+import {
+  type FindingOccurrence,
+  type RecordRulingsOutcome,
+  readConfirmedKeys,
+  readSettledKeys,
+  recordPrRulings,
+} from "./rulings";
 import { workflowPrReadiness } from "./workflow-ready";
 
 const SHORT_SHA_LENGTH = 7;
@@ -378,11 +384,9 @@ function readinessReview(env: BotFixEnv): BotReviewArtifact {
   return env.codeReview ?? env.review;
 }
 
-/** The readiness review's open finding keys that block under `blocking`, in `agreed` order. */
-function blockingKeys(review: BotReviewArtifact, blocking: readonly FindingTrigger[]): string[] {
-  return review.agreed
-    .filter((item) => item.kind === "finding" && isBlockingFinding(item, blocking))
-    .map((item) => item.key);
+/** Keep the raising review until fix replies have been matched to the occurrences they answered. */
+function blockingFindings(review: BotReviewArtifact, blocking: readonly FindingTrigger[]): FindingOccurrence[] {
+  return review.agreed.flatMap((item) => (item.kind === "finding" && isBlockingFinding(item, blocking) ? [item] : []));
 }
 
 /**
@@ -404,9 +408,10 @@ type FindingSnapshot = Pick<Awaited<ReturnType<typeof readPrState>>, "user" | "t
  */
 async function openKeys(
   env: BotFixEnv,
-  keys: readonly string[],
+  occurrences: readonly FindingOccurrence[],
   snapshot?: FindingSnapshot,
 ): Promise<readonly string[] | undefined> {
+  const keys = [...new Set(occurrences.map(({ key }) => key))];
   if (keys.length === 0 && (snapshot ?? env).threads.length === 0) return keys;
   const withdrawn = withdrawnKeys(env);
   try {
@@ -414,10 +419,15 @@ async function openKeys(
     const input = { ref: env.ref, login: user.login, threads, comments, deps: env.forge, cwd: env.repoRoot };
     // Incremental reviews omit resolved threads, including resolutions by non-writers. Reconcile
     // the live blockers against the very same settlement read as the artifact and carry.
-    const settledKeys = _fixReportDeps.readSettledKeys(input);
+    const settledKeys = _fixReportDeps.readSettledKeys({ ...input, occurrences });
     const [settled, live, confirmed] = await Promise.all([
       settledKeys,
-      readBlockingFindingThreads({ ...input, configured: configuredBlockingTriggers(env.config), settledKeys }),
+      readBlockingFindingThreads({
+        ...input,
+        configured: configuredBlockingTriggers(env.config),
+        requireReadableScope: true,
+        settledKeys,
+      }),
       withdrawn.size === 0 ? new Set<string>() : _fixReportDeps.readConfirmedKeys(input),
     ]);
     env.ctx.callCtx.runtime.signal.throwIfAborted();
@@ -441,11 +451,11 @@ async function openFindingHold(env: BotFixEnv, snapshot?: FindingSnapshot): Prom
   const own = snapshot ? ownComments(snapshot.comments, snapshot.user.login) : env.own;
   const carried = carriedReadiness(own, review.headSha, blocking);
   if (carried.kind === "held") return carried.reason;
-  const reviewed = blockingKeys(review, blocking);
-  const candidates = [...reviewed, ...carried.keys.filter((key) => !reviewed.includes(key))];
+  const candidates = [...blockingFindings(review, blocking), ...carried.findings];
   // US-009: a finding the advisor held is no longer in `agreed`, yet stays open until a writer rules.
   for (const ruling of env.chainRulings ?? [])
-    if (ruling.outcome === "held" && !candidates.includes(ruling.key)) candidates.push(ruling.key);
+    if (ruling.outcome === "held" && !candidates.some(({ key }) => key === ruling.key))
+      candidates.push({ key: ruling.key });
   const keys = await openKeys(env, candidates, snapshot);
   if (keys === undefined) return "finding threads could not be read";
   if (keys.length === 0) return undefined;
