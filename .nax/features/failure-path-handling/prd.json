@@ -3,7 +3,7 @@
   "feature": "failure-path-handling",
   "branchName": "feat/failure-path-handling",
   "createdAt": "2026-12-22T11:26:46.491Z",
-  "updatedAt": "2026-12-22T12:05:15.698Z",
+  "updatedAt": "2026-12-22T12:14:46.295Z",
   "userStories": [
     {
       "id": "US-001",
@@ -135,14 +135,17 @@
         "durability"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "simple",
         "testStrategy": "three-session-tdd",
-        "reasoning": "A localized retained-state fix uses existing serialization without new abstractions, but session web-exposure durability is security-critical and requires strict isolated TDD."
+        "reasoning": "A localized retained-state fix uses existing serialization without new abstractions, but session web-exposure durability is security-critical and requires strict isolated TDD.",
+        "initialComplexity": "simple",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "packages/nax/src/chat/session-web.ts",
@@ -197,7 +200,8 @@
         },
         "costUsd": 0.000045612,
         "decidedAt": "2026-12-22T11:40:45.304Z"
-      }
+      },
+      "storyGitRef": "35654d3bf22e1fa1bf6c601124c4fdced9c2bd66"
     },
     {
       "id": "US-003",
