@@ -59,6 +59,8 @@ type Options = {
     readonly severity?: "Critical" | "Important" | "Minor";
     readonly trigger?: string;
     readonly resolved?: boolean;
+    /** The resolver GitHub reports for the thread (US-006); `null` when it reports none. */
+    readonly resolvedBy?: string;
     readonly author?: string;
   };
   /**
@@ -122,6 +124,8 @@ function findingThread(options: NonNullable<Options["blockingFinding"]>) {
     id: "finding-thread",
     isResolved: options.resolved ?? false,
     isOutdated: false,
+    // GitHub reports the resolver as a `User`, or `null` when it recorded none (US-006).
+    resolvedBy: options.resolvedBy === undefined ? null : { login: options.resolvedBy },
     path: FINDING_PATH,
     line: FINDING_LINE,
     originalLine: FINDING_LINE,
@@ -575,7 +579,7 @@ describe("workflowStatusCommand blocking review findings", () => {
   });
 
   test.each([
-    { label: "a resolved thread", blockingFinding: { resolved: true } },
+    { label: "a resolved thread", blockingFinding: { resolved: true, resolvedBy: "nax" } },
     { label: "a minor finding", blockingFinding: { severity: "Minor" as const } },
     { label: "an adversarial finding", blockingFinding: { trigger: "adversarial" } },
     { label: "another author's finding", blockingFinding: { author: "mallory" } },

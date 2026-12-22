@@ -292,6 +292,7 @@ describe("replyStep", () => {
 
 describe("readyStep", () => {
   beforeEach(() => {
+    spyOn(_fixReportDeps, "listReviewThreads").mockResolvedValue([]);
     spyOn(_fixReportDeps, "listPrComments").mockResolvedValue([]);
   });
   test.each(["matching", "changed", "unreadable", "reviewed"] as const)(

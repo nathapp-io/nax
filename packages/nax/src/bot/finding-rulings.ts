@@ -11,11 +11,13 @@ import {
 import type { PrComment, PrRef, PrThread } from "@/forge/pr-types";
 import { getLogger } from "@/logger";
 import type { BotSettledRuling } from "@/prompts";
+import { type FindingTrigger, isBlockingFinding, readFindingThreadFacts } from "@/workflow/blocking-findings";
 import { type PrRuling, renderRulingEcho } from "../workflow/item-threads";
 import { parseRulingKeyword, type RulingKeyword } from "../workflow/ruling-keyword";
 import { parseChainRuling } from "./chain-rulings";
 import { earlierIssue } from "./post-earlier";
 import { earlierKey } from "./render";
+import type { FindingOccurrence } from "./rulings";
 
 export interface FindingRulingsInput {
   readonly ref: PrRef;
@@ -139,6 +141,46 @@ async function resolve(input: FindingRulingsInput, thread: PrThread): Promise<bo
   }
 }
 
+/**
+ * Whether every review that raised this key gave it an inline anchor, so the key's live thread is the
+ * thread each one reopens. Occurrences are grouped by their raising review: one review may report the
+ * same finding with and without a line, and its inline entry already owns the reopened thread, while an
+ * independent summary-only raise — a carry from another worker, say — is one the old thread never
+ * reopened for and must not borrow that thread's historical resolution.
+ */
+export function everyOccurrenceInline(occurrences: readonly FindingOccurrence[] | undefined, key: string): boolean {
+  const matching = (occurrences ?? []).filter((occurrence) => occurrence.key === key);
+  if (matching.length === 0) return false;
+  const inlineByReview = new Map<string | undefined, boolean>();
+  for (const occurrence of matching) {
+    const inline = occurrence.file !== undefined && occurrence.line !== undefined;
+    inlineByReview.set(occurrence.raisedBy, (inlineByReview.get(occurrence.raisedBy) ?? false) || inline);
+  }
+  return [...inlineByReview.values()].every(Boolean);
+}
+
+/**
+ * Whether an open finding thread would block readiness under `blocking`. A thread whose finding the
+ * policy never blocks on (a minor, a `manual` class, a `fix-gap` origin) cannot veto the shared key:
+ * it lifts nothing itself, so withholding a settled sibling's key would hold a PR on work the policy
+ * does not ask for. Facts the thread cannot state fail closed.
+ */
+export function vetoesSharedKey(thread: PrThread, blocking: readonly FindingTrigger[]): boolean {
+  const first = thread.comments[0];
+  if (first === undefined) return true;
+  return isBlockingFinding(readFindingThreadFacts(earlierIssue(thread)), blocking);
+}
+
+/** Only the bot's own matching fix reply after the latest confirmation can close that work. */
+export function closingFix(
+  login: string,
+  thread: PrThread,
+  { key, index }: { key: string; index: number },
+): PrComment | undefined {
+  if (!thread.resolved) return undefined;
+  return ownComments(thread.comments.slice(index + 1), login).findLast((own) => own.key === `fix-${key}`)?.comment;
+}
+
 async function recordThread(
   input: FindingRulingsInput,
   thread: PrThread,
@@ -164,10 +206,7 @@ async function recordThread(
     }
     if (!confirming && !(await resolve(input, thread))) failed++;
   }
-  const fixClosed =
-    confirming &&
-    thread.resolved &&
-    ownComments(thread.comments.slice(index + 1), input.login).some((own) => own.key === `fix-${key}`);
+  const fixClosed = confirming && closingFix(input.login, thread, { key, index }) !== undefined;
   return { entry: { threadId: thread.id, ruling, ...(fixClosed && { fixClosed: true }) }, confirming, echoed, failed };
 }
 

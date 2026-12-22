@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { cleanupTempDir, makeTempDir, useUntrustedRegistry } from "@test/helpers";
 import type { LoadedHooksConfig } from "@/hooks/runner";
 import { _hookRunnerDeps, executeHook, fireHook, validateHookCommand } from "@/hooks/runner";
-import type { HookContext } from "@/hooks/types";
+import type { HookContext, HooksConfig } from "@/hooks/types";
 import { markTrusted } from "@/trust";
 
 describe("fireHook — US-005 trust backstop", () => {
@@ -107,6 +107,101 @@ describe("fireHook — output drain is bounded after the hook exits", () => {
     expect(result.success).toBe(false);
     expect(result.output).toContain("error: out-marker");
     expect(result.output).toContain("error: err-marker");
+  });
+});
+
+describe("fireHook — a global config with no hooks map (US-002)", () => {
+  let project = "";
+  afterEach(() => cleanupTempDir(project));
+
+  test("US-002 AC-6: runs the project hook when _global has no hooks key", async () => {
+    project = makeTempDir();
+    markTrusted(project);
+    const marker = join(project, "project-hook-ran");
+    // `HooksConfig.hooks` is required, but the loader casts unvalidated JSON, so
+    // a global object without a `hooks` map reaches fireHook in production.
+    // Deleting the key builds exactly that fixture without a cast.
+    const global: HooksConfig = { hooks: {} };
+    Reflect.deleteProperty(global, "hooks");
+    const config: LoadedHooksConfig = {
+      hooks: { "on-start": { command: `touch '${marker}'` } },
+      _global: global,
+    };
+
+    await fireHook(config, "on-start", { event: "on-start", feature: "global-guard" }, project);
+
+    expect(await Bun.file(marker).exists()).toBe(true);
+  });
+});
+
+describe("executeHook — the group a normally exited hook leaves behind (US-002)", () => {
+  let project = "";
+  const originalReapGroup = _hookRunnerDeps.reapGroup;
+  afterEach(() => {
+    _hookRunnerDeps.reapGroup = originalReapGroup;
+    cleanupTempDir(project);
+  });
+
+  /** Write an executable hook script into the case's temp dir. */
+  function writeScript(name: string, body: string): string {
+    const script = join(project, name);
+    writeFileSync(script, body);
+    chmodSync(script, 0o755);
+    return script;
+  }
+
+  const ctx: HookContext = { event: "on-start", feature: "reap-unit" };
+
+  test("US-002 AC-8: calls reapGroup once with the spawned hook's pid", async () => {
+    project = makeTempDir();
+    const pidFile = join(project, "hook.pid");
+    // A script runs under `#!` the kernel honours, so the shell IS the spawned
+    // process and `$$` is the pid executeHook has.
+    const script = writeScript("record-pid.sh", `#!/bin/sh\necho $$ > '${pidFile}'\n`);
+    const reaped: number[] = [];
+    _hookRunnerDeps.reapGroup = async (pid) => {
+      reaped.push(pid);
+      return false;
+    };
+
+    const result = await executeHook({ command: `'${script}'` }, ctx, project);
+
+    const hookPid = Number((await Bun.file(pidFile).text()).trim());
+    expect(Number.isInteger(hookPid) && hookPid > 1).toBe(true);
+    expect(result.success).toBe(true);
+    expect(reaped).toEqual([hookPid]);
+  });
+
+  test("US-002 AC-9: returns the hook's normal result when reapGroup rejects", async () => {
+    project = makeTempDir();
+    const script = writeScript("greet.sh", "#!/bin/sh\necho hello\n");
+    const reaps: number[] = [];
+    _hookRunnerDeps.reapGroup = async (pid) => {
+      reaps.push(pid);
+      throw new Error("reap failed");
+    };
+
+    const result = await executeHook({ command: `'${script}'` }, ctx, project);
+
+    // The rejection is swallowed, but it must have been reached: without a reap
+    // call this case would pass on a runner that never reaps at all.
+    expect(reaps).toHaveLength(1);
+    expect(result).toEqual({ success: true, output: "hello" });
+  });
+
+  test("US-002 AC-11: returns the hook's normal result when the group is already empty", async () => {
+    project = makeTempDir();
+    const script = writeScript("greet.sh", "#!/bin/sh\necho hello\n");
+    const reaps: number[] = [];
+    _hookRunnerDeps.reapGroup = async (pid) => {
+      reaps.push(pid);
+      return false;
+    };
+
+    const result = await executeHook({ command: `'${script}'` }, ctx, project);
+
+    expect(reaps).toHaveLength(1);
+    expect(result).toEqual({ success: true, output: "hello" });
   });
 });
 

@@ -50,26 +50,217 @@ function gitPaths(input: Record<string, unknown>): string[] {
 /** Characters that make a word a glob, a variable or a bracket expression — never a path. */
 const NON_PATH_CHARS = ["$", "*", "?", "["] as const;
 
-/** `git diff` flags that list files without their content. */
-const CONTENTLESS_DIFF_FLAGS = ["--name-only", "--name-status", "--stat"] as const;
+/**
+ * `git diff` options that still print file content. A segment credits its pathspec only when every
+ * option word before the standalone `--` is one of these — an option that prints counts, names or
+ * nothing (`--numstat`, `--name-only`, `--output=f`) has to fall outside the list to lose its
+ * credit, so an unknown flag fails closed.
+ */
+const CONTENT_DIFF_FLAGS = [
+  "--cached",
+  "--staged",
+  "--patch",
+  "-p",
+  "-u",
+  "--no-color",
+  "--color",
+  "--no-ext-diff",
+  "--ignore-all-space",
+  "-w",
+  "--ignore-space-change",
+  "-b",
+  "--ignore-blank-lines",
+  "--no-renames",
+  "--find-renames",
+  "-M",
+  "--minimal",
+  "--patience",
+  "--histogram",
+  "--word-diff",
+  "--full-index",
+  "--no-prefix",
+  "-R",
+  "--text",
+  "-a",
+  "--function-context",
+  "-W",
+  "--merge-base",
+] as const;
 
-/** A word with its wrapping quotes removed, or `undefined` when its quotes never close. */
-function unquote(word: string): string | undefined {
-  const quote = word.charAt(0);
-  if (quote !== "'" && quote !== '"') return word;
-  const end = word.indexOf(quote, 1);
-  return end === -1 ? undefined : word.slice(1, end);
+/**
+ * The same options spelled with a value attached: `--color=always`, `--unified=3`, `-U10`,
+ * `--find-renames=50%`, `-M90`, `--diff-algorithm=histogram`, `--word-diff=plain`. Matched by shape
+ * so a bare option (`--color`, `--word-diff`) is covered by the exact list and a value form is
+ * covered here.
+ */
+const CONTENT_DIFF_FLAG_SHAPES = [
+  /^--color=[a-z-]+$/,
+  /^--unified=\d+$/,
+  /^-U\d+$/,
+  /^--find-renames=\d+%?$/,
+  /^-M\d+%?$/,
+  /^--diff-algorithm=[a-z-]+$/,
+  /^--word-diff=[a-z-]+$/,
+] as const;
+
+/** One option word: an allow-listed flag, bare or with its value attached. */
+function isContentDiffFlag(word: string): boolean {
+  return CONTENT_DIFF_FLAGS.some((flag) => flag === word) || CONTENT_DIFF_FLAG_SHAPES.some((re) => re.test(word));
 }
 
-/** One segment's words, quotes removed; a word whose quotes never close is dropped. */
-function words(segment: string): string[] {
-  const out: string[] = [];
-  for (const raw of segment.trim().split(/\s+/)) {
-    if (raw === "") continue;
-    const word = unquote(raw);
-    if (word !== undefined) out.push(word);
+/** Whitespace: the boundary between two words outside a quote. */
+const WORD_BREAK = /\s/;
+
+/** The words of one shell segment as the scanner builds them, and its quote state. */
+interface WordScan {
+  /** Only argument words, never redirect operators or targets. */
+  readonly out: string[];
+  stdoutRedirected: boolean;
+  /** The word in progress, quotes already stripped. */
+  word: string;
+  /** Whether the word in progress has begun — an empty quoted word still counts. */
+  started: boolean;
+  /** Whether any unit of the word in progress came from inside quotes. */
+  quoted: boolean;
+  /** The quote the scanner stands inside, or `""` between them. */
+  quote: "" | '"' | "'";
+  /**
+   * Whether a bare redirect was just emitted and its target has not been taken yet: the next
+   * word is that target, so its digits are a file name and not the following operator's file
+   * descriptor (`2>2>/dev/null` is stderr to `2`, then stdout to `/dev/null`).
+   */
+  targetPending: boolean;
+}
+
+function newScan(): WordScan {
+  return { out: [], stdoutRedirected: false, word: "", started: false, quoted: false, quote: "", targetPending: false };
+}
+
+/** Push the word in progress, if any, and start a new one. An emitted word is never left pending. */
+function flushWord(scan: WordScan): void {
+  if (scan.started) {
+    if (!scan.targetPending) scan.out.push(scan.word);
+    scan.targetPending = false;
   }
-  return out;
+  scan.word = "";
+  scan.started = false;
+  scan.quoted = false;
+}
+
+/** Consume the entire redirect operator: the pipe in `>|` is not a pipeline boundary. */
+function redirectRun(segment: string, index: number): string {
+  let end = index + 1;
+  // The shell removes unquoted continuations before recognizing the operator. Count their
+  // source characters too, so the segment scanner resumes after the clobber pipe.
+  while (segment.startsWith("\\\n", end)) end += 2;
+  if (segment.charAt(end) === "|") return segment.slice(index, end + 1);
+  while (segment.charAt(end) === ">") end += 1;
+  return segment.slice(index, end);
+}
+
+/** Classify only actual operators here: unquoting a word can make it look like one. */
+function pushRedirect(scan: WordScan, fd: string): void {
+  if (fd === "") flushWord(scan);
+  scan.stdoutRedirected ||= fd === "" || /^0*1$/.test(fd);
+  scan.targetPending = true;
+  scan.word = "";
+  scan.started = false;
+  scan.quoted = false;
+}
+
+/** One character inside a quote: the closing quote ends it; anything else is literal text. */
+function quotedStep(ch: string, scan: WordScan): number {
+  if (ch === scan.quote) scan.quote = "";
+  else scan.word += ch;
+  return 1;
+}
+
+/** The characters a backslash escapes inside double quotes; before anything else it stays literal. */
+const DOUBLE_QUOTE_ESCAPES = ['"', "\\", "$", "`"] as const;
+
+/**
+ * Take the backslash standing at `index` and the character it escapes, or `undefined` when there
+ * is no backslash there. Outside single quotes a backslash makes the next character literal — so
+ * `src/b\".ts` is one word with a `"` in it and no string opened, and the redirect after it is
+ * still an operator. Inside double quotes it escapes only `"`, `\`, `$` and a backtick; before
+ * any other character it is itself the literal text. A trailing backslash is one character of the
+ * word, and nothing is opened.
+ */
+function escapedStep(segment: string, index: number, scan: WordScan): number | undefined {
+  if (segment.charAt(index) !== "\\") return undefined;
+  const next = segment.charAt(index + 1);
+  // Outside single quotes a line continuation starts no word and quotes no digits.
+  if (next === "\n") return 2;
+  const escapes = next !== "" && (scan.quote !== '"' || DOUBLE_QUOTE_ESCAPES.some((char) => char === next));
+  scan.word += escapes ? next : "\\";
+  scan.started = true;
+  scan.quoted = true;
+  return escapes ? 2 : 1;
+}
+
+/**
+ * Consume one unit of `segment` at `index`, returning how many characters it
+ * took. A unit is a character, a backslash escape, or a whole unquoted redirect
+ * operator — so even `src/a.ts>/dev/null` redirects stdout. The
+ * digits in front of a `>` are its file descriptor only when they are the whole
+ * unquoted word (`2>`) and nothing has claimed them as a target already, so
+ * `foo2>x` is the word `foo2` and the operator `>`, and `2>2>` is stderr to the
+ * file `2` followed by a stdout redirect.
+ */
+function scanStep(segment: string, index: number, scan: WordScan): number {
+  const ch = segment.charAt(index);
+  if (scan.quote === "'") return quotedStep(ch, scan);
+  const escaped = escapedStep(segment, index, scan);
+  if (escaped !== undefined) return escaped;
+  if (scan.quote === '"') return quotedStep(ch, scan);
+  if (ch === '"' || ch === "'") {
+    scan.quote = ch;
+    scan.started = true;
+    scan.quoted = true;
+    return 1;
+  }
+  if (ch === "&" && segment.charAt(index + 1) === ">") {
+    const run = redirectRun(segment, index + 1);
+    pushRedirect(scan, "");
+    return 1 + run.length;
+  }
+  if (ch === ">") {
+    const run = redirectRun(segment, index);
+    const fd = scan.targetPending || scan.quoted || !/^\d+$/.test(scan.word) ? "" : scan.word;
+    pushRedirect(scan, fd);
+    return run.length;
+  }
+  if (WORD_BREAK.test(ch)) {
+    flushWord(scan);
+    return 1;
+  }
+  scan.word += ch;
+  scan.started = true;
+  return 1;
+}
+
+/** Only unquoted, unescaped separators end a segment. Scan the rest of a pipeline too, so a
+ * quoted separator in a downstream command cannot start a spurious diff. */
+function* segments(command: string): Generator<WordScan> {
+  let scan = newScan();
+  let piped = false;
+  let index = 0;
+  while (index < command.length) {
+    const ch = command.charAt(index);
+    const and = command.startsWith("&&", index);
+    if (scan.quote !== "" || (!and && ch !== ";" && ch !== "\n" && ch !== "|")) {
+      index += scanStep(command, index, scan);
+      continue;
+    }
+    flushWord(scan);
+    if (!piped) yield scan;
+    piped = ch === "|";
+    scan = newScan();
+    index += and ? 2 : 1;
+  }
+  // Drop an unterminated quoted word, just as a partial path is never credited.
+  if (scan.quote === "") flushWord(scan);
+  if (!piped) yield scan;
 }
 
 /** A `cd` target as a directory prefix: no leading `./`, no trailing `/`. */
@@ -89,18 +280,29 @@ function isDiffCommand(parts: readonly string[]): boolean {
   return parts[0] === "rtk" && parts[1] === "git" && parts[2] === "diff";
 }
 
-/** `--name-only` / `--name-status` / `--stat` show no content, so the call credits nothing. */
-function hasContentlessFlag(parts: readonly string[]): boolean {
-  return parts.some((part) => CONTENTLESS_DIFF_FLAGS.some((flag) => part === flag || part.startsWith(`${flag}=`)));
+/**
+ * Every option word before the standalone `--` still prints file content. Words there that do not
+ * start with `-` are revisions, and a revision cannot rescue an unknown flag.
+ */
+function hasOnlyContentFlags(before: readonly string[]): boolean {
+  return before.filter((word) => word.startsWith("-")).every(isContentDiffFlag);
 }
 
-/** The words after a standalone `--` that can name a file, joined to the current directory. */
-function diffPaths(parts: readonly string[], dir: string): string[] {
-  const dash = parts.indexOf("--");
-  if (dash === -1 || hasContentlessFlag(parts)) return [];
-  return parts
+/** A word that can name a file: not an option, not a glob, a variable or a bracket expression. */
+function isPathWord(word: string): boolean {
+  return !word.startsWith("-") && !NON_PATH_CHARS.some((char) => word.includes(char));
+}
+
+/**
+ * The paths one `git diff` segment showed, joined to the current directory. No credit without
+ * a standalone `--` or when an option before it falls outside `CONTENT_DIFF_FLAGS`.
+ */
+function diffPaths(kept: readonly string[], dir: string): string[] {
+  const dash = kept.indexOf("--");
+  if (dash === -1 || !hasOnlyContentFlags(kept.slice(0, dash))) return [];
+  return kept
     .slice(dash + 1)
-    .filter((part) => !part.startsWith("-") && !NON_PATH_CHARS.some((char) => part.includes(char)))
+    .filter(isPathWord)
     .map((path) => joinDir(dir, path));
 }
 
@@ -114,14 +316,13 @@ function bashPaths(input: Record<string, unknown>): string[] {
   if (typeof command !== "string") return [];
   const out: string[] = [];
   let dir = "";
-  for (const raw of command.split(/;|&&|\n/)) {
-    const parts = words(raw.split("|")[0]);
+  for (const { out: parts, stdoutRedirected } of segments(command)) {
     const target = parts[1] ?? "";
     if (parts[0] === "cd" && target !== "" && !target.includes("$")) {
       dir = cleanDir(target);
       continue;
     }
-    if (isDiffCommand(parts)) out.push(...diffPaths(parts, dir));
+    if (!stdoutRedirected && isDiffCommand(parts)) out.push(...diffPaths(parts, dir));
   }
   return out;
 }

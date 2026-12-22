@@ -7,6 +7,7 @@
 
 import { resolve } from "node:path";
 import { killProcessGroup, withAgentOutputEnv } from "@nathapp/nax-agent/internal";
+import { createBoundedText } from "@/utils/bounded-text";
 import { spawn } from "@/utils/bun-deps";
 import { assertTrusted } from "../trust";
 import {
@@ -302,6 +303,9 @@ function openCollectors(
  * A stream error is not itself repetition or silence: the bytes read before the
  * failure are kept, and `end` is only fed on a clean end of stream — a failed
  * read leaves the existing exit/error policy untouched.
+ *
+ * The captured text is bounded per stream (US-001): head, marker line, tail.
+ * The detector still sees every raw chunk, so its observations are unchanged.
  */
 function collectStream(
   stream: ReadableStream<Uint8Array>,
@@ -310,7 +314,7 @@ function collectStream(
 ): StreamCollector {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
-  let text = "";
+  const captured = createBoundedText();
   let finished = false;
   const done = (async () => {
     try {
@@ -318,9 +322,9 @@ function collectStream(
         const next = await reader.read();
         if (next.done) break;
         onChunk(next.value);
-        text += decoder.decode(next.value, { stream: true });
+        captured.append(decoder.decode(next.value, { stream: true }));
       }
-      text += decoder.decode();
+      captured.append(decoder.decode());
       onEnd();
     } catch {
       // A stream that fails still keeps every chunk read before the failure.
@@ -328,7 +332,7 @@ function collectStream(
       finished = true;
     }
   })();
-  return { done, text: () => text, cancel: () => reader.cancel(), isDone: () => finished };
+  return { done, text: () => captured.text(), cancel: () => reader.cancel(), isDone: () => finished };
 }
 
 /**

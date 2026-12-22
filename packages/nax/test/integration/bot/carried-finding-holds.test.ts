@@ -590,15 +590,13 @@ describe("what ends a carry", () => {
     expect(keys).toEqual([openKey]);
   });
 
-  test("a thread that owns the key keeps it, so the carry defers to it", async () => {
-    const own: OwnComment[] = [
-      {
-        key: openKey,
-        threadId: "t1",
-        comment: { id: "1", kind: "review", author: BOT, body: "", createdAt: "" },
-      },
-    ];
-    expect(await agreedKeys(carriedInput(stateDir, { own }))).toEqual([]);
+  test.each(["active", "resolved", "fixed"])("a %s thread owns the carry unless fixed", async (status) => {
+    const comment = { id: "1", kind: "review" as const, author: BOT, body: "", createdAt: "" };
+    const own: OwnComment[] = [{ key: openKey, threadId: "t1", comment }];
+    if (status === "fixed") own.push({ key: `fix-${openKey}`, threadId: "t1", comment: { ...comment, id: "2" } });
+    const resolvedThreadIds = new Set(status === "active" ? [] : ["t1"]);
+    const keys = await agreedKeys(carriedInput(stateDir, { own, resolvedThreadIds }));
+    expect(keys).toEqual(status === "fixed" ? [openKey] : []);
   });
 
   test("a finding outside the blocking set is not carried", async () => {

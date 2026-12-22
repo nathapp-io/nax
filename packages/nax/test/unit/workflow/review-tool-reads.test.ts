@@ -112,6 +112,235 @@ describe("toolReadPaths — Bash", () => {
   });
 });
 
+describe("toolReadPaths — Bash diff flags and redirects (US-004)", () => {
+  test("a numstat diff prints counts, not content, so it credits nothing (US-004 AC-1)", () => {
+    const bash = call("Bash", { command: "git diff --numstat -- src/a.ts" });
+    expect(toolReadPaths([bash], "/repo")).toEqual([]);
+  });
+
+  test.each([
+    "--shortstat",
+    "--summary",
+    "--raw",
+    "--dirstat",
+    "--check",
+    "-q",
+    "--quiet",
+    "-s",
+    "--no-patch",
+    "--output=out.txt",
+  ])("a %s diff prints no file content, so it credits nothing (US-004 AC-2)", (flag) => {
+    const bash = call("Bash", { command: `git diff ${flag} -- src/a.ts` });
+    expect(toolReadPaths([bash], "/repo")).toEqual([]);
+  });
+
+  test("an unknown flag fails closed — the credit cannot be established (US-004 AC-3)", () => {
+    const bash = call("Bash", { command: "git diff --frobnicate -- src/a.ts" });
+    expect(toolReadPaths([bash], "/repo")).toEqual([]);
+  });
+
+  test("an allow-listed flag still credits the pathspec (US-004 AC-4)", () => {
+    const bash = call("Bash", { command: "git diff --cached -- src/a.ts" });
+    expect(toolReadPaths([bash], "/repo")).toEqual(["src/a.ts"]);
+  });
+
+  test("a revision plus allow-listed flags with values still credits the pathspec (US-004 AC-5)", () => {
+    const bash = call("Bash", { command: "git diff -U10 --no-color --word-diff=plain main...HEAD -- src/a.ts" });
+    expect(toolReadPaths([bash], "/repo")).toEqual(["src/a.ts"]);
+  });
+
+  test.each([
+    "--staged",
+    "--patch",
+    "-p",
+    "-u",
+    "--color",
+    "--color=always",
+    "--no-ext-diff",
+    "--unified=3",
+    "-U10",
+    "--ignore-all-space",
+    "-w",
+    "--ignore-space-change",
+    "-b",
+    "--ignore-blank-lines",
+    "--no-renames",
+    "--find-renames",
+    "--find-renames=50%",
+    "-M",
+    "-M90",
+    "-M50%",
+    "--minimal",
+    "--patience",
+    "--histogram",
+    "--diff-algorithm=histogram",
+    "--word-diff",
+    "--word-diff=porcelain",
+    "--full-index",
+    "--no-prefix",
+    "-R",
+    "--text",
+    "-a",
+    "--function-context",
+    "-W",
+    "--merge-base",
+  ])("every CONTENT_DIFF_FLAGS entry keeps the credit: %s", (flag) => {
+    const bash = call("Bash", { command: `git diff ${flag} -- src/a.ts` });
+    expect(toolReadPaths([bash], "/repo")).toEqual(["src/a.ts"]);
+  });
+
+  test.each(["2\\>", "'2>'"])("a literal revision %s cannot consume a contentless flag", (revision) => {
+    const command = `git diff ${revision} --numstat -- src/a.ts`;
+    expect(toolReadPaths([call("Bash", { command })], "/repo")).toEqual([]);
+  });
+
+  test.each(["2>\\>errors", "2>'>errors'", "02>/dev/null", "002>>errors"])(
+    "a stderr redirect %s neither consumes stdout nor contributes a path",
+    (redirect) => {
+      const command = `git diff -- src/a.ts ${redirect}`;
+      expect(toolReadPaths([call("Bash", { command })], "/repo")).toEqual(["src/a.ts"]);
+    },
+  );
+
+  test.each(['"src/b;c.ts"', "'src/b|c.ts'", '"src/b&&c.ts"', "'src/b\nc.ts'", "src/b\\;c.ts", "\\\n"])(
+    "a quoted separator or continuation in %s cannot hide the stdout redirect",
+    (word) => {
+      const command = `git diff HEAD -- src/a.ts ${word} >/dev/null`;
+      expect(toolReadPaths([call("Bash", { command })], "/repo")).toEqual([]);
+    },
+  );
+
+  test("joins continued words and only cuts at unquoted pipes and segment boundaries", () => {
+    const command = 'git diff -- "src/a\\\n;b.ts" src/c\\|d.ts | head; git diff -- src/e.ts';
+    expect(toolReadPaths([call("Bash", { command })], "/repo")).toEqual(["src/a;b.ts", "src/c|d.ts", "src/e.ts"]);
+  });
+
+  test.each(["> /dev/null", ">/dev/null", ">> out.txt", "1>out.txt", "01>/dev/null", "001>>out", "&>out.txt"])(
+    "a stdout redirect discards the diff, so '%s' credits nothing (US-004 AC-6)",
+    (redirect) => {
+      const bash = call("Bash", { command: `git diff -- src/a.ts ${redirect}` });
+      expect(toolReadPaths([bash], "/repo")).toEqual([]);
+    },
+  );
+
+  test.each([">|", ">\\\n|", ">\\\n\\\n|"])("stderr clobber %s cannot hide a later stdout redirect", (operator) => {
+    const command = `git diff HEAD -- src/a.ts 2${operator}/dev/null`;
+    expect(toolReadPaths([call("Bash", { command })], "/repo")).toEqual(["src/a.ts"]);
+    expect(toolReadPaths([call("Bash", { command: `${command} >/dev/null` })], "/repo")).toEqual([]);
+  });
+
+  test("a stderr-only redirect is not a path and leaves the credit (US-004 AC-7)", () => {
+    const bash = call("Bash", { command: "git diff -- src/a.ts 2>/dev/null" });
+    expect(toolReadPaths([bash], "/repo")).toEqual(["src/a.ts"]);
+  });
+
+  test("a 2>&1 redirect is not a path and leaves the credit (US-004 AC-8)", () => {
+    const bash = call("Bash", { command: "git diff -- src/a.ts 2>&1" });
+    expect(toolReadPaths([bash], "/repo")).toEqual(["src/a.ts"]);
+  });
+
+  test("a bare 2> drops its target word too, so only the real pathspec is credited (US-004 AC-9)", () => {
+    const bash = call("Bash", { command: "git diff -- src/a.ts 2> src/b.ts" });
+    expect(toolReadPaths([bash], "/repo")).toEqual(["src/a.ts"]);
+  });
+
+  test("a contentless segment does not affect the segment after it (US-004 AC-10)", () => {
+    const bash = call("Bash", { command: "git diff --numstat -- src/a.ts; git diff -- src/b.ts" });
+    expect(toolReadPaths([bash], "/repo")).toEqual(["src/b.ts"]);
+  });
+
+  test.each([
+    'git diff -- "src/a.ts">/dev/null',
+    "git diff -- src/a.ts src/b.ts>/dev/null",
+    "git diff -- src/a.ts>/dev/null",
+    "git diff -- src/a.ts>/dev/null | head -50",
+  ])("a stdout redirect glued to a path word still discards the diff: %s (B2)", (command) => {
+    // Shell syntax puts the operator straight after the path it follows, and a
+    // quoted word can end at the `>`. A whitespace split cannot see that, so the
+    // path was credited for a diff the model never saw.
+    expect(toolReadPaths([call("Bash", { command })], "/repo")).toEqual([]);
+  });
+
+  test.each([
+    ["git diff -- src/a.ts 2>err.log"],
+    ["git diff -- src/a.ts 2>/dev/null | head -50"],
+    ["git diff -- src/a.ts 2>&1"],
+  ])("a stderr-only redirect still leaves the pathspec's credit: %s (B2)", (command) => {
+    expect(toolReadPaths([call("Bash", { command })], "/repo")).toEqual(["src/a.ts"]);
+  });
+
+  test("an unquoted digit run is a file descriptor only at the start of a word (B2)", () => {
+    // Shell semantics: `"src/a.ts"2>/dev/null` is the word `src/a.ts2` followed by
+    // a stdout redirect, so the diff never reaches the model. `2>`, where the
+    // word is the digits alone, is stderr only and keeps the credit.
+    const glued = call("Bash", { command: 'git diff -- "src/a.ts"2>/dev/null' });
+    expect(toolReadPaths([glued], "/repo")).toEqual([]);
+    const stderrOnly = call("Bash", { command: "git diff -- src/a.ts 2>/dev/null" });
+    expect(toolReadPaths([stderrOnly], "/repo")).toEqual(["src/a.ts"]);
+  });
+
+  test("a quoted span keeps its literal text, and a quoted `>` is not an operator (B2)", () => {
+    // The quote closes and the word continues: `"src"` + `/a.ts` is one word.
+    const joined = call("Bash", { command: 'git diff -- "src"/a.ts' });
+    expect(toolReadPaths([joined], "/repo")).toEqual(["src/a.ts"]);
+
+    // A `>` inside quotes is a character of the name, not a redirection.
+    const literal = call("Bash", { command: "git diff -- 'src/a.ts 2>/dev/null'" });
+    expect(toolReadPaths([literal], "/repo")).toEqual(["src/a.ts 2>/dev/null"]);
+  });
+
+  test.each([
+    "git diff -- src/a.ts 2>2>/dev/null",
+    "git diff -- src/a.ts 2>2>>/dev/null",
+    "git diff -- src/a.ts >2>/dev/null",
+  ])("a redirect target the scanner has not consumed yet is not the next redirect's fd: %s (B2)", (command) => {
+    // `2>2>/dev/null` writes stderr to the file named `2` and THEN sends stdout to
+    // /dev/null, so the diff never reaches the model. Reading the `2` as the second
+    // operator's file descriptor turned it into a stderr-only redirect and credited
+    // the pathspec anyway.
+    expect(toolReadPaths([call("Bash", { command })], "/repo")).toEqual([]);
+  });
+
+  test("a digits-only target of a stderr redirect is that target, not a path (B2)", () => {
+    // The fail-closed direction pinned as well: `2>2` is stderr to the file `2` and
+    // nothing else, so the diff still reached the model and the pathspec is credited.
+    const bash = call("Bash", { command: "git diff -- src/a.ts 2>2" });
+    expect(toolReadPaths([bash], "/repo")).toEqual(["src/a.ts"]);
+  });
+
+  test.each(['git diff -- src/a.ts src/b\\".ts > /dev/null', 'git diff -- src/a.ts src/b\\".ts>/dev/null'])(
+    "a backslash-escaped quote opens no quote, so the stdout redirect still discards: %s (B4)",
+    (command) => {
+      // Shell reads `src/b\".ts` as the single word `src/b".ts`; the `"` is text, not a
+      // string opener. Treating it as one swallowed the `> /dev/null` into an
+      // unterminated quote and credited a diff whose output went to /dev/null.
+      expect(toolReadPaths([call("Bash", { command })], "/repo")).toEqual([]);
+    },
+  );
+
+  test("a backslash inside double quotes escapes the closing quote rather than ending the string (B4)", () => {
+    // `"src/a\".ts"` is one quoted word `src/a".ts`; the redirect after it still
+    // discards, and the quoted word is not read as two.
+    const discarded = call("Bash", { command: 'git diff -- "src/a\\".ts" > /dev/null' });
+    expect(toolReadPaths([discarded], "/repo")).toEqual([]);
+    const kept = call("Bash", { command: 'git diff -- "src/a\\".ts"' });
+    expect(toolReadPaths([kept], "/repo")).toEqual(['src/a".ts']);
+  });
+
+  test("a backslash before an ordinary character inside double quotes stays literal (B4)", () => {
+    // Inside double quotes a backslash escapes only `"`, `\`, `$` and a backtick;
+    // before any other character it is itself the text, so the word keeps it.
+    const kept = call("Bash", { command: 'git diff -- "src/a\\.ts"' });
+    expect(toolReadPaths([kept], "/repo")).toEqual(["src/a\\.ts"]);
+  });
+
+  test("a trailing backslash is one literal character and opens nothing (B4)", () => {
+    // Nothing follows to escape, so it cannot become the start of a quoted span.
+    const bash = call("Bash", { command: "git diff -- src/a.ts\\" });
+    expect(toolReadPaths([bash], "/repo")).toEqual(["src/a.ts\\"]);
+  });
+});
+
 describe("toolReadPaths — dedupe and result size", () => {
   test("a path two calls both read is credited once (AC-13)", () => {
     const git = call("Git", { subcommand: "diff", paths: ["src/a.ts"] });

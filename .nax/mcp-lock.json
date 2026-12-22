@@ -1,24 +1,44 @@
 {
-  "version": 1,
+  "version": 2,
   "servers": {
     "codebase-memory": {
-      "check_index_coverage": "b8b00f9b87cb57ed",
-      "compare_graphs": "87ec262d89f36b82",
-      "delete_project": "45dbba3dc46a8289",
-      "detect_changes": "346fbeaa837d5c1f",
-      "get_architecture": "8789f11d147ef052",
-      "get_code_snippet": "1c6007751d6f46ce",
-      "get_file_outline": "0f77ac2e7768c23a",
-      "get_graph_schema": "d86e64c6c3904c45",
-      "index_repository": "0fa32989ec66c700",
-      "index_status": "04b893d10a363a0b",
-      "ingest_traces": "6ef32f649c3c80a8",
-      "list_projects": "a71b4d8af74907af",
-      "manage_adr": "54d93874455b6c3f",
-      "query_graph": "645289466a3a14d0",
-      "search_code": "cc83201b0c64547e",
-      "search_graph": "65e5048e145a8077",
-      "trace_path": "730682166f723d94"
+      "check_index_coverage": "c65e4ea9c453a5bf6ab5131fa40a35efb0c37ac5120522fb7001fd30fe3bbec2",
+      "compare_graphs": "4025da3e753e7668459b424c34486b43e4c9cd53e9a2672de021d6f6dc0661cb",
+      "delete_project": "0a8c050b71dbf19f525d6a72a1e898c2428d7d7d3d061582fef2ec32f749bf8e",
+      "detect_changes": "8f5727a7f40a566479183dae1cd9ca2c4e28b0829ac5e0cf3dc4d4025a168014",
+      "get_architecture": "5f613f895aa1969403e5cf947a67b2bff2bcfdde1086cc7fecd882228903a21a",
+      "get_code_snippet": "b2566147bbafbf35d6b2a44738bf08e2b26cb39598f19d89ed03e7cc066b1a1c",
+      "get_file_outline": "609e922884c2da14ab44ace200b9a471d5401e6094f097df9d85abe521b4c9e9",
+      "get_graph_schema": "1d3f64b24d294bbcb96fc212dff90627aa74f212242ebed8239db62f199a6dab",
+      "index_repository": "d4d87eb1278ee672a5ffcfe580be6213512c36e064f75c00c4e69355deb80bec",
+      "index_status": "2067b386e1bb112b5b09f7651a5c41ab8a97bf91921e93779182e281ffc8cbea",
+      "ingest_traces": "1c0a95550cffd2e9b63e41c1fa08c77d7f9b1526a68c7d1b727ba765ad90a105",
+      "list_projects": "ff2ee2cb42e81694a019a67ed59a392ff51474a17bd980506dd23f8a62f986cf",
+      "manage_adr": "18f61294fc3b525f1d3e54545272dbc9380ce7ed7887e7f8272f31cecb7311b5",
+      "query_graph": "87952a11be8e3b534ecff566ee90d43878d7c44996fc74d30673d2798eb8c443",
+      "search_code": "3ac317a2f974d0c02e9e5446b67c5e4eb484976afb3cbade6b755bb26a57c1fb",
+      "search_graph": "c535b7cbc0f0dcb8c2dfebee0b6ff6a14b6770534fa26b32a5eb6a1b39360bdb",
+      "trace_path": "b7ae2e4e8ed4b4fc645bd9cf8e69e2f33d1f524696fb080abde8197fce5c6d15"
     }
+  },
+  "instructions": {
+    "codebase-memory": "837ec6133b5d35c2edd04df0a3e1a5c81ea30884bec2aa0ff51b2c236668f9c1"
+  },
+  "readOnly": {
+    "codebase-memory": [
+      "check_index_coverage",
+      "compare_graphs",
+      "detect_changes",
+      "get_architecture",
+      "get_code_snippet",
+      "get_file_outline",
+      "get_graph_schema",
+      "index_status",
+      "list_projects",
+      "query_graph",
+      "search_code",
+      "search_graph",
+      "trace_path"
+    ]
   }
 }

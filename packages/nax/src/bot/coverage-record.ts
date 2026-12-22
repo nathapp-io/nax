@@ -3,6 +3,10 @@
  *
  * The summary lists the same files for a human; this record is the machine-readable copy the
  * readiness gate reads back (US-013/US-014), so the two must never be able to disagree.
+ *
+ * The payload is one base64 JSON block, the grammar the bot's carried-findings record uses, because a
+ * changed file's path is arbitrary text: the earlier `` - `path` `` list could not carry a backtick or a
+ * newline (M14). The legacy list form is still read, so a record written before this change keeps working.
  */
 
 import { errorMessage } from "@nathapp/nax-agent/internal";
@@ -22,19 +26,27 @@ const HEADING = new RegExp(
   String.raw`^Review coverage at (${MIXED_CASE_OBJECT_ID_SOURCE}): (\d+) required file\(s\) not read$`,
 );
 const FILE_LINE = /^- `([^`]+)`$/;
+const PAYLOAD_LINE = /^<!-- nax-bot:coverage v1 (.*?) -->$/;
+/** Padded, canonical base64 in whole groups — the only form `encode` writes. */
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 function heading(headSha: string, count: number): string {
   return `Review coverage at ${headSha}: ${count} required file(s) not read`;
 }
 
-/** The rendered body: the heading, then one code-span line per uncovered file. */
+/** The payload as the record writes it: canonical base64 of the record's own JSON. */
+function encode(record: CoverageRecord): string {
+  const { headSha, uncovered } = record;
+  return Buffer.from(JSON.stringify({ headSha, uncovered }), "utf8").toString("base64");
+}
+
+/** The rendered body: the heading, then the payload line. Every record carries one, empty included. */
 export function renderCoverageRecord(record: CoverageRecord): string {
-  const files = record.uncovered.map((path) => `- \`${path}\``);
-  return [heading(record.headSha, record.uncovered.length), ...files].join("\n");
+  return `${heading(record.headSha, record.uncovered.length)}\n<!-- nax-bot:coverage v1 ${encode(record)} -->`;
 }
 
 /**
- * The file lines that follow the heading; anything that is not one ends the list. What is left over
+ * The file lines that follow a legacy heading; anything that is not one ends the list. What is left over
  * is checked by the caller, so a body that carries more than the record is not read as one.
  */
 function fileLines(lines: readonly string[]): { files: string[]; rest: readonly string[] } {
@@ -48,10 +60,47 @@ function fileLines(lines: readonly string[]): { files: string[]; rest: readonly 
   return { files, rest: lines.slice(index) };
 }
 
+/** A filename as the payload holds it, or undefined when the value is not one. */
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string");
+}
+
 /**
- * Read a raw or forge-marked body back. A heading, its declared count, the file lines under it and an
- * otherwise empty tail must all agree, so a truncated or edited body reads as no record at all rather
- * than as a claim that fewer files went unread.
+ * The record a payload line names, or undefined when it is not one this module can hold whole: the
+ * encoding must be canonical, the JSON must be an object with a string `headSha` and a string-array
+ * `uncovered`, and both must agree with the heading the reader cross-checks them against.
+ */
+function readPayload(base64: string, headSha: string, declared: number): CoverageRecord | undefined {
+  // `Buffer.from` skips characters it cannot decode, so the payload must be the canonical form first.
+  if (!BASE64.test(base64)) return undefined;
+  const bytes = Buffer.from(base64, "base64");
+  if (bytes.toString("base64") !== base64) return undefined;
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    return undefined;
+  }
+  if (typeof decoded !== "object" || decoded === null) return undefined;
+  const item = decoded as Record<string, unknown>;
+  if (typeof item.headSha !== "string" || item.headSha !== headSha) return undefined;
+  if (!isStringArray(item.uncovered) || item.uncovered.length !== declared) return undefined;
+  return { headSha: item.headSha, uncovered: item.uncovered };
+}
+
+/** The payload form: the line after the heading, and nothing but blank lines after it. */
+function payloadRecord(tail: readonly string[], headSha: string, declared: number): CoverageRecord | null {
+  const payload = PAYLOAD_LINE.exec(tail[0] ?? "");
+  if (payload?.[1] === undefined) return null;
+  if (tail.slice(1).some((line) => line.trim() !== "")) return null;
+  return readPayload(payload[1], headSha, declared) ?? null;
+}
+
+/**
+ * Read a raw or forge-marked body back. The heading, its declared count and what follows must all agree
+ * — the payload when the body carries one, the legacy file lines otherwise — and the tail must be empty,
+ * so a truncated or edited body reads as no record at all rather than as a claim that fewer files went
+ * unread.
  */
 export function parseCoverageRecord(body: string): CoverageRecord | null {
   const lines = stripNaxBotMarkers(body).split(/\r?\n/);
@@ -59,7 +108,9 @@ export function parseCoverageRecord(body: string): CoverageRecord | null {
   if (start === -1) return null;
   const [, headSha, declared] = HEADING.exec(lines[start] ?? "") ?? [];
   if (headSha === undefined || declared === undefined) return null;
-  const { files: uncovered, rest } = fileLines(lines.slice(start + 1));
+  const tail = lines.slice(start + 1);
+  if (PAYLOAD_LINE.test(tail[0] ?? "")) return payloadRecord(tail, headSha, Number(declared));
+  const { files: uncovered, rest } = fileLines(tail);
   if (uncovered.length !== Number(declared)) return null;
   if (rest.some((line) => line.trim() !== "")) return null;
   return { headSha, uncovered };
@@ -90,9 +141,11 @@ export async function postCoverageRecord(input: PostReviewInput): Promise<boolea
       renderCoverageRecord({ headSha: input.info.headSha, uncovered: input.unreadFiles ?? [] }),
       COVERAGE_RECORD_KEY,
     );
-    const own = input.own.find(({ key }) => key === COVERAGE_RECORD_KEY);
-    if (own) await editComment(input.ref, own.comment, body, input.deps, input.cwd);
-    else await postPrComment(input.ref, body, input.deps, input.cwd);
+    // Concurrent first reviews can both post. Keep every copy in sync so a full review repairs
+    // unreadable or conflicting records without depending on the forge's comment order.
+    const own = input.own.filter(({ key, threadId }) => key === COVERAGE_RECORD_KEY && threadId === undefined);
+    if (own.length === 0) await postPrComment(input.ref, body, input.deps, input.cwd);
+    else await Promise.all(own.map(({ comment }) => editComment(input.ref, comment, body, input.deps, input.cwd)));
     return true;
   } catch (cause) {
     getLogger()?.warn("bot-post", "Could not write the review coverage record", {

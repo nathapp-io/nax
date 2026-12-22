@@ -9,7 +9,9 @@ import { killProcessGroup } from "@nathapp/nax-agent/internal";
 import { buildAllowedEnv } from "../agents/shared/env";
 import { NaxError } from "../errors";
 import { getLogger } from "../logger";
+import { type CommandLifecycleDeps, reapSurvivingGroup } from "../quality";
 import { assertTrusted } from "../trust";
+import { createBoundedText } from "../utils/bounded-text";
 import { parseCommandToArgv } from "../utils/command-argv";
 import { loadJsonFile } from "../utils/json-file";
 import type { HookContext, HookDef, HookEvent, HooksConfig } from "./types";
@@ -19,14 +21,31 @@ const STREAM_DRAIN_TIMEOUT_MS = 2000;
 /** Grace period after SIGTERM before escalating to SIGKILL for a hook that ignores it. */
 const HOOK_KILL_GRACE_MS = 5000;
 
-/** Injectable for tests: how long output may keep draining after the hook process exits or is killed. */
-export const _hookRunnerDeps = { streamDrainTimeoutMs: STREAM_DRAIN_TIMEOUT_MS };
+/** The timers and group signal {@link reapSurvivingGroup} drives, on the real clock. */
+const HOOK_LIFECYCLE_DEPS: CommandLifecycleDeps = {
+  killProcessGroup,
+  // setTimeout, not Bun.sleep: the reap polls the group on a cancellable timer.
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+/**
+ * Injectable seams for tests: how long output may keep draining after the hook
+ * process exits or is killed, and the process-group reap run when it exits on
+ * its own.
+ */
+export const _hookRunnerDeps = {
+  streamDrainTimeoutMs: STREAM_DRAIN_TIMEOUT_MS,
+  /** Stop whatever the hook left in its process group after a normal exit (L74). */
+  reapGroup: (pid: number): Promise<boolean> =>
+    reapSurvivingGroup(HOOK_LIFECYCLE_DEPS, { pid, gracePeriodMs: HOOK_KILL_GRACE_MS }),
+};
 
 /** A stream read incrementally, so what arrived before a deadline is kept. */
 interface StreamCapture {
   /** Resolves at EOF (or on a read error). */
   done: Promise<void>;
-  /** Everything decoded so far. */
+  /** The bounded window's text: head, dropped marker and tail. */
   text: () => string;
   /** Stop reading; releases a pending read. */
   cancel: () => void;
@@ -35,22 +54,22 @@ interface StreamCapture {
 function captureStream(stream: ReadableStream<Uint8Array>): StreamCapture {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
-  let collected = "";
+  const output = createBoundedText();
   const done = (async () => {
     try {
       for (;;) {
         const { done: eof, value } = await reader.read();
         if (eof) break;
-        collected += decoder.decode(value, { stream: true });
+        output.append(decoder.decode(value, { stream: true }));
       }
     } catch {
       // A read error ends the capture; what arrived before it is still returned.
     }
-    collected += decoder.decode();
+    output.append(decoder.decode());
   })();
   return {
     done,
-    text: () => collected,
+    text: () => output.text(),
     cancel: () => {
       reader.cancel().catch(() => {});
     },
@@ -68,6 +87,28 @@ async function waitForDrain(capture: StreamCapture, deadlineMs: number): Promise
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+/** A plain JSON object: an object that is neither `null` nor an array. */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Normalise whatever the global hooks file parsed to into a `HooksConfig`.
+ *
+ * `loadJsonFile` casts JSON without validating it, so a global file holding
+ * only an `agent` section (or a bare array or string) reached `fireHook`
+ * verbatim, where `config._global.hooks[event]` threw — before the project
+ * branch, which skipped every project lifecycle hook for the run (M18).
+ * Anything that is not a plain `hooks` map becomes `{}`; the rest of the
+ * global object is kept, and a global file that is not an object at all
+ * becomes `{ hooks: {} }`.
+ */
+function normalizeGlobalHooks(data: unknown): HooksConfig {
+  if (!isPlainObject(data)) return { hooks: {} };
+  const hooks = isPlainObject(data.hooks) ? data.hooks : {};
+  return { ...data, hooks } as HooksConfig;
 }
 
 /** Extended hooks config that tracks global vs project hooks */
@@ -105,9 +146,9 @@ export async function loadHooksConfig(projectDir: string, globalDir?: string): P
   // Load global hooks only if not skipped
   if (!skipGlobal && globalDir) {
     const globalPath = join(globalDir, "hooks.json");
-    const globalData = await loadJsonFile<HooksConfig>(globalPath, "hooks");
+    const globalData = await loadJsonFile<unknown>(globalPath, "hooks");
     if (globalData) {
-      globalHooks = globalData;
+      globalHooks = normalizeGlobalHooks(globalData);
     }
   }
 
@@ -290,6 +331,11 @@ export async function executeHook(
   clearTimeout(timeoutId);
   clearTimeout(killTimeoutId);
 
+  // A hook that exits on its own leaves its process group behind: it is spawned
+  // `detached`, so a background child it started keeps running (re-parented to
+  // pid 1) and still holds the pipes the drain below reads. Reap before draining.
+  await reapHookGroup(proc.pid, timedOut);
+
   // Bounded on BOTH paths: a hook that exits 0 but left a background child (`notify &`, a daemon)
   // leaves that child holding the pipes, and the kill timer is already cleared, so an unbounded
   // drain would wait as long as the child lives and hang the run's completion. Output is read
@@ -320,6 +366,22 @@ export async function executeHook(
 }
 
 /**
+ * Stop whatever a normally exited hook left in its process group (L74).
+ *
+ * Best effort by design: reaping a failed or already-empty group must not throw
+ * and must not change the hook's own result. A timed-out hook already had its
+ * group signalled on the deadline, so it returns before reaping.
+ */
+async function reapHookGroup(pid: number, timedOut: boolean): Promise<void> {
+  if (timedOut) return;
+  try {
+    await _hookRunnerDeps.reapGroup(pid);
+  } catch (err) {
+    getLogger().warn("hooks", "Reaping the hook's process group failed", { pid, error: String(err) });
+  }
+}
+
+/**
  * Fire a hook event for both global and project hooks.
  *
  * Both hooks fire independently - global failure doesn't block project hook.
@@ -339,7 +401,10 @@ export async function fireHook(
 
   // Fire global hook first (if present and not skipped)
   if (config._global && !config._skipGlobal) {
-    const globalHookDef = config._global.hooks[event];
+    // `hooks?.[event]`: defence for a LoadedHooksConfig built without the loader,
+    // which normalises the global map (a malformed global file no longer throws,
+    // and a caller-assembled config cannot throw here either).
+    const globalHookDef = config._global.hooks?.[event];
     if (globalHookDef && globalHookDef.enabled !== false) {
       try {
         const result = await executeHook(globalHookDef, { ...ctx, event }, workdir);

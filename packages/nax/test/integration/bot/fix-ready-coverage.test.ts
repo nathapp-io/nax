@@ -5,6 +5,7 @@ import { COVERAGE_RECORD_KEY, type CoverageRecord, renderCoverageRecord } from "
 import { _fixReportDeps } from "@/bot/fix-report";
 import { _botFixDeps, runBotFix } from "@/bot/fix-run";
 import type { RecordRulingsOutcome } from "@/bot/rulings";
+import { COVERAGE_UNREADABLE_REASON } from "@/bot/workflow-ready";
 import { NAX_WORKFLOW_PR_MARKER, type PrComment, withNaxBotMarker } from "@/forge";
 
 const HEAD = "abcdef1234567890abcdef1234567890abcdef12";
@@ -77,8 +78,8 @@ function fixture(comments: PrComment[] = []) {
   const wait = spyOn(_fixReportDeps, "waitForChecks").mockResolvedValue(green);
   spyOn(_fixReportDeps, "postPrComment").mockResolvedValue({ id: "new" });
   spyOn(_fixReportDeps, "editComment").mockImplementation(async () => {});
-  spyOn(_botFixDeps.forge, "run").mockResolvedValue({ exitCode: 0, stdout: "", stderr: "" });
-  return { env, notes, wait };
+  const run = spyOn(_botFixDeps.forge, "run").mockResolvedValue({ exitCode: 0, stdout: "", stderr: "" });
+  return { env, notes, wait, run };
 }
 
 /** Run the ready-only path and return the fix state it ended in. */
@@ -98,9 +99,27 @@ describe("bot fix ready-only with a coverage record", () => {
     expect(f.wait).not.toHaveBeenCalled();
   });
 
-  test("AC-9 a w-coverage comment that does not parse holds nothing", async () => {
+  test("AC-12 US-005: the bot's own w-coverage comment that does not parse holds readiness", async () => {
     const body = withNaxBotMarker("Review coverage, honestly", COVERAGE_RECORD_KEY);
     const f = fixture([{ id: "c1", kind: "comment", author: BOT, body, createdAt: "" }]);
+    const result = await readyOnly();
+    expect(result.markedReady).toBe(false);
+    expect(result.readyHeld).toBe(COVERAGE_UNREADABLE_REASON);
+    expect(f.wait).not.toHaveBeenCalled();
+  });
+
+  test("AC-13 US-005: a record naming a backtick path holds, so the record round-tripped", async () => {
+    const f = fixture([coverageComment(BOT, HEAD, ["a`b.ts"])]);
+    const result = await readyOnly();
+    expect(result.markedReady).toBe(false);
+    expect(result.readyHeld).toStartWith("bot review did not read 1 required file(s)");
+    expect(result.readyHeld).toContain("a`b.ts");
+    expect(f.wait).not.toHaveBeenCalled();
+  });
+
+  test("AC-14 US-005: another author's unparseable w-coverage comment is still ignored", async () => {
+    const body = withNaxBotMarker("Review coverage, honestly", COVERAGE_RECORD_KEY);
+    const f = fixture([{ id: "c1", kind: "comment", author: "mallory", body, createdAt: "" }]);
     const result = await readyOnly();
     expect(result.markedReady).toBe(true);
     expect(result.readyHeld).toBeUndefined();
@@ -122,6 +141,39 @@ describe("bot fix ready-only with a coverage record", () => {
     expect(result.markedReady).toBe(false);
     expect(result.readyHeld).toStartWith("bot review did not read 2 required file(s)");
     expect(f.wait).toHaveBeenCalledTimes(1);
+  });
+
+  const valid = coverageComment(BOT, HEAD, []);
+  const broken = { ...valid, id: "c2", body: withNaxBotMarker("broken", COVERAGE_RECORD_KEY) };
+  const conflicting = { ...coverageComment(BOT, HEAD, ["missing.ts"]), id: "c3" };
+
+  test.each([
+    ["broken last", valid, broken],
+    ["broken first", broken, valid],
+    ["conflicting last", valid, conflicting],
+    ["conflicting first", conflicting, valid],
+  ] as const)("inconsistent own records hold regardless of order: %s", async (_, first, second) => {
+    const f = fixture([first, second]);
+    const result = await readyOnly();
+    expect(result.markedReady).toBe(false);
+    expect(result.readyHeld).toBe(COVERAGE_UNREADABLE_REASON);
+    expect(f.wait).not.toHaveBeenCalled();
+    expect(f.run).not.toHaveBeenCalled();
+  });
+
+  test("matching copies after a full review no longer hold", async () => {
+    fixture([valid, { ...valid, id: "c2" }]);
+    expect((await readyOnly()).markedReady).toBe(true);
+  });
+
+  test("an unreadable own record published only after CI prevents the mark-ready write", async () => {
+    const f = fixture();
+    f.notes.mockResolvedValueOnce([]).mockResolvedValue([broken]);
+    const result = await readyOnly();
+    expect(f.wait).toHaveBeenCalledTimes(1);
+    expect(result.markedReady).toBe(false);
+    expect(result.readyHeld).toBe(COVERAGE_UNREADABLE_REASON);
+    expect(f.run).not.toHaveBeenCalled();
   });
 
   test("a record for another head holds nothing", async () => {

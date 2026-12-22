@@ -15,6 +15,7 @@ import type { PrComment, PrInfo, PrRef, PrThread } from "@/forge/pr-types";
 import { getLogger } from "@/logger";
 import { RULING_SHA_PATTERN } from "@/utils/ruling-sha";
 import type { BotRulingReadInput, BotRulingReadVerdict } from "../operations/bot-ruling-read";
+import { DEFAULT_BLOCKING_TRIGGERS, type FindingTrigger } from "../workflow/blocking-findings";
 import { type DecisionEntry, sidecarKindFor } from "../workflow/decisions-sidecar";
 import type { ItemThread, ReadItemThreads, SettledItems } from "../workflow/item-thread-state";
 // Workflow leaves avoid pulling feature orchestration into the bot recorder.
@@ -39,7 +40,15 @@ import {
   planCallerRulings,
 } from "./caller-rulings";
 import { parseChainRuling } from "./chain-rulings";
-import { isConfirmingRuling, latestFindingRuling, newestOwnChainIndex } from "./finding-rulings";
+import {
+  closingFix,
+  everyOccurrenceInline,
+  isConfirmingRuling,
+  latestFindingRuling,
+  newestOwnChainIndex,
+  vetoesSharedKey,
+} from "./finding-rulings";
+import { ownLedgerEntries } from "./push-record";
 import { writerCheck } from "./writers";
 
 export const MAX_RULING_ITEMS = 20;
@@ -88,20 +97,23 @@ function warn(message: string, data: Record<string, unknown>): void {
 }
 
 /**
- * The permission gate settlement checks need; the input is any of the recorder's shapes.
- * Cache the promise, not just the result: settlement checks replies concurrently.
+ * The permission gate settlement checks need; the input is any of the recorder's shapes — a comment,
+ * or the bare `{ login, id }` a thread's resolver is recorded as. Cache the promise, not just the
+ * result: settlement checks replies and resolvers concurrently.
  */
+type SettlementGate = (who: PrComment | { readonly login: string; readonly id?: number }) => Promise<boolean>;
+
 function permissionReader(input: {
   readonly ref: RecordRulingsInput["ref"];
   readonly deps: RecordRulingsInput["deps"];
   readonly cwd: string;
-}): (comment: PrComment) => Promise<boolean> {
+}): SettlementGate {
   const check = writerCheck(
     input,
     (...args) => _rulingsDeps.hasWriteAccess(...args),
     (login, error) => warn("Could not check ruling permission", { login, error }),
   );
-  return (comment) => check({ login: comment.author, id: comment.authorId });
+  return (who) => check("author" in who ? { login: who.author, id: who.authorId } : { login: who.login, id: who.id });
 }
 
 async function resolve(input: RecordRulingsInput, item: ItemThread): Promise<void> {
@@ -397,7 +409,50 @@ export async function recordPrRulings(input: RecordRulingsInput): Promise<Record
  * What the two read-only settlement readers need. Neither consults `info`: readiness holds the review
  * artifact's own head, and `nax workflow status` has nothing but the PR URL (US-008).
  */
-export type SettlementReadInput = Omit<RecordRulingsInput, "readModel" | "callerRulings" | "info">;
+export type SettlementReadInput = Omit<RecordRulingsInput, "readModel" | "callerRulings" | "info"> & {
+  /** Artifact and carry may each assert work under the same stable finding key. */
+  readonly occurrences?: readonly FindingOccurrence[];
+  /**
+   * The live scope that blocks readiness — the set an open finding thread outside of which never
+   * vetoes a shared key: it cannot hold readiness itself, so it must not undo a settled sibling's
+   * answer. Absent means the default set, the same one an unclassified finding is judged by.
+   */
+  readonly blocking?: readonly FindingTrigger[];
+  /** The recorded policy the artifact and carry candidates were selected under; their keys veto under it too. */
+  readonly recordedBlocking?: readonly FindingTrigger[];
+};
+
+export interface FindingOccurrence {
+  readonly key: string;
+  readonly raisedBy?: string;
+  /** The inline anchor a finding was raised with; a re-raise reuses and reopens the thread that holds it. */
+  readonly file?: string;
+  readonly line?: number;
+}
+
+/**
+ * A reply closes its own live thread, not every future occurrence of its key. For an artifact or
+ * carry, require the bot's push ledger to name the raising review. Missing or conflicting origins
+ * cannot establish that the fix saw all the work. A named push must itself supply the evidence.
+ */
+function fixMatcher(input: SettlementReadInput) {
+  const origins = new Map<string, string | undefined>();
+  for (const { key, raisedBy } of input.occurrences ?? []) {
+    const conflict = origins.has(key) && origins.get(key) !== raisedBy;
+    origins.set(key, conflict ? undefined : raisedBy);
+  }
+  const pushes = origins.size ? ownLedgerEntries(ownComments(input.comments, input.login)) : [];
+  return (key: string, reply: PrComment): boolean => {
+    if (!origins.has(key)) return true;
+    const origin = origins.get(key);
+    if (!origin) return false;
+    const sha = /^Fixed in ([a-f0-9]{7,64}):/m.exec(reply.body)?.[1];
+    const matches = pushes.filter((push) => sha === undefined || push.sha.startsWith(sha));
+    if (sha !== undefined && matches.length !== 1) return false;
+    const items = matches.flatMap((push) => push.items.filter((item) => item.key === key));
+    return items.length > 0 && items.every((item) => item.raisedBy === origin);
+  };
+}
 
 /**
  * A finding thread the bot opened that is not an indexed item. `recordFindingRulings` owns these: the
@@ -407,23 +462,61 @@ export type SettlementReadInput = Omit<RecordRulingsInput, "readModel" | "caller
  * - an authorized non-confirming ruling (waive, override, fixed) settles the finding whether or not the
  *   thread was resolved, so a waiver whose presentation-only resolve failed still lifts the hold (B1);
  * - a confirmed or verified ruling reconfirms outstanding work, so a resolved thread does not settle a
- *   finding an authorized writer has since reconfirmed (B5).
+ *   finding an authorized writer has since reconfirmed (B5) unless the bot posted a matching fix later.
  *
- * Without an authorized ruling, resolution alone settles the thread, as before. Only own openers count,
- * and an indexed item is skipped: its ruling echo settles it, never a bare thread resolution.
+ * After such a fix or without an authorized ruling, a resolution settles only when the resolver is the
+ * bot itself or a writer: GitHub lets a contributor resolve a conversation without write access, so a
+ * bare resolve by anyone else lifts nothing. Only own openers count, and an indexed item is skipped:
+ * its ruling echo settles it, never a bare thread resolution.
  */
-async function settledFindingKeys(
-  threads: readonly PrThread[],
-  login: string,
-  canRule: (comment: PrComment) => Promise<boolean>,
-): Promise<string[]> {
-  const settled: string[] = [];
-  for (const { key, thread, ruling } of await ownFindingThreads(threads, login, canRule)) {
-    // A hold posted after the newest ruling (or after a fix resolved the thread) keeps the finding open.
-    if (newestOwnChainIndex(login, thread, "held") > (ruling?.index ?? -1)) continue;
-    if (ruling === null ? thread.resolved : !isConfirmingRuling(ruling.keyword)) settled.push(key);
-  }
-  return settled;
+async function settledFindingKeys(input: SettlementReadInput, canRule: SettlementGate): Promise<string[]> {
+  const { login, threads } = input;
+  const blocking = input.blocking ?? DEFAULT_BLOCKING_TRIGGERS;
+  const candidates = new Set((input.occurrences ?? []).map(({ key }) => key));
+  const recorded = input.recordedBlocking;
+  const blockingFor = (key: string): readonly FindingTrigger[] =>
+    recorded === undefined || !candidates.has(key) ? blocking : [...new Set([...blocking, ...recorded])];
+  const findings = await ownFindingThreads(threads, login, canRule);
+  const answers = fixMatcher(input);
+  const outcomes = await Promise.all(
+    findings.map(async ({ key, thread, ruling }) => {
+      if (newestOwnChainIndex(login, thread, "held") > (ruling?.index ?? -1)) return "open";
+      if (ruling && !isConfirmingRuling(ruling.keyword)) return "settled";
+      const fix = closingFix(login, thread, { key, index: ruling?.index ?? 0 });
+      if (ruling && !fix) return "open";
+      if (!(await resolvedByTrustedParty(thread, login, canRule))) return "open";
+      if (!fix || answers(key, fix)) return "settled";
+      // The fix belongs to an earlier occurrence of this key. A confirming ruling is released only by a
+      // fix that answers the work it confirmed; after a bare trusted resolution the thread itself
+      // decides, and an inline re-raise reopened this very thread, so the resolution is the current
+      // occurrence's. A summary-only re-raise left the old thread resolved and untouched: it is not
+      // this occurrence's thread, and its historical fix must not settle what the review just raised.
+      const inline = ruling === null && everyOccurrenceInline(input.occurrences, key);
+      return inline ? "settled" : "other-occurrence";
+    }),
+  );
+  // An old fix is neutral for a re-raised occurrence. An outstanding blocking thread vetoes settlement
+  // of the shared key, regardless of the order the forge returned the threads in; one outside the
+  // blocking policy never does.
+  const open = new Set(
+    findings
+      .filter(({ key, thread }, i) => outcomes[i] === "open" && vetoesSharedKey(thread, blockingFor(key)))
+      .map(({ key }) => key),
+  );
+  return findings.flatMap(({ key }, i) => (outcomes[i] === "settled" && !open.has(key) ? [key] : []));
+}
+
+/**
+ * True when the thread is resolved by the bot itself or by someone who may rule. The logins are
+ * compared exactly — no `[bot]` normalisation: GitHub reports the resolver as a `User` login, and
+ * stripping a suffix could match a different account of the same name. A missing resolver settles
+ * nothing, which is the fail-closed answer for a GitHub App's resolution and for an unresolved thread.
+ */
+async function resolvedByTrustedParty(thread: PrThread, login: string, canRule: SettlementGate): Promise<boolean> {
+  const resolver = thread.resolvedBy;
+  if (!thread.resolved || resolver === undefined) return false;
+  if (resolver === login) return true;
+  return canRule({ login: resolver, id: thread.resolvedById });
 }
 
 interface FindingThreadRuling {
@@ -436,7 +529,7 @@ interface FindingThreadRuling {
 async function ownFindingThreads(
   threads: readonly PrThread[],
   login: string,
-  canRule: (comment: PrComment) => Promise<boolean>,
+  canRule: SettlementGate,
 ): Promise<FindingThreadRuling[]> {
   const found: FindingThreadRuling[] = [];
   for (const thread of threads) {
@@ -462,10 +555,7 @@ export async function readSettledKeys(input: SettlementReadInput): Promise<Reado
   const read = readItemThreads(input.threads, input.comments, input.login);
   // One reader for both: an author's write access is looked up once per login.
   const canRule = permissionReader(input);
-  const [settled, findings] = await Promise.all([
-    settleItemThreads(read, canRule),
-    settledFindingKeys(input.threads, input.login, canRule),
-  ]);
+  const [settled, findings] = await Promise.all([settleItemThreads(read, canRule), settledFindingKeys(input, canRule)]);
   return new Set([...settled.settled.map(({ key }) => key), ...findings]);
 }
 

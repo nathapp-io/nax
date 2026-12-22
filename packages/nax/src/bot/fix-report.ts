@@ -21,12 +21,13 @@ import {
 } from "@/forge";
 import { getLogger } from "@/logger";
 import type { StepResult } from "@/step-graph";
-import { type FindingTrigger, isBlockingFinding } from "../workflow/blocking-findings";
+import { configuredBlockingTriggers, type FindingTrigger, isBlockingFinding } from "../workflow/blocking-findings";
 // Workflow leaves avoid pulling orchestration dependencies into the bot nodes.
 import { type CiWaitResult, ciAllowsReady, waitForChecks } from "../workflow/ci-wait";
 import { type DecisionEntry, sidecarKindFor } from "../workflow/decisions-sidecar";
 import { isOpenItemKind, parseItemOpener } from "../workflow/item-threads";
 import { evidenceComment, markReadyArgv } from "../workflow/promote";
+import { hasOwnFindingThreads, readBlockingFindingThreads, resolveBlockingScope } from "./blocking-threads";
 import { carriedReadiness } from "./carried-hold";
 import { isFinalCiMode, waitForFinalCi } from "./ci-final-ready";
 import {
@@ -47,7 +48,13 @@ import { recordPush } from "./push-record";
 import { safeText } from "./render";
 import { reviewBlockingTriggers } from "./review-blocking";
 import { rulingModelReader } from "./ruling-reader";
-import { type RecordRulingsOutcome, readConfirmedKeys, readSettledKeys, recordPrRulings } from "./rulings";
+import {
+  type FindingOccurrence,
+  type RecordRulingsOutcome,
+  readConfirmedKeys,
+  readSettledKeys,
+  recordPrRulings,
+} from "./rulings";
 import { workflowPrReadiness } from "./workflow-ready";
 
 const SHORT_SHA_LENGTH = 7;
@@ -231,17 +238,35 @@ async function readReadyRulings(env: BotFixEnv) {
     cwd: env.repoRoot,
     readModel: rulingModelReader(env.ctx, env.config),
   });
-  return { info, user, comments, outcome };
+  return { info, user, threads, comments, outcome };
 }
 
 /**
  * The bot review's own coverage record (US-013/US-014), read back from the PR's top-level comments.
- * Only an own marked comment is read, and a body the record grammar rejects reads as no record at all,
- * so a comment naming files no review skipped can never hold a draft.
+ * Only an own marked comment is read. A body the record grammar rejects is "unreadable", not "no
+ * record": readiness cannot tell which files that review skipped, so it fails closed (US-005) rather
+ * than releasing the draft — while another author's comment is not read at all.
  */
-function ownCoverage(comments: readonly PrComment[], login: string): CoverageRecord | undefined {
-  const own = ownComments(comments, login).find(({ key }) => key === COVERAGE_RECORD_KEY);
-  return own === undefined ? undefined : (parseCoverageRecord(own.comment.body) ?? undefined);
+function ownCoverage(comments: readonly PrComment[], login: string): CoverageRecord | "unreadable" | undefined {
+  // Concurrent first posts can leave multiple records. Only agreeing copies are unambiguous.
+  let coverage: CoverageRecord | undefined;
+  for (const { key, comment } of ownComments(comments, login)) {
+    if (key !== COVERAGE_RECORD_KEY) continue;
+    const record = parseCoverageRecord(comment.body);
+    if (record === null) return "unreadable";
+    if (
+      coverage &&
+      (coverage.headSha !== record.headSha || JSON.stringify(coverage.uncovered) !== JSON.stringify(record.uncovered))
+    )
+      return "unreadable";
+    coverage = record;
+  }
+  return coverage;
+}
+
+/** The coverage fields one readiness read takes: an unreadable own record holds, never releases. */
+function coverageReadiness(coverage: CoverageRecord | "unreadable" | undefined) {
+  return coverage === "unreadable" ? { coverageUnreadable: true } : { coverage };
 }
 
 /** The workflow readiness reads; `ciWaived` is set only when the pass posted a waiver record. */
@@ -254,21 +279,22 @@ async function workflowReadyHold(env: BotFixEnv, state: BotFixState): Promise<Ci
     const items = workflowPrReadiness({
       outcome: initial.outcome,
       ci: { outcome: "green", detail: "item preflight" },
-      coverage: ownCoverage(initial.comments, initial.user.login),
+      ...coverageReadiness(ownCoverage(initial.comments, initial.user.login)),
       headSha: initial.info.headSha,
     });
     if (!items.ready) return { held: items.reason };
     const ci = await waitForCi(env, { pushedSha: expectedSha });
     env.ctx.callCtx.runtime.signal.throwIfAborted();
     // Rulings and index membership can change without a push while CI runs.
-    const { info, user, comments, outcome } = await readReadyRulings(env);
+    const current = await readReadyRulings(env);
+    const { info, user, comments, outcome } = current;
     if (info.headSha !== expectedSha) return { held: "PR head changed since this execution" };
-    const findings = await openFindingHold({ ...env, own: ownComments(comments, user.login) });
+    const findings = await openFindingHold(env, current);
     if (findings) return { held: findings };
     const ready = workflowPrReadiness({
       outcome,
       ci,
-      coverage: ownCoverage(comments, user.login),
+      ...coverageReadiness(ownCoverage(comments, user.login)),
       headSha: info.headSha,
       // US-007: only an explicit `--waive-starved` widens the strict-green rule, and only for `starved`.
       ...(env.waiveStarved === undefined ? {} : { waiveStarved: true }),
@@ -358,11 +384,9 @@ function readinessReview(env: BotFixEnv): BotReviewArtifact {
   return env.codeReview ?? env.review;
 }
 
-/** The readiness review's open finding keys that block under `blocking`, in `agreed` order. */
-function blockingKeys(review: BotReviewArtifact, blocking: readonly FindingTrigger[]): string[] {
-  return review.agreed
-    .filter((item) => item.kind === "finding" && isBlockingFinding(item, blocking))
-    .map((item) => item.key);
+/** Keep the raising review until fix replies have been matched to the occurrences they answered. */
+function blockingFindings(review: BotReviewArtifact, blocking: readonly FindingTrigger[]): FindingOccurrence[] {
+  return review.agreed.flatMap((item) => (item.kind === "finding" && isBlockingFinding(item, blocking) ? [item] : []));
 }
 
 /**
@@ -374,28 +398,51 @@ function withdrawnKeys(env: BotFixEnv): ReadonlySet<string> {
   return new Set(events.flatMap((event) => (event.type === "finding-withdrawn" ? [event.key] : [])));
 }
 
+type FindingSnapshot = Pick<Awaited<ReturnType<typeof readPrState>>, "user" | "threads" | "comments">;
+
 /**
  * Drop the keys the PR as it is now has closed: a durable ruling or a resolved thread settles a finding
  * after the artifact was written, and `--ready-only` exists to recover from exactly that. A withdrawal
  * releases a finding only while no authorized writer has reconfirmed it since (B5). An unreadable PR
  * state settles nothing, so the hold stands (fail closed).
  */
-async function openKeys(env: BotFixEnv, keys: readonly string[]): Promise<readonly string[]> {
-  if (keys.length === 0) return keys;
+async function openKeys(
+  env: BotFixEnv,
+  occurrences: readonly FindingOccurrence[],
+  recordedBlocking: readonly FindingTrigger[],
+  snapshot?: FindingSnapshot,
+): Promise<readonly string[] | undefined> {
+  const keys = [...new Set(occurrences.map(({ key }) => key))];
+  if (keys.length === 0 && (snapshot ?? env).threads.length === 0) return keys;
   const withdrawn = withdrawnKeys(env);
   try {
-    const { user, threads, comments } = await readPrState(env);
+    const { user, threads, comments } = snapshot ?? (await readPrState(env));
     const input = { ref: env.ref, login: user.login, threads, comments, deps: env.forge, cwd: env.repoRoot };
-    const [settled, confirmed] = await Promise.all([
-      _fixReportDeps.readSettledKeys(input),
+    // An open sibling vetoes on the live scope the blocker reader filters by, and — for a key the
+    // artifact or carry raised as a candidate — on the recorded policy that selected it too, so a
+    // writer narrowing the live scope cannot lift the veto of work the review already raised.
+    const scope = { ...input, configured: configuredBlockingTriggers(env.config), requireReadableScope: true };
+    const effective = hasOwnFindingThreads(threads, user.login) ? await resolveBlockingScope(scope) : undefined;
+    // Incremental reviews omit resolved threads, including resolutions by non-writers. Reconcile
+    // the live blockers against the very same settlement read as the artifact and carry.
+    const settledKeys = _fixReportDeps.readSettledKeys({
+      ...input,
+      occurrences,
+      recordedBlocking,
+      ...(effective === undefined ? {} : { blocking: effective.triggers }),
+    });
+    const [settled, live, confirmed] = await Promise.all([
+      settledKeys,
+      readBlockingFindingThreads({ ...scope, ...(effective === undefined ? {} : { effective }), settledKeys }),
       withdrawn.size === 0 ? new Set<string>() : _fixReportDeps.readConfirmedKeys(input),
     ]);
     env.ctx.callCtx.runtime.signal.throwIfAborted();
-    return keys.filter((key) => (withdrawn.has(key) ? confirmed.has(key) : !settled.has(key)));
+    const candidates = new Set([...keys, ...live.map(({ id }) => id)]);
+    return [...candidates].filter((key) => (withdrawn.has(key) ? confirmed.has(key) : !settled.has(key)));
   } catch (error) {
     env.ctx.callCtx.runtime.signal.throwIfAborted();
     getLogger()?.warn("bot-fix", "Could not read the PR rulings", { pr: env.ref.number, error: errorMessage(error) });
-    return keys;
+    return keys.length ? keys : undefined;
   }
 }
 
@@ -404,17 +451,19 @@ async function openKeys(env: BotFixEnv, keys: readonly string[]): Promise<readon
  * excludes the findings settled when that review was written; a settlement or withdrawal recorded since is
  * reconciled against the PR. Minor findings, threads and comments never hold.
  */
-async function openFindingHold(env: BotFixEnv): Promise<string | undefined> {
+async function openFindingHold(env: BotFixEnv, snapshot?: FindingSnapshot): Promise<string | undefined> {
   const review = readinessReview(env);
   const blocking = reviewBlockingTriggers(env);
-  const carried = carriedReadiness(env.own, review.headSha, blocking);
+  const own = snapshot ? ownComments(snapshot.comments, snapshot.user.login) : env.own;
+  const carried = carriedReadiness(own, review.headSha, blocking);
   if (carried.kind === "held") return carried.reason;
-  const reviewed = blockingKeys(review, blocking);
-  const candidates = [...reviewed, ...carried.keys.filter((key) => !reviewed.includes(key))];
+  const candidates = [...blockingFindings(review, blocking), ...carried.findings];
   // US-009: a finding the advisor held is no longer in `agreed`, yet stays open until a writer rules.
   for (const ruling of env.chainRulings ?? [])
-    if (ruling.outcome === "held" && !candidates.includes(ruling.key)) candidates.push(ruling.key);
-  const keys = await openKeys(env, candidates);
+    if (ruling.outcome === "held" && !candidates.some(({ key }) => key === ruling.key))
+      candidates.push({ key: ruling.key });
+  const keys = await openKeys(env, candidates, blocking, snapshot);
+  if (keys === undefined) return "finding threads could not be read";
   if (keys.length === 0) return undefined;
   const hidden = keys.length - READY_HOLD_FINDINGS_SHOWN;
   const listed = keys.slice(0, READY_HOLD_FINDINGS_SHOWN).join(", ");
@@ -436,8 +485,11 @@ async function plainReadyHold(env: BotFixEnv, state: BotFixState): Promise<CiWai
   const held = await readyHeadHold(env, state);
   if (held !== undefined) return { held };
   try {
-    const comments = await _fixReportDeps.listPrComments(env.ref, env.forge, env.repoRoot);
-    const findings = await openFindingHold({ ...env, own: ownComments(comments, env.user.login) });
+    const [threads, comments] = await Promise.all([
+      _fixReportDeps.listReviewThreads(env.ref, env.forge, env.repoRoot),
+      _fixReportDeps.listPrComments(env.ref, env.forge, env.repoRoot),
+    ]);
+    const findings = await openFindingHold(env, { user: env.user, threads, comments });
     if (findings) return { held: findings };
   } catch (error) {
     env.ctx.callCtx.runtime.signal.throwIfAborted();

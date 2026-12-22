@@ -45,6 +45,8 @@ interface ThreadOptions {
   readonly author?: string;
   readonly key?: string;
   readonly resolved?: boolean;
+  /** The resolver the forge reported (US-006); omitted when it reported none. */
+  readonly resolvedBy?: string;
 }
 
 function findingThread(options: ThreadOptions = {}): PrThread {
@@ -55,6 +57,7 @@ function findingThread(options: ThreadOptions = {}): PrThread {
     path: PATH,
     line: LINE,
     resolved: options.resolved ?? false,
+    ...(options.resolvedBy === undefined ? {} : { resolvedBy: options.resolvedBy }),
     outdated: false,
     comments: [
       comment("1", options.body ?? findingBody("**Important** (quality): lock leaks", key), options.author ?? LOGIN),
@@ -130,18 +133,20 @@ describe("readBlockingFindingThreads", () => {
     readonly name: string;
     readonly replies: readonly string[];
     readonly expected: readonly string[];
+    /** The resolver the forge reported; a bare resolution settles only for the bot or a writer. */
+    readonly resolvedBy?: string;
   }
   const resolvedThreadCases: ResolvedCase[] = [
-    { name: "no authorized reply — resolution alone closes it", replies: [], expected: [] },
+    { name: "no authorized reply — resolution alone closes it", replies: [], expected: [], resolvedBy: LOGIN },
     { name: "a writer reconfirmed it after the resolve", replies: ["confirm"], expected: [KEY] },
   ];
   test.each(resolvedThreadCases)(
     "B4: the real settlement reader decides a resolved thread ($name)",
-    async ({ replies, expected }) => {
+    async ({ replies, expected, resolvedBy }) => {
       // The production reader, not a stub: `readSettledKeys` reads the newest authorized ruling and keeps
       // a confirming one open whatever the thread's resolution says.
       Object.assign(_blockingThreadsDeps, { readSettledKeys: original.readSettledKeys });
-      const thread = findingThread({ resolved: true });
+      const thread = findingThread({ resolved: true, ...(resolvedBy === undefined ? {} : { resolvedBy }) });
       const withReplies = {
         ...thread,
         comments: [...thread.comments, ...replies.map((body) => comment("2", body, "alice"))],

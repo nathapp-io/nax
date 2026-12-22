@@ -188,6 +188,7 @@ describe("BOT_FIX_GRAPH ready node", () => {
     spyOn(_fixReportDeps, "waitForPrHead").mockResolvedValue(true);
     spyOn(_fixReportDeps, "waitForChecks").mockResolvedValue({ outcome: "green", detail: "passed" });
     spyOn(_fixReportDeps, "readPrInfo").mockResolvedValue(env.info);
+    spyOn(_fixReportDeps, "listReviewThreads").mockResolvedValue([]);
     spyOn(env.forge, "run").mockResolvedValue({ exitCode: 1, stdout: "", stderr: "denied\n" });
     const post = spyOn(_fixReportDeps, "postPrComment").mockResolvedValue({ id: "summary" });
     // Nothing pushed, so no US-001 pushed-head hold stands between the ready write and its report.

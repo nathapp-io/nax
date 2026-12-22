@@ -9,9 +9,13 @@ import {
   type BotReviewArtifact,
   readyStep,
 } from "@/bot";
+import { _blockingThreadsDeps } from "@/bot/blocking-threads";
 import { carriedRecordBody, carriedRecordKey, carryWidenKey } from "@/bot/carried-record";
+import { withCarriedFixFindings } from "@/bot/fix-carried";
+import { pushRecordBody } from "@/bot/push-ledger";
+import { findingKey } from "@/bot/render";
 import { _rulingsDeps } from "@/bot/rulings";
-import { NAX_WORKFLOW_PR_MARKER, withNaxBotMarker } from "@/forge";
+import { NAX_WORKFLOW_PR_MARKER, ownComments, type PrComment, type PrThread, withNaxBotMarker } from "@/forge";
 import type { FindingTrigger } from "@/workflow/blocking-findings";
 import { markReadyArgv } from "@/workflow/promote";
 
@@ -255,6 +259,250 @@ describe("readyStep open-finding hold reconciled with the PR now", () => {
     expect(run).toHaveBeenCalledWith(markReadyArgv(env.ref.forge, env.info.url), { cwd: env.repoRoot });
   });
 
+  /** A resolved own f-9 finding thread with the forge's resolver recorded and no ruling on it. */
+  function resolvedFindingThread(resolvedBy: string): PrThread {
+    return {
+      id: "n1",
+      replyTo: "c1",
+      resolved: true,
+      resolvedBy,
+      outdated: false,
+      comments: [
+        {
+          id: "c1",
+          body: withNaxBotMarker("leaks the token", "f-9"),
+          author: "bot",
+          authorId: 7,
+          kind: "thread",
+          createdAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+    };
+  }
+
+  const comment = (id: string, body: string, author: string, authorId: number, minute: number) => ({
+    id,
+    body,
+    author,
+    authorId,
+    kind: "thread" as const,
+    createdAt: `2026-01-01T00:0${minute}:00Z`,
+  });
+
+  function incrementalEnv(thread: PrThread, blockingTriggers?: readonly FindingTrigger[]): BotFixEnv {
+    spyOn(_fixReportDeps, "listReviewThreads").mockResolvedValue([thread]);
+    return {
+      ...draftEnv(),
+      threads: [thread],
+      review: { ...codeReview, scope: "incremental", agreed: [], blockingTriggers },
+    };
+  }
+
+  test.each([
+    ["bot", "fix", true],
+    ["alice", "fix", true],
+    ["mallory", "fix", false],
+    ["bot", "reconfirmation", false],
+    ["bot", "advisor hold", false],
+  ] as const)("a confirmed finding resolved by %s with a final %s", async (resolver, last, ready) => {
+    settledSpy.mockRestore();
+    spyOn(_rulingsDeps, "hasWriteAccess").mockImplementation(async (_, who) => who.login === "alice");
+    const thread = resolvedFindingThread(resolver);
+    const comments = [
+      ...thread.comments,
+      comment("c2", "confirm", "alice", 8, 1),
+      comment("c3", withNaxBotMarker("pushed fix", "fix-f-9"), "bot", 7, 2),
+    ];
+    if (last === "reconfirmation") comments.push(comment("c4", "confirm", "alice", 8, 3));
+    if (last === "advisor hold")
+      comments.push(comment("c4", withNaxBotMarker("Advisor ruling — held: needs review", "cr-9"), "bot", 7, 3));
+    const env = incrementalEnv({ ...thread, comments });
+    const run = spyOn(env.forge, "run");
+    const { patch } = await readyStep(env, readyPass);
+    expect(patch.markedReady).toBe(ready);
+    if (!ready) expect(patch.readyHeld).toContain("f-9");
+    expect(run).toHaveBeenCalledTimes(ready ? 1 : 0);
+  });
+
+  const issue = { file: "src/a.ts", issue: "leaks the token", severity: "important" as const };
+  const key = findingKey(issue);
+  const headSha = "a".repeat(40);
+  function fixedThread(): PrThread {
+    return {
+      ...resolvedFindingThread("bot"),
+      path: issue.file,
+      line: 7,
+      comments: [
+        comment("c1", withNaxBotMarker(issue.issue, key), "bot", 7, 0),
+        comment("c2", "confirm", "alice", 8, 1),
+        comment("c3", withNaxBotMarker("Fixed in aaaaaaa: leaks the token", `fix-${key}`), "bot", 7, 2),
+      ],
+    };
+  }
+
+  function occurrenceEnv(comments: PrComment[], agreed: AgreedItem[] = []): BotFixEnv {
+    settledSpy.mockRestore();
+    spyOn(_rulingsDeps, "hasWriteAccess").mockResolvedValue(true);
+    const base = incrementalEnv(fixedThread());
+    const env = {
+      ...base,
+      own: ownComments(comments, "bot"),
+      info: { ...base.info, headSha },
+      review: { ...base.review, headSha, agreed },
+    };
+    spyOn(_fixReportDeps, "readPrInfo").mockResolvedValue(env.info);
+    spyOn(_fixReportDeps, "listPrComments").mockResolvedValue(comments);
+    return env;
+  }
+
+  // null = absent source, empty string = legacy entry with no provenance. Neither source can
+  // erase the other's occurrence, even when the key is identical and the new finding has no line.
+  test.each([
+    ["new", null, "old", false],
+    [null, "new", "old", false],
+    ["new", "new", "old", false],
+    ["old", "new", "old", false],
+    ["new", "old", "old", false],
+    ["", null, "old", false],
+    [null, "", "old", false],
+    ["old", "old", "", false],
+    ["old", "old", null, false],
+    ["old", "old", "old", true],
+    [null, "old", "old", true],
+  ] as const)("fix provenance: artifact %s, carry %s, push %s => ready %s", async (artifact, carry, push, ready) => {
+    const entry = (id: string) => ({ ...issue, key, ...(id ? { raisedBy: id } : {}) });
+    const agreed = artifact === null ? [] : [{ kind: "finding" as const, ...entry(artifact) }];
+    const bodies: string[] = [];
+    if (carry !== null) {
+      const record = carriedRecordBody({ headSha, findings: [entry(carry)] });
+      bodies.push(withNaxBotMarker(record.body, carriedRecordKey(headSha)));
+    }
+    if (push !== null)
+      bodies.push(
+        pushRecordBody({ base: "b".repeat(40), sha: headSha, at: "", items: [{ ...entry(push), generation: 0 }] }),
+      );
+    const comments = bodies.map((body, i) => ({ ...comment(`p${i}`, body, "bot", 7, 3), kind: "comment" as const }));
+    const env = occurrenceEnv(comments, agreed);
+    const run = spyOn(env.forge, "run");
+    const { patch } = await readyStep(env, readyPass);
+    expect(patch.markedReady).toBe(ready);
+    if (!ready) expect(patch.readyHeld).toContain(key);
+    const markReady = markReadyArgv(env.ref.forge, env.info.url);
+    if (ready) expect(run).toHaveBeenCalledWith(markReady, { cwd: env.repoRoot });
+    else expect(run).not.toHaveBeenCalledWith(markReady, expect.anything());
+    if (artifact === null)
+      expect((await withCarriedFixFindings(env)).review.agreed.map((item) => item.key)).toEqual(ready ? [] : [key]);
+  });
+
+  test.each(["foreign", "different key", "different push", "conflicting carry"])(
+    "a fix cannot release carry with inconclusive evidence: %s",
+    async (reason) => {
+      const finding = { ...issue, key, raisedBy: "old" };
+      const findings = reason === "conflicting carry" ? [finding, { ...finding, raisedBy: "new" }] : [finding];
+      const record = withNaxBotMarker(carriedRecordBody({ headSha, findings }).body, carriedRecordKey(headSha));
+      const body = pushRecordBody({
+        base: "b".repeat(40),
+        sha: reason === "different push" ? "c".repeat(40) : headSha,
+        at: "",
+        items: [{ ...finding, key: reason === "different key" ? "f-other" : key, generation: 0 }],
+      });
+      const comments = [
+        { ...comment("p1", record, "bot", 7, 3), kind: "comment" as const },
+        { ...comment("p2", body, reason === "foreign" ? "mallory" : "bot", 9, 4), kind: "comment" as const },
+      ];
+      const env = occurrenceEnv(comments);
+      const run = spyOn(env.forge, "run");
+      expect((await readyStep(env, readyPass)).patch.readyHeld).toContain(key);
+      expect(run).not.toHaveBeenCalledWith(markReadyArgv(env.ref.forge, env.info.url), expect.anything());
+      expect((await withCarriedFixFindings(env)).review.agreed.map((item) => item.key)).toEqual([key]);
+    },
+  );
+
+  test.each(["confirmation", "hold"])("a fixed thread cannot settle another thread's %s", async (kind) => {
+    settledSpy.mockRestore();
+    spyOn(_rulingsDeps, "hasWriteAccess").mockResolvedValue(true);
+    const fixed = fixedThread();
+    const last =
+      kind === "confirmation"
+        ? comment("c5", "confirm", "alice", 8, 4)
+        : comment("c5", withNaxBotMarker("Advisor ruling — held: needs review", "cr-9"), "bot", 7, 4);
+    const other = {
+      ...fixed,
+      id: "n2",
+      comments: [comment("c4", withNaxBotMarker(issue.issue, key), "bot", 7, 3), last],
+    };
+    const env = incrementalEnv(other);
+    spyOn(_fixReportDeps, "listReviewThreads").mockResolvedValue([other, fixed]);
+    const run = spyOn(env.forge, "run");
+    const { patch } = await readyStep(env, readyPass);
+    expect(patch.markedReady).toBe(false);
+    expect(patch.readyHeld).toContain(key);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  test.each(["writer", "denied", "offline", "deleted"])("live manual scope: %s", async (permission) => {
+    settledSpy.mockRestore();
+    const body = withNaxBotMarker("**Important** (quality): leak\n\nTrigger: manual - action", "f-9");
+    const env = incrementalEnv(
+      { ...resolvedFindingThread("mallory"), resolved: false, comments: [comment("c1", body, "bot", 7, 0)] },
+      ["normal", "manual"],
+    );
+    const scope = { ...comment("p1", "blocking triggers: normal, manual", "alice", 8, 1), kind: "comment" as const };
+    spyOn(_fixReportDeps, "listPrComments").mockResolvedValue(permission === "deleted" ? [] : [scope]);
+    spyOn(_blockingThreadsDeps, "hasWriteAccess").mockImplementation(async () => {
+      if (permission === "offline") throw new Error("offline");
+      return permission === "writer";
+    });
+    const run = spyOn(env.forge, "run");
+    const ready = permission === "denied" || permission === "deleted";
+    expect((await readyStep(env, readyPass)).patch.markedReady).toBe(ready);
+    expect(run).toHaveBeenCalledTimes(ready ? 1 : 0);
+  });
+
+  test("removing the writer's narrowing scope restores configured blockers omitted from the review", async () => {
+    settledSpy.mockRestore();
+    spyOn(_rulingsDeps, "hasWriteAccess").mockResolvedValue(false);
+    const env = incrementalEnv(resolvedFindingThread("mallory"), ["own-concurrency"]);
+    const run = spyOn(env.forge, "run");
+    const { patch } = await readyStep(env, readyPass);
+    expect(patch.markedReady).toBe(false);
+    expect(patch.readyHeld).toContain("f-9");
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  test("unreadable live settlement holds readiness even without agreed or carried keys", async () => {
+    const env = incrementalEnv(resolvedFindingThread("bot"));
+    settledSpy.mockRejectedValue(new Error("offline"));
+    const run = spyOn(env.forge, "run");
+    const { patch } = await readyStep(env, readyPass);
+    expect(patch).toEqual({ markedReady: false, readyHeld: "finding threads could not be read" });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  test.each(["plain", "workflow"])("a new blocking thread during CI holds an empty %s review", async (kind) => {
+    settledSpy.mockRestore();
+    const base = draftEnv();
+    const env = { ...base, info: { ...base.info, body: kind === "workflow" ? NAX_WORKFLOW_PR_MARKER : "" } };
+    spyOn(_fixReportDeps, "recordPrRulings").mockResolvedValue({
+      recorded: [],
+      settled: [],
+      open: [],
+      asked: 0,
+      failed: 0,
+      index: { keys: [] },
+    });
+    spyOn(_fixReportDeps, "waitForChecks").mockImplementation(async () => {
+      spyOn(_fixReportDeps, "listReviewThreads").mockResolvedValue([resolvedFindingThread("mallory")]);
+      return greenCi;
+    });
+    spyOn(_rulingsDeps, "hasWriteAccess").mockResolvedValue(false);
+    const run = spyOn(env.forge, "run");
+    const result = await readyStep(env, readyPass);
+    expect(result.patch.markedReady).toBe(false);
+    expect(result.patch.readyHeld).toContain("f-9");
+    expect(run).not.toHaveBeenCalled();
+  });
+
   const withdrawnReview: BotReviewArtifact = {
     ...conversationOnly,
     events: [
@@ -280,14 +528,6 @@ describe("readyStep open-finding hold reconciled with the PR now", () => {
   // never reached the hold.
   test("B5: a withdrawal followed by an authorized reconfirmation still holds readiness", async () => {
     settledSpy.mockRestore();
-    const comment = (id: string, body: string, author: string, authorId: number, minute: number) => ({
-      id,
-      body,
-      author,
-      authorId,
-      kind: "thread" as const,
-      createdAt: `2026-01-01T00:0${minute}:00Z`,
-    });
     spyOn(_fixReportDeps, "listReviewThreads").mockResolvedValue([
       {
         id: "n1",
@@ -383,6 +623,36 @@ describe("readyStep open-finding hold reconciled with the PR now", () => {
       },
     ]);
     spyOn(_rulingsDeps, "hasWriteAccess").mockResolvedValue(true);
+    const env = reconciledEnv(conversationOnly);
+    const run = spyOn(env.forge, "run").mockResolvedValue({ exitCode: 0, stdout: "", stderr: "" });
+    expect(await readyStep(env, readyPass)).toEqual({ patch: { markedReady: true }, exit: "report" });
+    expect(run).toHaveBeenCalledWith(markReadyArgv(env.ref.forge, env.info.url), { cwd: env.repoRoot });
+  });
+
+  // US-006: GitHub lets a contributor resolve a review conversation without write access, so the
+  // resolved flag alone lifts nothing — the resolver has to be the bot or a writer.
+  test("US-006 AC-11 a non-writer's resolution still holds the blocking finding", async () => {
+    settledSpy.mockRestore();
+    spyOn(_fixReportDeps, "listReviewThreads").mockResolvedValue([resolvedFindingThread("mallory")]);
+    spyOn(_rulingsDeps, "hasWriteAccess").mockResolvedValue(false);
+    const env = reconciledEnv(conversationOnly);
+    const run = spyOn(env.forge, "run");
+    expect(await readyStep(env, readyPass)).toEqual({
+      patch: {
+        markedReady: false,
+        readyHeld: "1 open critical/important finding(s) in the bot review of abc1234: f-9",
+      },
+      exit: "report",
+    });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  // The same fixture with the bot's own login as resolver: the resolver, not the resolved flag, is what
+  // decides, so the hold above is the resolver check's answer rather than the fixture's.
+  test("US-006 the bot's own resolution of the finding readies the PR", async () => {
+    settledSpy.mockRestore();
+    spyOn(_fixReportDeps, "listReviewThreads").mockResolvedValue([resolvedFindingThread("bot")]);
+    spyOn(_rulingsDeps, "hasWriteAccess").mockResolvedValue(false);
     const env = reconciledEnv(conversationOnly);
     const run = spyOn(env.forge, "run").mockResolvedValue({ exitCode: 0, stdout: "", stderr: "" });
     expect(await readyStep(env, readyPass)).toEqual({ patch: { markedReady: true }, exit: "report" });

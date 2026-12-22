@@ -12,7 +12,12 @@
  */
 import type { OwnComment } from "@/forge";
 import { type FindingTrigger, isBlockingFinding } from "@/workflow/blocking-findings";
-import { carriedRecordComment, parseCarriedRecord, pendingCarryWidenComments } from "./carried-record";
+import {
+  type CarriedEntry,
+  carriedRecordComment,
+  parseCarriedRecord,
+  pendingCarryWidenComments,
+} from "./carried-record";
 
 export const CARRY_INCOMPLETE_HOLD =
   "carried finding coverage is incomplete; a complete full bot review (nax bot review --full) decides readiness";
@@ -20,10 +25,10 @@ export const CARRY_UNREADABLE_HOLD =
   "the carried findings record of this head cannot be read; a complete full bot review decides readiness";
 
 export type CarriedReadiness =
-  | { readonly kind: "keys"; readonly keys: readonly string[] }
+  | { readonly kind: "keys"; readonly findings: readonly CarriedEntry[] }
   | { readonly kind: "held"; readonly reason: string };
 
-/** The blocking keys the head's carried record holds, or the reason the carried state holds readiness. */
+/** The blocking findings (including raising review) the head's carried record holds, or the reason the carried state holds readiness. */
 export function carriedReadiness(
   own: readonly OwnComment[],
   headSha: string,
@@ -31,11 +36,11 @@ export function carriedReadiness(
 ): CarriedReadiness {
   if (pendingCarryWidenComments(own).length > 0) return { kind: "held", reason: CARRY_INCOMPLETE_HOLD };
   const comment = carriedRecordComment(own, headSha);
-  if (comment === undefined) return { kind: "keys", keys: [] };
+  if (comment === undefined) return { kind: "keys", findings: [] };
   const record = parseCarriedRecord(comment.comment.body);
   if (record === null || record.headSha !== headSha) return { kind: "held", reason: CARRY_UNREADABLE_HOLD };
   return {
     kind: "keys",
-    keys: record.findings.filter((entry) => isBlockingFinding(entry, blocking)).map(({ key }) => key),
+    findings: record.findings.filter((entry) => isBlockingFinding(entry, blocking)),
   };
 }

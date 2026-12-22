@@ -86,6 +86,29 @@ describe("listReviewThreads", () => {
     ])
       expect(query).toContain(field);
   });
+  // US-006: GitHub lets a contributor resolve a conversation without write access, so the reader records
+  // who resolved each thread and settlement decides on that identity.
+  test("US-006 AC-1 requests the resolver login for each review thread", async () => {
+    const h = harness([ghPage()]);
+    await forge.listReviewThreads(github, h.deps, "/repo");
+    const query = h.calls[0]?.find((arg) => arg.startsWith("query="));
+    expect(query).toContain("resolvedBy { login }");
+  });
+  test("US-006 AC-2 maps the GitHub resolver login", async () => {
+    const resolved = { ...node(), resolvedBy: { login: "alice" } };
+    expect((await ghThreads([resolved]))[0]?.resolvedBy).toBe("alice");
+  });
+  test("US-006 AC-3 a null GitHub resolver leaves resolvedBy undefined", async () => {
+    const unresolved = { ...node(), resolvedBy: null };
+    expect((await ghThreads([unresolved]))[0]?.resolvedBy).toBeUndefined();
+  });
+  test("US-006 AC-4 maps the GitLab resolver username and id", async () => {
+    const notes = [{ ...note(), resolved_by: { id: 7, username: "alice" } }];
+    expect((await glThreads([{ ...discussion(), notes }]))[0]).toMatchObject({
+      resolvedBy: "alice",
+      resolvedById: 7,
+    });
+  });
   test("AC-2 number is typed", async () => {
     const h = harness([ghPage()]);
     await forge.listReviewThreads(github, h.deps, "/repo");

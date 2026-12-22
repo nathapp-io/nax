@@ -7,6 +7,7 @@
 
 export { _agentHookHandlerDeps, AGENT_HOOKS_PLUGIN } from "./common";
 export { loadAgentHooksConfig } from "./config";
+export { capHookContext, HOOK_CONTEXT_MAX_CHARS } from "./context-cap";
 export { AGENT_HOOK_MAX_RECORDED_CALLS, createAgentHookHandlers } from "./handlers";
 export { _loadAgentHookDeps, loadAgentHookHandlers } from "./load";
 export {

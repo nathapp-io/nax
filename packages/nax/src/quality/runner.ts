@@ -18,6 +18,7 @@ import {
 import { spawn } from "bun";
 import { getSafeLogger } from "../logger";
 import { assertTrusted } from "../trust";
+import { createBoundedText } from "../utils/bounded-text";
 import {
   createGateStallMonitor,
   type GateStallMonitor,
@@ -181,6 +182,9 @@ interface StreamCollector {
  * A stream error is not repetition or silence: the bytes read before the failure
  * are kept and `onEnd` is not fed, which leaves the existing exit/error policy
  * untouched.
+ *
+ * The captured text is bounded per stream (US-001): head, marker line, tail.
+ * The detector still sees every raw chunk, so its observations are unchanged.
  */
 function collectStream(
   stream: ReadableStream<Uint8Array>,
@@ -189,22 +193,22 @@ function collectStream(
 ): StreamCollector {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
-  let output = "";
+  const output = createBoundedText();
   const done = (async () => {
     try {
       while (true) {
         const next = await reader.read();
         if (next.done) break;
         onChunk(next.value);
-        output += decoder.decode(next.value, { stream: true });
+        output.append(decoder.decode(next.value, { stream: true }));
       }
-      output += decoder.decode();
+      output.append(decoder.decode());
       onEnd();
     } catch {
       // A stream that fails still returns every chunk read before the failure.
     }
   })();
-  return { done, text: () => output, cancel: () => reader.cancel() };
+  return { done, text: () => output.text(), cancel: () => reader.cancel() };
 }
 
 /**

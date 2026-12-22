@@ -15,6 +15,7 @@
 
 import type { LoopHandlerContext } from "@nathapp/nax-agent/internal";
 import { getLogger } from "@/logger";
+import { boundHookCommand, capHookContext } from "./context-cap";
 import { AGENT_HOOK_DRAIN_MS, AGENT_HOOK_HANDLER_MARGIN_MS, AGENT_HOOK_KILL_GRACE_MS, runAgentHook } from "./run-hook";
 import type { AgentHookEntry, AgentHookSurface } from "./types";
 
@@ -139,17 +140,21 @@ export function hookPayloadBase(input: PayloadBaseInput): Readonly<Record<string
 
 /**
  * The reason a `decision: "block"` answers with. Without one the refusal still
- * has to say which hook answered, so the command stands in for it.
+ * has to say which hook answered, so the command stands in for it. Capped, as
+ * this string is handed to the model as block feedback.
  */
 export function blockReason(json: Readonly<Record<string, unknown>>, entry: AgentHookEntry): string {
   const { reason } = json;
-  return typeof reason === "string" && reason.length > 0 ? reason : `blocked by hook '${entry.command}'`;
+  const text = typeof reason === "string" && reason.length > 0 ? reason : `blocked by hook '${entry.command}'`;
+  return capHookContext(text);
 }
 
-/** A non-empty `additionalContext` string, or undefined. */
+/** A non-empty `additionalContext` string, or undefined. Capped: it enters the prompt. */
 export function additionalContextOf(json: Readonly<Record<string, unknown>>): string | undefined {
   const { additionalContext } = json;
-  return typeof additionalContext === "string" && additionalContext.length > 0 ? additionalContext : undefined;
+  return typeof additionalContext === "string" && additionalContext.length > 0
+    ? capHookContext(additionalContext)
+    : undefined;
 }
 
 /** True for a plain JSON object — an array and `null` are not objects here. */
@@ -157,9 +162,16 @@ export function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Why a hook's own failure changed the outcome, naming the hook that failed. */
+/** Why a hook's own failure changed the outcome, naming the hook that failed.
+ *
+ * Model-facing (a `PreToolUse` refusal's content, a chat prompt refusal's
+ * reason), so it is bounded as one string: the configured command is unbounded
+ * config text and is shortened to a label, and the reason it carries — already
+ * capped by the runner — keeps the rest of the budget. The whole line is capped
+ * once, so the result never carries two truncation lines.
+ */
 export function describeFailure(entry: AgentHookEntry, reason: string): string {
-  return `agent hook "${entry.command}" failed (${reason})`;
+  return capHookContext(`agent hook "${boundHookCommand(entry.command)}" failed (${reason})`);
 }
 
 /** One warning for an answer that is ignored; naming the hook is the point. */

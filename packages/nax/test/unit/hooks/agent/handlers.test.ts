@@ -36,6 +36,7 @@ import {
   type AgentHookRun,
   type AgentHooksConfig,
   createAgentHookHandlers,
+  HOOK_CONTEXT_MAX_CHARS,
 } from "@/hooks";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -279,6 +280,36 @@ describe("before_tool — a hook's answer", () => {
     expect(outcome).toMatchObject({ kind: "block", isError: true });
     expect(outcomeText(outcome)).toContain("guard.sh");
     expect(outcomeText(outcome)).toContain("exited 1");
+  });
+
+  test("B3: a failed hook's block content is bounded when the configured command is oversized", async () => {
+    // The command schema has no length limit. The runner caps its reason, then
+    // the feedback formatter prepends the command — which used to hand the model
+    // an unbounded refusal, and pushed the reason out of what it read.
+    const command = `guard ${"g".repeat(100_000)}`;
+    const set = buildSet(hooksConfig({ PreToolUse: [hook({ command })] }));
+
+    answerNext([{ kind: "error", reason: "Agent hook command was rejected: dangerous pattern" }]);
+    const outcome = await callBeforeTool(set, beforeToolPayload("Bash", {}), handlerContext());
+
+    const text = outcomeText(outcome);
+    expect(outcome).toMatchObject({ kind: "block", isError: true });
+    expect(text).toContain('Blocked by hook: agent hook "guard ggg');
+    expect(text).toContain("more characters)");
+    expect(text).toContain("was rejected: dangerous pattern");
+    expect(text.length).toBeLessThanOrEqual(HOOK_CONTEXT_MAX_CHARS + 200);
+  });
+
+  test("B3: an oversized command and an oversized reason yield one truncation line at the cap", async () => {
+    const command = `guard ${"g".repeat(100_000)}`;
+    const set = buildSet(hooksConfig({ PreToolUse: [hook({ command })] }));
+
+    answerNext([{ kind: "error", reason: "r".repeat(100_000) }]);
+    const outcome = await callBeforeTool(set, beforeToolPayload("Bash", {}), handlerContext());
+
+    const text = outcomeText(outcome);
+    expect(text.length).toBeLessThanOrEqual(HOOK_CONTEXT_MAX_CHARS + 200);
+    expect(text.match(/hook output truncated/g)).toHaveLength(1);
   });
 });
 

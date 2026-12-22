@@ -158,6 +158,20 @@ describe("runBotReview coverage record", () => {
     expect(coverageRecords()).toEqual([{ headSha: head, uncovered: ["src/a.ts"] }]);
   });
 
+  test("a full review repairs every duplicate own coverage record, including an unreadable one", async () => {
+    const broken = { ...existingRecord(), id: "56", body: withNaxBotMarker("broken", COVERAGE_RECORD_KEY) };
+    issueComments = [existingRecord(), broken, { ...broken, id: "57", author: "other" }];
+    expect(await runBotReview({ ...review_, full: true })).toMatchObject({ outcome: "posted" });
+    const writes = coverageWrites();
+    expect(writes).toHaveLength(2);
+    for (const id of ["55", "56"]) {
+      expect(writes.some((args) => args.includes("PATCH") && args.some((arg) => arg.endsWith(`/comments/${id}`)))).toBe(
+        true,
+      );
+    }
+    expect(coverageRecords()).toEqual(Array(2).fill({ headSha: head, uncovered: [] }));
+  });
+
   test("AC-9 a PR without the workflow marker gets no record", async () => {
     info = { ...info, body: "Closes #7" };
     review.mockImplementation(async () => ({ ran: true, verdict, unreadFiles: ["src/a.ts"] }));
