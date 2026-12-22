@@ -15,6 +15,7 @@
 
 import type { LoopHandlerContext } from "@nathapp/nax-agent/internal";
 import { getLogger } from "@/logger";
+import { capHookContext } from "./context-cap";
 import { AGENT_HOOK_DRAIN_MS, AGENT_HOOK_HANDLER_MARGIN_MS, AGENT_HOOK_KILL_GRACE_MS, runAgentHook } from "./run-hook";
 import type { AgentHookEntry, AgentHookSurface } from "./types";
 
@@ -139,17 +140,21 @@ export function hookPayloadBase(input: PayloadBaseInput): Readonly<Record<string
 
 /**
  * The reason a `decision: "block"` answers with. Without one the refusal still
- * has to say which hook answered, so the command stands in for it.
+ * has to say which hook answered, so the command stands in for it. Capped, as
+ * this string is handed to the model as block feedback.
  */
 export function blockReason(json: Readonly<Record<string, unknown>>, entry: AgentHookEntry): string {
   const { reason } = json;
-  return typeof reason === "string" && reason.length > 0 ? reason : `blocked by hook '${entry.command}'`;
+  const text = typeof reason === "string" && reason.length > 0 ? reason : `blocked by hook '${entry.command}'`;
+  return capHookContext(text);
 }
 
-/** A non-empty `additionalContext` string, or undefined. */
+/** A non-empty `additionalContext` string, or undefined. Capped: it enters the prompt. */
 export function additionalContextOf(json: Readonly<Record<string, unknown>>): string | undefined {
   const { additionalContext } = json;
-  return typeof additionalContext === "string" && additionalContext.length > 0 ? additionalContext : undefined;
+  return typeof additionalContext === "string" && additionalContext.length > 0
+    ? capHookContext(additionalContext)
+    : undefined;
 }
 
 /** True for a plain JSON object — an array and `null` are not objects here. */

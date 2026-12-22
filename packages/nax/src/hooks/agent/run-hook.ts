@@ -23,9 +23,12 @@
 import { errorMessage, killProcessGroup } from "@nathapp/nax-agent/internal";
 import { buildAllowedEnv } from "@/agents/shared";
 import { getLogger } from "@/logger";
+import { type CommandLifecycleDeps, reapSurvivingGroup } from "@/quality";
 import { assertTrusted } from "@/trust";
+import { createBoundedText } from "@/utils/bounded-text";
 import { parseCommandToArgv } from "@/utils/command-argv";
 import { validateHookCommand } from "../runner";
+import { capHookContext } from "./context-cap";
 import type { AgentHookEntry, AgentHookRun } from "./types";
 
 /** Grace period after SIGTERM before a hook that ignored it is killed with SIGKILL. */
@@ -48,6 +51,14 @@ const AGENT_HOOK_GROUP_POLL_MS = 25;
 /** The reason a command with no argv answers with. */
 const EMPTY_COMMAND_REASON = "empty command";
 
+/** The timers and group signal {@link reapSurvivingGroup} drives, on the real clock. */
+const HOOK_LIFECYCLE_DEPS: CommandLifecycleDeps = {
+  killProcessGroup,
+  // setTimeout, not Bun.sleep: the reap polls the group on a cancellable timer.
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
 /** Injectable for tests; each value is read at call time, never captured at import. */
 export const _runAgentHookDeps: {
   /** Grace between SIGTERM and SIGKILL for a hook that ignores the deadline. */
@@ -56,17 +67,22 @@ export const _runAgentHookDeps: {
   drainMs: number;
   /** The trust assertion a project entry goes through before it is spawned. */
   assertTrusted: typeof assertTrusted;
+  /** Stop whatever a hook that exited on its own left in its process group (L74). */
+  reapGroup(pid: number): Promise<boolean>;
 } = {
   killGraceMs: AGENT_HOOK_KILL_GRACE_MS,
   drainMs: AGENT_HOOK_DRAIN_MS,
   assertTrusted,
+  // `killGraceMs` is read at call time, not when this object is built: tests
+  // lower it per case, and the reap must be bounded by the same grace.
+  reapGroup: (pid) => reapSurvivingGroup(HOOK_LIFECYCLE_DEPS, { pid, gracePeriodMs: _runAgentHookDeps.killGraceMs }),
 };
 
 /** A stream read incrementally, so what arrived before a deadline is kept. */
 interface StreamCapture {
   /** Resolves at EOF (or on a read error). */
   done: Promise<void>;
-  /** Everything decoded so far. */
+  /** The bounded window's text: head, dropped-character marker and tail. */
   text: () => string;
   /** Stop reading; releases a pending read. */
   cancel: () => void;
@@ -83,22 +99,22 @@ interface HookProcessOutcome {
 function captureStream(stream: ReadableStream<Uint8Array>): StreamCapture {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
-  let collected = "";
+  const output = createBoundedText();
   const done = (async () => {
     try {
       for (;;) {
         const { done: eof, value } = await reader.read();
         if (eof) break;
-        collected += decoder.decode(value, { stream: true });
+        output.append(decoder.decode(value, { stream: true }));
       }
     } catch {
       // A read error ends the capture; what arrived before it is still returned.
     }
-    collected += decoder.decode();
+    output.append(decoder.decode());
   })();
   return {
     done,
-    text: () => collected,
+    text: () => output.text(),
     cancel: () => {
       reader.cancel().catch(() => {});
     },
@@ -172,6 +188,11 @@ function parseJsonObject(text: string): Readonly<Record<string, unknown>> | unde
 
 /** Map one spawned hook's exit code and output onto the hook's answer. */
 function toRun(entry: AgentHookEntry, outcome: HookProcessOutcome): AgentHookRun {
+  return cappedRun(readOutcome(entry, outcome));
+}
+
+/** The answer an exit code and its output mean, before the model-bound cap. */
+function readOutcome(entry: AgentHookEntry, outcome: HookProcessOutcome): AgentHookRun {
   const command = describeCommand(entry.command);
   if (outcome.timedOut) return { kind: "error", reason: `${command} timed out after ${entry.timeoutMs}ms` };
 
@@ -179,6 +200,9 @@ function toRun(entry: AgentHookEntry, outcome: HookProcessOutcome): AgentHookRun
   const stderr = outcome.stderr.trim();
 
   if (outcome.exitCode === 0) {
+    // The JSON is read from the WHOLE captured stdout, not from the capped text:
+    // a valid answer longer than the cap would otherwise be cut mid-object and
+    // fail to parse. The cap applies to what the model is handed, below.
     const json = parseJsonObject(stdout);
     if (json !== undefined) return { kind: "ok", stdout, json };
     // An answer that opens an object but does not parse is a broken decision,
@@ -193,6 +217,20 @@ function toRun(entry: AgentHookEntry, outcome: HookProcessOutcome): AgentHookRun
   }
   const detail = stderr.length > 0 ? `: ${stderr}` : "";
   return { kind: "error", reason: `${command} exited with code ${outcome.exitCode}${detail}` };
+}
+
+/**
+ * Cap the text fields a handler hands to the model (US-003).
+ *
+ * One place, so no variant of the result escapes it: `stdout` on an `ok` run and
+ * `reason` on a `block` or `error`, the command/exit-code prefix included.
+ * `json` is deliberately untouched — its model-bound strings (`additionalContext`,
+ * a block's `reason`) are capped where they are read, in `common.ts`, and
+ * `updatedInput` replaces tool input rather than adding model text.
+ */
+function cappedRun(run: AgentHookRun): AgentHookRun {
+  if (run.kind === "ok") return { ...run, stdout: capHookContext(run.stdout) };
+  return { ...run, reason: capHookContext(run.reason) };
 }
 
 /**
@@ -354,6 +392,12 @@ async function collectOutput(
     clearTimeout(sigkillId);
   }
 
+  // A hook that exited on its own leaves its process group behind: it is
+  // spawned `detached`, so a background child it started keeps running
+  // (re-parented to pid 1) and still holds the pipes the drain below reads.
+  // Reap before draining; a timed-out hook's group was already signalled.
+  await reapHookGroup(proc.pid, timedOut);
+
   await Promise.all([
     waitForDrain(stdoutCapture, _runAgentHookDeps.drainMs),
     waitForDrain(stderrCapture, _runAgentHookDeps.drainMs),
@@ -361,4 +405,20 @@ async function collectOutput(
   stdoutCapture.cancel();
   stderrCapture.cancel();
   return { exitCode, stdout: stdoutCapture.text(), stderr: stderrCapture.text(), timedOut };
+}
+
+/**
+ * Stop whatever a normally exited hook left in its process group (L74).
+ *
+ * Best effort by design: a reap that rejects or finds an already-empty group
+ * must leave the hook's own result unchanged. A timed-out hook already had its
+ * group signalled on the deadline, so it returns without reaping.
+ */
+async function reapHookGroup(pid: number, timedOut: boolean): Promise<void> {
+  if (timedOut) return;
+  try {
+    await _runAgentHookDeps.reapGroup(pid);
+  } catch (err) {
+    getLogger().warn("agent-hooks", "Reaping the hook's process group failed", { pid, error: errorMessage(err) });
+  }
 }
