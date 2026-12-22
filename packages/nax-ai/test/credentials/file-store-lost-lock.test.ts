@@ -452,6 +452,31 @@ describe("createFileCredentialStore on a lost lock", () => {
   });
 });
 
+describe("createFileCredentialStore lost lock for a provider named after an inherited property", () => {
+  // The reconciliation lookup is the third own-property read. A bare lookup
+  // finds Object.prototype's `constructor` on a map that has no such provider,
+  // compares that function against the absent copy `fn` was given, and reports
+  // a change no other writer made — so a lost-lock save of this provider could
+  // never reconcile. `__proto__` is the same lookup with a prototype-shaped key.
+  it.each(["constructor", "toString", "__proto__"])(
+    "reconciles a lost lock for %s instead of reading an inherited member",
+    async (providerId) => {
+      const path = tempPath();
+      seed(path, {});
+      const store = createFileCredentialStore({ path });
+      let seen: (StoredCredential | undefined) | "not called" = "not called";
+      const result = await store.modify(providerId, async (current) => {
+        seen = current;
+        loseLock(path, 0);
+        return NEXT;
+      });
+      expect(seen).toBeUndefined();
+      expect(result).toEqual(NEXT);
+      expect(credentialsOnDisk(path)[providerId]).toEqual(NEXT);
+    },
+  );
+});
+
 describe("createFileCredentialStore typed store errors", () => {
   it("rejects with lock-timeout when another holder keeps the lock past the deadline", async () => {
     const path = tempPath();
