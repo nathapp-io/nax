@@ -12,7 +12,9 @@
  *
  * A file whose name matches the entry pattern but whose content is not an entry
  * is never silently dropped: `list` leaves it out and `listInvalid` names it, so
- * a caller can report what it could not read. A rejected entry stays in the
+ * a caller can report what it could not read. A pull reads both questions in one locked pass
+ * (`pullHolds`) and applies nothing while such a file is there, because its name carries no
+ * slug: the note the write it holds belongs to is unknown. A rejected entry stays in the
  * outbox (`state: "rejected"`) instead of being deleted — the reason is the
  * record of why the provider refused it, and a later CLI may requeue it.
  *
@@ -73,11 +75,11 @@ import {
 import {
   discardEntry,
   type MemoryDiscardOutcome,
-  type MemoryRequeueOptions,
   type MemoryRequeueOutcome,
   type OutboxEntryAccess,
   requeueEntry,
 } from "./outbox-recovery.ts";
+import type { MemoryOutbox, MemoryPullHolds, OutboxRequest } from "./outbox-types.ts";
 import type { MemoryWriteRequest } from "./provider-types.ts";
 import { _memoryStoreDeps } from "./store.ts";
 import { MEMORY_CLIENT_ID_RE, type MemoryWriteRefusal, memoryNoteKey } from "./types.ts";
@@ -94,13 +96,6 @@ const ERROR_STAGE = "memory";
 const CLAIM_SUFFIX = ".claim";
 /** A link at an entry name is not an entry this outbox wrote, so reads never follow one. */
 const READ_FLAGS: number = constants.O_RDONLY | constants.O_NOFOLLOW;
-
-/** The write the caller hands over: it owns the content, the outbox may own the ids. */
-type OutboxRequest = Omit<MemoryWriteRequest, "clientId"> & {
-  clientId?: string;
-  /** The client id of an entry this one must not be delivered before. */
-  awaits?: string;
-};
 
 /** A request the outbox has settled: its client id is known and its dependency may be carried. */
 type PreparedRequest = MemoryWriteRequest & { readonly awaits?: string };
@@ -122,93 +117,11 @@ export type {
   MemoryRequeueOutcome,
 } from "./outbox-recovery.ts";
 
-/** The durable queue of unacknowledged writes. */
-export interface MemoryOutbox {
-  /**
-   * Take one write, stamped with its sequence. A request the queue cannot carry is refused
-   * before any file is written: `MEMORY_WRITE_REFUSED` for a reason past
-   * `MEMORY_FORGET_REASON_MAX_CHARS` (or empty, or spanning lines) and
-   * `MEMORY_CLIENT_ID_INVALID` for an id that is not one — its own client id, or the id it
-   * `awaits`.
-   */
-  enqueue(request: OutboxRequest): Promise<MemoryOutboxEntry>;
-  /** Dispatch snapshots recover claims and scan under the writer lock; display reads stay nonblocking. */
-  list(options?: { readonly dispatch?: boolean }): Promise<MemoryOutboxEntry[]>;
-  listInvalid(): Promise<string[]>;
-  remove(clientId: string): Promise<void>;
-  /**
-   * The entry the outbox holds under `clientId` right now, read from its file; `undefined` when
-   * it holds no matching filename. A matching but unreadable or malformed entry throws rather
-   * than authorizing dispatch by pretending it was delivered. A caller's `list` is a snapshot.
-   */
-  held(clientId: string): Promise<MemoryOutboxEntry | undefined>;
-  /**
-   * Remove an entry only while it still holds a **rejected** entry, answering whether it did.
-   *
-   * The entry file is claimed by rename and its content read there, so the entry that is
-   * removed is the one that was checked: a `queued` entry (put back by `requeue` between a
-   * caller's listing and this call) is renamed back untouched. Removing a requeued retry would
-   * throw away a write nobody has delivered.
-   *
-   * An `uncertain` entry is never removed here: it is the operator's note, and only `requeue` or
-   * `discard` may decide what becomes of it.
-   */
-  removeIfRejected(clientId: string): Promise<boolean>;
-  /**
-   * Drop an undelivered entry for good — `rejected`, or `uncertain` — and refuse the writes that
-   * wait on it. This is what the operator's `discard` runs on: both states hold a write nothing
-   * will send again, so both are the operator's to drop.
-   *
-   * The claim protocol is `removeIfRejected`'s, for the same reason: the entry file is claimed
-   * by rename and read there, so the entry that is removed is the one that was checked, and a
-   * `queued` entry (put back by `requeue` between a caller's listing and this call) is renamed
-   * back untouched rather than thrown away as a write nobody delivered.
-   *
-   * The writes waiting on it are refused in the same lock, and so are the writes waiting on
-   * those. Removing the entry leaves them with an id the outbox no longer holds, which a drain
-   * reads as "delivered, there is nothing left to wait for" — the one reading the `awaits` link
-   * exists to prevent, because the dropped write's delivery was never proven. A discard therefore
-   * cancels its dependent retirements instead of releasing them, with the reason that names it.
-   */
-  discardUndelivered(clientId: string): Promise<MemoryDiscardOutcome>;
-  /**
-   * Mark an entry as one whose dispatch may have been committed: `MEMORY_OP_TIMEOUT_MS` fired on
-   * a non-replayable write, or its provider failed it without an answer. The reason replaces
-   * whatever the entry carried (the request's own reason moves to `requestReason`, as a rejection
-   * does) and the payload is untouched.
-   *
-   * The entry is neither queued nor deleted on purpose. Queued would make the next sync send it
-   * again — the duplicate this exists to prevent — and deleting it would throw away the operator's
-   * note. It keeps its key too, so no later write of the same note is dispatched on the guess
-   * that this one failed; `nax memory requeue` puts it back in the queue once a human decides the
-   * duplicate risk is acceptable, and `nax memory discard` drops it.
-   */
-  markUncertain(clientId: string, reason: string): Promise<void>;
-  markRejected(clientId: string, reason: string): Promise<void>;
-  /**
-   * Count one bad response against a queued entry and keep its message; answers the entry's new
-   * count, or 0 when the outbox holds no readable entry under that id. Delivery removes the
-   * entry, so a count never outlives a success.
-   */
-  recordBadResponse(clientId: string, error: string): Promise<number>;
-  /**
-   * Put an undelivered entry back in the queue as it was taken: its own reason restored, the
-   * rejection (or the unknown-delivery hold) and any bad-response count dropped. A queued or
-   * absent entry is left alone.
-   *
-   * The state is read here, inside the outbox lock, rather than taken from the caller's listing:
-   * a sync may have marked the entry `uncertain` since that read, and requeueing such a write
-   * sends one that may already have committed. Requeueing it takes `options.allowDuplicate` —
-   * the operator saying the duplicate risk is theirs — and only then does the next sync send it.
-   */
-  requeue(clientId: string, options?: MemoryRequeueOptions): Promise<MemoryRequeueOutcome>;
-  /**
-   * The keys of the notes this queue still holds a delivery for — every entry that is not
-   * `rejected`, an `uncertain` one included: its write has not been answered, so the local copy
-   * is still the one no pull may overwrite.
-   */
-  heldKeys(kind?: "save" | "forget"): Promise<ReadonlySet<string>>;
-}
+/**
+ * The queue's contract — the interface, its request type and what a pull reads — lives in
+ * `outbox-types.ts`; the queue re-exports it so a caller still imports the whole surface here.
+ */
+export type { MemoryOutbox, MemoryPullHolds } from "./outbox-types.ts";
 
 /** One sweep of the directory: the entries it holds, and the names it could not read. */
 interface OutboxScan {
@@ -565,6 +478,29 @@ export function createMemoryOutbox(input: { readonly dir: string; readonly now?:
     return keys;
   }
 
+  /**
+   * The keys a pull may not overwrite, and the entry files that could not be read as an entry.
+   *
+   * Both answers come from one pass, because a pull that acted on them separately could read a
+   * key set without the file that holds it: an unreadable file names no slug, so the note whose
+   * write it holds is unknown, and the only safe reading is that any page may overwrite it.
+   */
+  async function pullHolds(): Promise<MemoryPullHolds> {
+    const keys = new Set<string>();
+    const unreadable: string[] = [];
+    for (const file of await entryFiles()) {
+      const path = join(dir, file.name);
+      const entry = await readEntryAt(path);
+      if (entry === null) {
+        unreadable.push(path);
+        continue;
+      }
+      if (entry.state === "rejected") continue;
+      keys.add(memoryNoteKey(entry.scope, entry.slug));
+    }
+    return { keys, unreadable };
+  }
+
   return {
     enqueue,
     list: (options) => (options?.dispatch ? locked(list, []) : reading(list, [])),
@@ -579,5 +515,7 @@ export function createMemoryOutbox(input: { readonly dir: string; readonly now?:
     recordBadResponse: (clientId, error) => locked(() => recordBadResponse(clientId, error), 0),
     requeue: (clientId, options) => locked(() => requeue(clientId, options?.allowDuplicate === true), "unchanged"),
     heldKeys: (kind) => reading(() => heldKeys(kind), new Set<string>()),
+    // Under the writer lock, so a pull never reads past an entry a removal has claimed.
+    pullHolds: () => locked(pullHolds, { keys: new Set<string>(), unreadable: [] }),
   };
 }

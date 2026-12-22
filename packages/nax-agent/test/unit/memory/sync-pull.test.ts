@@ -15,7 +15,7 @@
  * everything after the race is real filesystem I/O.
  */
 import { describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   createMemoryOutbox,
@@ -23,6 +23,7 @@ import {
   MEMORY_OP_TIMEOUT_MS,
   MEMORY_PULL_MAX_PAGES,
   MEMORY_PULL_PAGE_SIZE,
+  type MemoryDecision,
   type MemoryNote,
   type MemoryOutbox,
   type MemoryPage,
@@ -365,6 +366,160 @@ describe("syncMemory step 4 (pull)", () => {
       await syncMemory(h.input({ pageSize: 25 }));
 
       expect(pullCalls(h.provider)).toEqual([{ scope: "project", cursor: null, take: 25 }]);
+    });
+  });
+});
+
+/**
+ * An outbox entry that cannot be read as an entry holds the pull.
+ *
+ * Its file name carries no slug, so the note whose queued write it holds is unknown — any page
+ * might overwrite that note, or delete it. The pull therefore applies nothing while one is there,
+ * and the run fails naming the file so an operator can repair or delete it. Readable entries are
+ * still pushed first: they are the writes this run can deliver.
+ */
+describe("syncMemory: an unreadable outbox entry holds the pull", () => {
+  /** An entry file the outbox cannot read as an entry: an entry name over content that is not one. */
+  async function unreadableEntry(outboxDir: string, seq: number, clientId: string): Promise<string> {
+    const path = join(outboxDir, `${String(seq).padStart(8, "0")}-${clientId}.json`);
+    await mkdir(outboxDir, { recursive: true });
+    await Bun.write(path, "{ this is not json");
+    return path;
+  }
+
+  /** A forget write that waits on another entry's delivery. */
+  function forgetRequest(slug: string, clientId: string, awaits: string): MemoryWriteRequest & { awaits: string } {
+    return {
+      kind: "forget",
+      clientId,
+      scope: "project",
+      slug,
+      writeMode: "direct",
+      reason: "folded into another note",
+      awaits,
+    };
+  }
+
+  /** One decision as a page carries it. */
+  function decision(overrides: Partial<MemoryDecision> = {}): MemoryDecision {
+    return {
+      id: "dec_1",
+      subject: "memory",
+      predicate: "is stored in",
+      object: "bun",
+      updatedAt: STAMP,
+      status: "active",
+      ...overrides,
+    };
+  }
+
+  test("AC-9, AC-10, AC-15: no note, tombstone or decision of the page is applied", async () => {
+    await withTempDir(async (dir) => {
+      const local = pulledNote("local-note", { body: "the local body." });
+      const retired = pulledNote("retired-note");
+      const stored = [decision()];
+      const h = harness(dir, {
+        pull: [
+          {
+            notes: [
+              pulledNote("local-note", { body: "the provider's body." }),
+              pulledNote("retired-note", { status: "deleted" }),
+            ],
+            decisions: [decision({ object: "deno" })],
+            nextCursor: "c1",
+            done: true,
+          },
+        ],
+      });
+      await h.store.writeNote(local);
+      await h.store.writeNote(retired);
+      await h.store.writeDecisions(stored);
+      await unreadableEntry(h.store.paths.outboxDir, 1, "client-broken");
+
+      const result = await syncMemory(h.input());
+
+      expect(await h.store.readNote("project", "local-note")).toEqual(local);
+      expect(await h.store.readNote("project", "retired-note")).toEqual(retired);
+      expect(await h.store.readDecisions()).toEqual(stored);
+      expect(result).toMatchObject({ outcome: "failed", pulled: 0 });
+    });
+  });
+
+  test("AC-11, AC-12, AC-13, AC-14: the run fails naming the file, and the cursor and error say so", async () => {
+    await withTempDir(async (dir) => {
+      const h = harness(dir, { pull: [lastPage([pulledNote("pulled-note")], "c1")] });
+      await h.store.writeSyncState(previousState("c9"));
+      const path = await unreadableEntry(h.store.paths.outboxDir, 1, "client-broken");
+
+      const result = await syncMemory(h.input());
+
+      expect(result.outcome).toBe("failed");
+      const error = result.error ?? "";
+      expect(error).toContain("memory pull skipped: 1 outbox entry file(s) could not be read");
+      expect(error).toContain(path);
+      const state = await recordedSyncState(h.store.paths.syncState);
+      expect(state.lastError).toBe(error);
+      // The page was never applied, so the cursor the run started from is the one it leaves.
+      expect(state.cursor.project).toBe("c9");
+    });
+  });
+
+  test("AC-16: a readable queued save is still pushed, and nothing is pulled", async () => {
+    await withTempDir(async (dir) => {
+      const h = harness(dir, { pull: [lastPage([pulledNote("remote-note")])] });
+      const saved = queuedNote({ slug: "queued-budget" });
+      await h.outbox.enqueue(saveRequest(saved, "client-save"));
+      await unreadableEntry(h.store.paths.outboxDir, 2, "client-broken");
+
+      const result = await syncMemory(h.input());
+
+      expect(result).toMatchObject({ outcome: "failed", pushed: 1, pulled: 0 });
+      expect(h.provider.push.mock.calls.map(([request]) => request.clientId)).toEqual(["client-save"]);
+      expect(await h.store.readNote("project", "queued-budget")).toEqual(saved);
+    });
+  });
+
+  test("AC-17, AC-18, AC-19, AC-20: a write awaiting the unreadable entry waits, and the write behind it is pushed", async () => {
+    await withTempDir(async (dir) => {
+      const h = harness(dir, { pull: [lastPage([])] });
+      const path = await unreadableEntry(h.store.paths.outboxDir, 1, "client-merged");
+      await h.outbox.enqueue(forgetRequest("source-note", "client-forget", "client-merged"));
+      await h.outbox.enqueue(saveRequest(queuedNote({ slug: "unrelated-budget" }), "client-save"));
+
+      const result = await syncMemory(h.input());
+
+      expect(result.pushed).toBe(1);
+      expect(h.provider.push.mock.calls.map(([request]) => request.clientId)).toEqual(["client-save"]);
+      expect(await h.outbox.held("client-forget")).toMatchObject({ state: "queued", awaits: "client-merged" });
+      expect(result.error).toContain(path);
+    });
+  });
+
+  test("AC-21: a store with a user directory asks the provider for the project scope only", async () => {
+    await withTempDir(async (dir) => {
+      const h = harness(dir, { pull: [lastPage([])] }, true);
+      await unreadableEntry(h.store.paths.outboxDir, 1, "client-broken");
+
+      const result = await syncMemory(h.input());
+
+      expect(result.outcome).toBe("failed");
+      expect(pullCalls(h.provider).map((call) => call.scope)).toEqual(["project"]);
+    });
+  });
+
+  test("AC-22, AC-23: deleting the unreadable file lets the next run store the pulled note", async () => {
+    await withTempDir(async (dir) => {
+      const h = harness(dir, { pull: [lastPage([pulledNote("recovered-note")])] });
+      const path = await unreadableEntry(h.store.paths.outboxDir, 1, "client-broken");
+      const failed = await syncMemory(h.input());
+      expect(failed.outcome).toBe("failed");
+      expect(await h.store.readNote("project", "recovered-note")).toBeNull();
+
+      await rm(path);
+      const result = await syncMemory(h.input());
+
+      expect(result).toMatchObject({ outcome: "synced", pulled: 1 });
+      expect(await h.store.readNote("project", "recovered-note")).toEqual(pulledNote("recovered-note"));
     });
   });
 });

@@ -11,6 +11,7 @@ import {
   type MemoryWriteRequest,
 } from "@nathapp/nax-agent";
 import { _atomicWriteDeps } from "#src/internal/atomic-write";
+import { _fileLockDeps } from "#src/internal/file-lock";
 import { _memoryStoreDeps } from "#src/memory/store";
 import { assertNaxError, waitForCondition, withDepsRestore, withTempDir } from "#test/helpers/index";
 
@@ -606,6 +607,127 @@ describe("memory outbox: one entry, decided by its file", () => {
       expect(await caught(outbox.removeIfRejected("client-a"))).toBe(denied);
       // Neither failure touched the entry: it is still where the caller found it.
       expect(await outbox.held("client-a")).toMatchObject({ state: "rejected" });
+    });
+  });
+});
+
+/**
+ * What a pull may overwrite.
+ *
+ * `heldKeys` is a display read: it is best effort, and an entry file it cannot read is simply
+ * left out. A pull cannot be told the same thing, because the file name carries no slug — the
+ * key of the write it holds is unknown, so any page might overwrite that note. `pullHolds`
+ * answers both questions in one locked read: the keys that are held, and the entry files that
+ * could not be read as an entry at all.
+ */
+describe("memory outbox: what a pull may overwrite (pullHolds)", () => {
+  withDepsRestore(_memoryStoreDeps);
+  withDepsRestore(_fileLockDeps);
+
+  test("AC-1, AC-2: pullHolds holds the queued and uncertain keys and names no unreadable file", async () => {
+    await withTempDir(async (dir) => {
+      const outbox = createMemoryOutbox({ dir: outboxDir(dir), now: fixedNow });
+      await outbox.enqueue(saveRequest({ clientId: "client-queued", slug: "queued-budget" }));
+      await outbox.enqueue(saveRequest({ clientId: "client-uncertain", slug: "uncertain-budget" }));
+      await outbox.markUncertain("client-uncertain", "delivery unknown: socket closed");
+      await outbox.enqueue(saveRequest({ clientId: "client-rejected", slug: "rejected-budget" }));
+      await outbox.markRejected("client-rejected", "note kind not available");
+
+      const holds = await outbox.pullHolds();
+
+      expect(sortedMembers(holds.keys)).toEqual(["project/queued-budget", "project/uncertain-budget"]);
+      expect(holds.unreadable).toEqual([]);
+    });
+  });
+
+  test("AC-3: pullHolds names two entry files that are not JSON, in sequence order", async () => {
+    await withTempDir(async (dir) => {
+      const outDir = outboxDir(dir);
+      const outbox = createMemoryOutbox({ dir: outDir, now: fixedNow });
+      // Written out of sequence order: the answer is the entries' own order, not the directory's.
+      await writeFixture(join(outDir, "00000002-second.json"), "{ this is not json");
+      await writeFixture(join(outDir, "00000001-first.json"), "nor is this");
+
+      const holds = await outbox.pullHolds();
+
+      expect(holds.unreadable).toEqual([join(outDir, "00000001-first.json"), join(outDir, "00000002-second.json")]);
+      expect(sortedMembers(holds.keys)).toEqual([]);
+    });
+  });
+
+  test("AC-4: pullHolds names an entry file that cannot be opened, and still holds the readable one", async () => {
+    await withTempDir(async (dir) => {
+      const outDir = outboxDir(dir);
+      const outbox = createMemoryOutbox({ dir: outDir, now: fixedNow });
+      await outbox.enqueue(saveRequest({ clientId: "client-ok", slug: "readable-budget" }));
+      const path = join(outDir, "00000002-locked.json");
+      await writeFixture(path, stored({ seq: 2, clientId: "locked", slug: "locked-budget" }));
+      const realOpen = _memoryStoreDeps.open;
+      _memoryStoreDeps.open = async (target, flags) => {
+        if (target === path) throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+        return realOpen(target, flags);
+      };
+
+      const holds = await outbox.pullHolds();
+
+      expect(holds.unreadable).toEqual([path]);
+      expect(sortedMembers(holds.keys)).toEqual(["project/readable-budget"]);
+    });
+  });
+
+  test("AC-5, AC-6: pullHolds over a missing outbox directory is empty and creates nothing", async () => {
+    await withTempDir(async (dir) => {
+      const outDir = outboxDir(dir);
+      const outbox = createMemoryOutbox({ dir: outDir, now: fixedNow });
+
+      const holds = await outbox.pullHolds();
+
+      expect(sortedMembers(holds.keys)).toEqual([]);
+      expect(holds.unreadable).toEqual([]);
+      expect(existsSync(outDir)).toBe(false);
+    });
+  });
+
+  test("AC-7, AC-8: pullHolds waits for another instance's removal, then holds the retained entry's key", async () => {
+    await withTempDir(async (dir) => {
+      const outDir = outboxDir(dir);
+      const outbox = createMemoryOutbox({ dir: outDir, now: fixedNow });
+      await outbox.enqueue(saveRequest({ clientId: "client-a", slug: "kept-budget" }));
+      const removing = createMemoryOutbox({ dir: outDir, now: fixedNow });
+      const realRename = _memoryStoreDeps.rename;
+      const gate = Promise.withResolvers<void>();
+      let claimed = false;
+      _memoryStoreDeps.rename = async (from, to) => {
+        // The removal holds the outbox lock here and has not yet renamed the queued entry.
+        if (to.endsWith(".json.claim")) {
+          claimed = true;
+          await gate.promise;
+        }
+        await realRename(from, to);
+      };
+      const removal = removing.removeIfRejected("client-a");
+      await waitForCondition(() => claimed);
+      let settled = false;
+      const holds = outbox.pullHolds().then((value) => {
+        settled = true;
+        return value;
+      });
+      const realIsAlive = _fileLockDeps.isPidAlive;
+      let waited = false;
+      _fileLockDeps.isPidAlive = (pid) => {
+        waited = true;
+        return realIsAlive(pid);
+      };
+      try {
+        await waitForCondition(() => waited);
+        expect(settled).toBe(false);
+      } finally {
+        _fileLockDeps.isPidAlive = realIsAlive;
+        gate.resolve();
+      }
+      // The queued entry is not the removal's to drop, so it is renamed back and still held.
+      expect(await removal).toBe(false);
+      expect(sortedMembers((await holds).keys)).toEqual(["project/kept-budget"]);
     });
   });
 });

@@ -57,9 +57,14 @@
  * because the local write is the newer fact. A tombstone deletes. `decisions` replace
  * `decisions.jsonl` on a project page only. The held set is read after each page, and the
  * page's scope — not the payload's `scope` field — decides where a note lands.
+ *
+ * An outbox entry that cannot be read as an entry holds the whole pull: its file name carries no
+ * slug, so the note its queued write holds is unknown and any page might overwrite it. The page
+ * applies nothing then — no note, no decision, no cursor — and the run fails naming the file.
  */
 import type { AgentLogger } from "#src/infra/agent-logger";
 import { errorMessage } from "#src/infra/errors";
+import { NaxError } from "#src/infra/nax-error";
 import { refreshMemoryIndex } from "./index-render.ts";
 import { acquireMirrorLocks, type ReleaseLock, storeLockTargets } from "./mirror-lock.ts";
 import { parseMemoryNoteRecord } from "./note.ts";
@@ -260,17 +265,37 @@ interface PageResult {
 }
 
 /**
+ * The refusal a pull meets while an outbox entry cannot be read.
+ *
+ * The entry's file name carries no slug, so the note its queued write holds is unknown: no page
+ * may be applied while one is there, because any note on it might be that one. The first
+ * unreadable file is named so an operator knows which file to repair or delete.
+ */
+function unreadableOutbox(unreadable: readonly string[]): NaxError {
+  return new NaxError(
+    `memory pull skipped: ${unreadable.length} outbox entry file(s) could not be read (first: ${unreadable[0]}); ` +
+      "repair or delete the file, then sync again",
+    "MEMORY_OUTBOX_UNREADABLE",
+    { stage: "memory", unreadable },
+  );
+}
+
+/**
  * Step 4's mirror half: one page applied to its scope's mirror.
  *
  * The held set is read here, after the page arrived, not once per run: a write enqueued
  * while the page was in flight is one this page must not overwrite, and the local copy is
  * the newer fact — so a held key is left exactly as the mirror has it, and is not counted,
- * because nothing was skipped: the write is still on its way. The page's scope, not the
- * payload's own `scope` field, says where a note lands. A tombstone deletes rather than
- * counts: a retired note is not a pull. Decisions and the cursor checkpoint follow both.
+ * because nothing was skipped: the write is still on its way. An entry the outbox cannot read
+ * as an entry holds the whole pull instead: its key is unknown, so nothing on the page can be
+ * applied — not a note, not a decision, not the cursor. The page's scope, not the payload's own
+ * `scope` field, says where a note lands. A tombstone deletes rather than counts: a retired note
+ * is not a pull. Decisions and the cursor checkpoint follow both.
  */
 async function applyPulledPage(input: MemorySyncInput, scope: MemoryScope, answer: MemoryPage): Promise<PageResult> {
-  const held = await input.outbox.heldKeys();
+  const holds = await input.outbox.pullHolds();
+  if (holds.unreadable.length > 0) throw unreadableOutbox(holds.unreadable);
+  const held = holds.keys;
   let pulled = 0;
   let skipped = 0;
   for (const entry of answer.notes) {

@@ -43,6 +43,7 @@ export {
   type MemoryDiscardOutcome,
   type MemoryOutbox,
   type MemoryOutboxEntry,
+  type MemoryPullHolds,
   type MemoryRequeueOptions,
   type MemoryRequeueOutcome,
 } from "./outbox.ts";
