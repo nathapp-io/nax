@@ -82,7 +82,10 @@ export function persistSessionWeb(input: {
   const unsubscribe = web.exposure.onChange(() => {
     pending = queue.run(async () => {
       const stored = await storage.readMeta(sessionId);
-      if (stored !== null) await storage.writeMeta({ ...stored, web: sessionWebSnapshot(web, stored.web) });
+      if (stored !== null) {
+        await storage.writeMeta({ ...stored, web: sessionWebSnapshot(web, stored.web) });
+        failed = undefined;
+      }
     });
     // The callback is synchronous; retain failures for send/release without an unhandled rejection.
     void pending.catch((error) => {
