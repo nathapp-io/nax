@@ -413,11 +413,13 @@ export type SettlementReadInput = Omit<RecordRulingsInput, "readModel" | "caller
   /** Artifact and carry may each assert work under the same stable finding key. */
   readonly occurrences?: readonly FindingOccurrence[];
   /**
-   * The trigger classes that block readiness. An open finding thread outside the set never vetoes a
-   * shared key: it cannot hold readiness itself, so it must not undo a settled sibling's answer.
-   * Absent means the default set, the same one an unclassified finding is judged by.
+   * The live scope that blocks readiness — the set an open finding thread outside of which never
+   * vetoes a shared key: it cannot hold readiness itself, so it must not undo a settled sibling's
+   * answer. Absent means the default set, the same one an unclassified finding is judged by.
    */
   readonly blocking?: readonly FindingTrigger[];
+  /** The recorded policy the artifact and carry candidates were selected under; their keys veto under it too. */
+  readonly recordedBlocking?: readonly FindingTrigger[];
 };
 
 export interface FindingOccurrence {
@@ -470,6 +472,10 @@ function fixMatcher(input: SettlementReadInput) {
 async function settledFindingKeys(input: SettlementReadInput, canRule: SettlementGate): Promise<string[]> {
   const { login, threads } = input;
   const blocking = input.blocking ?? DEFAULT_BLOCKING_TRIGGERS;
+  const candidates = new Set((input.occurrences ?? []).map(({ key }) => key));
+  const recorded = input.recordedBlocking;
+  const blockingFor = (key: string): readonly FindingTrigger[] =>
+    recorded === undefined || !candidates.has(key) ? blocking : [...new Set([...blocking, ...recorded])];
   const findings = await ownFindingThreads(threads, login, canRule);
   const answers = fixMatcher(input);
   const outcomes = await Promise.all(
@@ -494,7 +500,7 @@ async function settledFindingKeys(input: SettlementReadInput, canRule: Settlemen
   // blocking policy never does.
   const open = new Set(
     findings
-      .filter(({ thread }, i) => outcomes[i] === "open" && vetoesSharedKey(thread, blocking))
+      .filter(({ key, thread }, i) => outcomes[i] === "open" && vetoesSharedKey(thread, blockingFor(key)))
       .map(({ key }) => key),
   );
   return findings.flatMap(({ key }, i) => (outcomes[i] === "settled" && !open.has(key) ? [key] : []));

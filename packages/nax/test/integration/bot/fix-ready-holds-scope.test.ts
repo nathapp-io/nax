@@ -124,6 +124,21 @@ describe("readyStep findings under the live blocking scope", () => {
     expect(run).not.toHaveBeenCalledWith(markReadyArgv(base.ref.forge, base.info.url), expect.anything());
   });
 
+  test("a live key no candidate raised is judged by the live scope, not the recorded review policy", async () => {
+    // The review that recorded `manual` blocking raised nothing of its own, and no live scope ruling
+    // keeps it: the live policy excludes manual, so the settled normal sibling's key stands.
+    spyOn(_rulingsDeps, "hasWriteAccess").mockImplementation(async (_ref, who) => who.login === LOGIN);
+    spyOn(_fixReportDeps, "listReviewThreads").mockResolvedValue([
+      findingThread("n1", LOGIN),
+      findingThread("n2", "mallory", true),
+    ]);
+    const base = env(["normal", "manual"]);
+    const run = spyOn(base.forge, "run").mockResolvedValue({ exitCode: 0, stdout: "", stderr: "" });
+    const { patch } = await readyStep(base, readyPass);
+    expect(patch.markedReady).toBe(true);
+    expect(run).toHaveBeenCalledWith(markReadyArgv(base.ref.forge, base.info.url), { cwd: base.repoRoot });
+  });
+
   test("a widened writer scope holds an open manual sibling of a settled normal finding", async () => {
     spyOn(_blockingThreadsDeps, "hasWriteAccess").mockResolvedValue(true);
     spyOn(_rulingsDeps, "hasWriteAccess").mockImplementation(async (_ref, who) => who.login === LOGIN);

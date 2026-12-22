@@ -418,15 +418,19 @@ async function openKeys(
   try {
     const { user, threads, comments } = snapshot ?? (await readPrState(env));
     const input = { ref: env.ref, login: user.login, threads, comments, deps: env.forge, cwd: env.repoRoot };
-    // An open sibling vetoes on the policy that selected the key OR the live scope the blocker reader
-    // filters by: candidates came from the recorded review policy, so a writer narrowing the live scope
-    // must not lift their veto, and a widened live scope must still hold the live work it now blocks.
+    // An open sibling vetoes on the live scope the blocker reader filters by, and — for a key the
+    // artifact or carry raised as a candidate — on the recorded policy that selected it too, so a
+    // writer narrowing the live scope cannot lift the veto of work the review already raised.
     const scope = { ...input, configured: configuredBlockingTriggers(env.config), requireReadableScope: true };
     const effective = hasOwnFindingThreads(threads, user.login) ? await resolveBlockingScope(scope) : undefined;
-    const blocking = [...new Set([...recordedBlocking, ...(effective?.triggers ?? [])])];
     // Incremental reviews omit resolved threads, including resolutions by non-writers. Reconcile
     // the live blockers against the very same settlement read as the artifact and carry.
-    const settledKeys = _fixReportDeps.readSettledKeys({ ...input, occurrences, blocking });
+    const settledKeys = _fixReportDeps.readSettledKeys({
+      ...input,
+      occurrences,
+      recordedBlocking,
+      ...(effective === undefined ? {} : { blocking: effective.triggers }),
+    });
     const [settled, live, confirmed] = await Promise.all([
       settledKeys,
       readBlockingFindingThreads({ ...scope, ...(effective === undefined ? {} : { effective }), settledKeys }),
