@@ -3,8 +3,12 @@ import { type HtmlText, htmlToText } from "#src/web/html-text";
 
 const BASE = "https://x.test/";
 
-/** The elapsed budget a hostile page must convert within, in milliseconds. */
-const BUDGET_MS = 2000;
+/**
+ * The elapsed budget a hostile page must convert within, in milliseconds. It tells linear from
+ * quadratic, not fast from slow: the quadratic converter took over 20 s on each of these pages, and
+ * the linear one has taken up to 2.2 s on a slow CI runner.
+ */
+const BUDGET_MS = 10_000;
 
 /** One hostile page: the unit a page repeats, and how many times it repeats it. */
 type Repetition = readonly [ac: string, unit: string, count: number];
@@ -36,7 +40,7 @@ function timed(html: string): { readonly elapsedMs: number; readonly page: HtmlT
 }
 
 describe("htmlToText hostile input", () => {
-  test.each(REPEATED)("%s: %p repeated %d times converts within 2000 ms", (_ac, unit, count) => {
+  test.each(REPEATED)("%s: %p repeated %d times converts within the budget", (_ac, unit, count) => {
     const { elapsedMs } = timed(unit.repeat(count));
     expect(elapsedMs).toBeLessThan(BUDGET_MS);
   });
@@ -55,7 +59,7 @@ describe("htmlToText hostile input", () => {
     expect(htmlToText(LONG_ATTRIBUTE, BASE).text).not.toContain("A".repeat(100_000));
   });
 
-  test("AC-10: a long attribute-name run with no = converts within 2000 ms", () => {
+  test("AC-10: a long attribute-name run with no = converts within the budget", () => {
     expect(timed(LONG_NAME_RUN).elapsedMs).toBeLessThan(BUDGET_MS);
   });
 
