@@ -23,6 +23,7 @@ import {
 } from "@/prompts/builders/rectifier-builder-helpers";
 import { applyProtocolRegions } from "@/prompts/sections/protocol-region";
 import type { ReviewCheckResult } from "@/review/types";
+import { UNKNOWN_TEST_FILE } from "@/test-runners";
 
 const TDD_STORY = makeStory({
   id: "US-TDD",
@@ -682,6 +683,24 @@ describe("failingTestRectification — unscopable template (US-006)", () => {
 
     expect(regionSpecs("run-test", prompt)).toEqual([]);
     expect(prompt).not.toContain("<!--nax:run-test:");
+  });
+
+  test("a failure whose file the parser could not name gets no run line", () => {
+    const opts = { testCommand: "bun test" };
+    const mixed = RectifierPromptBuilder.failingTestRectification(
+      [failingFinding(UNKNOWN_TEST_FILE), failingFinding("test/unit/a.test.ts")],
+      TDD_STORY,
+      opts,
+    );
+    const unnamed = RectifierPromptBuilder.failingTestRectification(
+      [failingFinding(UNKNOWN_TEST_FILE)],
+      TDD_STORY,
+      opts,
+    );
+
+    expect(mixed).toContain("bun test test/unit/a.test.ts");
+    expect(mixed).not.toContain(`bun test ${UNKNOWN_TEST_FILE}`);
+    expect(unnamed).not.toContain("## Per-failing-file run");
   });
 
   test("AC-3: a template with no {{files}} renders one run-check region instead of one line per file", () => {

@@ -12,11 +12,12 @@
  *   - Unknown       (common-parser fallback via broad regexes)
  */
 
+import { isDroppedOutputLine } from "../utils/bounded-text";
 import { detectFramework, stripAnsi } from "./detector";
 import { parseBunOutput } from "./parse-bun";
 import { parseMochaOutput } from "./parse-mocha";
 import { parseRustTestOutput } from "./parse-rust";
-import type { TestFailure, TestOutputAnalysis, TestSummary } from "./types";
+import { type TestFailure, type TestOutputAnalysis, type TestSummary, UNKNOWN_TEST_FILE } from "./types";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Public SSOT
@@ -62,6 +63,16 @@ export function parseBunTestOutput(output: string): TestSummary {
 // Framework-specific parsers
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** The first line of the failure's own block below its `●` marker at `index`. */
+function jestFailureError(lines: readonly string[], index: number): string {
+  const next = lines
+    .slice(index + 1, index + 10)
+    .map((line) => line.trim())
+    .find((line) => line !== "");
+  const outside = next === undefined || next.startsWith("●") || /^(?:FAIL|PASS)\s/.test(next);
+  return outside || isDroppedOutputLine(next) ? "Unknown error" : next;
+}
+
 /**
  * Parse Jest / Vitest test output.
  *
@@ -88,7 +99,7 @@ function parseJestOutput(output: string): TestSummary {
   }
 
   // Extract failure test names from "  ● describe > test name" lines
-  let currentFile = "unknown";
+  let currentFile = UNKNOWN_TEST_FILE;
   const lines = output.split("\n");
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -100,28 +111,23 @@ function parseJestOutput(output: string): TestSummary {
       continue;
     }
 
+    // The next failure's header may be in the dropped part: "unknown" beats naming the wrong file.
+    if (isDroppedOutputLine(line)) {
+      currentFile = UNKNOWN_TEST_FILE;
+      continue;
+    }
+
     // Jest failure marker: "  ● test suite name > test name"
     // Skip "● Console" — Jest uses this as a section header for captured console output,
     // not as a test failure. It is not a real failure and must not enter the failure list.
     const bulletMatch = line.match(/^\s+●\s+(.+)$/);
     if (bulletMatch) {
       const testName = bulletMatch[1].trim();
-      if (testName === "Console") {
-        i++;
-        continue;
-      }
-      let error = "";
-      for (let j = i + 1; j < lines.length && j < i + 10; j++) {
-        const next = lines[j].trim();
-        if (!next) continue;
-        if (next.startsWith("●") || /^(?:FAIL|PASS)\s/.test(next)) break;
-        error = next;
-        break;
-      }
+      if (testName === "Console") continue;
       failures.push({
         file: currentFile,
         testName,
-        error: error || "Unknown error",
+        error: jestFailureError(lines, i),
         stackTrace: [],
       });
     }
@@ -319,7 +325,7 @@ function parseGoTestOutput(output: string): TestSummary {
       }
 
       failures.push({
-        file: errorLines[0]?.file ?? "unknown",
+        file: errorLines[0]?.file ?? UNKNOWN_TEST_FILE,
         testName,
         error: errorLines[0]?.msg ?? "Unknown error",
         stackTrace: errorLines.map((e) => `${e.file}:${e.lineNum}: ${e.msg}`),

@@ -50,3 +50,4 @@ export {
   selectScopedTests,
 } from "./scoped-selection";
 export type { TestFailure, TestOutputAnalysis, TestSummary } from "./types";
+export { UNKNOWN_TEST_FILE } from "./types";

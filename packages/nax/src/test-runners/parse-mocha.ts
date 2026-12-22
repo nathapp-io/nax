@@ -5,7 +5,8 @@
  * Failure detail blocks are parsed only from the region after the "N failing"
  * summary line, so the inline tree's "N) name" markers are not double-counted.
  */
-import type { TestFailure, TestSummary } from "./types";
+import { isDroppedOutputLine } from "../utils/bounded-text";
+import { type TestFailure, type TestSummary, UNKNOWN_TEST_FILE } from "./types";
 
 const MAX_STACK_LINES = 5;
 
@@ -27,6 +28,11 @@ function lastMatchCount(output: string, re: RegExp): number {
   return Number.parseInt(matches[matches.length - 1][1], 10);
 }
 
+/** The next failure's own header, or the point where captured output was dropped. */
+function endsFailureBlock(line: string): boolean {
+  return /^\s*\d+\)\s+/.test(line) || isDroppedOutputLine(line);
+}
+
 function extractMochaFailures(output: string): TestFailure[] {
   const failingIdx = output.search(/^\s*\d+\s+failing\b/m);
   if (failingIdx === -1) return [];
@@ -38,15 +44,15 @@ function extractMochaFailures(output: string): TestFailure[] {
     if (!header) continue;
     const testName = header[2].replace(/:\s*$/, "").trim();
 
-    let file = "unknown";
+    let file = UNKNOWN_TEST_FILE;
     let error = "";
     const stackTrace: string[] = [];
     for (let j = i + 1; j < lines.length; j++) {
       const line = lines[j];
-      if (/^\s*\d+\)\s+/.test(line)) break; // next failure block
+      if (endsFailureBlock(line)) break;
       const at = line.match(/at\s+.*\(([^)]+):(\d+):(\d+)\)/);
       if (at) {
-        if (file === "unknown") file = at[1];
+        if (file === UNKNOWN_TEST_FILE) file = at[1];
         if (stackTrace.length < MAX_STACK_LINES) stackTrace.push(`${at[1]}:${at[2]}`);
         continue;
       }

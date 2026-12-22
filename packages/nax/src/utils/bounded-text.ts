@@ -23,6 +23,21 @@ export const OUTPUT_HEAD_CHARS = 262_144;
 /** Characters kept from the end of captured output — the rolling window. */
 export const OUTPUT_TAIL_CHARS = 786_432;
 
+const DROPPED_OUTPUT_LINE = /^\[nax\] \d+ characters of output dropped$/;
+
+/** The line a capture puts where its middle was dropped. */
+function droppedOutputLine(dropped: number): string {
+  return `[nax] ${dropped} characters of output dropped`;
+}
+
+/**
+ * Whether `line` is that marker. A parser that carries state from line to line must reset it here:
+ * what the state was read from and what follows are not adjacent in the real output.
+ */
+export function isDroppedOutputLine(line: string): boolean {
+  return DROPPED_OUTPUT_LINE.test(line);
+}
+
 /** The window a capture keeps: `headChars` from the start, `tailChars` from the end. */
 export interface BoundedTextLimits {
   headChars: number;
@@ -140,7 +155,7 @@ export function createBoundedText(
     text(): string {
       const { headPart, tailPart, dropped, truncated } = parts();
       if (!truncated) return headPart + tailPart;
-      return `${headPart}\n[nax] ${dropped} characters of output dropped\n${tailPart}`;
+      return `${headPart}\n${droppedOutputLine(dropped)}\n${tailPart}`;
     },
     droppedChars(): number {
       return parts().dropped;

@@ -10,6 +10,7 @@ import type { Finding } from "@/findings/types";
 import type { UserStory } from "@/prd";
 import { isBlockingSeverity } from "@/review";
 import type { ReviewCheckResult } from "@/review/types";
+import { UNKNOWN_TEST_FILE } from "@/test-runners";
 import type { BaselineDisposition } from "@/verification";
 import { buildIsolationSection, buildNaxArtifactsSection, buildScratchpadSection, wrapAffordance } from "../sections";
 
@@ -557,7 +558,9 @@ export function failingTestRectification(
     // The template as a per-file template — undefined when there is none, or
     // when it carries no placeholder and so cannot take a file argument.
     const scopedTemplate = template?.includes(TEST_FILES_PLACEHOLDER) ? template : undefined;
-    const failingFiles = Array.from(new Set(findings.map((f) => f.file).filter((f): f is string => !!f)));
+    const failingFiles = Array.from(
+      new Set(findings.map((f) => f.file).filter((f): f is string => !!f && f !== UNKNOWN_TEST_FILE)),
+    );
     if (failingFiles.length > 0) {
       const perFileLines =
         template !== undefined && scopedTemplate === undefined
