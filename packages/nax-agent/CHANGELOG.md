@@ -4,6 +4,15 @@ All notable changes to `@nathapp/nax-agent` are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While the version is `0.x`, a minor
 release may change the public API.
 
+## [0.96.17] - 2026-12-22
+
+### Fixed
+
+- A turn cancelled while `ask_human` waits for an answer ends at once. The question spends no
+  budget and is not recorded (#3209).
+- A memory pull applies nothing while an outbox entry cannot be read, and the sync fails naming the
+  file. Marking an unreadable entry reports the error instead of skipping it (#3209).
+
 ## [0.96.16] - 2026-12-22
 
 ### Changed
