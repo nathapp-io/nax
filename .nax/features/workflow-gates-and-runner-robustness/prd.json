@@ -3,7 +3,7 @@
   "feature": "workflow-gates-and-runner-robustness",
   "branchName": "feat/workflow-gates-and-runner-robustness",
   "createdAt": "2026-12-22T02:47:46.191Z",
-  "updatedAt": "2026-12-22T04:14:11.239Z",
+  "updatedAt": "2026-12-22T04:28:23.560Z",
   "userStories": [
     {
       "id": "US-001",
@@ -430,14 +430,17 @@
         "hardening"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Three existing modules reuse carried-record's canonical codec pattern and add a sentinel/optional flag to two established readiness calls; standard unit and integration TDD can protect legacy parsing and ownership/head behavior without a new architecture."
+        "reasoning": "Three existing modules reuse carried-record's canonical codec pattern and add a sentinel/optional flag to two established readiness calls; standard unit and integration TDD can protect legacy parsing and ownership/head behavior without a new architecture.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/nax/src/bot/coverage-record.ts",
@@ -502,7 +505,8 @@
         },
         "costUsd": 0.00008332800000000001,
         "decidedAt": "2026-12-22T02:56:07.570Z"
-      }
+      },
+      "storyGitRef": "af473092fa2d15f73686b260913b933c10586bfc"
     },
     {
       "id": "US-006",
