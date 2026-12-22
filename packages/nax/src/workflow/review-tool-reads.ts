@@ -123,15 +123,24 @@ interface WordScan {
   quoted: boolean;
   /** The quote the scanner stands inside, or `""` between them. */
   quote: "" | '"' | "'";
+  /**
+   * Whether a bare redirect was just emitted and its target has not been taken yet: the next
+   * word is that target, so its digits are a file name and not the following operator's file
+   * descriptor (`2>2>/dev/null` is stderr to `2`, then stdout to `/dev/null`).
+   */
+  targetPending: boolean;
 }
 
 function newScan(): WordScan {
-  return { out: [], word: "", started: false, quoted: false, quote: "" };
+  return { out: [], word: "", started: false, quoted: false, quote: "", targetPending: false };
 }
 
-/** Push the word in progress, if any, and start a new one. */
+/** Push the word in progress, if any, and start a new one. An emitted word is never left pending. */
 function flushWord(scan: WordScan): void {
-  if (scan.started) scan.out.push(scan.word);
+  if (scan.started) {
+    scan.out.push(scan.word);
+    scan.targetPending = false;
+  }
   scan.word = "";
   scan.started = false;
   scan.quoted = false;
@@ -144,9 +153,13 @@ function redirectRun(segment: string, index: number): string {
   return segment.slice(index, end);
 }
 
-/** Emit a redirect operator as a word of its own, closing the word in front of it. */
+/**
+ * Emit a redirect operator as a word of its own, closing the word in front of it. A bare
+ * operator (`2>`, `>`, `&>`) hands the next word the role of its target.
+ */
 function pushRedirect(scan: WordScan, operator: string): void {
   scan.out.push(operator);
+  scan.targetPending = isBareRedirect(operator);
   scan.word = "";
   scan.started = false;
   scan.quoted = false;
@@ -159,16 +172,42 @@ function quotedStep(ch: string, scan: WordScan): number {
   return 1;
 }
 
+/** The characters a backslash escapes inside double quotes; before anything else it stays literal. */
+const DOUBLE_QUOTE_ESCAPES = ['"', "\\", "$", "`"] as const;
+
+/**
+ * Take the backslash standing at `index` and the character it escapes, or `undefined` when there
+ * is no backslash there. Outside single quotes a backslash makes the next character literal — so
+ * `src/b\".ts` is one word with a `"` in it and no string opened, and the redirect after it is
+ * still an operator. Inside double quotes it escapes only `"`, `\`, `$` and a backtick; before
+ * any other character it is itself the literal text. A trailing backslash is one character of the
+ * word, and nothing is opened.
+ */
+function escapedStep(segment: string, index: number, scan: WordScan): number | undefined {
+  if (segment.charAt(index) !== "\\") return undefined;
+  const next = segment.charAt(index + 1);
+  const escapes = next !== "" && (scan.quote !== '"' || DOUBLE_QUOTE_ESCAPES.some((char) => char === next));
+  scan.word += escapes ? next : "\\";
+  scan.started = true;
+  scan.quoted = true;
+  return escapes ? 2 : 1;
+}
+
 /**
  * Consume one unit of `segment` at `index`, returning how many characters it
- * took. A unit is a character, or a whole unquoted redirect operator — which is
- * why `src/a.ts>/dev/null` is three words and not one. The digits in front of a
- * `>` are its file descriptor only when they are the whole unquoted word (`2>`),
- * so `foo2>x` is the word `foo2` and the operator `>`.
+ * took. A unit is a character, a backslash escape, or a whole unquoted redirect
+ * operator — which is why `src/a.ts>/dev/null` is three words and not one. The
+ * digits in front of a `>` are its file descriptor only when they are the whole
+ * unquoted word (`2>`) and nothing has claimed them as a target already, so
+ * `foo2>x` is the word `foo2` and the operator `>`, and `2>2>` is stderr to the
+ * file `2` followed by a stdout redirect.
  */
 function scanStep(segment: string, index: number, scan: WordScan): number {
   const ch = segment.charAt(index);
-  if (scan.quote !== "") return quotedStep(ch, scan);
+  if (scan.quote === "'") return quotedStep(ch, scan);
+  const escaped = escapedStep(segment, index, scan);
+  if (escaped !== undefined) return escaped;
+  if (scan.quote === '"') return quotedStep(ch, scan);
   if (ch === '"' || ch === "'") {
     scan.quote = ch;
     scan.started = true;
@@ -183,7 +222,7 @@ function scanStep(segment: string, index: number, scan: WordScan): number {
   }
   if (ch === ">") {
     const run = redirectRun(segment, index);
-    const fd = scan.quoted || !/^\d+$/.test(scan.word) ? "" : scan.word;
+    const fd = scan.targetPending || scan.quoted || !/^\d+$/.test(scan.word) ? "" : scan.word;
     if (fd === "") flushWord(scan);
     pushRedirect(scan, `${fd}${run}`);
     return run.length;

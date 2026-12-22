@@ -256,6 +256,57 @@ describe("toolReadPaths — Bash diff flags and redirects (US-004)", () => {
     const literal = call("Bash", { command: "git diff -- 'src/a.ts 2>/dev/null'" });
     expect(toolReadPaths([literal], "/repo")).toEqual(["src/a.ts 2>/dev/null"]);
   });
+
+  test.each([
+    "git diff -- src/a.ts 2>2>/dev/null",
+    "git diff -- src/a.ts 2>2>>/dev/null",
+    "git diff -- src/a.ts >2>/dev/null",
+  ])("a redirect target the scanner has not consumed yet is not the next redirect's fd: %s (B2)", (command) => {
+    // `2>2>/dev/null` writes stderr to the file named `2` and THEN sends stdout to
+    // /dev/null, so the diff never reaches the model. Reading the `2` as the second
+    // operator's file descriptor turned it into a stderr-only redirect and credited
+    // the pathspec anyway.
+    expect(toolReadPaths([call("Bash", { command })], "/repo")).toEqual([]);
+  });
+
+  test("a digits-only target of a stderr redirect is that target, not a path (B2)", () => {
+    // The fail-closed direction pinned as well: `2>2` is stderr to the file `2` and
+    // nothing else, so the diff still reached the model and the pathspec is credited.
+    const bash = call("Bash", { command: "git diff -- src/a.ts 2>2" });
+    expect(toolReadPaths([bash], "/repo")).toEqual(["src/a.ts"]);
+  });
+
+  test.each(['git diff -- src/a.ts src/b\\".ts > /dev/null', 'git diff -- src/a.ts src/b\\".ts>/dev/null'])(
+    "a backslash-escaped quote opens no quote, so the stdout redirect still discards: %s (B4)",
+    (command) => {
+      // Shell reads `src/b\".ts` as the single word `src/b".ts`; the `"` is text, not a
+      // string opener. Treating it as one swallowed the `> /dev/null` into an
+      // unterminated quote and credited a diff whose output went to /dev/null.
+      expect(toolReadPaths([call("Bash", { command })], "/repo")).toEqual([]);
+    },
+  );
+
+  test("a backslash inside double quotes escapes the closing quote rather than ending the string (B4)", () => {
+    // `"src/a\".ts"` is one quoted word `src/a".ts`; the redirect after it still
+    // discards, and the quoted word is not read as two.
+    const discarded = call("Bash", { command: 'git diff -- "src/a\\".ts" > /dev/null' });
+    expect(toolReadPaths([discarded], "/repo")).toEqual([]);
+    const kept = call("Bash", { command: 'git diff -- "src/a\\".ts"' });
+    expect(toolReadPaths([kept], "/repo")).toEqual(['src/a".ts']);
+  });
+
+  test("a backslash before an ordinary character inside double quotes stays literal (B4)", () => {
+    // Inside double quotes a backslash escapes only `"`, `\`, `$` and a backtick;
+    // before any other character it is itself the text, so the word keeps it.
+    const kept = call("Bash", { command: 'git diff -- "src/a\\.ts"' });
+    expect(toolReadPaths([kept], "/repo")).toEqual(["src/a\\.ts"]);
+  });
+
+  test("a trailing backslash is one literal character and opens nothing (B4)", () => {
+    // Nothing follows to escape, so it cannot become the start of a quoted span.
+    const bash = call("Bash", { command: "git diff -- src/a.ts\\" });
+    expect(toolReadPaths([bash], "/repo")).toEqual(["src/a.ts\\"]);
+  });
 });
 
 describe("toolReadPaths — dedupe and result size", () => {
