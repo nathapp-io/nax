@@ -25,6 +25,7 @@ import {
   withPinnedDirectory,
 } from "#src/internal/pinned-directory";
 import { realOrRaw } from "#src/internal/realpath";
+import { getAgentRuntime } from "#src/runtime/index";
 import { EMPTY_OWNED_PATHS_POLICY } from "./owned-paths.ts";
 import { resolveWithin } from "./policy.ts";
 import { readFileSlice } from "./read-file.ts";
@@ -312,7 +313,8 @@ export const scratchpadListTool: CodingTool = {
     // should see a clean empty listing, not an ENOENT to recover from.
     if (!existsSync(scratchpad)) return { content: "(no entries)" };
 
-    const entries = scratchpadEntries(scratchpad);
+    const scanned = getAgentRuntime().globSync("**/*", { cwd: scratchpad, absolute: false });
+    const entries = [...new Set([...scanned, ...scratchpadEntries(scratchpad)])];
     // Every entry is re-checked through resolveWithin before it is emitted.
     // Symlinked directories are listed but never traversed; symlinked files
     // resolve against the scratchpad root and are skipped when they escape it.
