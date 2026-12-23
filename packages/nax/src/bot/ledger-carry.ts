@@ -1,7 +1,7 @@
 /** Carry only an append-only main-checkout advisor ledger into the PR checkout. */
 import { copyFile, lstat, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import { ledgerPath } from "@/advisor";
 import { featureDir, PROJECT_FEATURES_DIR } from "@/config";
@@ -58,8 +58,16 @@ function indexGit(args: string[], cwd: string, indexFile: string): ReturnType<ty
   return gitWithTimeout(args, cwd, undefined, undefined, argv, { GIT_INDEX_FILE: indexFile });
 }
 
+/** The `node:path` calls the ledger-path walk makes; a test swaps in `path.win32` to cover Windows. */
+export interface LedgerPathApi {
+  relative(from: string, to: string): string;
+  join(...parts: string[]): string;
+  readonly sep: string;
+}
+
 export const _ledgerCarryDeps = {
   runGit: botGit,
+  pathApi: { relative, join, sep } as LedgerPathApi,
   runIndexGit: indexGit,
   makeTempDir: (prefix: string): Promise<string> => mkdtemp(prefix),
   removeDir: (path: string): Promise<void> => rm(path, { recursive: true, force: true }),
@@ -146,9 +154,10 @@ async function restore(env: BotFixEnv, path: string, previous: string | null): P
 const LEDGER_LINK_WARNING = "Advisor ledger path goes through a symbolic link; not carried";
 
 /** Each prefix of `path` below `worktree`, root first, the file itself included. */
-function pathPartsBelow(worktree: string, path: string): string[] {
-  const parts = relative(worktree, path).split("/");
-  return parts.map((_, index) => join(worktree, ...parts.slice(0, index + 1)));
+export function pathPartsBelow(worktree: string, path: string): string[] {
+  const { relative: relativeOf, join: joinOf, sep: separator } = _ledgerCarryDeps.pathApi;
+  const parts = relativeOf(worktree, path).split(separator);
+  return parts.map((_, index) => joinOf(worktree, ...parts.slice(0, index + 1)));
 }
 
 /**
