@@ -1,9 +1,13 @@
 {
-  "updatedAt": "2026-11-08T09:18:23.147Z",
+  "updatedAt": "2026-12-23T15:37:42.830Z",
   "byFile": {
     "src/interaction/plugins/telegram.ts": 602,
-    "src/prompts/builders/rectifier-builder.ts": 751,
+    "src/prompts/builders/rectifier-builder.ts": 746,
     "src/session/manager.ts": 650,
+    "src/tui/chat/AskCard.tsx": 717,
+    "src/tui/chat/ChatApp.tsx": 1711,
+    "src/tui/chat/ChatInput.tsx": 841,
+    "test/ui/chat/ask-card.test.tsx": 1110,
     "test/unit/cli/plan.test.ts": 809,
     "test/unit/context/engine/providers/static-rules.test.ts": 837,
     "test/unit/execution/escalation/tier-escalation.test.ts": 966,

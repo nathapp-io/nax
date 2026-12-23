@@ -40,8 +40,8 @@ interface Scope {
 }
 
 const SCOPES: Scope[] = [
-  { scanDir: "src", pattern: "**/*.ts", limit: SRC_LIMIT },
-  { scanDir: "test", pattern: "**/*.test.ts", limit: TEST_LIMIT },
+  { scanDir: "src", pattern: "**/*.{ts,tsx}", limit: SRC_LIMIT },
+  { scanDir: "test", pattern: "**/*.test.{ts,tsx}", limit: TEST_LIMIT },
 ];
 
 interface Baseline {

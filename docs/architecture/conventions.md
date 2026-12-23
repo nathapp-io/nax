@@ -111,7 +111,7 @@ packages/nax-agent-acp/src/  # @nathapp/nax-agent-acp: ACP client (nax) and nax-
   | File type | Soft limit | Hard limit | When to split |
   |:----------|:-----------|:-----------|:--------------|
   | Source files (`src/`) | 400 lines | **600 lines** | Logic/control flow too complex for one file |
-  | Test files (`test/**/*.test.ts`) | 650 lines | **800 lines** | >3 unrelated concerns in one file |
+  | Test files (`test/**/*.test.{ts,tsx}`) | 650 lines | **800 lines** | >3 unrelated concerns in one file |
   | Type-only files (interfaces, no logic) | 500 lines | **600 lines** | Only if mixing types with logic |
   | Docs / generated reports | — | **No limit** | N/A |
 
