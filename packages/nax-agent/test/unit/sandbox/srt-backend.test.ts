@@ -201,6 +201,43 @@ describe("srt backend failed initialization retries", () => {
     expect(started.calls()).toBe(2);
   });
 
+  test("a wrap during failed-start reset shares the original rejection", async () => {
+    let finishReset: (() => void) | undefined;
+    let signalResetStarted: (() => void) | undefined;
+    const resetStarted = new Promise<void>((resolve) => {
+      signalResetStarted = resolve;
+    });
+    let attempts = 0;
+    const started = installInitializer(
+      async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error("start failed");
+      },
+      () =>
+        new Promise<void>((resolve) => {
+          finishReset = resolve;
+          signalResetStarted?.();
+        }),
+    );
+    const backend = createSrtBackend({});
+    const first = backend.wrap(request("a")).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    await resetStarted;
+    const duringReset = backend.wrap(request("b")).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(started.calls()).toBe(1);
+    finishReset?.();
+    const [firstError, secondError] = await Promise.all([first, duringReset]);
+    if (!(firstError instanceof Error)) throw new Error("failed start did not return an Error");
+    expect(secondError).toBe(firstError);
+    expect(firstError.message).toBe("start failed");
+    expect(started.calls()).toBe(1);
+  });
+
   test("ignores reset failure and retries start", async () => {
     let attempts = 0;
     installInitializer(
