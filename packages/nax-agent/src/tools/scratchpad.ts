@@ -50,7 +50,20 @@ function redirectedScratchpad(): NaxError {
   });
 }
 
-function assertCanonicalScratchpad(root: string): void {
+/**
+ * The scratchpad must be the canonical folder the tools were confined to.
+ *
+ * The comparison catches a link anywhere on the path: `realOrRaw` resolves
+ * both sides, so a `.nax/scratchpad` that is a link to somewhere else (or a
+ * `.nax` that is) no longer equals the root's own spelling of it. The `lstat`
+ * then refuses a symbolic link at the final component in its own right, so a
+ * swap that resolved back to the same place is refused rather than trusted. A
+ * missing scratchpad is fine: the write tools create it.
+ *
+ * Exported for the spill writer (US-004), which writes into the same folder
+ * and must apply the same check before creating anything.
+ */
+export function assertCanonicalScratchpad(root: string): void {
   const expected = join(realOrRaw(root), SCRATCHPAD_DIR);
   const actual = realOrRaw(expected);
   if (actual !== expected) throw redirectedScratchpad();

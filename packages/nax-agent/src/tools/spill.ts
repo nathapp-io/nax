@@ -25,12 +25,15 @@
  * asynchronous Node filesystem APIs.
  */
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, open } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { errorMessage } from "#src/infra/errors";
 import { getSafeLogger } from "#src/infra/index";
+import { NaxError } from "#src/infra/nax-error";
+import { realOrRaw } from "#src/internal/realpath";
 import { WEB_CONTENT_CLOSE_LINE } from "#src/web/content";
-import { SCRATCHPAD_DIR } from "./scratchpad.ts";
+import { assertCanonicalScratchpad, SCRATCHPAD_DIR } from "./scratchpad.ts";
 import {
   capModelLine,
   cutToByteCap,
@@ -47,12 +50,29 @@ import {
 /** Directory under the scratchpad that holds spilled tool output. */
 export const SPILL_DIR = "spill";
 
+/**
+ * How the spill file is opened: create or truncate it, never follow a link at
+ * the file name (`O_NOFOLLOW`), and never wait on a FIFO with no reader
+ * (`O_NONBLOCK`). The last two are absent on Windows, where they are 0.
+ */
+const SPILL_WRITE_FLAGS: number =
+  constants.O_WRONLY |
+  constants.O_CREAT |
+  constants.O_TRUNC |
+  (constants.O_NOFOLLOW ?? 0) |
+  (constants.O_NONBLOCK ?? 0);
+
 /** Injectable filesystem seam (see docs/architecture/conventions.md §2). */
 export const _spillDeps = {
   mkdir: (path: string): Promise<string | undefined> => mkdir(path, { recursive: true }),
   writeFile: async (path: string, data: string): Promise<number> => {
-    await writeFile(path, data, "utf8");
-    return Buffer.byteLength(data);
+    const handle = await open(path, SPILL_WRITE_FLAGS);
+    try {
+      await handle.writeFile(data, "utf8");
+    } finally {
+      await handle.close();
+    }
+    return Buffer.byteLength(data, "utf8");
   },
 };
 
@@ -97,18 +117,58 @@ function spillBody(body: string): string {
 }
 
 /**
+ * The canonical real path of the spill folder under `root`.
+ *
+ * Both sides of the check are spelled from the root's own resolved path, so a
+ * root handed in through a link (or a temp directory whose `/var` is a link to
+ * `/private/var`) compares equal to itself.
+ */
+function canonicalSpillDir(root: string): string {
+  return join(realOrRaw(root), SCRATCHPAD_DIR, SPILL_DIR);
+}
+
+/**
+ * After the mkdir: the spill folder must be the one under the root's own
+ * scratchpad, not somewhere a link redirected the creation to.
+ *
+ * `assertCanonicalScratchpad` has already refused a link at (or above) the
+ * scratchpad; this closes the same door on the `spill` component, which only
+ * exists once the mkdir has run.
+ */
+function assertSpillFolder(root: string): void {
+  const spillDir = join(root, SCRATCHPAD_DIR, SPILL_DIR);
+  if (realOrRaw(spillDir) !== canonicalSpillDir(root)) {
+    throw new NaxError("Spill writer refused a redirected spill folder", "SCRATCHPAD_REDIRECTED", {
+      stage: "spill-write",
+      spillDir,
+    });
+  }
+}
+
+/**
  * Write the untruncated body under the scratchpad and return its path relative
  * to the scratchpad, or `undefined` when the write failed.
  *
  * Failure is fail-open by contract: the caller still delivers the truncated
  * result. What it must not do is name a file that is not there, which is why
  * this returns the path rather than a boolean.
+ *
+ * Nothing is created before the scratchpad is proved to be the canonical one,
+ * and nothing is written before the spill folder is proved to be the root's
+ * own — a link on either path would otherwise put the body outside the root the
+ * tools are confined to (US-004). The write itself opens the file with
+ * `O_NOFOLLOW` and `O_NONBLOCK` (see `SPILL_WRITE_FLAGS`), so a link or a FIFO
+ * at the file name fails rather than being followed or waited on. Every one of
+ * those refusals takes the same fail-open branch as any other failed spill: one
+ * warning, `undefined`, and no path in the marker.
  */
 export async function writeSpill(req: SpillRequest): Promise<string | undefined> {
   const relative = spillRelativePath(req.toolName, req.callId);
   const target = join(req.root, SCRATCHPAD_DIR, relative);
   try {
+    assertCanonicalScratchpad(req.root);
     await _spillDeps.mkdir(dirname(target));
+    assertSpillFolder(req.root);
     await _spillDeps.writeFile(target, spillBody(req.body));
     return relative;
   } catch (err) {
