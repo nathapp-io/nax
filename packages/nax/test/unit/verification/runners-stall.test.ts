@@ -119,7 +119,7 @@ const originalSleep = _regressionRunnerDeps.sleep;
 beforeEach(() => {
   // Neither runner may wait out a real detector lane here: kill is stubbed and
   // regression's agent-cleanup sleep is replaced.
-  _executorDeps.killProcessGroup = () => true;
+  _executorDeps.killProcessGroup = () => false;
   _regressionRunnerDeps.sleep = async () => {};
 });
 

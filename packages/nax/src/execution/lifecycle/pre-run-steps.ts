@@ -62,6 +62,7 @@ export async function runPreRunSteps(opts: RunPreRunStepsOptions): Promise<void>
     const startedAt = _preRunDeps.now();
     const result = await _preRunDeps.executeWithTimeout(step.command, step.timeoutSeconds, undefined, {
       cwd: opts.workdir,
+      keepBackgroundProcesses: true,
     });
     const durationMs = _preRunDeps.now() - startedAt;
 

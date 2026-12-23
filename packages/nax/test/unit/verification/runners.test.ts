@@ -9,9 +9,17 @@
 
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { join } from "node:path";
-import { makeSpawn, withTempDir } from "@test/helpers";
+import { makeSpawn, withEmptyGroupProbe, withTempDir } from "@test/helpers";
 import type { VerificationGateOptions } from "@/verification";
 import { _executorDeps, _regressionRunnerDeps, regression, scoped, verifyAssets } from "@/verification";
+
+const realGroupKill = _executorDeps.killProcessGroup;
+beforeEach(() => {
+  _executorDeps.killProcessGroup = withEmptyGroupProbe(realGroupKill);
+});
+afterEach(() => {
+  _executorDeps.killProcessGroup = realGroupKill;
+});
 
 describe("verifyAssets", () => {
   test("succeeds with no expectedFiles argument", async () => {
