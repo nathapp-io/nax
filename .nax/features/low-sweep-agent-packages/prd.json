@@ -3,7 +3,7 @@
   "feature": "low-sweep-agent-packages",
   "branchName": "feat/low-sweep-agent-packages",
   "createdAt": "2026-12-23T03:56:57.831Z",
-  "updatedAt": "2026-12-23T04:39:35.726Z",
+  "updatedAt": "2026-12-23T04:52:28.212Z",
   "userStories": [
     {
       "id": "US-001",
@@ -297,14 +297,20 @@
       "dependencies": [
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 10 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 10 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "balanced",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "packages/nax-agent/src/tools/spill.ts",
@@ -362,7 +368,8 @@
         },
         "costUsd": 0.000021966000000000003,
         "decidedAt": "2026-12-23T04:05:41.202Z"
-      }
+      },
+      "storyGitRef": "1b1a579bdd0499e92377ff8d16fbf34c0f5b0c84"
     },
     {
       "id": "US-005",
