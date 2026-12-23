@@ -242,3 +242,71 @@ describe("GitCommit named folders leave out nax-owned files (US-005)", () => {
     expect(names).not.toContain("pkg/.nax/scratchpad/late.md");
   });
 });
+
+describe("GitCommit named folders keep nested repositories intact", () => {
+  /** A repository at `pkg/sub` with one commit and its own identity. */
+  function nestedRepo(root: string): string {
+    const sub = join(root, "pkg", "sub");
+    mkdirSync(sub, { recursive: true });
+    git(sub, "init", "-q");
+    git(sub, "config", "user.email", "test@nax.local");
+    git(sub, "config", "user.name", "Nax Test");
+    writeFileSync(join(sub, "f.txt"), "one\n");
+    git(sub, "add", "f.txt");
+    git(sub, "commit", "-qm", "first");
+    return sub;
+  }
+  const head = (repo: string) => git(repo, "rev-parse", "HEAD").stdout.trim();
+  const gitlink = (root: string) => git(root, "ls-tree", "HEAD", "pkg/sub").stdout.trim();
+
+  async function repoWithSubmodule(): Promise<{ root: string; sub: string }> {
+    const root = await repoWithSource();
+    const sub = nestedRepo(root);
+    git(root, "add", "pkg");
+    git(root, "commit", "-qm", "baseline");
+    expect(gitlink(root)).toBe(`160000 commit ${head(sub)}\tpkg/sub`);
+    return { root, sub };
+  }
+
+  test.each([["pkg"], ["pkg/sub"]])("B8: a moved submodule is recorded at its new commit (paths: %s)", async (path) => {
+    const { root, sub } = await repoWithSubmodule();
+    const before = head(sub);
+    writeFileSync(join(sub, "f.txt"), "two\n");
+    git(sub, "commit", "-qam", "second");
+    expect(head(sub)).not.toBe(before);
+
+    const result = await commit(root, [path]);
+
+    expect(result.isError).toBeUndefined();
+    expect(gitlink(root)).toBe(`160000 commit ${head(sub)}\tpkg/sub`);
+  });
+
+  test("#2210: a filter command configured in a submodule never runs", async () => {
+    const { root, sub } = await repoWithSubmodule();
+    const marker = join(root, "filter-ran");
+    git(sub, "config", "filter.probe.clean", `touch '${marker}'; cat`);
+    writeFileSync(join(sub, ".gitattributes"), "f.txt filter=probe\n");
+    // Same size as the committed "one": git runs the filter only when size alone cannot tell.
+    writeFileSync(join(sub, "f.txt"), "two\n");
+    writeFileSync(join(root, "pkg", "a.ts"), "export const a = 2;\n");
+
+    const result = await commit(root, ["pkg"]);
+
+    expect(result.isError).toBeUndefined();
+    expect(git(root, "show", "HEAD:pkg/a.ts").stdout).toBe("export const a = 2;\n");
+    expect(existsSync(marker)).toBe(false);
+    // Control: an unguarded dry run does reach the filter, so the absence above is the guard's doing.
+    git(root, "add", "--dry-run", "--", "pkg");
+    expect(existsSync(marker)).toBe(true);
+  });
+
+  test("a new nested repository is recorded as a gitlink", async () => {
+    const root = await repoWithSource();
+    const sub = nestedRepo(root);
+
+    const result = await commit(root, ["pkg"]);
+
+    expect(result.isError).toBeUndefined();
+    expect(gitlink(root)).toBe(`160000 commit ${head(sub)}\tpkg/sub`);
+  });
+});

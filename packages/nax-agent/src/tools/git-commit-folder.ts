@@ -1,7 +1,7 @@
 import { lstatSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type GitRunner, gitlinkSafeAdd } from "#src/internal/git-add";
+import { type GitRunner, gitlinkSafeAdd, parseGitlinks } from "#src/internal/git-add";
 
 export type FolderStagePaths =
   | {
@@ -9,6 +9,8 @@ export type FolderStagePaths =
       readonly pathspecs: string[];
       readonly deletions: string[];
       readonly skipped: string[];
+      /** Submodule entries already in the index under the kept paths. */
+      readonly gitlinks: string[];
     }
   | { readonly ok: false; readonly error: string };
 
@@ -27,19 +29,31 @@ function isDirectoryOnDisk(root: string, path: string): boolean {
 }
 
 /**
+ * True when a changed path is a nested repository: a submodule already in the
+ * index, or a new one, which `ls-files --others` lists with a trailing slash.
+ * Git stages either as one gitlink and never recurses into it, so it is not
+ * the replaced file `isDirectoryOnDisk` looks for.
+ */
+function isNestedRepository(path: string, gitlinks: ReadonlySet<string>): boolean {
+  return gitlinks.has(path) || path.endsWith("/");
+}
+
+/**
  * Split the changed listing into the literal pathspecs to stage, the index
  * deletions to record, and the nax-owned paths to leave out.
  *
- * A path that is a directory on disk is a tracked file the worktree replaced
- * with a folder. It carries no pathspec of its own: git would recurse through
- * it, so an owned descendant would enter the commit without ever being
- * classified. Its deletion is recorded as an index removal instead, and the
- * listing's own entries for the folder's real contents carry the additions.
+ * Apart from a nested repository, a path that is a directory on disk is a
+ * tracked file the worktree replaced with a folder. It carries no pathspec of
+ * its own: git would recurse through it, so an owned descendant would enter the
+ * commit without ever being classified. Its deletion is recorded as an index
+ * removal instead, and the listing's own entries for the folder's real contents
+ * carry the additions.
  */
 function classifyChangedPaths(
   root: string,
   changedPaths: readonly string[],
   ownedPaths: ReadonlySet<string>,
+  gitlinks: ReadonlySet<string>,
 ): { pathspecs: string[]; deletions: string[]; skipped: string[] } {
   const pathspecs: string[] = [];
   const deletions: string[] = [];
@@ -49,7 +63,7 @@ function classifyChangedPaths(
       skipped.push(path);
       continue;
     }
-    if (isDirectoryOnDisk(root, path)) {
+    if (!isNestedRepository(path, gitlinks) && isDirectoryOnDisk(root, path)) {
       deletions.push(path);
       continue;
     }
@@ -86,6 +100,10 @@ async function folderStagePaths(
     };
   }
 
+  const indexed = await git(["ls-files", "--stage", "-z", "--", ...keptPaths], root, timeoutMs);
+  if (indexed.timedOut || indexed.exitCode !== 0) return { ok: false, error: failure("git ls-files index", indexed) };
+  const gitlinks = parseGitlinks(indexed.stdout);
+
   const folder = mkdtempSync(join(tmpdir(), "nax-commit-owned-"));
   const excludeFile = join(folder, "exclude");
   try {
@@ -101,7 +119,12 @@ async function folderStagePaths(
         error: `git ls-files nax-owned paths failed${owned.timedOut ? " (timed out)" : ` (exit ${owned.exitCode})`}`,
       };
     }
-    return { ok: true, ...classifyChangedPaths(root, nulPaths(changed.stdout), new Set(nulPaths(owned.stdout))) };
+    const ownedPaths = new Set(nulPaths(owned.stdout));
+    return {
+      ok: true,
+      ...classifyChangedPaths(root, nulPaths(changed.stdout), ownedPaths, new Set(gitlinks)),
+      gitlinks,
+    };
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
@@ -116,15 +139,26 @@ export type StageFolderResult =
  * did: an unmatched pathspec is an error even when other kept paths classify
  * into something stageable. A dry run answers that without staging anything,
  * so a path matching nothing is refused before the index is touched.
+ *
+ * The gitlinks are excluded for the reason `gitlinkSafeAdd` excludes them: even
+ * a dry run makes git run `status` inside each one, under that repository's own
+ * config, which can name a command to run (#2210).
  */
 async function checkKeptPathsMatch(
   git: GitRunner,
   root: string,
   keptPaths: readonly string[],
+  gitlinks: readonly string[],
   timeoutMs: number,
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
   const dryRun = await git(
-    ["add", "--dry-run", "--", ...keptPaths.map((path) => `:(literal)${path}`)],
+    [
+      "add",
+      "--dry-run",
+      "--",
+      ...keptPaths.map((path) => `:(literal)${path}`),
+      ...gitlinks.map((path) => `:(exclude,literal)${path}`),
+    ],
     root,
     timeoutMs,
   );
@@ -149,7 +183,7 @@ export async function stageCommitFolderPaths(
 ): Promise<StageFolderResult> {
   const paths = await folderStagePaths(git, root, keptPaths, ignorePatterns, timeoutMs);
   if (!paths.ok) return paths;
-  const checked = await checkKeptPathsMatch(git, root, keptPaths, timeoutMs);
+  const checked = await checkKeptPathsMatch(git, root, keptPaths, paths.gitlinks, timeoutMs);
   if (!checked.ok) return checked;
   if (paths.pathspecs.length > 0) {
     const staged = await gitlinkSafeAdd(git, root, { pathspecs: paths.pathspecs, timeoutMs });
