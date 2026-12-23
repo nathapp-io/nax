@@ -559,13 +559,19 @@ async function runCaptured(
   }
 }
 
-/** A child that writes far past the capture cap to both streams, then fails with a marker. */
+/**
+ * A child that writes far past the capture cap to both streams, then fails with a marker.
+ *
+ * Exit through `process.exitCode`, never `process.exit`: the output exceeds the pipe buffer,
+ * so the terminal marker can still be queued when an immediate exit ends the process and
+ * drops it (measured on CI's Linux runner).
+ */
 const OVERFLOW_SCRIPT = [
   'for (let i = 0; i < 8000; i++) process.stdout.write("stdout-" + String(i).padStart(5, "0") + "\\n");',
   'for (let i = 0; i < 8000; i++) process.stderr.write("stderr-" + String(i).padStart(5, "0") + "\\n");',
   'process.stdout.write("STDOUT-TERMINAL\\n");',
   'process.stderr.write("STDERR-TERMINAL\\n");',
-  "process.exit(3);",
+  "process.exitCode = 3;",
 ].join("\n");
 
 /**
@@ -592,7 +598,8 @@ const MULTIBYTE_SCRIPT = [
   `const euros = "\\u20ac".repeat(${EURO_COUNT});`,
   `process.stdout.write(euros + ${JSON.stringify(misalignedTail(MULTIBYTE_MARKERS.out))});`,
   `process.stderr.write(euros + ${JSON.stringify(misalignedTail(MULTIBYTE_MARKERS.err))});`,
-  "process.exit(3);",
+  // Same reason as OVERFLOW_SCRIPT: let the queued pipe writes flush before exiting.
+  "process.exitCode = 3;",
 ].join("\n");
 
 /** The `N pass`/`Ran N tests` block bun prints last, behind unrelated noise. */
@@ -698,7 +705,7 @@ describe("runCoverage quiet capture", () => {
 
   test("AC-5: honors the child's own status when EOF arrives within the deadline", async () => {
     const fixture = bunScript(
-      'process.stdout.write("partial stdout\\n"); process.stderr.write("partial stderr\\n"); process.exit(7);',
+      'process.stdout.write("partial stdout\\n"); process.stderr.write("partial stderr\\n"); process.exitCode = 7;',
     );
     try {
       const { status, printed } = await runCaptured(fixture);
