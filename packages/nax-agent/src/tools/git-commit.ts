@@ -174,7 +174,8 @@ export const gitCommitTool: CodingTool = {
       paths: {
         type: "array",
         items: { type: "string" },
-        description: "Files to stage, relative to the repository root",
+        description:
+          "Files or folders to stage, relative to the repository root. Each is a literal path, not a glob pattern.",
       },
     },
     required: ["message", "paths"],

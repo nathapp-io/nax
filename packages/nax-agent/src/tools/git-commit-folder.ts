@@ -1,6 +1,6 @@
 import { lstatSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type GitRunner, gitlinkSafeAdd, parseGitlinks } from "#src/internal/git-add";
 
 export type FolderStagePaths =
@@ -29,6 +29,21 @@ function isDirectoryOnDisk(root: string, path: string): boolean {
 }
 
 /**
+ * True when a folder above `path` is no longer a real directory: a file or a
+ * symlink took its name. Git still lists the old child, but it is gone from the
+ * worktree, and no pathspec can name it: `lstat` fails with ENOTDIR below a file,
+ * and git refuses a path beyond a symbolic link.
+ */
+function isBelowReplacedFolder(root: string, path: string): boolean {
+  const parent = dirname(path);
+  if (parent === "." || parent === path) return false;
+  // Topmost first: below a replaced folder, `lstat` would throw or follow the link.
+  if (isBelowReplacedFolder(root, parent)) return true;
+  const entry = lstatSync(join(root, parent), { throwIfNoEntry: false });
+  return entry !== undefined && !entry.isDirectory();
+}
+
+/**
  * True when a changed path is a nested repository: a submodule already in the
  * index, or a new one, which `ls-files --others` lists with a trailing slash.
  * Git stages either as one gitlink and never recurses into it, so it is not
@@ -47,7 +62,8 @@ function isNestedRepository(path: string, gitlinks: ReadonlySet<string>): boolea
  * its own: git would recurse through it, so an owned descendant would enter the
  * commit without ever being classified. Its deletion is recorded as an index
  * removal instead, and the listing's own entries for the folder's real contents
- * carry the additions.
+ * carry the additions. The reverse, a folder replaced by a file or a symlink,
+ * leaves its old children in the listing; they are index removals too.
  */
 function classifyChangedPaths(
   root: string,
@@ -58,12 +74,13 @@ function classifyChangedPaths(
   const pathspecs: string[] = [];
   const deletions: string[] = [];
   const skipped: string[] = [];
-  for (const path of changedPaths) {
+  // Git lists a conflicted path once per side; staged twice, a deleted one is unknown the second time.
+  for (const path of new Set(changedPaths)) {
     if (ownedPaths.has(path)) {
       skipped.push(path);
       continue;
     }
-    if (!isNestedRepository(path, gitlinks) && isDirectoryOnDisk(root, path)) {
+    if (isBelowReplacedFolder(root, path) || (!isNestedRepository(path, gitlinks) && isDirectoryOnDisk(root, path))) {
       deletions.push(path);
       continue;
     }
@@ -178,6 +195,32 @@ function failure(step: string, result: { stderr: string; exitCode: number; timed
   return `${step} failed: ${detail}`;
 }
 
+/**
+ * How many bytes of paths one git call may carry. The operating system limits a
+ * command line (1 MiB on macOS, environment included), and a folder's changed
+ * paths are named one by one, so a large folder would not fit in one call.
+ */
+const MAX_PATH_BYTES_PER_CALL = 100_000;
+
+/** Split `paths` into groups that each fit one command line, keeping their order. */
+function commandLineBatches(paths: readonly string[]): string[][] {
+  const batches: string[][] = [];
+  let current: string[] = [];
+  let bytes = 0;
+  for (const path of paths) {
+    const size = Buffer.byteLength(path) + 1;
+    if (current.length > 0 && bytes + size > MAX_PATH_BYTES_PER_CALL) {
+      batches.push(current);
+      current = [];
+      bytes = 0;
+    }
+    current.push(path);
+    bytes += size;
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
+}
+
 export async function stageCommitFolderPaths(
   git: GitRunner,
   root: string,
@@ -189,15 +232,15 @@ export async function stageCommitFolderPaths(
   if (!paths.ok) return paths;
   const checked = await checkKeptPathsMatch(git, root, keptPaths, paths.gitlinks, timeoutMs);
   if (!checked.ok) return checked;
-  if (paths.pathspecs.length > 0) {
-    const staged = await gitlinkSafeAdd(git, root, { pathspecs: paths.pathspecs, timeoutMs });
+  for (const pathspecs of commandLineBatches(paths.pathspecs)) {
+    const staged = await gitlinkSafeAdd(git, root, { pathspecs, timeoutMs });
     if (staged.exitCode !== 0 || staged.timedOut) return { ok: false, error: failure("git add", staged) };
   }
-  if (paths.deletions.length > 0) {
+  for (const deletions of commandLineBatches(paths.deletions)) {
     // `update-index` rather than `git rm`: it records the removal of the
     // tracked file the worktree replaced, without touching the directory that
     // now holds its name.
-    const removed = await git(["update-index", "--force-remove", "--", ...paths.deletions], root, timeoutMs);
+    const removed = await git(["update-index", "--force-remove", "--", ...deletions], root, timeoutMs);
     if (removed.exitCode !== 0 || removed.timedOut) {
       return { ok: false, error: failure("git update-index", removed) };
     }
