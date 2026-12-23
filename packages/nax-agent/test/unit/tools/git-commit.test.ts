@@ -368,8 +368,9 @@ describe("gitCommitTool — unresolved ignore status fails closed (Critical 1)",
         if (target === ".nax/scratchpad/notes.md") return makeSpawnResult({ exitCode: 0 });
         return makeSpawnResult({ exitCode: 128, stderr: "fatal: boom\n" });
       }
-      // The staged check before commit: a.ts is staged.
-      if (cmd.includes("--cached")) return makeSpawnResult({ exitCode: 1 });
+      // The staged check before commit: a.ts is staged. The owned-path
+      // `ls-files --cached` query is successful and has empty output.
+      if (cmd.includes("diff") && cmd.includes("--cached")) return makeSpawnResult({ exitCode: 1 });
       // git add / git commit for the one kept path (a.ts).
       return makeSpawnResult({ exitCode: 0 });
     }).spawn;

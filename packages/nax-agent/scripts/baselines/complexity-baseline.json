@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-08T10:26:26.958Z",
+  "updatedAt": "2026-12-23T05:02:27.953Z",
   "limit": 20,
   "byFile": {
     "src/coding-tools/coding-tool-support.ts": { "buildCodingToolSupport": 35 },
@@ -7,7 +7,6 @@
     "src/infra/spin-breaker/index.ts": { "observe": 25 },
     "src/native/session/tool-input-validation.ts": { "validateToolInput": 26 },
     "src/native/session/turn-tool-batch.ts": { "runToolBatch": 57 },
-    "src/tools/git-commit.ts": { "run": 22 },
     "src/tools/git.ts": { "buildGitArgv": 46 },
     "src/tools/policy-bash-raw.ts": { "screenRawBashCommand": 24 },
     "src/tools/policy.ts": { "verbBranch": 29, "argvBranch": 23 },
