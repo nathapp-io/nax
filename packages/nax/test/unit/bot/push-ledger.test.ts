@@ -104,6 +104,27 @@ describe("readPushLedger", () => {
     expect(readPushLedger(`${PUSHES}W10= -->\n${MARKER}`)).toEqual({ entries: [], unreadable: false });
   });
 
+  test("AC-1 rejects an entry whose base is an option-like value", () => {
+    const body = `${PUSHES}${payload([entry({ base: "--output=x" })])} -->\n${MARKER}`;
+    expect(readPushLedger(body)).toEqual({ entries: [], unreadable: true });
+  });
+
+  test("AC-2 rejects an entry whose base is a seven-digit short id", () => {
+    const body = `${PUSHES}${payload([entry({ base: "abcdef1" })])} -->\n${MARKER}`;
+    expect(readPushLedger(body)).toEqual({ entries: [], unreadable: true });
+  });
+
+  test("AC-3 accepts an entry whose base is a 64-digit lowercase object id", () => {
+    const valid = entry({ base: "a".repeat(64) });
+    const body = `${PUSHES}${payload([valid])} -->\n${MARKER}`;
+    expect(readPushLedger(body)).toEqual({ entries: [valid], unreadable: false });
+  });
+
+  test("AC-4 rejects an entry whose base is a 40-digit uppercase object id", () => {
+    const body = `${PUSHES}${payload([entry({ base: "A".repeat(40) })])} -->\n${MARKER}`;
+    expect(readPushLedger(body)).toEqual({ entries: [], unreadable: true });
+  });
+
   test("AC-8 rejects an entry whose sha is not 40 hex characters", () => {
     const body = `${PUSHES}${payload([entry({ sha: "abc123" })])} -->\n${MARKER}`;
     expect(readPushLedger(body)).toEqual({ entries: [], unreadable: true });
