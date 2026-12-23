@@ -6,7 +6,30 @@ release may change the public API.
 
 ## [0.96.18] - 2026-12-23
 
-- No changes in this package. Released in lockstep with the other nax packages.
+### Changed
+
+- `~/.azure`, `~/.gnupg` and `~/.kube` are unreadable inside the sandbox, with no per-folder
+  opt-out. `az`, GPG signing and `kubectl` must be approved to run outside it (#3217).
+- `GitCommit` treats each path as a literal path, so a glob such as `src/*.ts` is refused (#3217,
+  #3220).
+- A permission rule with an unclosed or misordered parenthesis is an error instead of a silently
+  altered rule (#3217).
+
+### Fixed
+
+- `GitCommit` leaves nax run files out of a named folder and lists what it skipped (#3217). It also
+  commits a folder that a file or a symlink replaced, and very large folders (#3220).
+- The temp-only command check no longer exempts network clients such as `curl`, or commands that
+  follow a `cd` that may have failed in a `||` or `;` list (#3217).
+- `ScratchpadList` finds entries relative to the scratchpad, and spilled tool output is never
+  written through a link (#3217).
+- A failed sandbox start is tried again, up to three times (#3217).
+- The per-user fallback temp folder is used only when the current user owns it (#3217).
+- Web fetches refuse private IPv4 addresses embedded in IPv6 forms, and fetched pages cannot open a
+  fake content fence (#3217).
+- An MCP connection that failed with an error is retried on the next use, so trusting a folder takes
+  effect without a restart (#3217).
+- An ask link that throws is logged, with the command text redacted (#3217).
 
 ## [0.96.17] - 2026-12-22
 
