@@ -82,6 +82,12 @@ describe("ScratchpadList confines resolved entries to the scratchpad", () => {
     expect((await scratchpadListTool.run({}, context(scratchpad))).content).toBe("again.md\nnotes.md");
   });
 
+  test("a link that loops back to itself is skipped and the other files are listed", async () => {
+    symlinkSync(join(scratchpad, "loop.md"), join(scratchpad, "loop.md"));
+    writeFileSync(join(scratchpad, "notes.md"), "local");
+    expect((await scratchpadListTool.run({}, context(scratchpad))).content).toBe("notes.md");
+  });
+
   test("does not follow a directory symlink in the scratchpad", async () => {
     mkdirSync(join(scratchpad, "real"), { recursive: true });
     writeFileSync(join(scratchpad, "real", "a.txt"), "a");

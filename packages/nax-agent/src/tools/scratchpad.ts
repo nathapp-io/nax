@@ -82,6 +82,16 @@ const DIRECTORY_MODE = 0o755;
 // owner-only, regardless of the process umask.
 const ENTRY_MODE = 0o600;
 
+/** True when `path` leads to a regular file. A link that cannot be followed (missing, a loop, no access) does not. */
+function leadsToFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    // One unusable link must not fail the whole listing; it is not an entry.
+    return false;
+  }
+}
+
 /**
  * Scratchpad entries: every regular file and every symlink whose target is a
  * regular file, relative to `directory`, without descending into a linked
@@ -105,7 +115,7 @@ function* scratchpadEntries(directory: string, prefix = ""): Generator<string> {
     if (entry.isSymbolicLink()) {
       // A link to a folder is not a scratchpad entry (and is never walked); a
       // link to a regular file is, and `resolveWithin` re-checks where it goes.
-      if (statSync(join(directory, entry.name), { throwIfNoEntry: false })?.isFile() === true) yield path;
+      if (leadsToFile(join(directory, entry.name))) yield path;
       continue;
     }
     if (entry.isFile()) yield path;
