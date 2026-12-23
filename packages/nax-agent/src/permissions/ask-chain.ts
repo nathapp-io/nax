@@ -10,7 +10,27 @@
  * exhausted or all-abstaining chain denies whether or not the last link is
  * total. A link that throws is treated as no answer, never as permission.
  */
+import { errorMessage } from "#src/infra/errors";
+import { getSafeLogger } from "#src/infra/index";
 import type { AskRequest } from "./types.ts";
+
+const REDACTED = "[redacted]";
+
+/**
+ * Remove the request's own command and summary text from a link's error
+ * message before logging it. A link may embed what it was asked in its
+ * exception (a transport failure quotes the request, for example), and the
+ * log must never carry either field. Longest value first so a summary that
+ * contains the command cannot leave the command behind.
+ */
+function redactRequestText(message: string, req: AskRequest): string {
+  const values = [req.command, req.summary]
+    .filter((value): value is string => typeof value === "string" && value.length > 0)
+    .sort((a, b) => b.length - a.length);
+  let redacted = message;
+  for (const value of values) redacted = redacted.split(value).join(REDACTED);
+  return redacted;
+}
 
 /** A link's answer. `abstain` means "no opinion, try the next link". */
 export type AskDecision = "allow" | "deny" | "abstain";
@@ -90,7 +110,12 @@ export function chainAskLinks(links: readonly AskLink[]): AskResolver {
         let outcome: AskLinkOutcome;
         try {
           outcome = await link.resolve(req, control);
-        } catch {
+        } catch (error) {
+          getSafeLogger()?.warn("permissions", "Ask link threw; continuing to the next link", {
+            link: link.name,
+            tool: req.tool,
+            error: redactRequestText(errorMessage(error), req),
+          });
           continue;
         }
         if (outcome.decision === "abstain") continue;

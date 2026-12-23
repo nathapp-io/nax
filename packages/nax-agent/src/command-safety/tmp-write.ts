@@ -3,7 +3,8 @@
  *
  * Records, never decides. True when a command writes to a literal `/tmp` or
  * `/private/tmp` path outside nax's own temp trees — the shared `/tmp/nax/`
- * parent of every run root and the per-user `/tmp/nax-<uid>` fallback — so the
+ * parent of every run root, the per-user `/tmp/nax-<uid>` fallback and the
+ * private `/tmp/nax-<uid>-<16 hex>` that fallback falls to (US-007) — so the
  * frequency of that scratch-write habit is measurable. The caller only stores
  * the boolean on the shadow row: it is not a `QuestionId`, not in
  * `rules.hits`, and changes no verdict.
@@ -21,6 +22,13 @@ const TEMP_ROOTS = ["/tmp", "/private/tmp"] as const;
 const NAX_PARENT_SEGMENT = "nax";
 /** nax's per-user fallback parent, whose `<uid>` keeps it outside the shared parent's subtree. */
 const NAX_FALLBACK_SEGMENT = "nax-";
+
+/**
+ * The whole path segment after `nax-` for a nax-owned per-user parent: the
+ * literal uid, optionally followed by the private parent's 16 lowercase hex
+ * token (US-007). Nothing else — `/tmp/nax-501-notes` is somebody's own folder.
+ */
+const NAX_FALLBACK_SEGMENT_FORM = /^\d+(?:-[0-9a-f]{16})?$/;
 
 /** First tokens whose later non-flag words are all write targets. */
 const ARG_TARGET_COMMANDS: ReadonlySet<string> = new Set(["tee", "touch", "mkdir"]);
@@ -63,12 +71,14 @@ function resolveTarget(target: Target, frame: string | undefined): string | unde
 }
 
 /** True when `path` lies in nax's own temp tree under `root`, never counted.
- *  Two trees are exempt: the shared parent `<root>/nax/` (parent of every run
- *  root) and the per-user fallback `<root>/nax-<digits>` whose `<digits>` is
- *  the WHOLE path segment after `nax-` (the literal UID in `/tmp/nax-<uid>`).
- *  Anything else — `/tmp/nax-red-check`, `/tmp/nax-r1/...`, `/tmp/nax-501x`
- *  — is a real write, because the confined sandbox denies writes to those
- *  directories and they are user- or run-named, not nax-owned. */
+ *  Three trees are exempt: the shared parent `<root>/nax/` (parent of every run
+ *  root), the per-user `<root>/nax-<digits>` whose `<digits>` is the WHOLE path
+ *  segment after `nax-` (the literal UID in `/tmp/nax-<uid>`), and the private
+ *  `<root>/nax-<digits>-<16 lowercase hex>` the same uid falls to when that
+ *  folder cannot be vouched for (US-007). Anything else — `/tmp/nax-red-check`,
+ *  `/tmp/nax-r1/...`, `/tmp/nax-501x`, `/tmp/nax-501-notes` — is a real write,
+ *  because the confined sandbox denies writes to those directories and they are
+ *  user- or run-named, not nax-owned. */
 function isNaxTempTree(path: string, root: string): boolean {
   if (path.startsWith(`${root}/${NAX_PARENT_SEGMENT}/`)) return true;
   const fallbackPrefix = `${root}/${NAX_FALLBACK_SEGMENT}`;
@@ -76,7 +86,7 @@ function isNaxTempTree(path: string, root: string): boolean {
   const afterDash = path.slice(fallbackPrefix.length);
   const firstSlash = afterDash.indexOf("/");
   const segment = firstSlash === -1 ? afterDash : afterDash.slice(0, firstSlash);
-  return /^\d+$/.test(segment);
+  return NAX_FALLBACK_SEGMENT_FORM.test(segment);
 }
 
 /** True when `path` is a temp root or lies under one, but not under nax's own subtree. */

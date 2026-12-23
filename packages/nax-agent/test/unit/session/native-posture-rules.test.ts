@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_SANDBOX_CONFIG } from "#src/config/schemas-sandbox";
+import { AgentSessionError } from "#src/session/agent-session-errors";
 import * as posture from "#src/session/native-posture-rules";
 
 const { nativePostureRules } = posture;
@@ -51,6 +52,30 @@ describe("nativePostureRules", () => {
     expect(result.sandbox.enabled).toBe(DEFAULT_SANDBOX_CONFIG.enabled);
     expect(result.sandbox.network.allowedDomains).toEqual(["registry.npmjs.org"]);
     expect(raw.sandbox).not.toHaveProperty("enabled");
+  });
+});
+
+describe("nativePostureRules malformed rules", () => {
+  test("AC-5: rejects an unclosed deny rule with its option path", () => {
+    let caught: unknown;
+    try {
+      nativePostureRules("ask", { model: "openai/x", denyRules: ["Write(.env"] });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(AgentSessionError);
+    expect(caught).toMatchObject({ code: "AGENT_SESSION_INVALID_OPTIONS", context: { path: "backend.denyRules" } });
+  });
+
+  test("AC-6: rejects an unclosed ask rule with its option path", () => {
+    let caught: unknown;
+    try {
+      nativePostureRules("ask", { model: "openai/x", askRules: ["Bash(git push"] });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(AgentSessionError);
+    expect(caught).toMatchObject({ code: "AGENT_SESSION_INVALID_OPTIONS", context: { path: "backend.askRules" } });
   });
 });
 

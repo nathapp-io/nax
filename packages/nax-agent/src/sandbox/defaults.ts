@@ -72,10 +72,20 @@ export const SRT_MANDATORY_DENY_FILES: readonly string[] = [
  */
 export const SRT_MANDATORY_DENY_DIRS: readonly string[] = [".vscode", ".idea", ".claude/commands", ".claude/agents"];
 
-/** Credential stores the agent's commands may not read, relative to $HOME. nax's own credential files are listed separately (they live under globalConfigDir()). */
+/**
+ * Credential stores the agent's commands may not read, relative to $HOME. nax's
+ * own credential files are listed separately (they live under globalConfigDir()).
+ *
+ * `.azure`, `.gnupg` and `.kube` (US-007) are the same class of store as the
+ * rest: an `az` login, a GPG secret keyring and a kubeconfig all carry
+ * credentials that reach a cloud account or a signing identity. The sandbox
+ * refuses the read; a command that needs one of them (`kubectl`, `az`, GPG
+ * signing) does not work inside it and must be approved to run outside.
+ */
 export const BUILTIN_CREDENTIAL_READ_DENIES: readonly string[] = [
   ".ssh",
   ".aws",
+  ".azure",
   ".config/gcloud",
   ".docker/config.json",
   ".netrc",
@@ -84,4 +94,6 @@ export const BUILTIN_CREDENTIAL_READ_DENIES: readonly string[] = [
   ".git-credentials",
   ".config/gh",
   ".config/glab-cli",
+  ".gnupg",
+  ".kube",
 ];

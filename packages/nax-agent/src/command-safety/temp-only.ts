@@ -1,5 +1,5 @@
 /**
- * Conservative temp-only predicate (US-002).
+ * Conservative temp-only predicate (US-001).
  *
  * Returns true when every path-like token and redirect target in `command`
  * names a temp path, a `$TMPDIR` expansion that resolves to one, a path
@@ -8,12 +8,12 @@
  * an attached short-option value containing `/` (e.g. `-C/etc`) and a URL
  * (any token containing `://`).
  *
- * The frame (working-directory proxy) advances through `cd` segments the
- * same way `detectTmpWrite` does, with one difference: when a `cd` target is
- * an opaque word (`$D`) or a `~` reference — anything the lexer did not
- * literalize — the frame becomes unknown, and any later relative path-like
- * token fails the predicate. A refused lex or an undefined `cwd` also
- * fails it.
+ * A segment containing an exact network-client word is never temp-only.
+ * The frame (working-directory proxy) advances only through a `cd <target>`
+ * segment whose separator is `&&` and which was not piped into. Other `cd`
+ * forms, directory-stack commands, and indirect `cd` invocations make the
+ * frame unknown, so later relative path-like tokens fail the predicate. A
+ * refused lex or an undefined `cwd` also fails it.
  *
  * This is a no-ask filter; a `false` return is information only, never a
  * decision.
@@ -23,6 +23,27 @@ import { type BashSegment, lexBashCommand } from "#src/permissions/index";
 
 /** The literal temp roots a temp path must land in. */
 const TEMP_ROOTS = ["/tmp", "/private/tmp"] as const;
+
+/** Exact network-client words make a segment ineligible for temp-only treatment. */
+const NETWORK_CLIENTS = new Set([
+  "curl",
+  "wget",
+  "nc",
+  "ncat",
+  "netcat",
+  "ssh",
+  "scp",
+  "sftp",
+  "rsync",
+  "ftp",
+  "lftp",
+  "telnet",
+  "aria2c",
+  "socat",
+]);
+
+/** Directory-stack commands and indirect cd invocations make the frame unknown. */
+const DIRECTORY_COMMANDS = new Set(["cd", "pushd", "popd"]);
 
 /** The two opaque variable names accepted as temp path expansions. */
 const TMPDIR_BARE = "$TMPDIR";
@@ -145,17 +166,23 @@ function classify(token: PathToken, frame: string | undefined, cwd: string): Ver
   return classifyLiteral(token, frame, cwd);
 }
 
-/** The frame a `cd <target>` segment leaves behind. When the cd target is
- * not a literal, cwd-rooted, or $TMPDIR path the frame is lost. Any option
- * flags the user wrote before the target (`-P`, `-L`, `--`) are skipped, so
- * `cd -P $D` classifies `$D` (opaque, unresolvable) and clears the frame
- * instead of joining a synthetic one from the option word. */
-function frameAfter(segment: BashSegment, frame: string | undefined, cwd: string): string | undefined {
+/** The frame a segment leaves behind. Directory changes are trusted only
+ * for `cd <target> &&` when the prior segment did not pipe into the cd. All
+ * other cd forms and any directory-stack command make the frame unknown. */
+function frameAfter(
+  segment: BashSegment,
+  previous: BashSegment | undefined,
+  frame: string | undefined,
+  cwd: string,
+): string | undefined {
   const [command, ...rest] = segment.tokens;
+  const hasLaterDirectoryCommand = rest.some((token) => DIRECTORY_COMMANDS.has(token.text));
+  if (hasLaterDirectoryCommand) return undefined;
+  if (command?.text === "pushd" || command?.text === "popd") return undefined;
   if (command?.text !== "cd") return frame;
+  if (segment.separator !== "&&" || previous?.separator === "|") return undefined;
   const target = rest.find((token) => !isOptionFlag(token.text));
-  if (target === undefined) return frame;
-  if (target.text === "-") return undefined;
+  if (target === undefined || target.text === "-") return undefined;
   if (classify({ text: target.text, opaque: target.opaque }, frame, cwd) === "refuse") return undefined;
   if (target.text.startsWith("/")) return posix.normalize(target.text);
   return frame === undefined ? undefined : posix.normalize(posix.join(frame, target.text));
@@ -204,11 +231,14 @@ export function isTempOnly(command: string, cwd: string | undefined): boolean {
   let frame: string | undefined = normalizedCwd;
   let hasTempPath = false;
 
+  let previous: BashSegment | undefined;
   for (const segment of lexed.segments) {
+    if (segment.tokens.some((token) => NETWORK_CLIENTS.has(token.text))) return false;
     const outcome = classifySegment(segment, frame, normalizedCwd);
     if (outcome.refused) return false;
     if (outcome.hasTempPath) hasTempPath = true;
-    frame = frameAfter(segment, frame, normalizedCwd);
+    frame = frameAfter(segment, previous, frame, normalizedCwd);
+    previous = segment;
   }
 
   return hasTempPath;

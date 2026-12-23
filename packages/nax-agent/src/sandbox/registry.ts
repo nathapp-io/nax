@@ -17,7 +17,9 @@ export const _sandboxRegistryDeps = {
 };
 
 let backend: SandboxBackend | undefined;
-let probed: Promise<ProbeResult> | undefined;
+let probeInFlight: Promise<ProbeResult> | undefined;
+let probeAttempts = 0;
+let finalProbeResult: ProbeResult | undefined;
 let warnedUnavailable = false;
 
 export function sandboxBackendFor(config: SandboxConfig): SandboxBackend {
@@ -29,7 +31,10 @@ export function sandboxBackendFor(config: SandboxConfig): SandboxBackend {
 }
 
 export function probeSandboxOnce(target: SandboxBackend, storyId = "_sandbox"): Promise<ProbeResult> {
-  probed ??= _sandboxRegistryDeps.probe(target).then(
+  if (finalProbeResult !== undefined) return Promise.resolve(finalProbeResult);
+  if (probeInFlight !== undefined) return probeInFlight;
+  probeAttempts += 1;
+  const attempt = _sandboxRegistryDeps.probe(target).then(
     (result) => {
       getSafeLogger()?.info("sandbox", "Sandbox probe", {
         storyId,
@@ -42,11 +47,15 @@ export function probeSandboxOnce(target: SandboxBackend, storyId = "_sandbox"): 
     (err: unknown) => {
       const reason = `sandbox probe failed: ${err instanceof Error ? err.message : String(err)}`;
       getSafeLogger()?.warn("sandbox", "Sandbox probe threw; treating as unavailable", { storyId, reason });
-      const unavailable: ProbeResult = { available: false, reason };
-      return unavailable;
+      return { available: false, reason } satisfies ProbeResult;
     },
   );
-  return probed;
+  probeInFlight = attempt.then((result) => {
+    probeInFlight = undefined;
+    if (result.available || probeAttempts >= 3) finalProbeResult = result;
+    return result;
+  });
+  return probeInFlight;
 }
 
 export function warnSandboxUnavailableOnce(reason: string, storyId = "_sandbox"): void {
@@ -67,6 +76,8 @@ export async function resetSandboxBackend(): Promise<void> {
 
 export function _resetSandboxRegistryForTests(): void {
   backend = undefined;
-  probed = undefined;
+  probeInFlight = undefined;
+  probeAttempts = 0;
+  finalProbeResult = undefined;
   warnedUnavailable = false;
 }

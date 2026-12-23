@@ -13,8 +13,9 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gitlinkSafeAdd, hasStagedChanges } from "#src/internal/git-add";
+import { hasStagedChanges } from "#src/internal/git-add";
 import { gitWithTimeout } from "#src/internal/git-exec";
+import { stageCommitFolderPaths } from "./git-commit-folder.ts";
 import { gitIgnorePatternsOf } from "./protected-paths.ts";
 import type { CodingTool, ToolResult, ToolRunContext } from "./registry.ts";
 
@@ -43,6 +44,21 @@ export function buildCommitArgvs(
 export interface UnknownPathResult {
   path: string;
   reason: string;
+}
+
+function commitNotes(skipped: readonly string[], unknown: readonly UnknownPathResult[]): string {
+  const notes: string[] = [];
+  if (skipped.length > 0) {
+    notes.push(`[nax] Skipped ${skipped.length} nax-owned run artifact(s) -- not staged: ${skipped.join(", ")}`);
+  }
+  if (unknown.length > 0) {
+    notes.push(
+      `[nax] REFUSED to stage ${unknown.length} path(s) with an unresolved ignore status (fail-closed): ${unknown
+        .map((u) => `${u.path} (${u.reason})`)
+        .join("; ")}`,
+    );
+  }
+  return notes.length > 0 ? `\n\n${notes.join("\n")}` : "";
 }
 
 /**
@@ -204,19 +220,21 @@ export const gitCommitTool: CodingTool = {
     const built = buildCommitArgvs(effectiveInput);
     if ("error" in built) return { content: built.error, isError: true };
 
-    // Through gitlinkSafeAdd: a bare `git add` would run git inside any gitlink
-    // the paths cover, under that nested repo's own config (#2210).
-    const pathspecs = built.add.slice(built.add.indexOf("--") + 1);
-    const staged = await gitlinkSafeAdd(gitWithTimeout, ctx.root, { pathspecs, timeoutMs: 30_000 });
-    if (staged.exitCode !== 0) {
-      return { content: `git add failed: ${staged.stderr.trim() || `exit ${staged.exitCode}`}`, isError: true };
-    }
+    const folderStage = await stageCommitFolderPaths(
+      gitWithTimeout,
+      ctx.root,
+      built.add.slice(built.add.indexOf("--") + 1),
+      gitIgnorePatternsOf(ctx),
+      30_000,
+    );
+    if (!folderStage.ok) return { content: folderStage.error, isError: true };
+    skipped = [...skipped, ...folderStage.skipped];
     // The agent chooses the paths, so it can make the add a no-op; a commit with
     // nothing staged would print status, which can recurse into a gitlink (#2210).
     const hasStaged = await hasStagedChanges(gitWithTimeout, ctx.root, 30_000);
     if (hasStaged !== true) {
       const why = hasStaged === false ? "nothing is staged" : "could not tell whether anything is staged";
-      return { content: `git commit not run: ${why}`, isError: true };
+      return { content: `git commit not run: ${why}${commitNotes(skipped, [])}`, isError: true };
     }
     const committed = await gitWithTimeout(built.commit, ctx.root, 30_000);
     if (committed.exitCode !== 0) {
@@ -225,18 +243,6 @@ export const gitCommitTool: CodingTool = {
         isError: true,
       };
     }
-    const notes: string[] = [];
-    if (skipped.length > 0) {
-      notes.push(`[nax] Skipped ${skipped.length} nax-owned run artifact(s) -- not staged: ${skipped.join(", ")}`);
-    }
-    if (unknown.length > 0) {
-      notes.push(
-        `[nax] REFUSED to stage ${unknown.length} path(s) with an unresolved ignore status (fail-closed): ${unknown
-          .map((u) => `${u.path} (${u.reason})`)
-          .join("; ")}`,
-      );
-    }
-    const skipNote = notes.length > 0 ? `\n\n${notes.join("\n")}` : "";
-    return { content: committed.stdout.trim().slice(0, ctx.maxBytes) + skipNote };
+    return { content: committed.stdout.trim().slice(0, ctx.maxBytes) + commitNotes(skipped, unknown) };
   },
 };

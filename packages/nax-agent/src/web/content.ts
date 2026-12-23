@@ -48,6 +48,9 @@ const FENCE_CLOSE_TAG = /<\/web-content/gi;
 /** `<` and `/` are two characters, so a match's name starts at index 2. */
 const FENCE_CLOSE_TAG_PREFIX = 2;
 
+/** An opening tag of the fence, in any case, wherever it appears in page text. */
+const FENCE_OPEN_TAG = /<web-content/gi;
+
 /**
  * A URL in the one spelling this subsystem compares and records: lowercased scheme
  * and host, no fragment, no default port (80 for http, 443 for https), and path and
@@ -94,6 +97,8 @@ export function extractWebUrls(text: string): readonly string[] {
  */
 export function fenceWebContent(p: { source: string; fetchedAt: Date; text: string }): string {
   const source = p.source.replace(/"/g, "%22");
-  const text = p.text.replace(FENCE_CLOSE_TAG, (match) => `&lt;/${match.slice(FENCE_CLOSE_TAG_PREFIX)}`);
+  const text = p.text
+    .replace(FENCE_CLOSE_TAG, (match) => `&lt;/${match.slice(FENCE_CLOSE_TAG_PREFIX)}`)
+    .replace(FENCE_OPEN_TAG, (match) => `&lt;${match.slice(1)}`);
   return `<${FENCE_TAG} source="${source}" fetched="${p.fetchedAt.toISOString()}" untrusted="true">\n${text}\n${WEB_CONTENT_CLOSE_LINE}`;
 }

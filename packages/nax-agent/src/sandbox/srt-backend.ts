@@ -295,15 +295,24 @@ export function createSrtBackend(network: SandboxConfig["network"]): SandboxBack
   }
 
   function initialize(): Promise<SrtModuleSlice> {
-    initialized ??= (async () => {
-      const mod = await _srtBackendDeps.load();
-      if (_srtBackendDeps.platform() === "darwin") await _srtBackendDeps.mkdir(SRT_MACOS_TMPDIR, { recursive: true });
-      if (_srtBackendDeps.platform() === "linux") await runLinuxStartupSteps();
-      await mod.SandboxManager.initialize(runtimeConfig);
-      loaded = mod;
-      return mod;
-    })();
-    return initialized;
+    if (initialized !== undefined) return initialized;
+    const attempt = Promise.resolve().then(async () => {
+      let mod: SrtModuleSlice | undefined;
+      try {
+        mod = await _srtBackendDeps.load();
+        if (_srtBackendDeps.platform() === "darwin") await _srtBackendDeps.mkdir(SRT_MACOS_TMPDIR, { recursive: true });
+        if (_srtBackendDeps.platform() === "linux") await runLinuxStartupSteps();
+        await mod.SandboxManager.initialize(runtimeConfig);
+        loaded = mod;
+        return mod;
+      } catch (error) {
+        if (mod !== undefined) await mod.SandboxManager.reset().catch(() => {});
+        if (initialized === attempt) initialized = undefined;
+        throw error;
+      }
+    });
+    initialized = attempt;
+    return attempt;
   }
 
   return {

@@ -1,6 +1,7 @@
 /** Optional native-session overlays, separate from the existing profile defaults. */
 import type { BashApprovalMode } from "#src/config/bash-approval";
 import { DEFAULT_SANDBOX_CONFIG, type SandboxConfig, SandboxConfigSchema } from "#src/config/schemas-sandbox";
+import { errorMessage } from "#src/infra/errors";
 import { parseRuleList } from "#src/permissions/grammar";
 import type { SandboxState } from "#src/sandbox/index";
 import type { ToolGrant } from "#src/tools/types";
@@ -15,6 +16,22 @@ export interface ResolvedPostureRules {
   readonly askOnUnsandboxed: boolean;
   readonly askWhenSandboxDown: boolean;
   readonly askDiscoveredTools: boolean;
+}
+
+function parseOptionRules(rules: readonly string[], name: "askRules" | "denyRules"): ToolGrant[] {
+  try {
+    return parseRuleList(rules);
+  } catch (error) {
+    const path = `backend.${name}`;
+    throw new AgentSessionError(
+      `Invalid agent session options: ${path}: ${errorMessage(error)}`,
+      "AGENT_SESSION_INVALID_OPTIONS",
+      {
+        path,
+        cause: error,
+      },
+    );
+  }
 }
 
 export function nativePostureRules(profile: AgentSessionProfile, raw: NativeBackendOptions): ResolvedPostureRules {
@@ -46,8 +63,8 @@ export function nativePostureRules(profile: AgentSessionProfile, raw: NativeBack
     askOnUnsandboxed: raw.askOnUnsandboxed === true,
     askWhenSandboxDown: raw.askWhenSandboxDown === true,
     askDiscoveredTools: raw.askDiscoveredTools === true,
-    askRules: parseRuleList(raw.askRules ?? []),
-    denyRules: parseRuleList(raw.denyRules ?? []),
+    askRules: parseOptionRules(raw.askRules ?? [], "askRules"),
+    denyRules: parseOptionRules(raw.denyRules ?? [], "denyRules"),
     sandbox: raw.sandbox === undefined ? DEFAULT_SANDBOX_CONFIG : SandboxConfigSchema.parse(raw.sandbox),
   };
 }

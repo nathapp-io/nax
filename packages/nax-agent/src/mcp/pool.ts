@@ -463,6 +463,9 @@ export function createMcpPool(opts: {
     const pending = open(serverId, workdir, token);
     entries.set(key, pending);
     openTokens.set(key, token);
+    void pending.catch(() => {
+      if (entries.get(key) === pending) entries.delete(key);
+    });
     return pending;
   }
 
