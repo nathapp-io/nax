@@ -67,9 +67,18 @@ function classifyChangedPaths(
       deletions.push(path);
       continue;
     }
-    pathspecs.push(`:(literal)${path}`);
+    pathspecs.push(...literalPathspecs([path]));
   }
   return { pathspecs, deletions, skipped };
+}
+
+/**
+ * The one spelling of the kept paths every git call here uses. Unmarked, a path
+ * such as `:/sub` is pathspec magic, so one call would look at a different folder
+ * from the next and a submodule could go unlisted, and so unguarded (#2210).
+ */
+function literalPathspecs(paths: readonly string[]): string[] {
+  return paths.map((path) => `:(literal)${path}`);
 }
 
 /**
@@ -88,8 +97,9 @@ async function folderStagePaths(
   ignorePatterns: readonly string[],
   timeoutMs: number,
 ): Promise<FolderStagePaths> {
+  const kept = literalPathspecs(keptPaths);
   const changed = await git(
-    ["ls-files", "-z", "--others", "--modified", "--exclude-standard", "--", ...keptPaths],
+    ["ls-files", "-z", "--others", "--modified", "--exclude-standard", "--", ...kept],
     root,
     timeoutMs,
   );
@@ -100,7 +110,7 @@ async function folderStagePaths(
     };
   }
 
-  const indexed = await git(["ls-files", "--stage", "-z", "--", ...keptPaths], root, timeoutMs);
+  const indexed = await git(["ls-files", "--stage", "-z", "--", ...kept], root, timeoutMs);
   if (indexed.timedOut || indexed.exitCode !== 0) return { ok: false, error: failure("git ls-files index", indexed) };
   const gitlinks = parseGitlinks(indexed.stdout);
 
@@ -109,7 +119,7 @@ async function folderStagePaths(
   try {
     writeFileSync(excludeFile, `${ignorePatterns.join("\n")}\n`, "utf8");
     const owned = await git(
-      ["ls-files", "-z", "--others", "--cached", "--ignored", `--exclude-from=${excludeFile}`, "--", ...keptPaths],
+      ["ls-files", "-z", "--others", "--cached", "--ignored", `--exclude-from=${excludeFile}`, "--", ...kept],
       root,
       timeoutMs,
     );
@@ -152,13 +162,7 @@ async function checkKeptPathsMatch(
   timeoutMs: number,
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
   const dryRun = await git(
-    [
-      "add",
-      "--dry-run",
-      "--",
-      ...keptPaths.map((path) => `:(literal)${path}`),
-      ...gitlinks.map((path) => `:(exclude,literal)${path}`),
-    ],
+    ["add", "--dry-run", "--", ...literalPathspecs(keptPaths), ...gitlinks.map((path) => `:(exclude,literal)${path}`)],
     root,
     timeoutMs,
   );

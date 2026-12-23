@@ -245,8 +245,8 @@ describe("GitCommit named folders leave out nax-owned files (US-005)", () => {
 
 describe("GitCommit named folders keep nested repositories intact", () => {
   /** A repository at `pkg/sub` with one commit and its own identity. */
-  function nestedRepo(root: string): string {
-    const sub = join(root, "pkg", "sub");
+  function nestedRepo(root: string, folder = "pkg"): string {
+    const sub = join(root, folder, "sub");
     mkdirSync(sub, { recursive: true });
     git(sub, "init", "-q");
     git(sub, "config", "user.email", "test@nax.local");
@@ -298,6 +298,26 @@ describe("GitCommit named folders keep nested repositories intact", () => {
     // Control: an unguarded dry run does reach the filter, so the absence above is the guard's doing.
     git(root, "add", "--dry-run", "--", "pkg");
     expect(existsSync(marker)).toBe(true);
+  });
+
+  test("#2210: a path that reads as pathspec magic cannot hide a submodule from the guard", async () => {
+    const root = await repoWithSource();
+    // To git, ":/sub" is "sub from the top" unless it is marked literal; on disk it is a folder named ":".
+    const sub = nestedRepo(root, ":");
+    mkdirSync(join(root, "sub"), { recursive: true });
+    writeFileSync(join(root, "sub", "decoy.ts"), "one\n");
+    git(root, "add", ".");
+    git(root, "commit", "-qm", "baseline");
+    const marker = join(root, "filter-ran");
+    git(sub, "config", "filter.probe.clean", `touch '${marker}'; cat`);
+    writeFileSync(join(sub, ".gitattributes"), "f.txt filter=probe\n");
+    writeFileSync(join(sub, "f.txt"), "two\n");
+    writeFileSync(join(root, "sub", "decoy.ts"), "two\n");
+
+    await commit(root, [":/sub"]);
+
+    expect(existsSync(marker)).toBe(false);
+    expect(git(root, "show", "HEAD:sub/decoy.ts").stdout).toBe("one\n");
   });
 
   test("a new nested repository is recorded as a gitlink", async () => {
