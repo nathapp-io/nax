@@ -111,6 +111,151 @@ function request(commandId: string): SandboxWrapRequest {
   };
 }
 
+describe("srt backend failed initialization retries", () => {
+  withDepsRestore(_srtBackendDeps);
+
+  function installInitializer(
+    initialize: () => Promise<void>,
+    reset: () => Promise<void> = async () => {},
+  ): { calls: () => number } {
+    let calls = 0;
+    _srtBackendDeps.platform = () => "linux";
+    _srtBackendDeps.sweep = async () => {};
+    _srtBackendDeps.ensureExcludes = async () => {};
+    _srtBackendDeps.load = async () => ({
+      SandboxManager: {
+        initialize: async () => {
+          calls += 1;
+          await initialize();
+        },
+        updateConfig: () => {},
+        isSupportedPlatform: () => true,
+        wrapWithSandboxArgv: async () => ({ argv: ["wrapped"], env: {} }),
+        annotateStderrWithSandboxFailures: (_command, stderr) => stderr,
+        cleanupAfterCommand: () => {},
+        reset,
+      },
+    });
+    return { calls: () => calls };
+  }
+
+  test("retries a rejected start on the next wrap", async () => {
+    let attempts = 0;
+    installInitializer(async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("start failed");
+    });
+    const backend = createSrtBackend({});
+    await expect(backend.wrap(request("a"))).rejects.toThrow("start failed");
+    await expect(backend.wrap(request("b"))).resolves.toEqual(["wrapped"]);
+  });
+
+  test("successful initialization is shared by later wraps", async () => {
+    const started = installInitializer(async () => {});
+    const backend = createSrtBackend({});
+    await backend.wrap(request("a"));
+    await backend.wrap(request("b"));
+    await backend.wrap(request("c"));
+    expect(started.calls()).toBe(1);
+  });
+
+  test("concurrent wraps share the running initialization", async () => {
+    let finish: (() => void) | undefined;
+    let signalStarted: (() => void) | undefined;
+    const initializationStarted = new Promise<void>((resolve) => {
+      signalStarted = resolve;
+    });
+    const started = installInitializer(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+          signalStarted?.();
+        }),
+    );
+    const backend = createSrtBackend({});
+    const first = backend.wrap(request("a"));
+    const second = backend.wrap(request("b"));
+    await initializationStarted;
+    finish?.();
+    await Promise.all([first, second]);
+    expect(started.calls()).toBe(1);
+  });
+
+  test("waits for reset after a rejected start and preserves the start error", async () => {
+    let resets = 0;
+    let finishReset: (() => void) | undefined;
+    let signalReset: (() => void) | undefined;
+    const resetStarted = new Promise<void>((resolve) => {
+      signalReset = resolve;
+    });
+    let attempts = 0;
+    const started = installInitializer(
+      async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error("start failed");
+      },
+      () => {
+        resets += 1;
+        signalReset?.();
+        return new Promise<void>((resolve) => {
+          finishReset = resolve;
+        });
+      },
+    );
+    const backend = createSrtBackend({});
+    const failed = backend.wrap(request("a"));
+    await resetStarted;
+    expect(resets).toBe(1);
+    const duringReset = backend.wrap(request("b"));
+    const failedAssertion = expect(failed).rejects.toThrow("start failed");
+    const duringResetAssertion = expect(duringReset).rejects.toThrow("start failed");
+    expect(started.calls()).toBe(1);
+    finishReset?.();
+    await Promise.all([failedAssertion, duringResetAssertion]);
+    await expect(backend.wrap(request("c"))).resolves.toEqual(["wrapped"]);
+    expect(started.calls()).toBe(2);
+  });
+
+  test("ignores reset failure and retries start", async () => {
+    let attempts = 0;
+    installInitializer(
+      async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error("start failed");
+      },
+      async () => {
+        throw new Error("reset failed");
+      },
+    );
+    const backend = createSrtBackend({});
+    await expect(backend.wrap(request("a"))).rejects.toThrow("start failed");
+    await expect(backend.wrap(request("b"))).resolves.toEqual(["wrapped"]);
+  });
+
+  test("retries when loading srt rejects without resetting", async () => {
+    let loads = 0;
+    _srtBackendDeps.load = async () => {
+      loads += 1;
+      if (loads === 1) throw new Error("load failed");
+      return {
+        SandboxManager: {
+          initialize: async () => {},
+          updateConfig: () => {},
+          isSupportedPlatform: () => true,
+          wrapWithSandboxArgv: async () => ({ argv: ["wrapped"], env: {} }),
+          annotateStderrWithSandboxFailures: (_command, stderr) => stderr,
+          cleanupAfterCommand: () => {},
+          reset: async () => {},
+        },
+      };
+    };
+    const backend = createSrtBackend({});
+    await expect(backend.wrap(request("a"))).rejects.toThrow("load failed");
+    await expect(backend.wrap(request("b"))).resolves.toEqual(["wrapped"]);
+    expect(loads).toBe(2);
+  });
+});
+
 describe("srt backend mount-point cleanup", () => {
   const realLoad = _srtBackendDeps.load;
   const realMkdir = _srtBackendDeps.mkdir;
