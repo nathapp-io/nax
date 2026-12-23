@@ -484,7 +484,7 @@ must stay at or under 600.
 ### US-007
 
 1. `[unit]` When `/tmp/nax` is not usable and `/tmp/nax-501` does not exist, `runTmpRoot("run-1")` returns `/tmp/nax-501/run-1`.
-2. `[unit]` When `/tmp/nax` is not usable and `/tmp/nax-501` is a real folder owned by uid 501, `runTmpRoot("run-1")` returns `/tmp/nax-501/run-1`.
+2. `[unit]` When `/tmp/nax` is not usable and `/tmp/nax-501` is a real folder owned by uid 501 that the current user can write and search (`access` with `W_OK | X_OK` succeeds), `runTmpRoot("run-1")` returns `/tmp/nax-501/run-1`.
 3. `[unit]` When `/tmp/nax-501` is needed but is owned by uid 502, `runTmpRoot("run-1")` returns a path matching `/tmp/nax-501-<16 lowercase hex characters>/run-1`.
 4. `[unit]` When `/tmp/nax-501` is needed but is a link, `runTmpRoot("run-1")` returns a path matching `/tmp/nax-501-<16 lowercase hex characters>/run-1`.
 5. `[unit]` When `/tmp/nax-501` is needed but is a regular file, `runTmpRoot("run-1")` returns a path matching `/tmp/nax-501-<16 lowercase hex characters>/run-1`.
