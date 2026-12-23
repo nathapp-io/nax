@@ -15,6 +15,7 @@
  * Pure and deterministic — no I/O, no LLM.
  */
 
+import { hasParentSegment, isRootedPath } from "../utils/path-frame";
 import { extractSpecModifiedFiles, type SpecModifiedFile } from "./modifies-extract";
 import type { ModifiedFileEntry, PRD, UserStory } from "./types";
 
@@ -48,12 +49,30 @@ export interface ApplyModifiedFilesResult {
  * shape when a hand-edited `prd.json` is loaded.
  */
 export function isSafeRelativePath(path: string): boolean {
-  if (path.startsWith("/")) return false;
+  if (isRootedPath(path)) return false;
   // Segment-wise, not substring. A bare `includes("..")` also rejects legitimate
   // filenames that merely contain two dots (`src/foo..bar.ts`, `v1..v2.snap`),
   // which is a silent drop of a valid authorisation. Splitting on both
   // separators keeps Windows-style `..\` traversal rejected too.
-  return !path.split(/[\\/]/).includes("..");
+  return !hasParentSegment(path);
+}
+
+/** One entry per path, carrying every distinct reason in document order. */
+function combineRepeatedPaths(entries: readonly ModifiedFileEntry[]): ModifiedFileEntry[] {
+  const reasonsByPath = new Map<string, Set<string>>();
+  for (const { path, reason } of entries) {
+    const reasons = reasonsByPath.get(path) ?? new Set<string>();
+    if (reason) reasons.add(reason);
+    reasonsByPath.set(path, reasons);
+  }
+  return [...reasonsByPath].map(([path, reasons]) => ({ path, reason: joinReasons([...reasons]) }));
+}
+
+/** Verbatim reasons, separated so the reader sees where the second one starts. */
+function joinReasons(reasons: readonly string[]): string {
+  return reasons
+    .map((reason, index) => (index < reasons.length - 1 && !/[.!?]$/.test(reason) ? `${reason}.` : reason))
+    .join(" Also: ");
 }
 
 /**
@@ -65,12 +84,12 @@ export function isSafeRelativePath(path: string): boolean {
  * is carried verbatim. Letting a `prd.json` value survive would mean an edited
  * spec silently failed to update the authorisation it owns.
  *
- * Within one side, first-seen wins — a spec that lists the same path twice keeps
- * the first reason rather than the last.
+ * Both reasons of a path the spec lists twice are its own, so neither may lose:
+ * they are combined before the collision rule applies (nax#3213).
  */
 function mergeEntries(existing: readonly ModifiedFileEntry[], incoming: readonly ModifiedFileEntry[]) {
   const byPath = new Map<string, ModifiedFileEntry>();
-  for (const entry of [...incoming, ...existing]) {
+  for (const entry of [...combineRepeatedPaths(incoming), ...existing]) {
     if (!byPath.has(entry.path)) byPath.set(entry.path, entry);
   }
   return [...byPath.values()];

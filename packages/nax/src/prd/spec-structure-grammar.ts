@@ -94,13 +94,13 @@ function openedSubsection(line: string): string | null {
  * shape spec-writing emits.
  */
 const WORKDIR_MENTION = /(?<![A-Za-z0-9])workdir(?![A-Za-z0-9])/gi;
-/** `Workdir:` — the label form. */
-const WORKDIR_LABEL = /^\s*:\s*/;
+/** `Workdir:` — the label form, past the emphasis authors close around it (`**Workdir:** apps/api`, #3215). */
+const WORKDIR_LABEL = /^[\s*_]*:(?:_{1,2}(?=[\s`]))?[\s*]*/;
 /** The path: the first run of characters that is neither whitespace nor a backtick. */
 const WORKDIR_BARE_PATH = /^[^\s`]+/;
 /** `Workdir` followed by a backticked path, allowing the emphasis authors write. */
 const WORKDIR_BACKTICKED_PATH = /^[\s:*_(]*`([^\s`]+)`/;
-const TRAILING_PUNCTUATION = /[.,;)_]+$/;
+const TRAILING_PUNCTUATION = /[.,;)_*]+$/;
 
 /** Read the workdir value a `Workdir` mention introduces, or null when it states none. */
 function readWorkdirValue(rest: string): string | null {

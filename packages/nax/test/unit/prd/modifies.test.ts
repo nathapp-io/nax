@@ -291,18 +291,20 @@ describe("applyModifiedFiles", () => {
     expect(prd.userStories.every((s) => s.modifiedFiles === undefined)).toBe(true);
   });
 
-  test("deduplicates repeated paths within one story, keeping the first reason", () => {
-    const spec = [
-      "### Modifies",
-      "",
-      "**US-001**",
-      "- `src/dup.ts` — first reason",
-      "- `src/dup.ts` — second reason",
-    ].join("\n");
+  test.each([
+    ["joins two reasons in document order", ["line 10 is 3", "line 90 is text"], "line 10 is 3. Also: line 90 is text"],
+    ["keeps a reason's own full stop", ["Line 10 is 3.", "Line 90 is text."], "Line 10 is 3. Also: Line 90 is text."],
+    ["writes identical reasons once", ["same", "same"], "same"],
+    ["skips a bullet without a reason", ["", "line 90 is text"], "line 90 is text"],
+  ])("a path listed twice in one story %s (#3213)", (_label, reasons, expected) => {
+    const bullets = reasons.map((reason) => (reason ? `- \`src/dup.ts\` — ${reason}` : "- `src/dup.ts`"));
+    const spec = ["### Modifies", "", "**US-001**", ...bullets].join("\n");
 
     const { prd } = applyModifiedFiles(prdWithTwoStories(), spec);
 
-    expect(prd.userStories[0].modifiedFiles).toEqual([{ path: "src/dup.ts", reason: "first reason" }]);
+    expect(prd.userStories[0].modifiedFiles).toEqual([{ path: "src/dup.ts", reason: expected }]);
+    // Applying again must not append the reasons a second time.
+    expect(applyModifiedFiles(prd, spec).prd.userStories).toEqual(prd.userStories);
   });
 
   // The plan op runs validatePlanOutput in `parse` but this carry in `verify`,

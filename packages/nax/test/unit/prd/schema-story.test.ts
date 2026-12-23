@@ -347,6 +347,51 @@ describe("validateStory — modifiedFiles", () => {
     throwsSchemaError(baseStory({ modifiedFiles: [{ path: "../escape.ts" }] }), /must not contain '\.\.'/));
 });
 
+describe("validateStory — '..' is a path segment, not a substring (#3214)", () => {
+  test.each(["api/[...].ts", "app/[...slug]/page.tsx", "src/foo..bar.ts"])("accepts %s in every path list", (path) => {
+    const story = validate(
+      baseStory({ contextFiles: [path, { path }], expectedFiles: [path], modifiedFiles: [{ path, reason: "r" }] }),
+    );
+    expect(story.contextFiles).toEqual([path, { path }]);
+    expect(story.expectedFiles).toEqual([path]);
+    expect(story.modifiedFiles).toEqual([{ path, reason: "r" }]);
+  });
+
+  test("accepts a workdir whose name contains two dots", () => {
+    expect(validate(baseStory({ workdir: "packages/a..b" })).workdir).toBe("packages/a..b");
+  });
+
+  // The write step trims a declared path and strips a leading "./", so the check has to see that spelling.
+  test.each([" /abs", ".//abs", "\\abs"])("rejects %j, which is absolute once normalised", (path) => {
+    throwsSchemaError(baseStory({ workdir: path }), /workdir must be relative/);
+    for (const fields of [{ contextFiles: [path] }, { expectedFiles: [path] }, { modifiedFiles: [{ path }] }]) {
+      throwsSchemaError(baseStory(fields), /must be relative \(no absolute paths\)/);
+    }
+  });
+
+  test.each([
+    " ../other",
+    ".. ",
+    "..\t",
+    "\u00a0../x",
+    "a/ .. /b",
+    "a/../b.ts",
+    "a/..",
+    "..\\escape.ts",
+    "a\\..\\b.ts",
+  ])("still rejects %j everywhere", (path) => {
+    for (const fields of [
+      { contextFiles: [path] },
+      { contextFiles: [{ path }] },
+      { expectedFiles: [path] },
+      { modifiedFiles: [{ path }] },
+      { workdir: path },
+    ]) {
+      throwsSchemaError(baseStory(fields), /must not contain '\.\.'/);
+    }
+  });
+});
+
 describe("validateStory — verifiedBy", () => {
   test("omitted -> undefined", () => {
     const story = validate(baseStory());

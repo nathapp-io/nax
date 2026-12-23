@@ -50,7 +50,7 @@ function safeRealpathForComparison(p: string): string {
  * STYLE-30 (D-23): use a segment-wise `..` check, not a substring check —
  * the substring form rejected legitimate filenames that merely contain two
  * dots (e.g. `src/foo..bar.ts`, `v1..v2.snap`), silently dropping a valid
- * path. The segment-wise helper at `src/prd/modifies.ts:50-57` carries the
+ * path. The segment-wise helper `hasParentSegment` (src/utils/path-frame.ts) carries the
  * written rationale for this; mirror it here (with an additional
  * isAbsolute gate that the prd helper doesn't need).
  *
