@@ -713,7 +713,7 @@ describe("unlockCommand", () => {
 
       await run({ dir: testDir });
 
-      expect(exitCode === null || exitCode === 0).toBe(true);
+      expect(exitCode).toBe(0);
       expect(existsSync(lockPath)).toBe(false);
     });
 
