@@ -43,6 +43,16 @@ import { join } from "node:path";
  */
 
 /**
+ * Whether a path has a `..` SEGMENT, with either separator.
+ *
+ * Not a substring test: `src/foo..bar.ts` and the catch-all routes `[...slug]`
+ * are legal names that merely contain two dots (nax#3214).
+ */
+export function hasParentSegment(path: string): boolean {
+  return path.split(/[\\/]/).includes("..");
+}
+
+/**
  * Posix separators, no leading "./", no trailing "/", trimmed.
  *
  * Exported because the declared-path spelling normalizer
