@@ -183,12 +183,12 @@ describe("workflow git helpers", () => {
     expect(await listUncommitted("/repo")).toEqual([]);
   });
 
-  test("listUncommitted preserves Unicode and staged rename destination names", async () => {
+  test("listUncommitted preserves Unicode and rename destinations containing arrows", async () => {
     const dir = await repo();
     await Bun.write(join(dir, "né.txt"), "unicode\n");
-    await git(dir, "mv", "a.txt", "new name.txt");
+    await git(dir, "mv", "a.txt", "new -> name.txt");
     expect((await listUncommitted(dir)).sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))).toEqual([
-      "new name.txt",
+      "new -> name.txt",
       "né.txt",
     ]);
   });

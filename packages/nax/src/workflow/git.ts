@@ -129,10 +129,25 @@ export async function onlyLedgerChangedSince(projectDir: string, feature: string
   return paths.length > 0 && paths.every((path) => path === ledger);
 }
 
+/** Locate Git's rename delimiter outside the quoted source and destination paths. */
+function renameSeparator(body: string): number {
+  let quoted = false;
+  for (let index = 0; index < body.length; index++) {
+    const ch = body.charAt(index);
+    if (ch === "\\" && quoted) {
+      index++;
+      continue;
+    }
+    if (ch === '"') quoted = !quoted;
+    else if (!quoted && body.startsWith(" -> ", index)) return index;
+  }
+  return -1;
+}
+
 /** The destination path in one porcelain status line, unquoted when Git quoted it. */
 function uncommittedPath(line: string): string {
   const body = line.slice(3);
-  const arrow = body.lastIndexOf(" -> ");
+  const arrow = renameSeparator(body);
   return unquotePorcelainPath(arrow === -1 ? body : body.slice(arrow + 4));
 }
 
