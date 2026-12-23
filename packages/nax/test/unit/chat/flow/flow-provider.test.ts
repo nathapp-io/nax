@@ -324,7 +324,10 @@ describe("send — after the card", () => {
 
     const result = await send(input, controller.signal);
 
-    expect(result).toEqual({ isError: true, content: "[chat] the turn was cancelled during the push; branch feat/x may have been pushed" });
+    expect(result).toEqual({
+      isError: true,
+      content: "[chat] the turn was cancelled during the push; branch feat/x may have been pushed",
+    });
     expect(kodaCalls).toHaveLength(0);
   });
 

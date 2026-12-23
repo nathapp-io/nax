@@ -81,10 +81,15 @@ describe("buildRunInteractionHandler — coding tools", () => {
   test("US-007 AC-1: forwards question signal to the interaction bridge", async () => {
     const signal = new AbortController().signal;
     let actual: AbortSignal | undefined;
-    const handler = buildRunInteractionHandler({ interactionBridge: {
-      detectQuestion: async () => true,
-      onQuestionDetected: async (_text, receivedSignal) => { actual = receivedSignal; return "continue"; },
-    } });
+    const handler = buildRunInteractionHandler({
+      interactionBridge: {
+        detectQuestion: async () => true,
+        onQuestionDetected: async (_text, receivedSignal) => {
+          actual = receivedSignal;
+          return "continue";
+        },
+      },
+    });
     await handler.onInteraction({ kind: "question", text: "Continue?", signal });
     expect(actual).toBe(signal);
   });

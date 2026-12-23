@@ -61,9 +61,6 @@ const CANCELLED_CREATE =
   "[chat] the turn was cancelled during the koda request; branch feat/x stays pushed and koda may have created " +
   "the flow; check koda's flows before sending again (a duplicate send is refused with 409)";
 
-/** The pre-push cancellation's result, unchanged by this story. */
-const CANCELLED_NOTHING_PUSHED = "[chat] the turn was cancelled; nothing was pushed";
-
 let approveCalls: HostApprovalCard[];
 let pushCalls: number;
 /** Every `createKodaFlow` call: its connection, its body and its third argument. */
@@ -219,7 +216,10 @@ describe("nax-flow__send — the koda create under the turn's signal", () => {
 
     const result = await send(input, controller.signal);
 
-    expect(result).toEqual({ isError: true, content: "[chat] the turn was cancelled during the push; branch feat/x may have been pushed" });
+    expect(result).toEqual({
+      isError: true,
+      content: "[chat] the turn was cancelled during the push; branch feat/x may have been pushed",
+    });
     expect(kodaCalls).toHaveLength(0);
   });
 });

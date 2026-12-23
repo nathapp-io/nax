@@ -176,7 +176,11 @@ describe("buildInteractionBridge", () => {
 
   test("already-aborted signal answers continue without sending", async () => {
     let sends = 0;
-    const plugin = makePlugin({ send: async () => { sends += 1; } });
+    const plugin = makePlugin({
+      send: async () => {
+        sends += 1;
+      },
+    });
     const bridge = buildInteractionBridge(makeChainWithPlugin(plugin), { stage: "execution" });
     const controller = new AbortController();
     controller.abort();
@@ -189,10 +193,18 @@ describe("buildInteractionBridge", () => {
     let cancelId: string | undefined;
     let receives = 0;
     let markReceiving: (() => void) | undefined;
-    const receiving = new Promise<void>((resolve) => { markReceiving = resolve; });
+    const receiving = new Promise<void>((resolve) => {
+      markReceiving = resolve;
+    });
     const plugin = makePlugin({
-      receive: async () => { receives += 1; markReceiving?.(); return await new Promise<InteractionResponse>(() => {}); },
-      cancel: async (id) => { cancelId = id; },
+      receive: async () => {
+        receives += 1;
+        markReceiving?.();
+        return await new Promise<InteractionResponse>(() => {});
+      },
+      cancel: async (id) => {
+        cancelId = id;
+      },
     });
     const bridge = buildInteractionBridge(makeChainWithPlugin(plugin), { stage: "execution" });
     const controller = new AbortController();
@@ -209,9 +221,17 @@ describe("buildInteractionBridge", () => {
     let cancelCount = 0;
     let receiveCount = 0;
     const plugin = makePlugin({
-      send: async () => await new Promise<void>((resolve) => { releaseSend = resolve; }),
-      receive: async () => { receiveCount += 1; return { requestId: "x", action: "input", value: "x", respondedAt: 0 }; },
-      cancel: async () => { cancelCount += 1; },
+      send: async () =>
+        await new Promise<void>((resolve) => {
+          releaseSend = resolve;
+        }),
+      receive: async () => {
+        receiveCount += 1;
+        return { requestId: "x", action: "input", value: "x", respondedAt: 0 };
+      },
+      cancel: async () => {
+        cancelCount += 1;
+      },
     });
     const bridge = buildInteractionBridge(makeChainWithPlugin(plugin), { stage: "execution" });
     const controller = new AbortController();
@@ -229,10 +249,28 @@ describe("buildInteractionBridge", () => {
 
   test("send errors propagate without abort and are swallowed after abort", async () => {
     const error = new Error("send failed");
-    const bridge = buildInteractionBridge(makeChainWithPlugin(makePlugin({ send: async () => { throw error; } })), { stage: "execution" });
+    const bridge = buildInteractionBridge(
+      makeChainWithPlugin(
+        makePlugin({
+          send: async () => {
+            throw error;
+          },
+        }),
+      ),
+      { stage: "execution" },
+    );
     await expect(bridge?.onQuestionDetected("A question?")).rejects.toBe(error);
     const controller = new AbortController();
-    const aborted = buildInteractionBridge(makeChainWithPlugin(makePlugin({ send: async () => { throw error; } })), { stage: "execution" });
+    const aborted = buildInteractionBridge(
+      makeChainWithPlugin(
+        makePlugin({
+          send: async () => {
+            throw error;
+          },
+        }),
+      ),
+      { stage: "execution" },
+    );
     const pending = aborted?.onQuestionDetected("A question?", controller.signal);
     controller.abort();
     expect(await pending).toBe("continue");
