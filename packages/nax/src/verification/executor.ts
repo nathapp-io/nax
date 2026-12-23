@@ -7,8 +7,10 @@
 
 import { resolve } from "node:path";
 import { killProcessGroup, withAgentOutputEnv } from "@nathapp/nax-agent/internal";
+import { getSafeLogger } from "@/logger";
 import { createBoundedText } from "@/utils/bounded-text";
 import { spawn } from "@/utils/bun-deps";
+import { reapSurvivingGroup } from "../quality/runner-lifecycle";
 import { assertTrusted } from "../trust";
 import {
   createGateStallMonitor,
@@ -123,6 +125,8 @@ export async function executeWithTimeout(
     cwd?: string;
     /** Opt this invocation into stall detection. Absent means no detector at all. */
     stallDetection?: Partial<GateStallPolicy>;
+    /** Leave processes started by a normally-exiting command running. */
+    keepBackgroundProcesses?: boolean;
   },
 ): Promise<TestExecutionResult> {
   // US-006: the test command comes from config and runs unsandboxed — refuse
@@ -196,6 +200,19 @@ export async function executeWithTimeout(
   monitor?.dispose();
 
   if (terminal.kind === "exit") {
+    if (!options?.keepBackgroundProcesses) {
+      const reaped = await reapSurvivingGroup(_executorDeps, { pid: proc.pid, gracePeriodMs });
+      if (reaped) {
+        getSafeLogger()?.warn(
+          "verification",
+          "Verification command left processes running in its group; stopped them",
+          {
+            pid: proc.pid,
+            exitCode: terminal.exitCode,
+          },
+        );
+      }
+    }
     const drained = await drainOutputs(collectors, drainTimeoutMs);
     return {
       success: terminal.exitCode === 0,

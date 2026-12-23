@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { join, win32 } from "node:path";
 import { makeBotFixEnv, makeLogger } from "@test/helpers";
 import { ledgerPath } from "@/advisor";
 import type { BotFixState } from "@/bot";
-import { _ledgerCarryDeps, ledgerStep, mergedLedgerText } from "@/bot/ledger-carry";
+import { _ledgerCarryDeps, ledgerStep, mergedLedgerText, pathPartsBelow } from "@/bot/ledger-carry";
 import { PROJECT_FEATURES_DIR } from "@/config";
 
 const original = { ..._ledgerCarryDeps };
@@ -144,6 +145,24 @@ describe("ledgerStep", () => {
     expect(_ledgerCarryDeps.writeText).not.toHaveBeenCalled();
     expect(calls).toEqual([]);
   });
+
+  test.each([
+    ["the ledger file", `${PROJECT_FEATURES_DIR}/f/decisions.jsonl`],
+    ["the feature folder", `${PROJECT_FEATURES_DIR}/f`],
+    ["the features folder", PROJECT_FEATURES_DIR],
+    ["the nax folder", ".nax"],
+  ])("AC-10–12: a symbolic link at %s carries nothing, warns once and never marks the patch", async (_part, link) => {
+    const linkedPath = join(env.checkout.worktree, link);
+    _ledgerCarryDeps.lstat = mock(async (path: string) => ({
+      isSymbolicLink: () => path === linkedPath,
+    }));
+    const result = await ledgerStep(env, state);
+    expect(_ledgerCarryDeps.writeText).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+    expect(logger.calls.filter((call) => call.level === "warn")).toHaveLength(1);
+    expect(result.patch).not.toHaveProperty("ledgerCarried");
+    expect(result.exit).toBe("push");
+  });
 });
 
 describe("mergedLedgerText", () => {
@@ -179,5 +198,30 @@ describe("mergedLedgerText", () => {
     { name: "AC-17: a line repeated in main is carried once", previous: "z\n", main: "x\nx\n", want: "z\nx\n" },
   ])("$name", ({ previous, main, want }) => {
     expect(mergedLedgerText(previous, main)).toBe(want);
+  });
+});
+
+describe("pathPartsBelow", () => {
+  test("F1: every part below the worktree is its own prefix, split the Windows way on Windows", () => {
+    const originalPathApi = _ledgerCarryDeps.pathApi;
+    _ledgerCarryDeps.pathApi = { relative: win32.relative, join: win32.join, sep: win32.sep };
+    try {
+      expect(pathPartsBelow("C:\\wt", "C:\\wt\\.nax\\features\\f\\decisions.jsonl")).toEqual([
+        "C:\\wt\\.nax",
+        "C:\\wt\\.nax\\features",
+        "C:\\wt\\.nax\\features\\f",
+        "C:\\wt\\.nax\\features\\f\\decisions.jsonl",
+      ]);
+    } finally {
+      _ledgerCarryDeps.pathApi = originalPathApi;
+    }
+  });
+  test("walks the host platform's separators down to the ledger file itself", () => {
+    expect(pathPartsBelow("/wt", "/wt/.nax/features/f/decisions.jsonl")).toEqual([
+      "/wt/.nax",
+      "/wt/.nax/features",
+      "/wt/.nax/features/f",
+      "/wt/.nax/features/f/decisions.jsonl",
+    ]);
   });
 });

@@ -28,6 +28,9 @@ function capability(): string | undefined {
   if (!TMUX) return "tmux is not installed";
   const dir = makeTempDir("p-");
   const socket = join(dir, "tmux.sock");
+  // Owned before it exists: the probe's is the one server this file starts outside a case, so a
+  // kill that cannot confirm it gone is the net's to retry rather than an orphan past the file.
+  ownership.own(socket, dir);
   try {
     tmux(socket, "-f", "/dev/null", "new-session", "-d", "-s", "probe", "-x", "80", "-y", "24", "sleep 30");
     tmux(socket, "has-session", "-t", "probe");
@@ -35,8 +38,7 @@ function capability(): string | undefined {
   } catch (error) {
     return `tmux PTY/socket unavailable: ${String(error)}`;
   } finally {
-    Bun.spawnSync([TMUX, "-S", socket, "kill-server"], { stdout: "pipe", stderr: "pipe", timeout: 2_000 });
-    cleanupTempDir(dir);
+    releaseOwned(socket, dir);
   }
 }
 
@@ -88,6 +90,45 @@ const ownership = makeOwnership({
   cleanupDir: (dir) => {
     cleanupTempDir(dir);
   },
+});
+
+/** What confirming one owned server is gone needs: its kill, its liveness probe and the release. */
+interface ReleaseDeps {
+  readonly killServer: (socket: string) => void;
+  readonly serverAlive: (socket: string) => boolean;
+  readonly cleanupDir: (dir: string) => void;
+  readonly release: (socket: string) => void;
+}
+
+/**
+ * Kill one owned server and release it only once a probe confirms it is gone.
+ *
+ * The probe separates "killed" from "asked to die": a server the probe still sees after
+ * `kill-server` stays owned, so the file's net retries instead of it outliving the file.
+ */
+function makeReleaser(deps: ReleaseDeps): (socket: string, dir: string) => void {
+  return (socket, dir) => {
+    deps.killServer(socket);
+    if (deps.serverAlive(socket)) return;
+    deps.cleanupDir(dir);
+    deps.release(socket);
+  };
+}
+
+const releaseOwned = makeReleaser({
+  killServer: (socket) => {
+    Bun.spawnSync([TMUX ?? "tmux", "-S", socket, "kill-server"], { stdout: "pipe", stderr: "pipe", timeout: 2_000 });
+  },
+  serverAlive: (socket) =>
+    Bun.spawnSync([TMUX ?? "tmux", "-S", socket, "has-session"], {
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 2_000,
+    }).exitCode === 0,
+  cleanupDir: (dir) => {
+    cleanupTempDir(dir);
+  },
+  release: (socket) => ownership.release(socket),
 });
 
 /** Run the net after every case, and once more when the file ends. */
@@ -154,6 +195,34 @@ describe("the file's own teardown net", () => {
     ownership.disposeAll();
 
     expect(killed).toEqual(["live.sock"]);
+  });
+
+  test("F2: a server the probe still sees after the kill stays owned for the net", () => {
+    const calls: string[] = [];
+    const release = makeReleaser({
+      killServer: (socket) => calls.push(`kill:${socket}`),
+      serverAlive: () => true,
+      cleanupDir: (dir) => calls.push(`cleanup:${dir}`),
+      release: (socket) => calls.push(`release:${socket}`),
+    });
+
+    release("slow.sock", "slow-dir");
+
+    expect(calls).toEqual(["kill:slow.sock"]);
+  });
+
+  test("F2: a server confirmed gone is cleaned up and released", () => {
+    const calls: string[] = [];
+    const release = makeReleaser({
+      killServer: (socket) => calls.push(`kill:${socket}`),
+      serverAlive: () => false,
+      cleanupDir: (dir) => calls.push(`cleanup:${dir}`),
+      release: (socket) => calls.push(`release:${socket}`),
+    });
+
+    release("gone.sock", "gone-dir");
+
+    expect(calls).toEqual(["kill:gone.sock", "cleanup:gone-dir", "release:gone.sock"]);
   });
 });
 

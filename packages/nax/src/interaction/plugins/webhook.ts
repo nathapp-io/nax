@@ -13,6 +13,7 @@ import { getSafeLogger } from "@/logger";
 import type { InteractionPlugin, InteractionRequest, InteractionResponse } from "../types";
 import { PayloadTooLargeError, readBodyWithLimit } from "./webhook-body-limit";
 import { _webhookPluginDeps } from "./webhook-deps";
+import { WebhookReceiveCoordinator } from "./webhook-receive";
 import { installServePortZeroCompat } from "./webhook-serve-compat";
 
 export { _webhookPluginDeps } from "./webhook-deps";
@@ -122,6 +123,15 @@ export class WebhookInteractionPlugin implements InteractionPlugin {
   private receiveCallbacks = new Map<string, (response: InteractionResponse) => void>();
   /** Active receive timeout handles by requestId */
   private receiveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private receiveCoordinator = new WebhookReceiveCoordinator({
+    isDestroyed: () => this.isDestroyed,
+    startServer: () => this.startServer(),
+    registeredRequestIds: this.registeredRequestIds,
+    pendingResponses: this.pendingResponses,
+    receiveCallbacks: this.receiveCallbacks,
+    receiveTimers: this.receiveTimers,
+    clearReceiveTimer: (requestId) => this.clearReceiveTimer(requestId),
+  });
 
   /** The actual port the callback server is listening on; null if not yet started. */
   get callbackServerPort(): number | null {
@@ -291,74 +301,12 @@ export class WebhookInteractionPlugin implements InteractionPlugin {
     }
   }
 
-  async receive(requestId: string, timeout = 60000): Promise<InteractionResponse> {
-    const destroyedResponse: InteractionResponse = {
-      requestId,
-      action: "skip",
-      respondedBy: "destroyed",
-      respondedAt: Date.now(),
-    };
-
-    if (this.isDestroyed) {
-      return destroyedResponse;
-    }
-
-    // Start HTTP server to receive callback
-    await this.startServer();
-
-    // destroy() may have been called while startServer() was in-flight
-    if (this.isDestroyed) {
-      return destroyedResponse;
-    }
-
-    // Mark this ID as actively expected so deliverResponse() accepts its callback.
-    // receive() can be called without a prior send() in some flows (e.g. resume after restart).
-    this.registeredRequestIds.add(requestId);
-
-    // Check if a response already arrived before receive() was called
-    const early = this.pendingResponses.get(requestId);
-    if (early) {
-      this.pendingResponses.delete(requestId);
-      this.registeredRequestIds.delete(requestId);
-      return early;
-    }
-
-    // Event-driven: resolve immediately when handleRequest delivers the response
-    return new Promise<InteractionResponse>((resolve) => {
-      const existingCallback = this.receiveCallbacks.get(requestId);
-      if (existingCallback) {
-        this.clearReceiveTimer(requestId);
-        existingCallback({
-          requestId,
-          action: "skip",
-          respondedBy: "superseded",
-          respondedAt: Date.now(),
-        });
-      }
-
-      const timer = setTimeout(() => {
-        this.clearReceiveTimer(requestId);
-        this.receiveCallbacks.delete(requestId);
-        this.registeredRequestIds.delete(requestId);
-        resolve({
-          requestId,
-          action: "skip",
-          respondedBy: "timeout",
-          respondedAt: Date.now(),
-        });
-      }, timeout);
-      this.receiveTimers.set(requestId, timer);
-
-      this.receiveCallbacks.set(requestId, (response) => {
-        this.clearReceiveTimer(requestId);
-        this.receiveCallbacks.delete(requestId);
-        this.registeredRequestIds.delete(requestId);
-        resolve(response);
-      });
-    });
+  receive(requestId: string, timeout = 60000): Promise<InteractionResponse> {
+    return this.receiveCoordinator.receive(requestId, timeout);
   }
 
   async cancel(requestId: string): Promise<void> {
+    this.receiveCoordinator.cancel(requestId);
     this.clearReceiveTimer(requestId);
     this.pendingResponses.delete(requestId);
     this.receiveCallbacks.delete(requestId);

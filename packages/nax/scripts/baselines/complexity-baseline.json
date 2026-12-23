@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-22T14:38:00.850Z",
+  "updatedAt": "2026-12-23T14:18:51.761Z",
   "limit": 20,
   "byFile": {
     "scripts/analyze-adversarial-convergence.ts": { "collectStats": 27 },
@@ -31,7 +31,7 @@
     "src/commands/detect.ts": { "detectCommand": 36 },
     "src/commands/logs-reader.ts": { "extractRunSummary": 23 },
     "src/commands/runs.ts": { "runsCommand": 21 },
-    "src/commands/unlock.ts": { "unlockCommand": 58 },
+    "src/commands/unlock.ts": { "unlockCommand": 48 },
     "src/config/config-guards.ts": { "validatePermissionsBlock": 41 },
     "src/config/merge.ts": { "mergePackageConfig": 27 },
     "src/config/schemas.ts": { "=>": 21 },
@@ -92,7 +92,7 @@
     "src/runtime/session-run-hop.ts": { "=>": 57 },
     "src/test-runners/conventions.ts": { "globToRegex": 22 },
     "src/test-runners/detect/framework-configs-python.ts": { "parsePytestIni": 26 },
-    "src/test-runners/parse-bun.ts": { "extractBunFailureDetail": 22 },
+    "src/test-runners/parse-bun.ts": { "extractBunFailureDetail": 21 },
     "src/test-runners/parse-mocha.ts": { "extractMochaFailures": 25 },
     "src/test-runners/parse-rust.ts": { "extractRustFailures": 23 },
     "src/test-runners/parser.ts": { "parsePytestOutput": 22 },

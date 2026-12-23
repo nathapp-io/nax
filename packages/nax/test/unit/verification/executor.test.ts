@@ -16,9 +16,18 @@ import {
   makeSpawnResult,
   makeTempDir,
   useUntrustedRegistry,
+  withEmptyGroupProbe,
   withTimerSpy,
 } from "@test/helpers";
 import { _executorDeps, appendForceExitFlag, executeWithTimeout, normalizeEnvironment } from "@/verification";
+
+const realGroupKill = _executorDeps.killProcessGroup;
+beforeEach(() => {
+  _executorDeps.killProcessGroup = withEmptyGroupProbe(realGroupKill);
+});
+afterEach(() => {
+  _executorDeps.killProcessGroup = realGroupKill;
+});
 
 describe("appendForceExitFlag (VER-1)", () => {
   test("inserts before a pipe, not inside the redirect tail", () => {

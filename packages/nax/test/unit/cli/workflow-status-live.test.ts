@@ -662,6 +662,38 @@ describe("workflowStatusCommand blocking review findings", () => {
     });
   });
 
+  test("AC-7/8/9/10: unreadable blocking threads with no open items are reported as unknown", async () => {
+    await withTempDir(async (dir) => {
+      const fx = await fixture(dir, {
+        record: { outcome: "ready", cannotVerify: [], approval: undefined },
+        blockingFailure: "threads",
+      });
+      const { code, out, err } = await fx.invoke(true, false);
+      const value: Record<string, unknown> = JSON.parse(out[0] ?? "null");
+      expect(code).toBe(2);
+      expect(value.blockingFindingsUnknown).toBe(true);
+      expect(value.openItems).toEqual([]);
+      expect(err.join("\n")).toContain("[workflow-status] Could not read blocking review findings");
+      const plainFixture = await fixture(dir, {
+        record: { outcome: "ready", cannotVerify: [], approval: undefined },
+        blockingFailure: "threads",
+      });
+      const plain = await plainFixture.invoke(false, false);
+      expect(plain.out).toContain("Blocking review findings could not be read.");
+      expect(plain.out).not.toContain("No open items.");
+    });
+  });
+
+  test("AC-11/12: successful empty thread read remains ready and omits unknown", async () => {
+    await withTempDir(async (dir) => {
+      const fx = await fixture(dir, { record: { outcome: "ready", cannotVerify: [], approval: undefined } });
+      const { code, value } = await fx.report();
+      expect(code).toBe(0);
+      expect(value.openItems).toEqual([]);
+      expect(value).not.toHaveProperty("blockingFindingsUnknown");
+    });
+  });
+
   test("B5: a ready record with no recorded open item still reads the PR, so a later finding is reported", async () => {
     await withTempDir(async (dir) => {
       const fx = await fixture(dir, {

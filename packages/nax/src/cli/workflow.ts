@@ -84,6 +84,8 @@ export interface WorkflowStatusReport {
   readonly openItems: readonly OpenItem[];
   /** Set only by a live read of a PR that is no longer a draft; absent otherwise. */
   readonly ciWaiver?: CiWaiver;
+  /** True only when a live PR read succeeded but its blocking review threads could not be read. */
+  readonly blockingFindingsUnknown?: true;
   /** #2578: items a finisher rules on that `openItems` does not hold; they never change the exit code. */
   readonly supplementaryItems: readonly OpenItem[];
   /**
@@ -107,6 +109,7 @@ export interface WorkflowStatusReport {
 
 const NOT_PUBLISHED = "not published";
 const NO_ITEMS = "No open items.";
+const BLOCKING_FINDINGS_UNKNOWN = "Blocking review findings could not be read.";
 const SUPPLEMENTARY_HEADING = "Also to verify (not blocking):";
 
 /** The sidecar outcomes that say the PR itself is where it should be, so the report reads ready. */
@@ -240,9 +243,9 @@ async function readBlockingFindings(
   url: string,
   forgeDeps: WorkflowForgeDeps,
   warn: (message: string) => void,
-): Promise<readonly OpenItem[]> {
+): Promise<{ readonly items: readonly OpenItem[]; readonly unknown: boolean }> {
   const number = prNumberFromUrl(url);
-  if (number === null) return [];
+  if (number === null) return { items: [], unknown: false };
   try {
     const ref = await resolvePrRef(number, forgeDeps.forge, dir);
     const [user, threads, comments, configured] = await Promise.all([
@@ -251,15 +254,18 @@ async function readBlockingFindings(
       listPrComments(ref, forgeDeps.forge, dir),
       forgeDeps.readBlockingTriggers(dir),
     ]);
-    return await readBlockingFindingThreads({
-      ref,
-      threads,
-      comments,
-      login: user.login,
-      configured,
-      deps: forgeDeps.forge,
-      cwd: dir,
-    });
+    return {
+      items: await readBlockingFindingThreads({
+        ref,
+        threads,
+        comments,
+        login: user.login,
+        configured,
+        deps: forgeDeps.forge,
+        cwd: dir,
+      }),
+      unknown: false,
+    };
   } catch (error) {
     const detail = errorMessage(error);
     // The CLI boundary answers for this one: a standalone `status` initializes no logger, and its
@@ -269,7 +275,7 @@ async function readBlockingFindings(
       pr: number,
       error: detail,
     });
-    return [];
+    return { items: [], unknown: true };
   }
 }
 
@@ -290,12 +296,16 @@ async function buildReport(
   if (!needsLiveStatus || !url || prNumberFromUrl(url) === null) return { report, blocking: [] };
   const live = await readLiveStatus({ url, cwd: dir, deps: forgeDeps.forge, items: report.openItems });
   if (live.source === "run-record")
-    return { report: await withSidecar({ ...report, liveError: live.error }, loaded, dir), blocking: [] };
+    return {
+      report: await withSidecar({ ...report, liveError: live.error }, loaded, dir),
+      blocking: [],
+    };
   const settled = new Set(live.settled.map((item) => item.id));
-  const blocking = await readBlockingFindings(dir, url, forgeDeps, warn);
+  const blockingResult = await readBlockingFindings(dir, url, forgeDeps, warn);
   return {
-    blocking,
+    blocking: blockingResult.items,
     report: {
+      ...(blockingResult.unknown ? { blockingFindingsUnknown: true as const } : {}),
       ...report,
       source: "live",
       outcome: live.isDraft ? "draft" : "ready",
@@ -303,7 +313,7 @@ async function buildReport(
       ...(live.ciWaiver && !live.isDraft ? { ciWaiver: live.ciWaiver } : {}),
       openItems: [
         ...report.openItems.filter((item) => !settled.has(item.id) && (live.isDraft || item.id !== CI_ITEM_ID)),
-        ...blocking,
+        ...blockingResult.items,
       ],
     },
   };
@@ -311,7 +321,7 @@ async function buildReport(
 
 /** 0 only when the feature is ready with nothing open; anything else needs a human. */
 function exitCodeFor(report: WorkflowStatusReport): number {
-  return report.outcome === "ready" && report.openItems.length === 0 ? 0 : 2;
+  return report.outcome === "ready" && report.openItems.length === 0 && report.blockingFindingsUnknown !== true ? 0 : 2;
 }
 
 const itemLine = (item: OpenItem): string => `- [${item.kind}] ${item.id} — ${item.issue}`;
@@ -369,7 +379,8 @@ function printPlain(report: WorkflowStatusReport, deps: WorkflowCliDeps, blockin
   deps.log(`${report.feature}: ${outcome}${report.url ? ` ${report.url}` : ""}`);
   if (report.liveError !== undefined) deps.log(`(run record only: ${report.liveError})`);
   if (report.itemIndexMissing === true) deps.log(missingIndexLine(report.feature));
-  if (report.openItems.length === 0) deps.log(NO_ITEMS);
+  if (report.openItems.length === 0)
+    deps.log(report.blockingFindingsUnknown === true ? BLOCKING_FINDINGS_UNKNOWN : NO_ITEMS);
   for (const item of report.openItems) deps.log(findings.has(item.id) ? blockingFindingLine(item) : itemLine(item));
   for (const change of report.configChanges ?? []) deps.log(configChangeLine(change));
   if (report.ciWaiver) deps.log(waiverLine(report.ciWaiver));

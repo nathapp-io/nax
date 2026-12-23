@@ -11,6 +11,7 @@ import type { UserStory } from "@/prd";
 import { isBlockingSeverity } from "@/review";
 import type { ReviewCheckResult } from "@/review/types";
 import { UNKNOWN_TEST_FILE } from "@/test-runners";
+import { markdownFence } from "@/utils/markdown-fence";
 import type { BaselineDisposition } from "@/verification";
 import { buildIsolationSection, buildNaxArtifactsSection, buildScratchpadSection, wrapAffordance } from "../sections";
 
@@ -260,8 +261,13 @@ export function capTail(value: string, maxChars: number): string {
   return `... (truncated — ${value.length} chars total; showing the last ${kept.length})\n${kept}`;
 }
 
+export function formatFindingLocation(file?: string, line?: number): string {
+  if (!file) return "(unknown file)";
+  return typeof line === "number" ? `${file}:${line}` : file;
+}
+
 function formatFindingLine(finding: NonNullable<ReviewCheckResult["findings"]>[number]): string {
-  const location = typeof finding.line === "number" ? `${finding.file}:${finding.line}` : finding.file;
+  const location = formatFindingLocation(finding.file, finding.line);
   return `- [${finding.severity}] ${location} ${finding.rule ? `${finding.rule} ` : ""}— ${finding.message}`;
 }
 
@@ -281,15 +287,11 @@ function formatCheckError(check: ReviewCheckResult, opts?: CheckErrorFormatOptio
     }
     lines.push("");
     lines.push("Raw output excerpt:");
-    lines.push("```");
-    lines.push(capTail(check.output, RAW_WITH_FINDINGS_LIMIT));
-    lines.push("```");
+    lines.push(markdownFence(capTail(check.output, RAW_WITH_FINDINGS_LIMIT)));
     return lines.join("\n");
   }
 
-  lines.push("```");
-  lines.push(capTail(check.output, RAW_FALLBACK_LIMIT));
-  lines.push("```");
+  lines.push(markdownFence(capTail(check.output, RAW_FALLBACK_LIMIT)));
   return lines.join("\n");
 }
 
@@ -409,7 +411,7 @@ export function formatBaselineDispositionTag(finding: Finding): string {
  *  `file` alone when no line is known (gate findings carry none) — the baseline
  *  disposition tag when attached, then the message. */
 export function formatCheckFinding(finding: Finding): string {
-  const location = typeof finding.line === "number" ? `${finding.file}:${finding.line}` : finding.file;
+  const location = formatFindingLocation(finding.file, finding.line);
   return `- [${finding.severity}] ${location}${formatBaselineDispositionTag(finding)} — ${finding.message}`;
 }
 

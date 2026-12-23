@@ -22,6 +22,7 @@ const PACKAGE_DIR = join(import.meta.dir, "..", "..", "..");
 const USAGE_MESSAGE = "nax migrate needs --reclaim <name> or --merge <name>";
 const DESCRIPTION = "Recover a project-name collision: --reclaim or --merge";
 const RECLAIM_NAME = "reclaim-cli-project";
+const CLI_PROCESS_TIMEOUT_MS = 30_000;
 
 interface SpawnResult {
   code: number;
@@ -79,54 +80,74 @@ async function seedProject(): Promise<void> {
 }
 
 describe("nax migrate — no mode", () => {
-  test("US-002 AC5: exits 1 when neither --reclaim nor --merge is passed", async () => {
-    await seedProject();
+  test(
+    "US-002 AC5: exits 1 when neither --reclaim nor --merge is passed",
+    async () => {
+      await seedProject();
 
-    const result = await runMigrate(["migrate", "-d", projectDir]);
+      const result = await runMigrate(["migrate", "-d", projectDir]);
 
-    expect(result.code).toBe(1);
-  });
+      expect(result.code).toBe(1);
+    },
+    CLI_PROCESS_TIMEOUT_MS,
+  );
 
-  test("US-002 AC6: the refusal names both flags on stderr", async () => {
-    await seedProject();
+  test(
+    "US-002 AC6: the refusal names both flags on stderr",
+    async () => {
+      await seedProject();
 
-    const result = await runMigrate(["migrate", "-d", projectDir]);
+      const result = await runMigrate(["migrate", "-d", projectDir]);
 
-    expect(result.stderr).toContain(USAGE_MESSAGE);
-  });
+      expect(result.stderr).toContain(USAGE_MESSAGE);
+    },
+    CLI_PROCESS_TIMEOUT_MS,
+  );
 });
 
 describe("nax migrate — option contract", () => {
-  test("US-002 AC7: --dry-run is no longer a known option", async () => {
-    await seedProject();
+  test(
+    "US-002 AC7: --dry-run is no longer a known option",
+    async () => {
+      await seedProject();
 
-    const result = await runMigrate(["migrate", "--dry-run", "-d", projectDir]);
+      const result = await runMigrate(["migrate", "--dry-run", "-d", projectDir]);
 
-    expect(result.code).not.toBe(0);
-    expect(result.stderr).toContain("unknown option '--dry-run'");
-  });
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain("unknown option '--dry-run'");
+    },
+    CLI_PROCESS_TIMEOUT_MS,
+  );
 
-  test("US-002 AC8: --help describes collision recovery", async () => {
-    const result = await runMigrate(["migrate", "--help"]);
+  test(
+    "US-002 AC8: --help describes collision recovery",
+    async () => {
+      const result = await runMigrate(["migrate", "--help"]);
 
-    expect(result.stdout).toContain(DESCRIPTION);
-  });
+      expect(result.stdout).toContain(DESCRIPTION);
+    },
+    CLI_PROCESS_TIMEOUT_MS,
+  );
 });
 
 describe("nax migrate --reclaim", () => {
-  test("US-002 AC9: archives the named global project directory and exits 0", async () => {
-    await Bun.write(join(globalDir, RECLAIM_NAME, "config.json"), JSON.stringify({ name: RECLAIM_NAME }));
+  test(
+    "US-002 AC9: archives the named global project directory and exits 0",
+    async () => {
+      await Bun.write(join(globalDir, RECLAIM_NAME, "config.json"), JSON.stringify({ name: RECLAIM_NAME }));
 
-    const result = await runMigrate(["migrate", "--reclaim", RECLAIM_NAME]);
+      const result = await runMigrate(["migrate", "--reclaim", RECLAIM_NAME]);
 
-    expect(result.code).toBe(0);
-    // The reclaimed directory is gone, and the archive entry is named
-    // `<name>-<timestamp>` — not a fixed name, so assert on the prefix.
-    expect(existsSync(join(globalDir, RECLAIM_NAME))).toBe(false);
-    const archiveBase = join(globalDir, "_archive");
-    expect(existsSync(archiveBase)).toBe(true);
-    const archived = readdirSync(archiveBase);
-    expect(archived).toHaveLength(1);
-    expect(archived[0]?.startsWith(`${RECLAIM_NAME}-`)).toBe(true);
-  });
+      expect(result.code).toBe(0);
+      // The reclaimed directory is gone, and the archive entry is named
+      // `<name>-<timestamp>` — not a fixed name, so assert on the prefix.
+      expect(existsSync(join(globalDir, RECLAIM_NAME))).toBe(false);
+      const archiveBase = join(globalDir, "_archive");
+      expect(existsSync(archiveBase)).toBe(true);
+      const archived = readdirSync(archiveBase);
+      expect(archived).toHaveLength(1);
+      expect(archived[0]?.startsWith(`${RECLAIM_NAME}-`)).toBe(true);
+    },
+    CLI_PROCESS_TIMEOUT_MS,
+  );
 });

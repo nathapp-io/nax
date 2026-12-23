@@ -61,9 +61,6 @@ const CANCELLED_CREATE =
   "[chat] the turn was cancelled during the koda request; branch feat/x stays pushed and koda may have created " +
   "the flow; check koda's flows before sending again (a duplicate send is refused with 409)";
 
-/** The pre-push cancellation's result, unchanged by this story. */
-const CANCELLED_NOTHING_PUSHED = "[chat] the turn was cancelled; nothing was pushed";
-
 let approveCalls: HostApprovalCard[];
 let pushCalls: number;
 /** Every `createKodaFlow` call: its connection, its body and its third argument. */
@@ -210,7 +207,7 @@ describe("nax-flow__send — the koda create under the turn's signal", () => {
     expect(result.content).not.toContain("the turn was cancelled during the koda request");
   });
 
-  test("still says nothing was pushed when the push fails on a cancelled turn (AC-11)", async () => {
+  test("reports unknown push outcome when push fails on a cancelled turn (AC-11)", async () => {
     const controller = new AbortController();
     _flowProviderDeps.commitAndPush = async () => {
       controller.abort();
@@ -219,7 +216,31 @@ describe("nax-flow__send — the koda create under the turn's signal", () => {
 
     const result = await send(input, controller.signal);
 
-    expect(result).toEqual({ isError: true, content: CANCELLED_NOTHING_PUSHED });
+    expect(result).toEqual({
+      isError: true,
+      content: "[chat] the turn was cancelled during the push; branch feat/x may have been pushed",
+    });
+    expect(kodaCalls).toHaveLength(0);
+  });
+
+  test("reports unknown push outcome and creates nothing when the push resolves on a cancelled turn (B3)", async () => {
+    // The abort lands while the push is running and the push itself succeeds. Without a
+    // check after the push, the create ran with an already-aborted signal and koda was
+    // called for a turn the transcript calls cancelled.
+    const controller = new AbortController();
+    _flowProviderDeps.commitAndPush = async () => {
+      pushCalls += 1;
+      controller.abort();
+      return { committed: false, pushed: true };
+    };
+
+    const result = await send(input, controller.signal);
+
+    expect(result).toEqual({
+      isError: true,
+      content: "[chat] the turn was cancelled during the push; branch feat/x may have been pushed",
+    });
+    expect(pushCalls).toBe(1);
     expect(kodaCalls).toHaveLength(0);
   });
 });

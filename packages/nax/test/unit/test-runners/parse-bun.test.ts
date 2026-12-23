@@ -110,6 +110,94 @@ describe("parseBunOutput — interleaved stderr is not a failure message", () =>
   });
 });
 
+describe("parseBunOutput — a timed-out test", () => {
+  // Verbatim `bun test` layout for a timed-out case: the `(fail)` line comes FIRST and the reason
+  // is printed BELOW it, while the reaper's `killed N dangling process` diagnostic lands above.
+  const TIMEOUT_AFTER_FAILURE = [
+    "test/integration/a.test.ts:",
+    "error: expect(received).toBe(expected)",
+    "",
+    "Expected: 2",
+    "Received: 1",
+    "",
+    "(fail) earlier failure [0.40ms]",
+    "killed 1 dangling process",
+    "(fail) slow case [60000.00ms]",
+    "  ^ this test timed out after 60000ms.",
+    "",
+    " 0 pass",
+    " 2 fail",
+  ].join("\n");
+
+  test("F2: the reaper's dangling-process line is never the timed-out test's message", () => {
+    const r = parseBunOutput(TIMEOUT_AFTER_FAILURE);
+
+    const slow = r.failures.find((f) => f.testName === "slow case");
+    expect(slow?.error).toBe("this test timed out after 60000ms.");
+    expect(slow?.error).not.toContain("dangling process");
+    expect(slow?.file).toBe("test/integration/a.test.ts");
+  });
+
+  test("F2: a timeout that is the file's first failure still names its reason", () => {
+    const output = [
+      "killed 1 dangling process",
+      "",
+      "test/integration/tui/chat/resize.test.ts:",
+      "(fail) AC-24..30 complete queue frame survives resize [60000.00ms]",
+      "  ^ this test timed out after 60000ms.",
+      "",
+      " 0 pass",
+      " 1 fail",
+    ].join("\n");
+
+    const r = parseBunOutput(output);
+
+    expect(r.failures).toHaveLength(1);
+    expect(r.failures[0].error).toBe("this test timed out after 60000ms.");
+    expect(r.failures[0].file).toBe("test/integration/tui/chat/resize.test.ts");
+  });
+
+  test("F2: a dangling-process line with no timeout detail never becomes the failure's message", () => {
+    const output = [
+      "test/a.test.ts:",
+      "error: expect(received).toBe(expected)",
+      "(fail) earlier failure [0.40ms]",
+      "killed 2 dangling processes",
+      "(fail) last failure [5.00ms]",
+      "",
+      " 0 pass",
+      " 2 fail",
+    ].join("\n");
+
+    const r = parseBunOutput(output);
+
+    expect(r.failures.find((f) => f.testName === "last failure")?.error).toBe(
+      'no assertion message captured for "last failure"',
+    );
+  });
+
+  test("a timeout reason above the next failure is never that failure's assertion message (B5)", () => {
+    // The reason belongs to the timed-out test above it. Read backwards it sat in the
+    // NEXT failure's block — and, because that block is read top-down, it won the
+    // `errorLine` slot and hid the real `error: broken` below it.
+    const output = [
+      "test/integration/a.test.ts:",
+      "(fail) slow case [100.00ms]",
+      "  ^ this test timed out after 100ms.",
+      "error: broken",
+      "(fail) broken case [1.00ms]",
+      "",
+      " 0 pass",
+      " 2 fail",
+    ].join("\n");
+
+    const r = parseBunOutput(output);
+
+    expect(r.failures.find((f) => f.testName === "broken case")?.error).toBe("broken");
+    expect(r.failures.find((f) => f.testName === "slow case")?.error).toBe("this test timed out after 100ms.");
+  });
+});
+
 describe("parseBunOutput — no message available", () => {
   test("a (fail) line with no preceding message block names the test it could not explain", () => {
     const output = ["test/foo.test.ts:", "(fail) bare failure [1ms]", "", " 0 pass", " 1 fail"].join("\n");

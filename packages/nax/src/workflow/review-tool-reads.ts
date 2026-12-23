@@ -16,7 +16,7 @@
  * agents that use their own tools leave no `ToolCallRecord` here at all, so they simply earn no
  * credit.
  */
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, normalize } from "node:path";
 import type { ToolCallRecord } from "@nathapp/nax-agent";
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import { getSafeLogger, type Logger } from "@/logger";
@@ -125,9 +125,11 @@ interface WordScan {
   /** The quote the scanner stands inside, or `""` between them. */
   quote: "" | '"' | "'";
   /**
-   * Whether a bare redirect was just emitted and its target has not been taken yet: the next
+   * Whether a redirect operator was just read and its target has not been taken yet: the next
    * word is that target, so its digits are a file name and not the following operator's file
-   * descriptor (`2>2>/dev/null` is stderr to `2`, then stdout to `/dev/null`).
+   * descriptor (`2>2>/dev/null` is stderr to `2`, then stdout to `/dev/null`). It stays set over
+   * whitespace, because the shell allows a blank between a duplication operator and its target
+   * (`2>& 1`, `<& 0`).
    */
   targetPending: boolean;
 }
@@ -147,7 +149,7 @@ function flushWord(scan: WordScan): void {
   scan.quoted = false;
 }
 
-/** Consume the entire redirect operator: the pipe in `>|` is not a pipeline boundary. */
+/** Consume the entire output redirect operator: the pipe in `>|` is not a pipeline boundary. */
 function redirectRun(segment: string, index: number): string {
   let end = index + 1;
   // The shell removes unquoted continuations before recognizing the operator. Count their
@@ -158,10 +160,35 @@ function redirectRun(segment: string, index: number): string {
   return segment.slice(index, end);
 }
 
-/** Classify only actual operators here: unquoting a word can make it look like one. */
-function pushRedirect(scan: WordScan, fd: string): void {
+/** Consume the entire input redirect operator: `<<`, `<<<` and `<>` are one operator each. */
+function inputRun(segment: string, index: number): string {
+  let end = index + 1;
+  while (segment.startsWith("\\\n", end)) end += 2;
+  while (segment.charAt(end) === "<") end += 1;
+  if (segment.charAt(end) === ">") end += 1;
+  return segment.slice(index, end);
+}
+
+/** Whether a file descriptor number is stdout, written with any number of leading zeros. */
+function isStdoutFd(fd: string): boolean {
+  return /^0*1$/.test(fd);
+}
+
+/**
+ * The descriptor a redirect operator acts on: a whole unquoted digits word, never while an
+ * earlier operator's target is still owed (`2>2>` is stderr to the file `2`).
+ */
+function descriptorOf(scan: WordScan): string {
+  return scan.targetPending || scan.quoted || !/^\d+$/.test(scan.word) ? "" : scan.word;
+}
+
+/**
+ * Record a redirect operator and the descriptor it acts on, classified here because unquoting a
+ * word can make it look like an operator. The operator's target word has not been read yet.
+ */
+function pushRedirect(scan: WordScan, fd: string, redirectsStdout: boolean): void {
   if (fd === "") flushWord(scan);
-  scan.stdoutRedirected ||= fd === "" || /^0*1$/.test(fd);
+  scan.stdoutRedirected ||= redirectsStdout;
   scan.targetPending = true;
   scan.word = "";
   scan.started = false;
@@ -199,13 +226,31 @@ function escapedStep(segment: string, index: number, scan: WordScan): number | u
 }
 
 /**
+ * Consume the redirect operator at `index` — output `>` or input `<` — with its file descriptor
+ * and the `&` of a duplication (`2>&1`, `0<&0`). The duplication's target is left pending like any
+ * other, so the word scanner reads it by the shell's quoting rules (`>&"x; y"` is one file name)
+ * and drops it instead of crediting it, glued to the `&` or after a blank. An output redirect on
+ * fd 1, and an input redirect claiming fd 1, take the command's output away from the model; a bare
+ * `<` reads a file into stdin and leaves stdout in place, so `git diff -- a.ts < in.txt` still
+ * showed it.
+ */
+function redirectStep(segment: string, index: number, scan: WordScan): number {
+  const input = segment.charAt(index) === "<";
+  const fd = descriptorOf(scan);
+  pushRedirect(scan, fd, input ? isStdoutFd(fd) : fd === "" || isStdoutFd(fd));
+  if (segment.charAt(index + 1) === "&") return 2;
+  return (input ? inputRun(segment, index) : redirectRun(segment, index)).length;
+}
+
+/**
  * Consume one unit of `segment` at `index`, returning how many characters it
  * took. A unit is a character, a backslash escape, or a whole unquoted redirect
  * operator — so even `src/a.ts>/dev/null` redirects stdout. The
- * digits in front of a `>` are its file descriptor only when they are the whole
- * unquoted word (`2>`) and nothing has claimed them as a target already, so
- * `foo2>x` is the word `foo2` and the operator `>`, and `2>2>` is stderr to the
- * file `2` followed by a stdout redirect.
+ * digits in front of a redirect are its file descriptor only when they are the
+ * whole unquoted word (`2>`) and nothing has claimed them as a target already,
+ * so `foo2>x` is the word `foo2` and the operator `>`, and `2>2>` is stderr to
+ * the file `2` followed by a stdout redirect. The `&` of a duplication (`2>&1`) is taken
+ * with its operator, so it never reads as a list separator.
  */
 function scanStep(segment: string, index: number, scan: WordScan): number {
   const ch = segment.charAt(index);
@@ -221,15 +266,10 @@ function scanStep(segment: string, index: number, scan: WordScan): number {
   }
   if (ch === "&" && segment.charAt(index + 1) === ">") {
     const run = redirectRun(segment, index + 1);
-    pushRedirect(scan, "");
+    pushRedirect(scan, "", true);
     return 1 + run.length;
   }
-  if (ch === ">") {
-    const run = redirectRun(segment, index);
-    const fd = scan.targetPending || scan.quoted || !/^\d+$/.test(scan.word) ? "" : scan.word;
-    pushRedirect(scan, fd);
-    return run.length;
-  }
+  if (ch === ">" || ch === "<") return redirectStep(segment, index, scan);
   if (WORD_BREAK.test(ch)) {
     flushWord(scan);
     return 1;
@@ -241,37 +281,71 @@ function scanStep(segment: string, index: number, scan: WordScan): number {
 
 /** Only unquoted, unescaped separators end a segment. Scan the rest of a pipeline too, so a
  * quoted separator in a downstream command cannot start a spurious diff. */
-function* segments(command: string): Generator<WordScan> {
+interface ShellSegment {
+  readonly scan: WordScan;
+  readonly separator: string;
+  readonly allowed: boolean;
+}
+
+/**
+ * The separator an unquoted `&` starts, or `undefined` when it is part of a redirect: `&>` is
+ * the redirect operator itself, and the `&` of a descriptor duplication (`2>&1`, `0<&0`) is
+ * taken by `redirectStep` before this sees it. A redirect that still owes its target keeps an
+ * `&` out of the list too, so `cmd 2>&1 >out` is one command whose stdout goes to `out`, and
+ * `cd pkg 2>&1 && git diff` still moves the shell.
+ */
+function ampersandSeparator(command: string, index: number, scan: WordScan): string | undefined {
+  if (command.charAt(index + 1) === ">") return undefined;
+  if (scan.targetPending && !scan.started) return undefined;
+  return command.startsWith("&&", index) ? "&&" : "&";
+}
+
+/** Recognise shell separators while leaving redirects and escaped/quoted characters to scanStep. */
+function separatorAt(command: string, index: number, scan: WordScan): string | undefined {
+  const ch = command.charAt(index);
+  if (scan.quote !== "") return undefined;
+  if (ch === "#" && !scan.started) return "#";
+  if (ch === "&") return ampersandSeparator(command, index, scan);
+  if (ch === "|" || ch === ";" || ch === "\n") return command.startsWith("||", index) ? "||" : ch;
+  return undefined;
+}
+
+/** Shell segment scanning keeps comments, asynchronous lists and conditional lists distinct. */
+function* segments(command: string): Generator<ShellSegment> {
   let scan = newScan();
   let piped = false;
+  let allowed = true;
   let index = 0;
   while (index < command.length) {
-    const ch = command.charAt(index);
-    const and = command.startsWith("&&", index);
-    if (scan.quote !== "" || (!and && ch !== ";" && ch !== "\n" && ch !== "|")) {
+    const separator = separatorAt(command, index, scan);
+    if (separator === "#") {
+      while (index < command.length && command.charAt(index) !== "\n") index++;
+      continue;
+    }
+    if (separator === undefined) {
       index += scanStep(command, index, scan);
       continue;
     }
     flushWord(scan);
-    if (!piped) yield scan;
-    piped = ch === "|";
+    if (!piped) yield { scan, separator, allowed };
+    if (separator === "||") allowed = false;
+    else if (separator === ";" || separator === "&&" || separator === "\n") allowed = true;
+    piped = separator === "|" || separator === "||";
     scan = newScan();
-    index += and ? 2 : 1;
+    index += separator.length;
   }
-  // Drop an unterminated quoted word, just as a partial path is never credited.
   if (scan.quote === "") flushWord(scan);
-  if (!piped) yield scan;
+  if (!piped) yield { scan, separator: "", allowed };
 }
 
-/** A `cd` target as a directory prefix: no leading `./`, no trailing `/`. */
-function cleanDir(dir: string): string {
-  return (dir.startsWith("./") ? dir.slice(2) : dir).replace(/\/+$/, "");
-}
-
-/** A path word placed under the directory the shell is in, unless it is already absolute. */
+/**
+ * A path word placed under the directory the shell is in, unless it is already absolute.
+ * `join` normalises the pair, so a directory that still carries a trailing separator
+ * (`cd pkg/`) yields `pkg/a.ts` rather than `pkg//a.ts`; the filesystem root stays `/`.
+ */
 function joinDir(dir: string, path: string): string {
   const bare = path.startsWith("./") ? path.slice(2) : path;
-  return dir === "" || isAbsolute(bare) ? bare : `${dir}/${bare}`;
+  return dir === "" || isAbsolute(bare) ? bare : join(dir, bare);
 }
 
 /** `git diff` or `rtk git diff` — the two spellings whose output is a diff body. */
@@ -297,13 +371,16 @@ function isPathWord(word: string): boolean {
  * The paths one `git diff` segment showed, joined to the current directory. No credit without
  * a standalone `--` or when an option before it falls outside `CONTENT_DIFF_FLAGS`.
  */
-function diffPaths(kept: readonly string[], dir: string): string[] {
+function diffPaths(kept: readonly string[], dir: string | undefined): string[] {
   const dash = kept.indexOf("--");
   if (dash === -1 || !hasOnlyContentFlags(kept.slice(0, dash))) return [];
   return kept
     .slice(dash + 1)
     .filter(isPathWord)
-    .map((path) => joinDir(dir, path));
+    .flatMap((path) => {
+      if (dir === undefined && !isAbsolute(path)) return [];
+      return [joinDir(dir ?? "", path)];
+    });
 }
 
 /**
@@ -311,15 +388,25 @@ function diffPaths(kept: readonly string[], dir: string): string[] {
  * newlines and cut at their first `|`, so a pipe to `head` narrows the printed output without
  * changing which file the diff itself rendered. A `cd` segment carries into the later segments.
  */
+function cdDirectory(parts: readonly string[], current: string | undefined, separator: string): string | undefined {
+  if (parts[0] !== "cd" || separator === "&" || separator === "|") return current;
+  const target = parts[1];
+  if (target === undefined || target === "-" || target.startsWith("~") || target.includes("$")) return undefined;
+  if (isAbsolute(target)) return normalize(target);
+  return current === undefined ? undefined : normalize(join(current || ".", target));
+}
+
 function bashPaths(input: Record<string, unknown>): string[] {
   const command = input.command;
   if (typeof command !== "string") return [];
   const out: string[] = [];
-  let dir = "";
-  for (const { out: parts, stdoutRedirected } of segments(command)) {
-    const target = parts[1] ?? "";
-    if (parts[0] === "cd" && target !== "" && !target.includes("$")) {
-      dir = cleanDir(target);
+  let dir: string | undefined = "";
+  for (const { scan, separator, allowed } of segments(command)) {
+    const { out: parts, stdoutRedirected } = scan;
+    if (!allowed) continue;
+    const nextDir = cdDirectory(parts, dir, separator);
+    if (parts[0] === "cd") {
+      dir = nextDir;
       continue;
     }
     if (!stdoutRedirected && isDiffCommand(parts)) out.push(...diffPaths(parts, dir));

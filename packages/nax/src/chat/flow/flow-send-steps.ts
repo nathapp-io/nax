@@ -42,6 +42,10 @@ export const PUSH_TARGET_MOVED_MESSAGE =
   "[chat] the branch or origin being pushed changed while the card was open; nothing was pushed";
 /** Nothing was pushed: the turn was cancelled between the card and the push. */
 export const CANCELLED_MESSAGE = "[chat] the turn was cancelled; nothing was pushed";
+/** The push was interrupted, so its remote outcome cannot be claimed as absent. */
+export function cancelledDuringPushMessage(branch: string): string {
+  return `[chat] the turn was cancelled during the push; branch ${branch} may have been pushed`;
+}
 /**
  * Anything that can break a card line, reorder what is printed after it or move the
  * cursor. `\p{Cc}` is the Unicode control category (C0 and C1) and `\p{Cf}` the
@@ -377,11 +381,13 @@ async function verifyPush(request: FlowAllowRequest, repoRoot: string): Promise<
 export async function afterAllow(request: FlowAllowRequest, target: FlowSendTarget): Promise<PostAllowResult> {
   const { state, signal } = request;
   if (turnCancelled(signal)) return { result: failure(CANCELLED_MESSAGE) };
+  let pushStarted = false;
   try {
     const destination = await verifyPush(request, target.repoRoot);
     // A cancellation during verification takes precedence over its refusal or success.
     if (turnCancelled(signal)) return { result: failure(CANCELLED_MESSAGE) };
     if (!destination.ok) return { result: destination.result };
+    pushStarted = true;
     await _flowProviderDeps.commitAndPush(target.repoRoot, state.branch, FLOW_PUSH_COMMIT_MESSAGE, {
       skipCommit: true,
       sourceSha: state.sha,
@@ -390,10 +396,15 @@ export async function afterAllow(request: FlowAllowRequest, target: FlowSendTarg
     });
   } catch (error) {
     // An interrupted pre-push check or push can reject instead of returning.
-    if (turnCancelled(signal)) return { result: failure(CANCELLED_MESSAGE) };
+    if (turnCancelled(signal)) {
+      return { result: failure(pushStarted ? cancelledDuringPushMessage(state.branch) : CANCELLED_MESSAGE) };
+    }
     throw error;
   }
   // The turn's signal goes on to the create: an Esc past the push must cancel the
-  // request rather than let koda create a flow the transcript calls abandoned.
+  // request rather than let koda create a flow the transcript calls abandoned. An abort
+  // that landed while the push ran and let it finish is the same cancel: the branch may
+  // be on the remote, so the reply says so and no flow is created.
+  if (turnCancelled(signal)) return { result: failure(cancelledDuringPushMessage(state.branch)) };
   return await createFlow(request, target);
 }

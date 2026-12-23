@@ -133,7 +133,7 @@ function envWithFeaturePRD(): bot.BotFixEnv {
 function envWithLedger(): bot.BotFixEnv {
   const base = envWithFeaturePRD();
   const body = withPushLedger("", [
-    { base: "base-0", sha: "0123456789abcdef0123456789abcdef01234567", at: "2026-01-01T00:00:00Z", items: [] },
+    { base: "b".repeat(40), sha: "0123456789abcdef0123456789abcdef01234567", at: "2026-01-01T00:00:00Z", items: [] },
   ]);
   return {
     ...base,
@@ -237,7 +237,7 @@ function envWithLineage(): bot.BotFixEnv {
   const base = environment(lineageAgreed);
   const body = withPushLedger("", [
     {
-      base: "base-0",
+      base: "b".repeat(40),
       sha: LINEAGE_PUSH,
       at: "2026-01-01T00:00:00Z",
       items: [

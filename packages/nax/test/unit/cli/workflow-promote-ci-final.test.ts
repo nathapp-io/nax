@@ -146,6 +146,56 @@ describe("workflowPromoteCommand with a recorded final CI run (US-005)", () => {
   });
 });
 
+describe("nax workflow promote: every ready write rechecks the live PR head (US-003)", () => {
+  test("AC-1/6: without final CI, reads the head after the last comment write and readies an unchanged head", async () => {
+    await withTempDir(async (dir) => {
+      const fx = await makePromoteFixture(dir);
+      await fx.run(["--yes", "--json"]);
+      const readyIndex = fx.forgeCalls.findIndex((call) => call[0] === "gh" && call[1] === "pr" && call[2] === "ready");
+      const headIndexes = fx.forgeCalls.flatMap((call, index) =>
+        call[0] === "gh" && call[1] === "pr" && call[2] === "view" ? [index] : [],
+      );
+      expect(headIndexes.at(-1)).toBeLessThan(readyIndex);
+      expect(headIndexes.at(-1)).toBeGreaterThan(
+        fx.forgeCalls.findIndex((call) => call[0] === "gh" && call[1] === "pr" && call[2] === "comment"),
+      );
+      expect(readyIndex).toBeGreaterThanOrEqual(0);
+      expect(fx.codes).toEqual([0]);
+    });
+  });
+
+  test("AC-2/3/5: without final CI, a moved head stops at ready and leaves the sidecar pending", async () => {
+    await withTempDir(async (dir) => {
+      const fx = await makePromoteFixture(dir, {
+        prViews: [viewWithHead(PROMOTE_HEAD), viewWithHead(PROMOTE_HEAD), viewWithHead(ADVANCED_HEAD)],
+      });
+      await fx.run(["--yes", "--json"]);
+      expect(emittedError(fx.out).startsWith("promote stopped at ready: the PR head is")).toBe(true);
+      expect(fx.codes).toEqual([1]);
+      const readyCalled = prWrites(fx.forgeCalls).some(
+        (call) => call[0] === "gh" && call[1] === "pr" && call[2] === "ready",
+      );
+      expect(readyCalled).toBe(false);
+      expect((await fx.sidecar())?.outcome).toBe("pending");
+    });
+  });
+
+  test("AC-4: without final CI, an unreadable head stops before ready", async () => {
+    await withTempDir(async (dir) => {
+      const fx = await makePromoteFixture(dir, {
+        prViews: [viewWithHead(PROMOTE_HEAD), viewWithHead(PROMOTE_HEAD), { exitCode: 1 }],
+      });
+      await fx.run(["--yes", "--json"]);
+      expect(emittedError(fx.out)).toContain("promote stopped at ready: the PR head could not be read");
+      expect(fx.codes).toEqual([1]);
+      const readyCalled = prWrites(fx.forgeCalls).some(
+        (call) => call[0] === "gh" && call[1] === "pr" && call[2] === "ready",
+      );
+      expect(readyCalled).toBe(false);
+    });
+  });
+});
+
 describe("nax workflow promote: the live PR head binds a final-run promotion (B1)", () => {
   /** A recorded final mode with a green read on `head`, and whatever the forge answers for the PR. */
   async function finalMode(

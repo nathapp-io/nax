@@ -84,7 +84,14 @@ export { featureIntentPaths } from "./intent";
 export { _ledgerCarryDeps, ledgerStep } from "./ledger-carry";
 export { _botLogDeps, type BotLog, openBotLog } from "./log";
 export { botModel, checkBotModelOverride, parseModelOption } from "./models";
-export { BASE_PINNED_NAMES, BASE_PINNED_PATHS, fixProtectedPaths, isPinnedPath, sensitivePaths } from "./path-policy";
+export {
+  BASE_PINNED_NAMES,
+  BASE_PINNED_PATHS,
+  fixProtectedPaths,
+  isPinnedName,
+  isPinnedPath,
+  sensitivePaths,
+} from "./path-policy";
 export {
   _postDeps,
   type AgreedItem,

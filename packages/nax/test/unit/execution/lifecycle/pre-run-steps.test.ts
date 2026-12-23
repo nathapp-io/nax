@@ -21,7 +21,7 @@ interface ExecCall {
   command: string;
   timeoutSeconds: number;
   env: Record<string, string | undefined> | undefined;
-  options: { cwd?: string } | undefined;
+  options: { cwd?: string; keepBackgroundProcesses?: boolean } | undefined;
 }
 
 const execCalls: ExecCall[] = [];
@@ -84,7 +84,7 @@ describe("runPreRunSteps", () => {
     expect(execCalls).toEqual([]);
   });
 
-  test("AC-5: runs every step once, in configured order, with the step's timeout and cwd: workdir", async () => {
+  test("AC-10: runs every step once with its timeout, cwd, and keepBackgroundProcesses enabled", async () => {
     results = [ok(), ok()];
 
     await runPreRunSteps({
@@ -96,8 +96,18 @@ describe("runPreRunSteps", () => {
     });
 
     expect(execCalls).toEqual([
-      { command: "docker compose up -d --wait", timeoutSeconds: 180, env: undefined, options: { cwd: WORKDIR } },
-      { command: "./scripts/seed-test-db.sh", timeoutSeconds: 300, env: undefined, options: { cwd: WORKDIR } },
+      {
+        command: "docker compose up -d --wait",
+        timeoutSeconds: 180,
+        env: undefined,
+        options: { cwd: WORKDIR, keepBackgroundProcesses: true },
+      },
+      {
+        command: "./scripts/seed-test-db.sh",
+        timeoutSeconds: 300,
+        env: undefined,
+        options: { cwd: WORKDIR, keepBackgroundProcesses: true },
+      },
     ]);
   });
 

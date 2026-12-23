@@ -108,7 +108,7 @@ const originalExecutorDeps = { ..._executorDeps };
 const originalSleep = _regressionRunnerDeps.sleep;
 
 beforeEach(() => {
-  _executorDeps.killProcessGroup = () => true;
+  _executorDeps.killProcessGroup = () => false;
   _executorDeps.spawn = makeSpawn(() => ({ stdout: "Tests: 1 passed", exitCode: 0 })).spawn;
   _regressionRunnerDeps.sleep = async () => {};
 });

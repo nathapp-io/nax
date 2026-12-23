@@ -1,7 +1,7 @@
 /** Carry only an append-only main-checkout advisor ledger into the PR checkout. */
-import { copyFile, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import { ledgerPath } from "@/advisor";
 import { featureDir, PROJECT_FEATURES_DIR } from "@/config";
@@ -58,8 +58,16 @@ function indexGit(args: string[], cwd: string, indexFile: string): ReturnType<ty
   return gitWithTimeout(args, cwd, undefined, undefined, argv, { GIT_INDEX_FILE: indexFile });
 }
 
+/** The `node:path` calls the ledger-path walk makes; a test swaps in `path.win32` to cover Windows. */
+export interface LedgerPathApi {
+  relative(from: string, to: string): string;
+  join(...parts: string[]): string;
+  readonly sep: string;
+}
+
 export const _ledgerCarryDeps = {
   runGit: botGit,
+  pathApi: { relative, join, sep } as LedgerPathApi,
   runIndexGit: indexGit,
   makeTempDir: (prefix: string): Promise<string> => mkdtemp(prefix),
   removeDir: (path: string): Promise<void> => rm(path, { recursive: true, force: true }),
@@ -83,6 +91,8 @@ export const _ledgerCarryDeps = {
   },
   copyFile: (from: string, to: string): Promise<void> => copyFile(from, to),
   rename: (from: string, to: string): Promise<void> => rename(from, to),
+  /** One `lstat` of a part of the PR ledger's path: whether that part is a symbolic link. */
+  lstat: (path: string): Promise<{ isSymbolicLink(): boolean }> => lstat(path),
   getLogger,
 };
 
@@ -140,8 +150,40 @@ async function restore(env: BotFixEnv, path: string, previous: string | null): P
   }
 }
 
+/** One warning when the PR ledger's path goes through a symbolic link; nothing is carried. */
+const LEDGER_LINK_WARNING = "Advisor ledger path goes through a symbolic link; not carried";
+
+/** Each prefix of `path` below `worktree`, root first, the file itself included. */
+export function pathPartsBelow(worktree: string, path: string): string[] {
+  const { relative: relativeOf, join: joinOf, sep: separator } = _ledgerCarryDeps.pathApi;
+  const parts = relativeOf(worktree, path).split(separator);
+  return parts.map((_, index) => joinOf(worktree, ...parts.slice(0, index + 1)));
+}
+
+/**
+ * L52: no part of the ledger's path below the PR worktree — the file included — may be a symbolic
+ * link, which a PR could point at a file or folder outside the checkout. A part that does not
+ * exist yet is fine: the carry is what creates it.
+ */
+async function ledgerPathIsSafe(env: BotFixEnv, worktree: string, path: string): Promise<boolean> {
+  for (const part of pathPartsBelow(worktree, path)) {
+    try {
+      if ((await _ledgerCarryDeps.lstat(part)).isSymbolicLink()) {
+        warn(env, LEDGER_LINK_WARNING);
+        return false;
+      }
+    } catch (error) {
+      // Nothing below a missing part exists yet, so none of it can be a link.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+      throw error;
+    }
+  }
+  return true;
+}
+
 async function carry(env: BotFixEnv, feature: string): Promise<boolean> {
   const path = ledgerPath(env.checkout.worktree, feature);
+  if (!(await ledgerPathIsSafe(env, env.checkout.worktree, path))) return false;
   const [main, previous] = await Promise.all([
     _ledgerCarryDeps.readText(ledgerPath(env.repoRoot, feature)),
     _ledgerCarryDeps.readText(path),

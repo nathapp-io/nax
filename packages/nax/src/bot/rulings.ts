@@ -508,9 +508,9 @@ async function settledFindingKeys(input: SettlementReadInput, canRule: Settlemen
 
 /**
  * True when the thread is resolved by the bot itself or by someone who may rule. The logins are
- * compared exactly — no `[bot]` normalisation: GitHub reports the resolver as a `User` login, and
- * stripping a suffix could match a different account of the same name. A missing resolver settles
- * nothing, which is the fail-closed answer for a GitHub App's resolution and for an unresolved thread.
+ * compared exactly — no `[bot]` normalisation: GitHub reports an App resolver with a login ending in
+ * `[bot]`, and stripping a suffix could match a different account of the same name. A missing resolver
+ * settles nothing, which is the fail-closed answer when the forge reports no resolver.
  */
 async function resolvedByTrustedParty(thread: PrThread, login: string, canRule: SettlementGate): Promise<boolean> {
   const resolver = thread.resolvedBy;

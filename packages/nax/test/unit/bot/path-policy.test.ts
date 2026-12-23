@@ -43,8 +43,17 @@ describe("isPinnedPath", () => {
     [7, ".aider.conf.yml", true],
     [8, "packages/x/CLAUDE.local.md", true],
     [9, ".claudex/a.md", false],
-    [10, "docs/claude.md", false],
+    [10, "docs/claude.md", true],
   ] as const)("US-001 AC-%s: %s is pinned = %s", (_ac, file, expected) => {
+    expect(bot.isPinnedPath(file)).toBe(expected);
+  });
+
+  test.each([
+    [1, "claude.md", true],
+    [2, ".Claude/settings.json", true],
+    [6, "src/claude.ts", false],
+    [7, ".claudette/settings.json", false],
+  ] as const)("AC-%s: %s is pinned = %s, ignoring case", (_ac, file, expected) => {
     expect(bot.isPinnedPath(file)).toBe(expected);
   });
 });
@@ -98,6 +107,9 @@ describe("sensitivePaths", () => {
     ]);
     expect(bot.sensitivePaths([])).toEqual([]);
   });
+  test("AC-5: flags a manifest name whatever its case, in the input's spelling", () => {
+    expect(bot.sensitivePaths(["app/Package.json"])).toEqual(["app/Package.json"]);
+  });
 });
 
 describe("fixProtectedPaths", () => {
@@ -111,12 +123,14 @@ describe("fixProtectedPaths", () => {
   ] as const)("US-002 AC-%s: protects only agent config and root hooks", (_ac, files, expected) => {
     expect(bot.fixProtectedPaths(files)).toEqual([...expected]);
   });
-  test("preserves spelling and duplicates without protecting other hook managers or lowercase names", () => {
-    const files = [".husky/x", "docs/CLAUDE.md", ".husky/x"];
+  test("preserves spelling and duplicates without protecting other hook managers", () => {
+    const files = [".husky/x", "docs/CLAUDE.md", ".husky/x", "claude.md"];
     expect(
       bot.fixProtectedPaths([
-        ...files,
+        ".husky/x",
+        "docs/CLAUDE.md",
         "app/.husky/x",
+        ".husky/x",
         "claude.md",
         ".githooks/x",
         "lefthook.yml",
@@ -124,6 +138,13 @@ describe("fixProtectedPaths", () => {
       ]),
     ).toEqual(files);
     expect(bot.sensitivePaths(files)).toEqual(files);
+  });
+  test("AC-3: protects a control directory whatever its case, in the input's spelling", () => {
+    expect(bot.fixProtectedPaths([".GitHub/workflows/a.yml", "src/a.ts"])).toEqual([".GitHub/workflows/a.yml"]);
+  });
+  test("AC-4: protects uppercase environment and key names unchanged and in input order", () => {
+    const files = ["app/.ENV.local", "certs/Server.PEM", "home/ID_RSA"];
+    expect(bot.fixProtectedPaths(files)).toEqual(files);
   });
   test("AC-3: protects control directories in input order", () => {
     expect(bot.fixProtectedPaths([".nax/rules/a.md", ".gitlab/ci.yml", "src/a.ts"])).toEqual([

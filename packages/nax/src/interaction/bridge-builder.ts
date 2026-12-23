@@ -7,12 +7,12 @@
  */
 
 import type { InteractionChain } from "./chain";
-import type { InteractionStage } from "./types";
+import type { InteractionPlugin, InteractionRequest, InteractionResponse, InteractionStage } from "./types";
 
 /** Shape expected by AgentRunOptions.interactionBridge */
 export interface InteractionBridge {
   detectQuestion: (text: string) => Promise<boolean>;
-  onQuestionDetected: (text: string) => Promise<string>;
+  onQuestionDetected: (text: string, signal?: AbortSignal) => Promise<string>;
 }
 
 /** Context metadata attached to interaction events */
@@ -28,6 +28,108 @@ const QUESTION_PATTERNS = [/\?\s*$/, /\bwhich\b/i, /\bshould i\b/i, /\bunclear\b
 
 /** Default interaction timeout when config value is not available (2 minutes) */
 const DEFAULT_INTERACTION_TIMEOUT_MS = 120_000;
+
+type AbortResult = { aborted: true };
+
+interface QuestionAbort {
+  readonly result: Promise<AbortResult>;
+  readonly isAborted: () => boolean;
+  readonly markSent: () => void;
+  readonly dispose: () => void;
+}
+
+function createQuestionAbort(plugin: InteractionPlugin, requestId: string, signal?: AbortSignal): QuestionAbort {
+  let aborted = false;
+  let sent = false;
+  let cancelled = false;
+  let resolveAbort!: (result: AbortResult) => void;
+  const result = new Promise<AbortResult>((resolve) => {
+    resolveAbort = resolve;
+  });
+  const cancel = async (): Promise<void> => {
+    if (cancelled || !plugin.cancel) return;
+    cancelled = true;
+    try {
+      await plugin.cancel(requestId);
+    } catch {
+      // The turn has ended; cancellation failure cannot change its answer.
+    }
+  };
+  const onAbort = (): void => {
+    aborted = true;
+    resolveAbort({ aborted: true });
+    if (sent) void cancel();
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+  return {
+    result,
+    isAborted: () => aborted,
+    markSent: () => {
+      sent = true;
+      if (aborted) void cancel();
+    },
+    dispose: () => signal?.removeEventListener("abort", onAbort),
+  };
+}
+
+async function sendQuestion(
+  plugin: InteractionPlugin,
+  request: InteractionRequest,
+  abort: QuestionAbort,
+): Promise<boolean> {
+  const sending = plugin.send(request).then(() => {
+    abort.markSent();
+    return { sent: true as const };
+  });
+  const result = await Promise.race([sending, abort.result]);
+  return "sent" in result;
+}
+
+async function receiveAnswer(
+  plugin: InteractionPlugin,
+  requestId: string,
+  timeoutMs: number,
+  abort: QuestionAbort,
+): Promise<string> {
+  try {
+    const receiving = plugin.receive(requestId, timeoutMs).then((response: InteractionResponse) => ({ response }));
+    const result = await Promise.race([receiving, abort.result]);
+    return "aborted" in result ? "continue" : (result.response.value ?? "continue");
+  } catch {
+    return "continue";
+  }
+}
+
+async function answerQuestion(
+  plugin: InteractionPlugin,
+  context: BridgeContext,
+  text: string,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (signal?.aborted) return "continue";
+  const requestId = `ix-${context.stage}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+  const abort = createQuestionAbort(plugin, requestId, signal);
+  try {
+    const request: InteractionRequest = {
+      id: requestId,
+      type: "input",
+      featureName: context.featureName ?? "unknown",
+      storyId: context.storyId,
+      stage: context.stage,
+      summary: text,
+      fallback: "continue",
+      createdAt: Date.now(),
+    };
+    if (!(await sendQuestion(plugin, request, abort)) || abort.isAborted()) return "continue";
+    return await receiveAnswer(plugin, requestId, timeoutMs, abort);
+  } catch (error) {
+    if (abort.isAborted()) return "continue";
+    throw error;
+  } finally {
+    abort.dispose();
+  }
+}
 
 /**
  * Build an interactionBridge from an InteractionChain.
@@ -50,25 +152,7 @@ export function buildInteractionBridge(
 
   return {
     detectQuestion: async (text: string): Promise<boolean> => QUESTION_PATTERNS.some((p) => p.test(text)),
-
-    onQuestionDetected: async (text: string): Promise<string> => {
-      const requestId = `ix-${context.stage}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-      await plugin.send({
-        id: requestId,
-        type: "input",
-        featureName: context.featureName ?? "unknown",
-        storyId: context.storyId,
-        stage: context.stage,
-        summary: text,
-        fallback: "continue",
-        createdAt: Date.now(),
-      });
-      try {
-        const response = await plugin.receive(requestId, timeoutMs);
-        return response.value ?? "continue";
-      } catch {
-        return "continue";
-      }
-    },
+    onQuestionDetected: (text: string, signal?: AbortSignal): Promise<string> =>
+      answerQuestion(plugin, context, text, timeoutMs, signal),
   };
 }

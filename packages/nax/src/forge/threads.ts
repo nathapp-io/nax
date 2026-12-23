@@ -179,7 +179,7 @@ function githubThread(node: GithubThread): PrThread {
   const first = node.comments.nodes[0];
   if (!first)
     throw new NaxError("[forge] Review thread has no reply target", "FORGE_RESPONSE_UNPARSEABLE", { stage: "forge" });
-  // A null resolver (a GitHub App resolved the thread) or an empty login records nobody.
+  // GitHub App resolutions report the App's `[bot]` login; a missing or empty resolver records nobody.
   const resolvedBy = node.resolvedBy?.login;
   return {
     id: node.id,

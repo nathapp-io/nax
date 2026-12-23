@@ -574,10 +574,11 @@ describe("reportStep convergence facts (US-008)", () => {
     String(post.mock.calls[0]?.[1] ?? "");
 
   test("AC-22 states the push count and the pushes this history no longer reaches", async () => {
-    const env = withReview({
+    const reviewed = withReview({
       agreed: [{ kind: "finding", key: "f-a", issue: "no lock file", severity: "important" }],
       unreachablePushes: 1,
     });
+    const env = { ...reviewed, info: { ...reviewed.info, headSha: BASE_SHA } };
     const post = spyOn(_fixReportDeps, "postPrComment").mockResolvedValue({ id: "new" });
     // A real 40-hex push, so the ledger the summary carries reads back as this execution's one entry.
     expect(await reportStep(env, { ...state, pushedSha: S })).toEqual({ patch: {}, exit: "done" });
@@ -641,7 +642,8 @@ describe("reportStep convergence facts (US-008)", () => {
       body: withPushLedger(withNaxBotMarker("earlier summary", "fix-summary"), [fat]),
       createdAt: "",
     };
-    const env = withReview({ agreed });
+    const reviewed = withReview({ agreed });
+    const env = { ...reviewed, info: { ...reviewed.info, headSha: BASE_SHA } };
     const edit = spyOn(_fixReportDeps, "editComment").mockResolvedValue();
     await reportStep({ ...env, own: [{ key: "fix-summary", comment: stored }] }, { ...state, pushedSha: PUSH });
     const body = String(edit.mock.calls[0]?.[2] ?? "");

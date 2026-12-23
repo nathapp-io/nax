@@ -159,6 +159,7 @@ let clock: FakeClock;
 let armed: ArmedTimer[];
 let kills: KillCall[];
 let groupAlive: boolean;
+let termSent: boolean;
 let leaderDiesOnSigterm: boolean;
 let leaderExitCode: number;
 let leaderExitsOnSigterm: number;
@@ -172,6 +173,7 @@ function installDeps(): void {
   armed = [];
   kills = [];
   groupAlive = true;
+  termSent = false;
   leaderDiesOnSigterm = true;
   leaderExitCode = 0;
   leaderExitsOnSigterm = 0;
@@ -200,7 +202,8 @@ function installDeps(): void {
   _executorDeps.clearTimeout = (handle) => clock.clearTimeout(handle as number);
   _executorDeps.killProcessGroup = (pid, signal, opts) => {
     kills.push({ pid, signal, fallback: opts?.singleProcessFallback });
-    if (signal === 0) return groupAlive;
+    if (signal === 0) return termSent && groupAlive;
+    if (signal === "SIGTERM") termSent = true;
     if (signal === "SIGTERM" && leaderDiesOnSigterm) {
       leaderExitsOnSigterm += 1;
       resolveExit(leaderExitCode);

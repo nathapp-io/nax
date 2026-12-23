@@ -311,11 +311,6 @@ interface PromoteTarget {
   readonly ci: CiWaitResult;
   /** The pushed head that wait was bound to — the exact commit the waiver record names. */
   readonly headSha: string;
-  /**
-   * True when the record carried `ciFinal`: the head the final run tested is re-read immediately
-   * before the ready write, so a push during the promote actions cannot release an untested head.
-   */
-  readonly finalCi: boolean;
 }
 
 /** The actions that are a forge command; `record` writes to disk instead. */
@@ -391,8 +386,8 @@ async function commentAction(target: PromoteTarget, entries: readonly DecisionEn
 
 /** `ready`: the PR itself, once its body and the evidence comment are in place. */
 async function readyAction(target: PromoteTarget): Promise<PromoteAction> {
-  // B1: a final-run promotion re-reads the PR head here, immediately before the release.
-  if (target.finalCi) await holdFinalHead(target);
+  // Re-read the PR head immediately before release, regardless of which CI path judged it.
+  await holdFinalHead(target);
   await forgeWrite(target, "ready", markReadyArgv(target.forge, target.url));
   return { name: "ready", status: "done" };
 }
@@ -525,7 +520,6 @@ async function promote(opts: WorkflowPromoteOptions, forgeDeps: WorkflowForgeDep
     ...rulings,
     ci: ci.result,
     headSha: expectedSha,
-    finalCi: loaded.record.ciFinal !== undefined,
   };
   if (!opts.yes || !allPassed(checks)) return reportOf({ target, checks, promoted: false, actions: [] });
   return reportOf({ target, checks, promoted: true, actions: await promoteActions(target, waiveStarved) });

@@ -33,7 +33,12 @@ function item(overrides: Partial<Finding> = {}): Finding {
 
 function env(): BotFixEnv {
   const base = makeBotFixEnv([]);
-  const entry = { base: "b", sha: SHA, at: "t", items: [{ key: "f-p1", generation: 1, issue: "first parent issue" }] };
+  const entry = {
+    base: "b".repeat(40),
+    sha: SHA,
+    at: "t",
+    items: [{ key: "f-p1", generation: 1, issue: "first parent issue" }],
+  };
   const comment = { id: "c", kind: "comment" as const, author: "bot", body: pushRecordBody(entry), createdAt: "" };
   return {
     ...base,

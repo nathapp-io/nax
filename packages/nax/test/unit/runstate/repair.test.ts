@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { _fileLockDeps, withFileLock } from "@nathapp/nax-agent/internal";
 import { cleanupTempDir, makeTempDir, withDepsRestore } from "@test/helpers";
@@ -95,6 +95,53 @@ describe("repairRunState (#2497)", () => {
     const records = await repairRunState(ctx);
     expect(records[0]?.damage).toEqual(["hidden"]);
     expect(await git("ls-files", "-v", "--", PRD)).toMatch(/^H /);
+  });
+
+  test("a FIFO is non-blockingly replaced with the kept regular file", async () => {
+    const path = join(dir, PRD);
+    rmSync(path);
+    const proc = Bun.spawn(["mkfifo", path]);
+    expect(await proc.exited).toBe(0);
+
+    const records = await repairRunState(ctx);
+
+    expect(records).toEqual([{ path, rel: PRD, damage: ["modified"], restored: true }]);
+    expect(lstatSync(path).isFile()).toBe(true);
+    expect(await Bun.file(path).text()).toBe(NAX_PRD);
+  });
+
+  test("a directory is modified and an unsuccessful restore leaves no temp file", async () => {
+    const path = join(dir, PRD);
+    rmSync(path);
+    mkdirSync(path);
+
+    const records = await repairRunState(ctx);
+
+    expect(records).toEqual([{ path, rel: PRD, damage: ["modified"], restored: false }]);
+    expect(readdirSync(join(dir, ".nax/features/f")).some((name) => name.includes(".runstate-"))).toBe(false);
+  });
+
+  test("a same-content symbolic link is not reported as damaged", async () => {
+    const path = join(dir, PRD);
+    const target = join(dir, "target");
+    writeFileSync(target, NAX_PRD);
+    rmSync(path);
+    symlinkSync(target, path);
+
+    expect(await repairRunState(ctx)).toEqual([]);
+  });
+
+  test("a self-link is restored as a regular file without leaving a temp file", async () => {
+    const path = join(dir, PRD);
+    rmSync(path);
+    symlinkSync(path, path);
+
+    const records = await repairRunState(ctx);
+
+    expect(records).toEqual([{ path, rel: PRD, damage: ["modified"], restored: true }]);
+    expect(lstatSync(path).isFile()).toBe(true);
+    expect(await Bun.file(path).text()).toBe(NAX_PRD);
+    expect(readdirSync(join(dir, ".nax/features/f")).some((name) => name.includes(".runstate-"))).toBe(false);
   });
 
   test("an intact file is not reported", async () => {

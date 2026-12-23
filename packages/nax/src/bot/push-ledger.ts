@@ -111,7 +111,13 @@ function readItems(values: readonly unknown[]): BotPushItem[] | undefined {
 function readEntry(value: unknown): BotPushEntry | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const { base, sha, at, items } = value as Record<string, unknown>;
-  if (typeof base !== "string" || typeof sha !== "string" || !OBJECT_ID.test(sha) || !Array.isArray(items))
+  if (
+    typeof base !== "string" ||
+    !OBJECT_ID.test(base) ||
+    typeof sha !== "string" ||
+    !OBJECT_ID.test(sha) ||
+    !Array.isArray(items)
+  )
     return undefined;
   const read = readItems(items);
   if (read === undefined) return undefined;

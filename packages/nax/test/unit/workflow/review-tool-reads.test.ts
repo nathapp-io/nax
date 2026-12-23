@@ -341,6 +341,102 @@ describe("toolReadPaths — Bash diff flags and redirects (US-004)", () => {
   });
 });
 
+describe("toolReadPaths — shell separators and cd (US-004)", () => {
+  const paths = (command: string, root = "/repo") => toolReadPaths([call("Bash", { command })], root);
+
+  test.each([
+    ["git diff -- src/a.ts # src/b.ts", ["src/a.ts"]],
+    ["git diff -- src/a.ts # note\ngit diff -- src/b.ts", ["src/a.ts", "src/b.ts"]],
+    ["git diff -- src/a#b.ts", ["src/a#b.ts"]],
+    ["git diff -- src/a.ts & cat src/b.ts", ["src/a.ts"]],
+    ["git diff -- src/a.ts 2>&1", ["src/a.ts"]],
+    ["git diff -- src/a.ts &> out.txt", []],
+    ["cd packages && cd nax && git diff -- src/a.ts", ["packages/nax/src/a.ts"]],
+    ["cd pkg && cd .. && git diff -- a.ts", ["a.ts"]],
+    ["cd sub & git diff -- src/a.ts", ["src/a.ts"]],
+    ["cd pkg && cd /repo && git diff -- src/a.ts", ["src/a.ts"]],
+    ["cd && git diff -- a.ts", []],
+    ["cd - && git diff -- a.ts", []],
+    ["cd ~/x && git diff -- a.ts", []],
+    ["cd $DIR && git diff -- a.ts", []],
+    ["cd - && git diff -- /repo/a.ts", ["a.ts"]],
+    ["cd pkg || exit 1; git diff -- src/a.ts", ["pkg/src/a.ts"]],
+    ["git diff -- a.ts || git diff -- b.ts", ["a.ts"]],
+    ["true || cd x; git diff -- a.ts", ["a.ts"]],
+    ["cd / && git diff -- a.ts", []],
+  ])("credits expected paths for %s", (command, expected) => {
+    expect(paths(command)).toEqual(expected);
+  });
+
+  test("a quoted or escaped separator and comment marker stays ordinary text", () => {
+    expect(paths("git diff -- 'src/a&b.ts' src/a\\#b.ts src/a\\|b.ts")).toEqual([
+      "src/a&b.ts",
+      "src/a#b.ts",
+      "src/a|b.ts",
+    ]);
+  });
+
+  test("a descriptor duplication belongs to the redirect, so it does not split the command (B1)", () => {
+    // `2>&1` is one operator pair. Splitting the segment at its `&` put the stdout redirect
+    // that follows it into the NEXT segment, so the diff was credited although its output
+    // never reached the model.
+    expect(paths("git diff -- src/a.ts 2>&1 >out")).toEqual([]);
+    expect(paths("git diff -- src/a.ts >out 2>&1")).toEqual([]);
+    expect(paths("git diff -- src/a.ts 2>&1 | head -50")).toEqual(["src/a.ts"]);
+  });
+
+  test("a cd before a descriptor duplication still moves the directory (B1)", () => {
+    // The same split made the separator a single `&`, which the cd rule reads as "did not
+    // run in this shell" — so the file was credited at the root instead of under `pkg`.
+    expect(paths("cd pkg 2>&1 && git diff -- a.ts")).toEqual(["pkg/a.ts"]);
+    expect(paths("cd pkg 2>&1&& git diff -- a.ts")).toEqual(["pkg/a.ts"]);
+  });
+
+  test("a descriptor duplication whose target is separated by whitespace drops that target (B1)", () => {
+    // `2>& 1` is the same duplication as `2>&1` — the shell allows a blank between the `&` and its
+    // target. Reading the `1` as an argument credited a file named `1` the diff never printed, and
+    // `>& out.txt` credited the redirect's own target as a pathspec.
+    expect(paths("git diff -- a.ts 2>& 1")).toEqual(["a.ts"]);
+    expect(paths("git diff -- a.ts 2>& 1 && git diff -- b.ts")).toEqual(["a.ts", "b.ts"]);
+    expect(paths("git diff -- a.ts >& out.txt")).toEqual([]);
+    expect(paths("git diff -- a.ts 2> err.log")).toEqual(["a.ts"]);
+  });
+
+  test("a quoted or escaped duplication target is one word, so nothing inside it is a command (B7)", () => {
+    // The target of `>&` follows the same quoting rules as any word: a separator inside it is part
+    // of the file name, and the text around it never ran as a `git diff`.
+    expect(paths('echo >&"x; git diff -- bogus.ts ; y"')).toEqual([]);
+    expect(paths("echo >&'x; git diff -- bogus.ts ; y'")).toEqual([]);
+    expect(paths('echo 2>&x"; git diff -- bogus.ts ; y"')).toEqual([]);
+    expect(paths("echo >&x\\;git diff -- bogus.ts")).toEqual([]);
+    expect(paths('git diff -- a.ts 2>&"1" && git diff -- b.ts')).toEqual(["a.ts", "b.ts"]);
+    expect(paths("git diff -- a.ts 2>&1>out")).toEqual([]);
+  });
+
+  test("an input descriptor duplication is not a list separator, so a preceding cd still holds (B1)", () => {
+    // `<&` duplicates a descriptor as much as `>&` does. Splitting the segment at its `&` read the
+    // `cd` as asynchronous, so the file was credited at the root instead of under `pkg`.
+    expect(paths("cd pkg 0<&0 && git diff -- a.ts")).toEqual(["pkg/a.ts"]);
+    expect(paths("cd pkg 0<& 0 && git diff -- a.ts")).toEqual(["pkg/a.ts"]);
+    expect(paths("cd pkg < /dev/null && git diff -- a.ts")).toEqual(["pkg/a.ts"]);
+  });
+
+  test("an input redirect's target is a file the shell reads, never a path the diff printed (B1)", () => {
+    expect(paths("git diff -- a.ts < src/b.ts")).toEqual(["a.ts"]);
+    expect(paths("git diff -- a.ts 0<src/b.ts")).toEqual(["a.ts"]);
+    expect(paths("git diff -- a.ts <<EOF")).toEqual(["a.ts"]);
+  });
+
+  test("a cd target with a trailing slash still yields a canonical path (B4)", () => {
+    // `normalize` keeps a trailing separator on the directory, so a naive join produced
+    // `pkg//a.ts`, which matches no file in the repository.
+    expect(paths("cd pkg/ && git diff -- a.ts")).toEqual(["pkg/a.ts"]);
+    expect(paths("cd pkg/ && git diff -- ./a.ts")).toEqual(["pkg/a.ts"]);
+    expect(paths("cd /repo/pkg/ && git diff -- a.ts")).toEqual(["pkg/a.ts"]);
+    expect(paths("cd pkg/sub/ && cd .. && git diff -- a.ts")).toEqual(["pkg/a.ts"]);
+  });
+});
+
 describe("toolReadPaths — dedupe and result size", () => {
   test("a path two calls both read is credited once (AC-13)", () => {
     const git = call("Git", { subcommand: "diff", paths: ["src/a.ts"] });
