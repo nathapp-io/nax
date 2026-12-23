@@ -42,6 +42,16 @@ const MAX_STACK_LINES = 5;
 const CODE_FRAME_RE = /^\s*\d+\s*\|/;
 /** The caret line Bun prints under the failing expression. */
 const CARET_RE = /^\^+$/;
+/**
+ * Bun's reaper diagnostic when a timed-out test left a subprocess behind. It is printed between
+ * failure blocks (and above the timed-out test's `(fail)` line), never an assertion message — it
+ * read as "killed 1 dangling process" for whichever test came next before this line was skipped.
+ */
+const DANGLING_PROCESS_RE = /^killed \d+ dangling process(?:es)?$/;
+/** Bun prints a timed-out test's reason BELOW its `(fail)` line: "* ^ this test timed out after 60000ms." */
+const TIMEOUT_REASON_RE = /^\^\s*(this test timed out after \d+ms\.?)$/;
+/** How many lines below a `(fail)` line the timeout reason can sit on. */
+const TIMEOUT_REASON_LOOKAHEAD = 4;
 /** Node stderr that can interleave anywhere, e.g. "(node:79387) Warning: …" */
 const NODE_STDERR_RE = /^\(node:\d+\)/;
 /** The "Expected:" / "Received:" pair Bun prints under the `error:` line. */
@@ -61,6 +71,7 @@ function isBlockBoundary(trimmed: string): boolean {
   if (/^\(fail\)\s/.test(trimmed)) return true;
   if (/[✓✔✗✘]/.test(trimmed)) return true;
   if (FILE_HEADER_RE.test(trimmed)) return true;
+  if (DANGLING_PROCESS_RE.test(trimmed)) return true;
   if (isDroppedOutputLine(trimmed)) return true;
   return false;
 }
@@ -74,11 +85,7 @@ function isBlockBoundary(trimmed: string): boolean {
  * lands in the NEXT failure's code frame, and on the last failure lands in
  * the summary. Hence the backward walk.
  */
-function extractBunFailureDetail(
-  lines: string[],
-  failIndex: number,
-  testName: string,
-): { error: string; stackTrace: string[] } {
+function extractBunFailureDetail(lines: string[], failIndex: number): { error: string; stackTrace: string[] } {
   const reversed: string[] = [];
   for (let j = failIndex - 1; j >= 0; j--) {
     if (isBlockBoundary(lines[j].trim())) break;
@@ -111,7 +118,22 @@ function extractBunFailureDetail(
   }
 
   const parts = [errorLine, ...expectation].filter(Boolean);
-  return { error: parts.length > 0 ? parts.join(" ") : noMessage(testName), stackTrace };
+  return { error: parts.join(" "), stackTrace };
+}
+
+/**
+ * The timeout reason Bun prints BELOW a timed-out test's `(fail)` line, or "" when the lines
+ * under it are not a timeout report. The block above is empty for a timeout (code frames may
+ * follow for later failures), so this is the only place the reason exists.
+ */
+function timeoutReasonBelow(lines: string[], failIndex: number): string {
+  for (let j = failIndex + 1; j <= failIndex + TIMEOUT_REASON_LOOKAHEAD && j < lines.length; j++) {
+    const trimmed = lines[j].trim();
+    if (!trimmed) continue;
+    const match = trimmed.match(TIMEOUT_REASON_RE);
+    return match?.[1] ?? "";
+  }
+  return "";
 }
 
 export function parseBunOutput(output: string): TestSummary {
@@ -163,11 +185,12 @@ export function parseBunOutput(output: string): TestSummary {
     const failMatch = line.match(/^\(fail\)\s+(.+)\s+\[[\d.]+m?s\]\s*$/);
     if (failMatch) {
       const testName = failMatch[1].trim();
-      const detail = extractBunFailureDetail(lines, i, testName);
+      const detail = extractBunFailureDetail(lines, i);
+      const error = detail.error || timeoutReasonBelow(lines, i) || noMessage(testName);
       failures.push({
         file: currentFile || UNKNOWN_TEST_FILE,
         testName,
-        error: detail.error,
+        error,
         stackTrace: detail.stackTrace,
       });
       i++;
