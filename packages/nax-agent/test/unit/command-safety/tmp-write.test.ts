@@ -110,4 +110,28 @@ describe("detectTmpWrite", () => {
       expect(detectTmpWrite(`echo x > ${path}`)).toBe(true);
     },
   );
+
+  // US-007 adds a third nax-owned tree: the private `/tmp/nax-<uid>-<token>`
+  // parent, whose segment is the per-user form with 16 lowercase hex characters
+  // appended. `/tmp/nax-501-notes` is somebody's own folder, not nax's.
+  test("US-007 AC8: the private per-user parent /tmp/nax-<uid>-<16 hex> is nax's own tree", () => {
+    expect(detectTmpWrite("echo x > /tmp/nax-501-0123456789abcdef/r1/a.txt")).toBe(false);
+  });
+
+  test("US-007 AC9: a segment that only starts like the private parent counts as a write", () => {
+    expect(detectTmpWrite("echo x > /tmp/nax-501-notes/a.txt")).toBe(true);
+  });
+
+  test.each([
+    "/tmp/nax-501-0123456789abcde/a.txt", // 15 hex characters — one short
+    "/tmp/nax-501-0123456789abcdef0/a.txt", // 17 — one too many
+    "/tmp/nax-501-0123456789ABCDEF/a.txt", // uppercase, not lowercase hex
+    "/tmp/nax-0123456789abcdef/a.txt", // the uid is missing
+  ])("US-007 AC9 boundary: the token must be exactly 16 lowercase hex after a numeric uid: %s", (path) => {
+    expect(detectTmpWrite(`echo x > ${path}`)).toBe(true);
+  });
+
+  test("US-007 AC8 boundary: the private parent under /private/tmp stays exempt too", () => {
+    expect(detectTmpWrite("touch /private/tmp/nax-501-0123456789abcdef/r1/a")).toBe(false);
+  });
 });

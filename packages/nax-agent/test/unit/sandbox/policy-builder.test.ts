@@ -288,6 +288,21 @@ describe("buildSandboxPolicy", () => {
     expect(policy.denyRead).toContain(join(home, ".config", "gh"));
   });
 
+  test("US-007 AC-10: azure credentials are denied under the input home", () => {
+    const policy = buildSandboxPolicy(input());
+    expect(policy.denyRead).toContain(join(home, ".azure"));
+  });
+
+  test("US-007 AC-11: the gpg keyring is denied under the input home", () => {
+    const policy = buildSandboxPolicy(input());
+    expect(policy.denyRead).toContain(join(home, ".gnupg"));
+  });
+
+  test("US-007 AC-12: kubernetes credentials are denied under the input home", () => {
+    const policy = buildSandboxPolicy(input());
+    expect(policy.denyRead).toContain(join(home, ".kube"));
+  });
+
   test("US-009 AC-3: a glob in a nonexistent home is rejected as a non-literal policy path", () => {
     const malformedHome = join(base, "missing-home-*");
     expect(() => buildSandboxPolicy(input({ home: malformedHome }))).toThrow(
