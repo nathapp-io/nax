@@ -15,7 +15,7 @@
  * Pure and deterministic — no I/O, no LLM.
  */
 
-import { hasParentSegment } from "../utils/path-frame";
+import { hasParentSegment, isRootedPath } from "../utils/path-frame";
 import { extractSpecModifiedFiles, type SpecModifiedFile } from "./modifies-extract";
 import type { ModifiedFileEntry, PRD, UserStory } from "./types";
 
@@ -49,7 +49,7 @@ export interface ApplyModifiedFilesResult {
  * shape when a hand-edited `prd.json` is loaded.
  */
 export function isSafeRelativePath(path: string): boolean {
-  if (path.startsWith("/")) return false;
+  if (isRootedPath(path)) return false;
   // Segment-wise, not substring. A bare `includes("..")` also rejects legitimate
   // filenames that merely contain two dots (`src/foo..bar.ts`, `v1..v2.snap`),
   // which is a silent drop of a valid authorisation. Splitting on both

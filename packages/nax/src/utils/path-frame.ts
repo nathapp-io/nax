@@ -46,10 +46,16 @@ import { join } from "node:path";
  * Whether a path has a `..` SEGMENT, with either separator.
  *
  * Not a substring test: `src/foo..bar.ts` and the catch-all routes `[...slug]`
- * are legal names that merely contain two dots (nax#3214).
+ * are legal names that merely contain two dots (nax#3214). Each segment is
+ * trimmed because {@link toPosix} trims the path later: `" .."` becomes `..`.
  */
 export function hasParentSegment(path: string): boolean {
-  return path.split(/[\\/]/).includes("..");
+  return path.split(/[\\/]/).some((segment) => segment.trim() === "..");
+}
+
+/** Whether a path is absolute once {@link toPosix} has normalised it: `/x`, `" /x"`, `.//x`, `\\x`. */
+export function isRootedPath(path: string): boolean {
+  return /^(?:\.\/)*\//.test(path.trim().replace(/\\/g, "/"));
 }
 
 /**

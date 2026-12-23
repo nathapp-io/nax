@@ -12,7 +12,7 @@
 import type { Complexity, TestStrategy } from "../config";
 import { resolveTestStrategy } from "../config/test-strategy";
 import { NaxError } from "../errors";
-import { hasParentSegment } from "../utils/path-frame";
+import { hasParentSegment, isRootedPath } from "../utils/path-frame";
 import type { ContextFileEntry, ModifiedFileEntry, UserStory, WorkdirSource } from "./types";
 import { validateStoryId } from "./validate";
 
@@ -293,7 +293,7 @@ export function extractWorkdir(s: Record<string, unknown>, index: number): strin
   if (typeof rawWorkdir !== "string") {
     throw schemaError(`story[${index}].workdir must be a string`, index);
   }
-  if (rawWorkdir.startsWith("/")) {
+  if (isRootedPath(rawWorkdir)) {
     throw schemaError(`story[${index}].workdir must be relative (no leading /): "${rawWorkdir}"`, index, {
       rawWorkdir,
     });
@@ -320,7 +320,7 @@ export function extractWorkdirSource(s: Record<string, unknown>, index: number):
 }
 
 function checkRelativeNoTraversal(path: string, index: number, field: string): void {
-  if (path.startsWith("/")) {
+  if (isRootedPath(path)) {
     throw schemaError(`story[${index}].${field} entry must be relative (no absolute paths): "${path}"`, index, {
       filePath: path,
     });
