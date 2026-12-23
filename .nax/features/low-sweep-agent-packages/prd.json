@@ -3,7 +3,7 @@
   "feature": "low-sweep-agent-packages",
   "branchName": "feat/low-sweep-agent-packages",
   "createdAt": "2026-12-23T03:56:57.831Z",
-  "updatedAt": "2026-12-23T04:13:31.022Z",
+  "updatedAt": "2026-12-23T04:24:52.731Z",
   "userStories": [
     {
       "id": "US-001",
@@ -116,14 +116,20 @@
       ],
       "tags": [],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 10 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 10 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "fast",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "fast",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "packages/nax-agent/src/permissions/grammar.ts",
@@ -178,7 +184,8 @@
         },
         "costUsd": 0.000017871000000000002,
         "decidedAt": "2026-12-23T04:05:41.202Z"
-      }
+      },
+      "storyGitRef": "5ef2e66540b71ce7e6b3ceaa321edc0653b64032"
     },
     {
       "id": "US-003",
