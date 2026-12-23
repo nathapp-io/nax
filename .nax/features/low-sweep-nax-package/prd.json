@@ -1,0 +1,443 @@
+{
+  "project": "nax-monorepo",
+  "feature": "low-sweep-nax-package",
+  "branchName": "feat/low-sweep-nax-package",
+  "createdAt": "2026-12-23T10:51:56.239Z",
+  "updatedAt": "2026-12-23T10:51:56.239Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Protected files and the ledger cannot be sidestepped by a PR",
+      "description": "Workdir: packages/nax. No dependencies.\n\nIn `src/bot/path-policy.ts`, ignore case in every comparison behind `isPinnedPath`, `sensitivePaths` and `fixProtectedPaths`\n(L51). The exported lists keep their content and the results keep the input's spelling, order and duplicates. In\n`src/bot/checkout.ts`, make `instructionPaths` compare instruction file names the same way, through a helper exported from\n`path-policy.ts` or an equal comparison. In\n`src/bot/ledger-carry.ts`, before `carry` reads the ledger in the PR checkout, check every part of its path below the worktree\nwith `lstat`, the ledger file included (L52). When one is a symbolic link, log one warning and carry nothing. A part that does\nnot exist yet is fine. Add the `lstat` call to `_ledgerCarryDeps`. The main checkout's ledger and the in-place path do not change.\n\nFiles to read:\n- `packages/nax/src/bot/checkout.ts` — `instructionPaths`\n- `packages/nax/src/bot/session-pin.ts` — `safeParents`, the same walk for pinned files\n- `packages/nax/test/unit/bot/ledger-carry.test.ts` — the stubbed `_ledgerCarryDeps`\n\nSource files are limited to 600 lines and test files to 800; split a file by concern rather than exceed it.",
+      "acceptanceCriteria": [
+        "`[unit]` `isPinnedPath` returns `true` for `claude.md`.",
+        "`[unit]` `isPinnedPath` returns `true` for `.Claude/settings.json`.",
+        "`[unit]` `fixProtectedPaths([\".GitHub/workflows/a.yml\", \"src/a.ts\"])` returns `[\".GitHub/workflows/a.yml\"]`.",
+        "`[unit]` `fixProtectedPaths` returns `app/.ENV.local`, `certs/Server.PEM` and `home/ID_RSA` unchanged and in input order.",
+        "`[unit]` `sensitivePaths([\"app/Package.json\"])` returns `[\"app/Package.json\"]`.",
+        "`[unit]` `isPinnedPath` returns `false` for `src/claude.ts`.",
+        "`[unit]` `isPinnedPath` returns `false` for `.claudette/settings.json`.",
+        "`[integration]` When the ledger file in the PR worktree is a symbolic link to a file outside it, `ledgerStep` leaves that outside file unchanged.",
+        "`[integration]` When the feature folder in the PR worktree is a symbolic link to a folder outside it, `ledgerStep` creates no ledger in that outside folder.",
+        "`[unit]` When `lstat` reports a symbolic link on the ledger's path, `ledgerStep` never calls `_ledgerCarryDeps.writeText`.",
+        "`[unit]` When `lstat` reports a symbolic link on the ledger's path, `ledgerStep` logs exactly one warning.",
+        "`[unit]` When `lstat` reports a symbolic link on the ledger's path, the patch `ledgerStep` returns has no `ledgerCarried`.",
+        "`[integration]` `preparePrCheckout` with `pinBaseFiles: true` for a PR that adds `packages/x/claude.md` returns a worktree without that file.",
+        "`[integration]` `preparePrCheckout` with `pinBaseFiles: true` for a PR that adds `packages/x/claude.md` keeps the PR's `packages/x/claude.ts`.",
+        "`[integration]` When the PR worktree has the feature folder but no ledger file, `ledgerStep` writes the main checkout's ledger there as a regular file."
+      ],
+      "tags": [],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "test-after",
+        "reasoning": "compiled from the spec: 15 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+      },
+      "contextFiles": [
+        "packages/nax/src/bot/path-policy.ts",
+        "packages/nax/src/bot/ledger-carry.ts",
+        "packages/nax/src/bot/checkout.ts",
+        "packages/nax/src/bot/session-pin.ts",
+        "packages/nax/test/unit/bot/ledger-carry.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/bot/path-policy.test.ts",
+          "reason": "the test \"preserves spelling and duplicates without protecting other hook managers or lowercase names\" expects the lowercase claude.md to be unprotected. It is now protected, because a case-insensitive disk loads it as the real file. Move that name to the protected inputs and expect it back in its own spelling and position; the other names in that test stay unprotected. Also in this file, the isPinnedPath table row AC-10 for the lowercase docs/claude.md now expects true."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-002",
+      "title": "A push record's base commit is checked",
+      "description": "Workdir: packages/nax. No dependencies.\n\nIn `src/bot/push-ledger.ts`, `readEntry` also requires `base` to match `OBJECT_ID`, as it does for `sha` (L48): a record with any other\n`base` is unreadable as a whole, because `base` goes into git arguments. Also correct three comments that say a thread resolved\nby a GitHub App has no resolver (STYLE-6): `src/forge/threads.ts` near line 182, `src/forge/pr-types.ts` near line 64 and\n`src/bot/rulings.ts` near line 511. GitHub does report such a resolver, as a login ending in `[bot]`; a missing resolver still\nsettles nothing. Comments only, no code change in those three files.\n\nSource files are limited to 600 lines and test files to 800; split a file by concern rather than exceed it.",
+      "acceptanceCriteria": [
+        "`[unit]` `readPushLedger` returns `{ entries: [], unreadable: true }` for a record whose `base` is `--output=x`.",
+        "`[unit]` `readPushLedger` returns `{ entries: [], unreadable: true }` for a record whose `base` is a 7-digit short id.",
+        "`[unit]` `readPushLedger` returns the entry for a record whose `base` has 64 lowercase hex digits.",
+        "`[unit]` `readPushLedger` returns `{ entries: [], unreadable: true }` for a record whose `base` has 40 uppercase hex digits."
+      ],
+      "tags": [],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "simple",
+        "testStrategy": "test-after",
+        "reasoning": "compiled from the spec: 4 criteria -> simple (1-4 simple, 5-9 medium, 10+ complex)"
+      },
+      "contextFiles": [
+        "packages/nax/src/bot/push-ledger.ts",
+        "packages/nax/src/utils/git-object-id.ts",
+        "packages/nax/test/unit/bot/push-ledger.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/bot/chain-question.test.ts",
+          "reason": "its fixture records a push with `base: \"b\"`, which is now an unreadable record. Replace it with a 40-digit hex id, and update any expected git argument built from it. What the tests prove does not change."
+        },
+        {
+          "path": "packages/nax/test/integration/bot/fix-report.test.ts",
+          "reason": "two tests, \"AC-22 states the push count and the pushes this history no longer reaches\" and \"B2: a long ledger plus a long chain still posts a body under the forge limit\", record a push whose base is the fixture's head h1, which is now an unreadable record. Give their environment a 40-digit hex head. What the tests prove does not change."
+        },
+        {
+          "path": "packages/nax/test/integration/bot/fix-check-steps.test.ts",
+          "reason": "two fixtures record a push with `base: \"base-0\"`, which is now an unreadable record. Replace it with a 40-digit hex id. What the tests prove does not change."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-003",
+      "title": "Promote and status never call an unchecked PR ready",
+      "description": "Workdir: packages/nax. No dependencies.\n\nIn `src/cli/workflow-promote.ts`, run the head check before the ready call for every promotion, not only when the record has a\nfinal CI run (L66). In `src/cli/workflow.ts`, when the live read of the PR succeeds but the read of the blocking findings fails, tell that\napart from an empty list (L68):\nthe report gets `blockingFindingsUnknown: true`, the exit code is 2, and the plain report prints\n`Blocking review findings could not be read.` where it would print `No open items.`. When open items exist, the plain report\nstays as it is. The field is absent after a successful read. The stderr warning stays.\n\nFiles to read:\n- `packages/nax/test/unit/cli/workflow-status-live.test.ts` — the `blockingFailure` fixture\n\nUse `headMoved` and `holdFinalHead` in `src/cli/workflow-promote.ts` as they are; only the condition that calls the check changes.\nSource files are limited to 600 lines and test files to 800; split a file by concern rather than exceed it.",
+      "acceptanceCriteria": [
+        "`[unit]` For a run without a final CI record, `nax workflow promote --yes` reads the PR head after its last comment write and before the ready call.",
+        "`[unit]` For a run without a final CI record, a PR head that moved after the checks makes `nax workflow promote --yes` exit 1 without a ready call.",
+        "`[unit]` For a run without a final CI record, a moved head is reported with a message starting `promote stopped at ready: the PR head is`.",
+        "`[unit]` For a run without a final CI record, an unreadable PR head before the ready call makes `nax workflow promote --yes` exit 1 without a ready call.",
+        "`[unit]` After a promotion stopped at `ready`, the sidecar's outcome is still `pending`.",
+        "`[unit]` For a run without a final CI record, a PR head that still equals the local HEAD is readied and the command exits 0.",
+        "`[unit]` When the live read of the PR succeeds, the PR is ready, no item is open and the read of the review threads for blocking findings fails, `workflowStatusCommand` returns 2.",
+        "`[unit]` When the live read succeeds and the blocking findings cannot be read, the `--json` report has `blockingFindingsUnknown: true`.",
+        "`[unit]` When the live read succeeds, the blocking findings cannot be read and no item is open, the plain report prints `Blocking review findings could not be read.`",
+        "`[unit]` When the live read succeeds, the blocking findings cannot be read and no item is open, the plain report does not print `No open items.`",
+        "`[unit]` When the threads are read and hold no blocking finding, a ready PR with no open item still returns 0.",
+        "`[unit]` When the threads are read, the `--json` report has no `blockingFindingsUnknown` key."
+      ],
+      "tags": [],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "test-after",
+        "reasoning": "compiled from the spec: 12 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+      },
+      "contextFiles": [
+        "packages/nax/src/cli/workflow-promote.ts",
+        "packages/nax/src/cli/workflow.ts",
+        "packages/nax/test/helpers/workflow-promote-fixture.ts",
+        "packages/nax/test/unit/cli/workflow-status-live.test.ts"
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-004",
+      "title": "Read credit and dirty files name the right files",
+      "description": "Workdir: packages/nax. No dependencies.\n\nIn `src/workflow/review-tool-reads.ts`, credit only files the shell command showed (BUG-2). An unquoted `&` ends the command\nunless it belongs to `&&`, `&>` or a redirect target such as `2>&1`. An unquoted `#` at the start of a word ends the command up to the\nnext newline. A `cd` followed by a single `&` or a\nsingle `|` does not move the directory; `&&`, `||`, `;` or a newline after it keep the move. A command\nthat follows `||` earns no credit and its `cd` moves nothing, as today, until the next `;`, `&&` or newline. A relative `cd` target is joined to the current directory and\nnormalised; an absolute one replaces it. `cd` alone, `cd -`, a target starting with `~` and a target holding `$` make the directory\nunknown: relative paths then earn no credit until an absolute `cd`. Keep every function within the complexity limit\nof 20: put the separator rules and the `cd` rules in helpers of their own, not inline in `segments` and `bashPaths`. In `src/workflow/git.ts`, make `listUncommitted` return\nnon-ASCII names as they are (L54) by running `git -c core.quotePath=false status --porcelain --untracked-files=all`.\n\nFiles to read:\n- `packages/nax/test/unit/workflow/git.test.ts` — real-repo cases for `listUncommitted`\n\nThe separator, `#` and `cd` rules apply to unquoted, unescaped characters only: an escaped or quoted `&`, `#` or `|` is ordinary text. A `cd /` target means `/`, not the start directory.\nSource files are limited to 600 lines and test files to 800; split a file by concern rather than exceed it.",
+      "acceptanceCriteria": [
+        "`[unit]` `toolReadPaths` credits only `src/a.ts` for the command `git diff -- src/a.ts # src/b.ts`.",
+        "`[unit]` `toolReadPaths` credits both files when `git diff -- src/a.ts # note` is followed by a newline and `git diff -- src/b.ts`.",
+        "`[unit]` `toolReadPaths` credits `src/a#b.ts` for `git diff -- src/a#b.ts`.",
+        "`[unit]` `toolReadPaths` credits only `src/a.ts` for `git diff -- src/a.ts & cat src/b.ts`.",
+        "`[unit]` `toolReadPaths` credits exactly `src/a.ts` for `git diff -- src/a.ts 2>&1`.",
+        "`[unit]` `toolReadPaths` credits nothing for `git diff -- src/a.ts &> out.txt`.",
+        "`[unit]` `toolReadPaths` credits `packages/nax/src/a.ts` for `cd packages && cd nax && git diff -- src/a.ts`.",
+        "`[unit]` `toolReadPaths` credits `a.ts` for `cd pkg && cd .. && git diff -- a.ts`.",
+        "`[unit]` `toolReadPaths` credits `src/a.ts` for `cd sub & git diff -- src/a.ts`.",
+        "`[unit]` With repository root `/repo`, `toolReadPaths` credits `src/a.ts` for `cd pkg && cd /repo && git diff -- src/a.ts`.",
+        "`[unit]` `toolReadPaths` credits nothing for `git diff -- a.ts` after each of `cd`, `cd -`, `cd ~/x` and `cd $DIR`, joined with `&&`.",
+        "`[unit]` With repository root `/repo`, `toolReadPaths` credits `a.ts` for `cd - && git diff -- /repo/a.ts`.",
+        "`[unit]` `toolReadPaths` credits `pkg/src/a.ts` for `cd pkg || exit 1; git diff -- src/a.ts`.",
+        "`[unit]` `toolReadPaths` credits only `a.ts` for `git diff -- a.ts || git diff -- b.ts`.",
+        "`[unit]` `toolReadPaths` credits `a.ts` for `true || cd x; git diff -- a.ts`.",
+        "`[unit]` `toolReadPaths` credits nothing for `cd / && git diff -- a.ts`.",
+        "`[integration]` In a real repository, `listUncommitted` returns an untracked file named `né.txt` as `né.txt`.",
+        "`[integration]` In a real repository, `listUncommitted` returns `new name.txt` for a staged rename of `old.txt` to `new name.txt`."
+      ],
+      "tags": [],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "test-after",
+        "reasoning": "compiled from the spec: 18 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+      },
+      "contextFiles": [
+        "packages/nax/src/workflow/review-tool-reads.ts",
+        "packages/nax/src/workflow/git.ts",
+        "packages/nax/test/unit/workflow/review-tool-reads.test.ts",
+        "packages/nax/test/unit/workflow/git.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/workflow/stage-env.test.ts",
+          "reason": "its git stub and one assertion recognise the status call by its first argument being `status`. The call now starts with `-c core.quotePath=false`. Recognise it by the arguments including `status`; the expected results do not change."
+        },
+        {
+          "path": "packages/nax/test/unit/workflow/no-work.test.ts",
+          "reason": "the test \"AC-1: the union of the diff and the dirty list, nax-owned paths dropped and deduplicated\" expects the second git call's first argument to be `status`. The call now starts with `-c core.quotePath=false`. Expect its arguments to include `status`; the expected file list does not change."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-005",
+      "title": "A finished gate command leaves nothing running",
+      "description": "Workdir: packages/nax. No dependencies.\n\nIn `src/verification/executor.ts`, after the command exits on its own, stop what is left in its process group with\n`reapSurvivingGroup` and the call's own `gracePeriodMs`, then drain the output (L78). Import it from\n`../quality/runner-lifecycle`; the `quality` barrel would create an import cycle. Pass `_executorDeps`, so that tests can replace\nthe kill and the timers. Log one warning under stage `verification` when something was stopped. Add the option\n`keepBackgroundProcesses`, which skips all of this, and pass it as `true` from `runPreRunSteps` in\n`src/execution/lifecycle/pre-run-steps.ts`: those steps start services that the run needs. The timeout and stall paths do not\nchange. In tests that stub `spawn`, never let the real `killProcessGroup` run on a stubbed pid; wrap it with `withEmptyGroupProbe`.\n\nFiles to read:\n- `packages/nax/src/quality/runner.ts` — `reapLeftovers`, the pattern to follow\n\nSource files are limited to 600 lines and test files to 800; split a file by concern rather than exceed it.",
+      "acceptanceCriteria": [
+        "`[unit]` When the command exits with code 0 and its group still has a member, `executeWithTimeout` sends SIGTERM to the group.",
+        "`[unit]` When that member survives the grace period, `executeWithTimeout` sends SIGKILL to the group.",
+        "`[unit]` When the group is empty after a normal exit, `executeWithTimeout` sends no signal other than the signal-0 probe.",
+        "`[unit]` Every group call after a normal exit is made with `singleProcessFallback: false`.",
+        "`[unit]` After a normal exit with leftovers, the result keeps the command's own `exitCode`, `success` and `timeout: false`.",
+        "`[unit]` When leftovers were stopped after a normal exit, exactly one warning is logged under stage `verification`.",
+        "`[integration]` A real command that starts a background `sleep` and exits leaves no process in its group once `executeWithTimeout` has returned.",
+        "`[integration]` The output that such a command printed before it exited is in the result's `output`.",
+        "`[unit]` With `keepBackgroundProcesses: true`, `executeWithTimeout` makes no group call after a normal exit.",
+        "`[unit]` `runPreRunSteps` calls `executeWithTimeout` with `keepBackgroundProcesses: true` for every step.",
+        "`[unit]` With `keepBackgroundProcesses: true`, a timeout still sends SIGTERM to the group."
+      ],
+      "tags": [],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "test-after",
+        "reasoning": "compiled from the spec: 11 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+      },
+      "contextFiles": [
+        "packages/nax/src/verification/executor.ts",
+        "packages/nax/src/quality/runner-lifecycle.ts",
+        "packages/nax/src/quality/runner.ts",
+        "packages/nax/test/helpers/group-kill.ts",
+        "packages/nax/src/execution/lifecycle/pre-run-steps.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/verification/executor-exit-reap.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/execution/lifecycle/pre-run-steps.test.ts",
+          "reason": "one test expects the options of each call to hold only the working directory. They now also hold keepBackgroundProcesses: true. Nothing else in the test changes."
+        },
+        {
+          "path": "packages/nax/test/unit/verification/executor.test.ts",
+          "reason": "stubs `spawn` but not the group kill, so a normal exit would now signal a real process group. Wrap `_executorDeps.killProcessGroup` with `withEmptyGroupProbe` for every test and restore it afterwards. No assertion changes."
+        },
+        {
+          "path": "packages/nax/test/unit/verification/runners.test.ts",
+          "reason": "stubs `spawn` but not the group kill, so a normal exit would now signal a real process group. Wrap `_executorDeps.killProcessGroup` with `withEmptyGroupProbe` for every test and restore it afterwards. No assertion changes."
+        },
+        {
+          "path": "packages/nax/test/unit/verification/runners-stall.test.ts",
+          "reason": "its kill stub always answers `true`, which now reads as leftovers after every normal exit and waits out the grace period. Make the stub answer `false` to signal 0. No assertion changes."
+        },
+        {
+          "path": "packages/nax/test/unit/operations/full-suite-gate-interruption.test.ts",
+          "reason": "its kill stub always answers `true`, which now reads as leftovers after every normal exit and waits out the grace period. Make the stub answer `false` to signal 0. No assertion changes."
+        },
+        {
+          "path": "packages/nax/test/unit/verification/executor-stall.test.ts",
+          "reason": "its kill stub reports a live group by default, also for tests where the command exits normally. Let signal 0 answer `false` until a SIGTERM was sent, and `groupAlive` after that. The timeout and stall assertions do not change."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-006",
+      "title": "Run-state repair does not hang or leave files behind",
+      "description": "Workdir: packages/nax. No dependencies.\n\nIn `src/runstate/repair.ts`, make `damageOf` open the kept file without blocking and check on the open handle that it is a\nregular file before reading it (L88). Anything else at that path counts as `modified`, so the repair replaces it. A missing\npath (`ENOENT`, `ENOTDIR`) still counts as `missing`; an open that fails for any other reason, such as a link loop, counts as\n`modified`, so that one bad path never stops the whole repair. Make `restore` remove its `.runstate-<uuid>` file when the write or the rename fails, and rethrow\nthe original error (L89). An error from that removal is ignored.\n\nFiles to read:\n- `packages/nax/src/runstate/repair.ts` — `readResultBytes` shows the non-blocking open\n\nSource files are limited to 600 lines and test files to 800; split a file by concern rather than exceed it.",
+      "acceptanceCriteria": [
+        "`[integration]` When a kept file was replaced by a FIFO with no writer, the repair finishes and the path is a regular file with the kept content.",
+        "`[integration]` The repair record for that file has `damage` equal to `[\"modified\"]` and `restored: true`.",
+        "`[integration]` When a kept file was replaced by a directory, the repair resolves and its record has `restored: false`.",
+        "`[integration]` After that failed restore, the parent folder holds no entry whose name includes `.runstate-`.",
+        "`[integration]` When a kept file is missing, its record still has `damage` equal to `[\"missing\"]`.",
+        "`[integration]` When a kept file is a symbolic link to a file with the same content, it is not reported as damaged.",
+        "`[integration]` When a kept file was replaced by a symbolic link to itself, the repair restores it as a regular file with the kept content.",
+        "`[integration]` After a successful restore, the parent folder holds no entry whose name includes `.runstate-`."
+      ],
+      "tags": [],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "test-after",
+        "reasoning": "compiled from the spec: 8 criteria -> medium (1-4 simple, 5-9 medium, 10+ complex)"
+      },
+      "contextFiles": [
+        "packages/nax/src/runstate/repair.ts",
+        "packages/nax/test/unit/runstate/repair.test.ts"
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-007",
+      "title": "A cancelled turn closes its question and reports its push honestly",
+      "description": "Workdir: packages/nax. No dependencies.\n\nIn `src/interaction/bridge-builder.ts`, give `onQuestionDetected` an optional second parameter, the turn's abort signal\n(BUG-3). An already aborted signal sends nothing and answers `continue`. An abort while the question is open calls the plugin's\n`cancel` once, when it has one, and answers `continue` without waiting for `receive`. If the abort lands while `send` is pending,\nanswer `continue` at once and call `cancel` once `send` has resolved, never `receive`. After an abort, a rejection of `send`,\n`receive` or `cancel` is swallowed; a `send` that rejects without an abort propagates as today. Remove the listener when the question ends. In `src/agents/run-interaction-handler.ts`, pass `req.signal` on, and widen the\nbridge type in `src/agents/types.ts`. In `src/interaction/plugins/webhook.ts`, make a second `receive` for one id keep that id\nregistered after it ends the first waiter (L126); that file is at its 600-line limit, so move the registration rather than add a\nline. In `src/chat/flow/flow-send-steps.ts`, when the turn is cancelled during\n`commitAndPush` itself, answer `[chat] the turn was cancelled during the push; branch <branch> may have been pushed` (L70). A cancel before\nthat call keeps today's message.\n\nA cancel during the push creates no flow in koda.\nSource files are limited to 600 lines and test files to 800; split a file by concern rather than exceed it.",
+      "acceptanceCriteria": [
+        "`[unit]` `buildRunInteractionHandler` passes a question request's `signal` to `interactionBridge.onQuestionDetected` as the second argument.",
+        "`[unit]` With an already aborted signal, `onQuestionDetected` never calls the plugin's `send`.",
+        "`[unit]` With an already aborted signal, `onQuestionDetected` resolves to `continue`.",
+        "`[unit]` When the signal aborts while `receive` is pending, `onQuestionDetected` calls the plugin's `cancel` once with the id it sent.",
+        "`[unit]` When the signal aborts and `receive` never settles, `onQuestionDetected` still resolves to `continue`.",
+        "`[unit]` When the signal aborts and `send` never settles, `onQuestionDetected` still resolves to `continue`.",
+        "`[unit]` When `send` resolves after an abort, `cancel` is called once for that id, and not before `send` resolved.",
+        "`[unit]` When `send` resolves after an abort, `receive` is never called.",
+        "`[unit]` When `send` rejects after an abort, no unhandled rejection is raised.",
+        "`[unit]` When `send` rejects without an abort, `onQuestionDetected` rejects with the same error.",
+        "`[unit]` When the plugin's `cancel` rejects after an abort, `onQuestionDetected` still resolves to `continue`.",
+        "`[unit]` When the plugin has no `cancel`, an abort still resolves `onQuestionDetected` to `continue`.",
+        "`[unit]` When the signal aborts after the question was answered, `cancel` is not called.",
+        "`[unit]` After two `receive` calls for one id on the webhook plugin, the first resolves with `respondedBy: \"superseded\"`.",
+        "`[integration]` After two `receive` calls for one id, a signed callback for that id resolves the second call with the callback's `value`.",
+        "`[unit]` When the turn is cancelled while `commitAndPush` is running and it rejects, the send result is `[chat] the turn was cancelled during the push; branch <branch> may have been pushed` with the carded branch.",
+        "`[unit]` When the turn is cancelled during the checks before `commitAndPush`, the result is still `[chat] the turn was cancelled; nothing was pushed`."
+      ],
+      "tags": [],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "test-after",
+        "reasoning": "compiled from the spec: 17 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+      },
+      "contextFiles": [
+        "packages/nax/src/interaction/bridge-builder.ts",
+        "packages/nax/src/agents/run-interaction-handler.ts",
+        "packages/nax/src/interaction/plugins/webhook.ts",
+        "packages/nax/src/chat/flow/flow-send-steps.ts",
+        "packages/nax/test/unit/interaction/bridge-builder.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/unit/interaction/webhook-supersede.test.ts"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "packages/nax/test/unit/chat/flow/flow-provider.test.ts",
+          "reason": "the test \"an abort during the push returns the cancelled result and creates nothing (#2895)\" expects \"nothing was pushed\". Expect the text \"[chat] the turn was cancelled during the push; branch feat/x may have been pushed\", with the fixture's own branch name. It still expects no koda call."
+        },
+        {
+          "path": "packages/nax/test/unit/chat/flow/flow-provider-cancel.test.ts",
+          "reason": "the test \"still says nothing was pushed when the push fails on a cancelled turn (AC-11)\" expects the old message. Rename it and expect the text \"[chat] the turn was cancelled during the push; branch feat/x may have been pushed\", with the fixture's own branch name. It still expects no koda call."
+        }
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-008",
+      "title": "Rectifier prompts name places correctly and keep output inside its fence",
+      "description": "Workdir: packages/nax. No dependencies.\n\nGive the rectifier prompts one location helper in `src/prompts/builders/rectifier-builder-helpers.ts`: `file:line` when both are\nknown, `file` when only the file is, and `(unknown file)` when there is no file (L95). Use it at all five places that\nformat a finding's location by hand: three in `rectifier-builder.ts` (the failing-test prompt, which prints `unknown:?` today,\nthe test-file prompt and the review-failure re-prompt) and two in the helpers file (`formatFindingLine`, `formatCheckFinding`). Wrap raw check output with\n`markdownFence` at all four fixed fences in those two files (L96); it returns the fenced block, text included. Prompts for findings with a file and a line, and output\nwithout backticks, stay byte for byte the same. `rectifier-builder.ts` must not grow.\n\nSource files are limited to 600 lines and test files to 800; split a file by concern rather than exceed it.",
+      "acceptanceCriteria": [
+        "`[unit]` A rectifier prompt built from a finding with neither file nor line shows `(unknown file)` for it.",
+        "`[unit]` A rectifier prompt built from a finding with a file and no line shows the file name alone, with no `:undefined`.",
+        "`[unit]` A review-failure re-prompt built from a finding with neither file nor line shows `(unknown file)` for it.",
+        "`[unit]` A test-file finding with a file and no line is listed with the file name alone, with no `:undefined`.",
+        "`[unit]` When a check's raw output holds a line of three backticks, the rectifier prompt wraps that output in a fence of four backticks.",
+        "`[unit]` When a check's raw output holds a line of three backticks, the review-failure re-prompt wraps that output in a fence of four backticks.",
+        "`[unit]` When a check has blocking findings and its raw output holds a line of three backticks, the semantic rectification prompt wraps the excerpt in a fence of four backticks.",
+        "`[unit]` When a check has no blocking findings and its raw output holds a line of three backticks, the semantic rectification prompt wraps the output in a fence of four backticks.",
+        "`[unit]` The failing-test prompt built from a finding with neither file nor line shows `(unknown file)` for it.",
+        "`[unit]` For a finding with a file and a line, and output without backticks, the prompt still shows `file:line` and a fence of three backticks."
+      ],
+      "tags": [],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "test-after",
+        "reasoning": "compiled from the spec: 10 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+      },
+      "contextFiles": [
+        "packages/nax/src/prompts/builders/rectifier-builder.ts",
+        "packages/nax/src/prompts/builders/rectifier-builder-helpers.ts",
+        "packages/nax/src/utils/markdown-fence.ts",
+        "packages/nax/test/unit/prompts/rectifier-builder.test.ts"
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-009",
+      "title": "A bad feature name or lock file is refused cleanly",
+      "description": "Workdir: packages/nax. No dependencies.\n\nIn `bin/nax.ts`, make the `plan` action call `validateFeatureName` on the `-f` value before the directory check, the trust gate and\nany folder creation, and exit 1 with `Invalid feature name: <reason>` on stderr, like `nax features create` (L120). In\n`src/commands/unlock.ts`, read the checkout lock through one parser that accepts only an object with an integer `pid`\n(L121). Any other content is answered like unparseable JSON today: `Failed to parse lock file`, the file stays, exit 1. Use the same\nparser for the second read just before removal; content that is no longer valid there is refused with exit 1, and a lock file\nthat has gone by then still exits 0, as today.\n\nFiles to read:\n- `packages/nax/bin/nax.ts` — the `plan` action and `features create`\n- `packages/nax/test/integration/cli/cli-trust-gate.test.ts` — how a test runs the real CLI\n\nSource files are limited to 600 lines and test files to 800; split a file by concern rather than exceed it.",
+      "acceptanceCriteria": [
+        "`[cli]` `nax plan -f ../x --from spec.md` exits with code 1.",
+        "`[cli]` `nax plan -f ../x --from spec.md` prints `Invalid feature name:` on stderr.",
+        "`[cli]` After `nax plan -f ../x --from spec.md` in an initialised project, `.nax/x` does not exist.",
+        "`[cli]` In a folder that is not a nax project, `nax plan -f ../x --from spec.md` reports the invalid feature name.",
+        "`[unit]` `unlockCommand` exits with code 1 when `nax.lock` holds `null`.",
+        "`[unit]` `unlockCommand` logs `Failed to parse lock file` when `nax.lock` holds `null`.",
+        "`[unit]` `unlockCommand` leaves `nax.lock` in place when it holds `{\"pid\":\"12\"}`.",
+        "`[unit]` `unlockCommand` still removes a lock that holds a dead integer `pid`, and exits with code 0.",
+        "`[unit]` `unlockCommand` with `force: true` exits with code 1 when `nax.lock` holds `null`."
+      ],
+      "tags": [],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "test-after",
+        "reasoning": "compiled from the spec: 9 criteria -> medium (1-4 simple, 5-9 medium, 10+ complex)"
+      },
+      "contextFiles": [
+        "packages/nax/bin/nax.ts",
+        "packages/nax/src/commands/unlock.ts",
+        "packages/nax/src/utils/feature-name.ts",
+        "packages/nax/test/unit/commands/unlock.test.ts",
+        "packages/nax/test/integration/cli/cli-trust-gate.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/nax/test/integration/cli/plan-feature-name.test.ts"
+      ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated"
+    }
+  ],
+  "outOfScope": [
+    "Any package other than `packages/nax`.",
+    "L61, a starved-job re-run that trusts the host and repository in a check's link: a correct comparison needs one more forge read, and only someone who can already write checks on the repository could use it.",
+    "L50, merging a finding that a review lists twice: existing tests keep every copy on purpose, and merging a copy without a line into one with a line would lose the inline comment.",
+    "L117, scanning `.tsx` files in the file-size gate: the script and its baseline are in two packages, so it is a separate change.",
+    "US-001 only: a link swapped in between the check and the write.",
+    "US-001 only: a PR that renames an instruction file only by case, which the session pin already refuses on macOS.",
+    "US-001 only: links at the PR's `spec.md` and `prd.json`, which nax only reads.",
+    "US-003 only: a live read that fails as a whole. The report then comes from the run record, says so, and keeps the recorded exit code.",
+    "US-003 only: a push that lands between the last head read and the ready call.",
+    "US-004 only: subshells, command substitution, `pushd`, `popd`, a `cd` that failed, and a `cd` inside a longer list that ends in `&`.",
+    "US-004 only: names holding a quote, a backslash or a control character, which git still escapes.",
+    "US-005 only: processes that left the command's process group.",
+    "US-006 only: the workflow result file, which has its own reader.",
+    "US-007 only: questions asked through the ACP path or by `nax plan`, whose requests carry no signal.",
+    "US-007 only: finding out whether an interrupted push reached the remote.",
+    "US-008 only: the raw lint output that is listed without a fence.",
+    "US-009 only: a test for the second read of the checkout lock, just before removal.",
+    "US-009 only: removing a damaged lock with `--force`, which is refused today as well."
+  ]
+}
