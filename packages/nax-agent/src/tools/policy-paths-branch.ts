@@ -68,7 +68,7 @@ export interface PathsBranchContext {
  */
 function entersGitMetadata(root: string, resolved: string): boolean {
   const rel = relative(realOrRaw(root), resolved);
-  if (rel === "" || rel.startsWith("..")) return false;
+  if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`)) return false;
   // Case-folded: on a case-insensitive filesystem (macOS, Windows defaults) `.GIT/config` IS
   // `.git/config`, and the canonical path keeps the caller's spelling. Over-refusing a genuinely
   // distinct `.GIT` on a case-sensitive filesystem is the direction this ban should fail in.

@@ -13,7 +13,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readFileSlice } from "#src/tools/index";
 import { cleanupTempDir, makeTempDir } from "#test/helpers/index";
@@ -242,4 +243,24 @@ test("a missing file still rejects ENOENT after the size probe", async () => {
 test("an empty file is zero lines with empty content", async () => {
   writeFileSync(path("empty"), "");
   expect(await readFileSlice(path("empty"))).toEqual({ content: "", bounded: false, totalLines: 0 });
+});
+
+test("AC-8: a FIFO without a writer rejects as non-regular instead of blocking", async () => {
+  const fifo = path("waiting.fifo");
+  const result = spawnSync("mkfifo", [fifo]);
+  if (result.status !== 0) throw new Error(`mkfifo failed: ${result.stderr.toString()}`);
+  await expect(readFileSlice(fifo)).rejects.toMatchObject({ code: "READ_NOT_REGULAR_FILE" });
+});
+
+test("AC-10: an empty regular file has empty content and zero lines", async () => {
+  writeFileSync(path("empty-criterion"), "");
+  const result = await readFileSlice(path("empty-criterion"));
+  expect(result.content).toBe("");
+  expect(result.totalLines).toBe(0);
+});
+
+test("AC-11: a folder rejects as non-regular", async () => {
+  const folder = path("folder");
+  mkdirSync(folder);
+  await expect(readFileSlice(folder)).rejects.toMatchObject({ code: "READ_NOT_REGULAR_FILE" });
 });

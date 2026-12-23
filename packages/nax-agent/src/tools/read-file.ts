@@ -6,9 +6,8 @@
  * distinct from `maxFileBytes` which remains the whole-file Edit/Write cap.
  */
 
-import { open } from "node:fs/promises";
 import { NaxError } from "#src/infra/index";
-import { fileSizeOrZero } from "#src/internal/file-size";
+import { openBoundedFile } from "#src/internal/bounded-io";
 import { cutBufferToByteCap, READ_CEILING } from "./truncate.ts";
 
 export interface ReadFileSliceOptions {
@@ -65,20 +64,19 @@ export async function readFileSlice(target: string, opts: ReadFileSliceOptions =
   // ceiling-plus-one: the overshoot exists to infer "there was more" from the
   // read itself, and here the stat already answers that — so the extra byte
   // would only carry the read past the bound it is meant to enforce.
-  const fileSize = fileSizeOrZero(target);
+  const file = await openBoundedFile(target);
+  const fileSize = file.size;
   const readBudget = Math.min(ceiling, fileSize);
-  const handle = await open(target, "r");
   let body = "";
   try {
-    const buffer = Buffer.alloc(readBudget);
-    const { bytesRead } = await handle.read(buffer, 0, readBudget, 0);
+    const buffer = Buffer.from(await file.prefix(readBudget));
     // The bound can land inside a codepoint, and a partial tail decodes to
     // U+FFFD (3 bytes) — which would put the returned body back over the
     // ceiling it was just capped at. Trim to a clean boundary so the byte
     // budget holds for the caller.
-    body = cutBufferToByteCap(buffer.subarray(0, bytesRead), ceiling).toString("utf8");
+    body = cutBufferToByteCap(buffer, ceiling).toString("utf8");
   } finally {
-    await handle.close();
+    await file.close();
   }
 
   const bounded = fileSize > ceiling;
