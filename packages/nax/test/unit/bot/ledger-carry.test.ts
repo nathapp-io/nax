@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { join } from "node:path";
 import { makeBotFixEnv, makeLogger } from "@test/helpers";
 import { ledgerPath } from "@/advisor";
 import type { BotFixState } from "@/bot";
@@ -143,6 +144,24 @@ describe("ledgerStep", () => {
     expect(_ledgerCarryDeps.readText).not.toHaveBeenCalled();
     expect(_ledgerCarryDeps.writeText).not.toHaveBeenCalled();
     expect(calls).toEqual([]);
+  });
+
+  test.each([
+    ["the ledger file", `${PROJECT_FEATURES_DIR}/f/decisions.jsonl`],
+    ["the feature folder", `${PROJECT_FEATURES_DIR}/f`],
+    ["the features folder", PROJECT_FEATURES_DIR],
+    ["the nax folder", ".nax"],
+  ])("AC-10–12: a symbolic link at %s carries nothing, warns once and never marks the patch", async (_part, link) => {
+    const linkedPath = join(env.checkout.worktree, link);
+    _ledgerCarryDeps.lstat = mock(async (path: string) => ({
+      isSymbolicLink: () => path === linkedPath,
+    }));
+    const result = await ledgerStep(env, state);
+    expect(_ledgerCarryDeps.writeText).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+    expect(logger.calls.filter((call) => call.level === "warn")).toHaveLength(1);
+    expect(result.patch).not.toHaveProperty("ledgerCarried");
+    expect(result.exit).toBe("push");
   });
 });
 

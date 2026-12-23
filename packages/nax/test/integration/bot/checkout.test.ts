@@ -141,6 +141,18 @@ describe("preparePrCheckout extended agent config pin", () => {
       expect(await Bun.file(join(prepared.worktree, file)).text()).toBe(baseText);
     }
   });
+  test("US-001 AC-13: removes the PR's claude.md, whatever its case", async () => {
+    await Bun.write(join(repo, "packages/x/claude.md"), "head instructions");
+    await commit();
+    const prepared = await prepare(true);
+    await expect(lstat(join(prepared.worktree, "packages/x/claude.md"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+  test("US-001 AC-14: keeps the PR's claude.ts", async () => {
+    await Bun.write(join(repo, "packages/x/claude.ts"), "head source");
+    await commit();
+    const prepared = await prepare(true);
+    expect(await Bun.file(join(prepared.worktree, "packages/x/claude.ts")).text()).toBe("head source");
+  });
 });
 
 describe("preparePrCheckout", () => {

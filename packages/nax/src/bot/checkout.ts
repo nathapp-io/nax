@@ -8,7 +8,7 @@ import { getSafeLogger } from "@/logger";
 import { WorktreeManager } from "../worktree/manager";
 import { snapshotBaseNax } from "./base-config";
 import { botGit } from "./git";
-import { BASE_PINNED_NAMES, BASE_PINNED_PATHS } from "./path-policy";
+import { BASE_PINNED_PATHS, isPinnedName } from "./path-policy";
 
 export const BOT_GIT_NETWORK_TIMEOUT_MS = 120_000;
 
@@ -82,7 +82,7 @@ async function removeSymlinks(worktree: string): Promise<void> {
 }
 
 function instructionPaths(output: string): string[] {
-  return output.split("\0").filter((path) => BASE_PINNED_NAMES.some((name) => basename(path) === name));
+  return output.split("\0").filter((path) => isPinnedName(basename(path)));
 }
 
 async function removePinnedPath(path: string): Promise<void> {

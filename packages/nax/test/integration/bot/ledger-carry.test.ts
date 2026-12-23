@@ -1,7 +1,9 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, test } from "bun:test";
+import { lstat, mkdir, symlink } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { makeBotFixEnv, makeLogger, withTempDir } from "@test/helpers";
 import { ledgerPath } from "@/advisor";
+import type { BotFixEnv, BotFixState } from "@/bot";
 import { botGit } from "@/bot/git";
 import { _ledgerCarryDeps, ledgerStep } from "@/bot/ledger-carry";
 import { PROJECT_FEATURES_DIR } from "@/config";
@@ -104,6 +106,108 @@ describe("ledgerStep", () => {
       expect(logger.calls).not.toContainEqual(
         expect.objectContaining({ message: "Main checkout ledger does not extend the PR's; not carried" }),
       );
+    });
+  });
+});
+
+describe("ledgerStep link safety", () => {
+  interface Fixture {
+    readonly repo: string;
+    readonly worktree: string;
+    readonly env: BotFixEnv;
+  }
+
+  const state: BotFixState = { step: "push", timings: {} };
+
+  async function fixture(root: string): Promise<Fixture> {
+    const repo = join(root, "main");
+    const worktree = join(root, "pr");
+    await Bun.write(join(repo, "README.md"), "fixture");
+    await git(repo, ["init", "-b", "main"]);
+    await git(repo, ["config", "user.email", "test@example.com"]);
+    await git(repo, ["config", "user.name", "Test"]);
+    await git(repo, ["add", "."]);
+    await git(repo, ["commit", "-m", "PR head"]);
+    const headSha = await git(repo, ["rev-parse", "HEAD"]);
+    await git(repo, ["worktree", "add", "--detach", worktree, headSha]);
+    const base = makeBotFixEnv();
+    return {
+      repo,
+      worktree,
+      env: {
+        ...base,
+        repoRoot: repo,
+        info: { ...base.info, headSha },
+        checkout: { ...base.checkout, worktree, changedFiles: [`${PROJECT_FEATURES_DIR}/f/prd.json`] },
+      },
+    };
+  }
+
+  test("AC-8: a ledger file that is a symbolic link to an outside file is left alone", async () => {
+    await withTempDir(async (root) => {
+      const { repo, worktree, env } = await fixture(root);
+      const outside = join(root, "outside.jsonl");
+      await Bun.write(outside, "outside\n");
+      await mkdir(join(worktree, PROJECT_FEATURES_DIR, "f"), { recursive: true });
+      await symlink(outside, ledgerPath(worktree, "f"));
+      await Bun.write(ledgerPath(repo, "f"), "old\nnew\n");
+      const logger = makeLogger();
+      _ledgerCarryDeps.getLogger = () => logger;
+      const result = await ledgerStep(env, state);
+      expect(await Bun.file(outside).text()).toBe("outside\n");
+      expect(result.patch).not.toHaveProperty("ledgerCarried");
+      expect(logger.calls.filter((call) => call.level === "warn")).toHaveLength(1);
+    });
+  });
+
+  test("AC-9: a feature folder that is a symbolic link to an outside folder gains no ledger", async () => {
+    await withTempDir(async (root) => {
+      const { repo, worktree, env } = await fixture(root);
+      const outsideDir = join(root, "outside-feature");
+      await mkdir(outsideDir, { recursive: true });
+      await mkdir(join(worktree, PROJECT_FEATURES_DIR), { recursive: true });
+      await symlink(outsideDir, join(worktree, PROJECT_FEATURES_DIR, "f"));
+      await Bun.write(ledgerPath(repo, "f"), "old\nnew\n");
+      const logger = makeLogger();
+      _ledgerCarryDeps.getLogger = () => logger;
+      const writeText = mock(original.writeText);
+      _ledgerCarryDeps.writeText = writeText;
+      const result = await ledgerStep(env, state);
+      const created = await lstat(join(outsideDir, "decisions.jsonl")).then(
+        () => true,
+        () => false,
+      );
+      expect(writeText).not.toHaveBeenCalled();
+      expect(created).toBe(false);
+      expect(result.patch).not.toHaveProperty("ledgerCarried");
+      expect(logger.calls.filter((call) => call.level === "warn")).toHaveLength(1);
+    });
+  });
+
+  test("AC-15: a worktree with the feature folder but no ledger gains main's ledger as a regular file", async () => {
+    await withTempDir(async (root) => {
+      const { repo, worktree, env } = await fixture(root);
+      await mkdir(join(worktree, PROJECT_FEATURES_DIR, "f"), { recursive: true });
+      await Bun.write(ledgerPath(repo, "f"), "old\nnew\n");
+      await git(repo, ["add", "-f", "."]);
+      await git(repo, ["commit", "-m", "main ledger"]);
+      const logger = makeLogger();
+      _ledgerCarryDeps.getLogger = () => logger;
+      const measured: string[] = [];
+      const realLstat = original.lstat;
+      _ledgerCarryDeps.lstat = async (path: string) => {
+        measured.push(path);
+        return realLstat(path);
+      };
+      const result = await ledgerStep(env, state);
+      const path = ledgerPath(worktree, "f");
+      const info = await lstat(path);
+      expect(measured).toContain(path);
+      expect(info.isFile()).toBe(true);
+      expect(info.isSymbolicLink()).toBe(false);
+      expect(await Bun.file(path).text()).toBe("old\nnew\n");
+      expect(result.patch).toHaveProperty("ledgerCarried", true);
+      expect(logger.calls.filter((call) => call.level === "warn")).toEqual([]);
     });
   });
 });
