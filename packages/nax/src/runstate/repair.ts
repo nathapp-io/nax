@@ -1,6 +1,6 @@
 /** Detect and repair agent damage to nax run state (#2497). Never throws. */
 import { constants } from "node:fs";
-import { appendFile, type FileHandle, mkdir, open, rename } from "node:fs/promises";
+import { appendFile, type FileHandle, mkdir, open, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { errorMessage, NaxError, withFileLock } from "@nathapp/nax-agent/internal";
 import { getSafeLogger } from "../logger";
@@ -52,12 +52,23 @@ const DEFERRABLE_LOCK_CODES: ReadonlySet<string> = new Set(["FILE_LOCK_TIMEOUT",
 const DEFERRING_TRIGGERS: ReadonlySet<RepairTrigger> = new Set<RepairTrigger>(["run-end", "crash"]);
 
 async function damageOf(f: KeptFile, hidden: ReadonlySet<string>): Promise<Damage[]> {
-  const file = Bun.file(f.path);
-  const exists = await file.exists();
-  const content = exists ? await file.text() : undefined;
+  let modified = false;
+  let missing = false;
+  let handle: FileHandle | undefined;
+  try {
+    handle = await open(f.path, constants.O_RDONLY | constants.O_NONBLOCK);
+    const stat = await handle.stat();
+    modified = !stat.isFile() || (await handle.readFile()).toString() !== f.content;
+  } catch (error) {
+    missing = MISSING_PATH_CODES.has(errnoCode(error) ?? "");
+    modified = !missing;
+  } finally {
+    // A close failure cannot change the already-observed file damage.
+    await handle?.close().catch(() => undefined);
+  }
   return [
-    ...(!exists ? (["missing"] as const) : []),
-    ...(exists && content !== f.content ? (["modified"] as const) : []),
+    ...(missing ? (["missing"] as const) : []),
+    ...(modified ? (["modified"] as const) : []),
     ...(hidden.has(f.rel) ? (["hidden"] as const) : []),
   ];
 }
@@ -65,8 +76,13 @@ async function damageOf(f: KeptFile, hidden: ReadonlySet<string>): Promise<Damag
 async function restore(f: KeptFile): Promise<void> {
   await mkdir(dirname(f.path), { recursive: true });
   const tmp = `${f.path}.runstate-${crypto.randomUUID()}`;
-  await Bun.write(tmp, f.content);
-  await rename(tmp, f.path);
+  try {
+    await Bun.write(tmp, f.content);
+    await rename(tmp, f.path);
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 function where(ctx: RepairContext): string {
