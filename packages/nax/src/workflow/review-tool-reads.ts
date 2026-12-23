@@ -226,36 +226,19 @@ function escapedStep(segment: string, index: number, scan: WordScan): number | u
 }
 
 /**
- * Characters that end a descriptor-duplication target (`2>&1`, `>&-`): anything the shell
- * reads as a word break or an operator. A target is one word, so `2>&1&&next` is the dup
- * `&1` followed by the list operator `&&`.
- */
-const DUP_TARGET_END = /[\s;&|<>()]/;
-
-/**
- * Consume a descriptor-duplication `&` at `amp` — the `&` of `2>&1`, `0<&0`, `>&-` — together
- * with the target word glued to it. The shell also accepts the target after whitespace
- * (`2>& 1`), so the count covers only the `&` there and `targetPending` stays set: the word that
- * follows is dropped as that target instead of credited as a pathspec.
- */
-function dupRun(segment: string, amp: number, scan: WordScan): number {
-  let end = amp + 1;
-  while (end < segment.length && !DUP_TARGET_END.test(segment.charAt(end))) end += 1;
-  scan.targetPending = end === amp + 1;
-  return end - amp;
-}
-
-/**
  * Consume the redirect operator at `index` — output `>` or input `<` — with its file descriptor
- * and any duplication glued to it (`2>&1`, `0<&0`). An output redirect on fd 1, and an input
- * redirect claiming fd 1, take the command's output away from the model; a bare `<` reads a
- * file into stdin and leaves stdout in place, so `git diff -- a.ts < in.txt` still showed it.
+ * and the `&` of a duplication (`2>&1`, `0<&0`). The duplication's target is left pending like any
+ * other, so the word scanner reads it by the shell's quoting rules (`>&"x; y"` is one file name)
+ * and drops it instead of crediting it, glued to the `&` or after a blank. An output redirect on
+ * fd 1, and an input redirect claiming fd 1, take the command's output away from the model; a bare
+ * `<` reads a file into stdin and leaves stdout in place, so `git diff -- a.ts < in.txt` still
+ * showed it.
  */
 function redirectStep(segment: string, index: number, scan: WordScan): number {
   const input = segment.charAt(index) === "<";
   const fd = descriptorOf(scan);
   pushRedirect(scan, fd, input ? isStdoutFd(fd) : fd === "" || isStdoutFd(fd));
-  if (segment.charAt(index + 1) === "&") return 1 + dupRun(segment, index + 1, scan);
+  if (segment.charAt(index + 1) === "&") return 2;
   return (input ? inputRun(segment, index) : redirectRun(segment, index)).length;
 }
 
@@ -266,9 +249,8 @@ function redirectStep(segment: string, index: number, scan: WordScan): number {
  * digits in front of a redirect are its file descriptor only when they are the
  * whole unquoted word (`2>`) and nothing has claimed them as a target already,
  * so `foo2>x` is the word `foo2` and the operator `>`, and `2>2>` is stderr to
- * the file `2` followed by a stdout redirect. A duplication target (`2>&1`) is taken
- * with its operator, so the `&` in it never reads as a list separator and the
- * target never surfaces as a word.
+ * the file `2` followed by a stdout redirect. The `&` of a duplication (`2>&1`) is taken
+ * with its operator, so it never reads as a list separator.
  */
 function scanStep(segment: string, index: number, scan: WordScan): number {
   const ch = segment.charAt(index);

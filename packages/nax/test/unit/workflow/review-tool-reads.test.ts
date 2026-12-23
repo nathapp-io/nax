@@ -402,6 +402,17 @@ describe("toolReadPaths — shell separators and cd (US-004)", () => {
     expect(paths("git diff -- a.ts 2> err.log")).toEqual(["a.ts"]);
   });
 
+  test("a quoted or escaped duplication target is one word, so nothing inside it is a command (B7)", () => {
+    // The target of `>&` follows the same quoting rules as any word: a separator inside it is part
+    // of the file name, and the text around it never ran as a `git diff`.
+    expect(paths('echo >&"x; git diff -- bogus.ts ; y"')).toEqual([]);
+    expect(paths("echo >&'x; git diff -- bogus.ts ; y'")).toEqual([]);
+    expect(paths('echo 2>&x"; git diff -- bogus.ts ; y"')).toEqual([]);
+    expect(paths("echo >&x\\;git diff -- bogus.ts")).toEqual([]);
+    expect(paths('git diff -- a.ts 2>&"1" && git diff -- b.ts')).toEqual(["a.ts", "b.ts"]);
+    expect(paths("git diff -- a.ts 2>&1>out")).toEqual([]);
+  });
+
   test("an input descriptor duplication is not a list separator, so a preceding cd still holds (B1)", () => {
     // `<&` duplicates a descriptor as much as `>&` does. Splitting the segment at its `&` read the
     // `cd` as asynchronous, so the file was credited at the root instead of under `pkg`.
