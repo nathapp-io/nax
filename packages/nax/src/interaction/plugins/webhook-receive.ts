@@ -19,14 +19,34 @@ interface ReceiveSetup {
 /** Serialize setup per ID so concurrent calls supersede in invocation order. */
 export class WebhookReceiveCoordinator {
   private readonly setupTails = new Map<string, Promise<void>>();
+  /**
+   * How many times `cancel` has run for an ID. A receive takes the count when it is called
+   * and compares it before it registers anything.
+   *
+   * `cancel` clears the plugin's maps synchronously, but a setup that was still queued
+   * behind another, or awaiting the server, would otherwise run on and register the id
+   * again — and the abandoned question would accept an answer after the turn that asked it
+   * had already ended.
+   */
+  private readonly cancellations = new Map<string, number>();
 
   constructor(private readonly state: WebhookReceiveState) {}
 
+  /**
+   * Invalidate every receive setup that is still queued or in flight for `requestId`. The
+   * plugin's `cancel` calls this beside clearing the maps an already-registered receive
+   * lives in.
+   */
+  cancel(requestId: string): void {
+    this.cancellations.set(requestId, (this.cancellations.get(requestId) ?? 0) + 1);
+  }
+
   async receive(requestId: string, timeout: number): Promise<InteractionResponse> {
+    const generation = this.cancellations.get(requestId) ?? 0;
     const releaseSetup = await this.acquireSetup(requestId);
     let response: Promise<InteractionResponse>;
     try {
-      ({ response } = await this.setupReceive(requestId, timeout));
+      ({ response } = await this.setupReceive(requestId, timeout, generation));
     } finally {
       releaseSetup();
     }
@@ -48,11 +68,12 @@ export class WebhookReceiveCoordinator {
     };
   }
 
-  private async setupReceive(requestId: string, timeout: number): Promise<ReceiveSetup> {
-    const destroyed = this.destroyedResponse(requestId);
-    if (this.state.isDestroyed()) return { response: Promise.resolve(destroyed) };
+  private async setupReceive(requestId: string, timeout: number, generation: number): Promise<ReceiveSetup> {
+    const before = this.abandonedResponse(requestId, generation);
+    if (before) return { response: Promise.resolve(before) };
     await this.state.startServer();
-    if (this.state.isDestroyed()) return { response: Promise.resolve(destroyed) };
+    const after = this.abandonedResponse(requestId, generation);
+    if (after) return { response: Promise.resolve(after) };
 
     const early = this.state.pendingResponses.get(requestId);
     if (early) {
@@ -85,7 +106,20 @@ export class WebhookReceiveCoordinator {
     return { response };
   }
 
-  private destroyedResponse(requestId: string): InteractionResponse {
-    return { requestId, action: "skip", respondedBy: "destroyed", respondedAt: Date.now() };
+  /**
+   * The skip response this setup must answer with instead of registering the id, or
+   * `undefined` when the question is still wanted: the plugin has been destroyed, or
+   * `cancel` ran for the id after this setup began.
+   */
+  private abandonedResponse(requestId: string, generation: number): InteractionResponse | undefined {
+    if (this.state.isDestroyed()) return this.skippedResponse(requestId, "destroyed");
+    if ((this.cancellations.get(requestId) ?? 0) !== generation) {
+      return this.skippedResponse(requestId, "cancelled");
+    }
+    return undefined;
+  }
+
+  private skippedResponse(requestId: string, respondedBy: string): InteractionResponse {
+    return { requestId, action: "skip", respondedBy, respondedAt: Date.now() };
   }
 }

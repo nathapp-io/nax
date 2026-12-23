@@ -175,6 +175,27 @@ describe("parseBunOutput — a timed-out test", () => {
       'no assertion message captured for "last failure"',
     );
   });
+
+  test("a timeout reason above the next failure is never that failure's assertion message (B5)", () => {
+    // The reason belongs to the timed-out test above it. Read backwards it sat in the
+    // NEXT failure's block — and, because that block is read top-down, it won the
+    // `errorLine` slot and hid the real `error: broken` below it.
+    const output = [
+      "test/integration/a.test.ts:",
+      "(fail) slow case [100.00ms]",
+      "  ^ this test timed out after 100ms.",
+      "error: broken",
+      "(fail) broken case [1.00ms]",
+      "",
+      " 0 pass",
+      " 2 fail",
+    ].join("\n");
+
+    const r = parseBunOutput(output);
+
+    expect(r.failures.find((f) => f.testName === "broken case")?.error).toBe("broken");
+    expect(r.failures.find((f) => f.testName === "slow case")?.error).toBe("this test timed out after 100ms.");
+  });
 });
 
 describe("parseBunOutput — no message available", () => {

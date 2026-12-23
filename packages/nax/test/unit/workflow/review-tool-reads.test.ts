@@ -375,6 +375,31 @@ describe("toolReadPaths — shell separators and cd (US-004)", () => {
       "src/a|b.ts",
     ]);
   });
+
+  test("a descriptor duplication belongs to the redirect, so it does not split the command (B1)", () => {
+    // `2>&1` is one operator pair. Splitting the segment at its `&` put the stdout redirect
+    // that follows it into the NEXT segment, so the diff was credited although its output
+    // never reached the model.
+    expect(paths("git diff -- src/a.ts 2>&1 >out")).toEqual([]);
+    expect(paths("git diff -- src/a.ts >out 2>&1")).toEqual([]);
+    expect(paths("git diff -- src/a.ts 2>&1 | head -50")).toEqual(["src/a.ts"]);
+  });
+
+  test("a cd before a descriptor duplication still moves the directory (B1)", () => {
+    // The same split made the separator a single `&`, which the cd rule reads as "did not
+    // run in this shell" — so the file was credited at the root instead of under `pkg`.
+    expect(paths("cd pkg 2>&1 && git diff -- a.ts")).toEqual(["pkg/a.ts"]);
+    expect(paths("cd pkg 2>&1&& git diff -- a.ts")).toEqual(["pkg/a.ts"]);
+  });
+
+  test("a cd target with a trailing slash still yields a canonical path (B4)", () => {
+    // `normalize` keeps a trailing separator on the directory, so a naive join produced
+    // `pkg//a.ts`, which matches no file in the repository.
+    expect(paths("cd pkg/ && git diff -- a.ts")).toEqual(["pkg/a.ts"]);
+    expect(paths("cd pkg/ && git diff -- ./a.ts")).toEqual(["pkg/a.ts"]);
+    expect(paths("cd /repo/pkg/ && git diff -- a.ts")).toEqual(["pkg/a.ts"]);
+    expect(paths("cd pkg/sub/ && cd .. && git diff -- a.ts")).toEqual(["pkg/a.ts"]);
+  });
 });
 
 describe("toolReadPaths — dedupe and result size", () => {

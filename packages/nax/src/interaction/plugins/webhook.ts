@@ -306,6 +306,7 @@ export class WebhookInteractionPlugin implements InteractionPlugin {
   }
 
   async cancel(requestId: string): Promise<void> {
+    this.receiveCoordinator.cancel(requestId);
     this.clearReceiveTimer(requestId);
     this.pendingResponses.delete(requestId);
     this.receiveCallbacks.delete(requestId);

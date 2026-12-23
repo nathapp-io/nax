@@ -199,13 +199,40 @@ function escapedStep(segment: string, index: number, scan: WordScan): number | u
 }
 
 /**
+ * Characters that end a descriptor-duplication target (`2>&1`, `>&-`): anything the shell
+ * reads as a word break or an operator. A target is one word, so `2>&1&&next` is the dup
+ * `&1` followed by the list operator `&&`.
+ */
+const DUP_TARGET_END = /[\s;&|<>()]/;
+
+/**
+ * Consume a descriptor-duplication operator — the `&` standing where a redirect's target
+ * belongs (`2>&1`, `>&-`) together with the target word behind it. Returns the characters
+ * taken, or 0 when the `&` at `index` is not one.
+ *
+ * Only a redirect operator puts the scanner in this position: `targetPending` is set by
+ * `pushRedirect` and cleared as soon as its target is taken, and `started` is false until
+ * that target begins — so the `&` of `> out &` (where the target word came first) is still
+ * a command separator.
+ */
+function dupRun(segment: string, index: number, scan: WordScan): number {
+  if (segment.charAt(index) !== "&" || !scan.targetPending || scan.started) return 0;
+  if (segment.charAt(index + 1) === ">") return 0;
+  let end = index + 1;
+  while (end < segment.length && !DUP_TARGET_END.test(segment.charAt(end))) end += 1;
+  return end - index;
+}
+
+/**
  * Consume one unit of `segment` at `index`, returning how many characters it
  * took. A unit is a character, a backslash escape, or a whole unquoted redirect
  * operator — so even `src/a.ts>/dev/null` redirects stdout. The
  * digits in front of a `>` are its file descriptor only when they are the whole
  * unquoted word (`2>`) and nothing has claimed them as a target already, so
  * `foo2>x` is the word `foo2` and the operator `>`, and `2>2>` is stderr to the
- * file `2` followed by a stdout redirect.
+ * file `2` followed by a stdout redirect. A duplication target (`2>&1`) is taken
+ * with its operator, so the `&` in it never reads as a list separator and the
+ * target never surfaces as a word.
  */
 function scanStep(segment: string, index: number, scan: WordScan): number {
   const ch = segment.charAt(index);
@@ -223,6 +250,11 @@ function scanStep(segment: string, index: number, scan: WordScan): number {
     const run = redirectRun(segment, index + 1);
     pushRedirect(scan, "");
     return 1 + run.length;
+  }
+  const dup = dupRun(segment, index, scan);
+  if (dup > 0) {
+    scan.targetPending = false;
+    return dup;
   }
   if (ch === ">") {
     const run = redirectRun(segment, index);
@@ -247,12 +279,24 @@ interface ShellSegment {
   readonly allowed: boolean;
 }
 
+/**
+ * The separator an unquoted `&` starts, or `undefined` when it is part of a redirect:
+ * `&>` is the redirect operator itself and the `&` that stands where a redirect's target
+ * belongs is the duplication in `2>&1`. Neither ends the command, so `cmd 2>&1 >out` is one
+ * command whose stdout goes to `out`, and `cd pkg 2>&1 && git diff` still moves the shell.
+ */
+function ampersandSeparator(command: string, index: number, scan: WordScan): string | undefined {
+  if (command.charAt(index + 1) === ">") return undefined;
+  if (scan.targetPending && !scan.started) return undefined;
+  return command.startsWith("&&", index) ? "&&" : "&";
+}
+
 /** Recognise shell separators while leaving redirects and escaped/quoted characters to scanStep. */
 function separatorAt(command: string, index: number, scan: WordScan): string | undefined {
   const ch = command.charAt(index);
   if (scan.quote !== "") return undefined;
   if (ch === "#" && !scan.started) return "#";
-  if (ch === "&" && command.charAt(index + 1) !== ">") return command.startsWith("&&", index) ? "&&" : "&";
+  if (ch === "&") return ampersandSeparator(command, index, scan);
   if (ch === "|" || ch === ";" || ch === "\n") return command.startsWith("||", index) ? "||" : ch;
   return undefined;
 }
@@ -285,10 +329,14 @@ function* segments(command: string): Generator<ShellSegment> {
   if (!piped) yield { scan, separator: "", allowed };
 }
 
-/** A path word placed under the directory the shell is in, unless it is already absolute. */
+/**
+ * A path word placed under the directory the shell is in, unless it is already absolute.
+ * `join` normalises the pair, so a directory that still carries a trailing separator
+ * (`cd pkg/`) yields `pkg/a.ts` rather than `pkg//a.ts`; the filesystem root stays `/`.
+ */
 function joinDir(dir: string, path: string): string {
   const bare = path.startsWith("./") ? path.slice(2) : path;
-  return dir === "" || isAbsolute(bare) ? bare : `${dir}/${bare}`;
+  return dir === "" || isAbsolute(bare) ? bare : join(dir, bare);
 }
 
 /** `git diff` or `rtk git diff` — the two spellings whose output is a diff body. */

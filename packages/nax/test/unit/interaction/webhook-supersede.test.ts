@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
+import { webhookInternals } from "@test/helpers";
 import { WebhookInteractionPlugin } from "@/interaction/plugins/webhook";
 
 const SECRET = "webhook-test-secret";
@@ -54,5 +55,20 @@ describe("webhook receive superseding", () => {
 
     expect(callback.status).toBe(200);
     await expect(second).resolves.toMatchObject({ value: "second-answer", respondedBy: "test-callback" });
+  });
+
+  test("B2: a cancel while the receive setup is pending leaves the id unregistered", async () => {
+    // The setup awaits a queued predecessor and the callback server, so `cancel` runs while
+    // it is still pending. Registering the id after that put the abandoned question back on
+    // the map and accepted an answer for a turn that had already ended.
+    plugin = new WebhookInteractionPlugin();
+    await plugin.init({ url: "http://127.0.0.1:1/hook", secret: SECRET });
+    const pending = plugin.receive(REQUEST_ID, 200);
+    await plugin.cancel(REQUEST_ID);
+
+    // With the bug the setup registers after the cancel and the promise waits out its
+    // timeout, so this resolves as "timeout" and the id is on the map.
+    await expect(pending).resolves.toMatchObject({ respondedBy: "cancelled" });
+    expect(webhookInternals(plugin).registeredRequestIds.has(REQUEST_ID)).toBe(false);
   });
 });

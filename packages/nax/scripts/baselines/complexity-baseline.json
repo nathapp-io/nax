@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-23T13:50:44.704Z",
+  "updatedAt": "2026-12-23T14:18:51.761Z",
   "limit": 20,
   "byFile": {
     "scripts/analyze-adversarial-convergence.ts": { "collectStats": 27 },
@@ -31,7 +31,7 @@
     "src/commands/detect.ts": { "detectCommand": 36 },
     "src/commands/logs-reader.ts": { "extractRunSummary": 23 },
     "src/commands/runs.ts": { "runsCommand": 21 },
-    "src/commands/unlock.ts": { "unlockCommand": 54 },
+    "src/commands/unlock.ts": { "unlockCommand": 48 },
     "src/config/config-guards.ts": { "validatePermissionsBlock": 41 },
     "src/config/merge.ts": { "mergePackageConfig": 27 },
     "src/config/schemas.ts": { "=>": 21 },

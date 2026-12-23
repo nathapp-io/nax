@@ -402,6 +402,9 @@ export async function afterAllow(request: FlowAllowRequest, target: FlowSendTarg
     throw error;
   }
   // The turn's signal goes on to the create: an Esc past the push must cancel the
-  // request rather than let koda create a flow the transcript calls abandoned.
+  // request rather than let koda create a flow the transcript calls abandoned. An abort
+  // that landed while the push ran and let it finish is the same cancel: the branch may
+  // be on the remote, so the reply says so and no flow is created.
+  if (turnCancelled(signal)) return { result: failure(cancelledDuringPushMessage(state.branch)) };
   return await createFlow(request, target);
 }

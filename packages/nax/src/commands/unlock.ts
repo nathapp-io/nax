@@ -94,6 +94,42 @@ function parseCheckoutLock(raw: string): { pid: number; timestamp?: number } | n
 }
 
 /**
+ * Re-read the checkout lock immediately before removing it and confirm it still names `pid`.
+ * Returns the exit code to honour when removal must not happen — 0 for a lock that is
+ * already gone, 1 for a lock that changed, no longer reads as a lock, or could not be read —
+ * or `undefined` when the removal may go ahead.
+ *
+ * Only a lock that is really gone is the clean no-op. Any other read failure (permissions,
+ * I/O, a directory that replaced the file) says nothing about whether the lock is still
+ * there, so answering 0 for it would report a release that never happened.
+ */
+async function reverifyCheckoutLock(lockPath: string, pid: number): Promise<number | undefined> {
+  let currentContent: string;
+  try {
+    currentContent = await Bun.file(lockPath).text();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      logUnlockInfo("Lock file disappeared before removal — nothing to do");
+      return 0;
+    }
+    logUnlockError(`Failed to read lock file: ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
+  }
+  const currentLockData = parseCheckoutLock(currentContent);
+  if (currentLockData === null) {
+    logUnlockError("Failed to parse lock file");
+    return 1;
+  }
+  if (currentLockData.pid !== pid) {
+    logUnlockError(
+      `Lock now held by a different PID (${currentLockData.pid}) — refusing to remove. Re-run nax unlock.`,
+    );
+    return 1;
+  }
+  return undefined;
+}
+
+/**
  * Compute the project's output directory from `workdir`, mirroring the
  * findProjectDir → loadConfig → projectOutputDir chain used by
  * `src/commands/resume.ts`. Throws when the project isn't initialised.
@@ -253,24 +289,8 @@ export async function unlockCommand(options: UnlockOptions): Promise<void> {
       // remove that new run's lock. Only delete if the PID we're about to remove is
       // still the one on disk.
       if (!options.force) {
-        let currentContent: string;
-        try {
-          currentContent = await Bun.file(checkoutLockPath).text();
-        } catch {
-          logUnlockInfo("Lock file disappeared before removal — nothing to do");
-          process.exit(0);
-        }
-        const currentLockData = parseCheckoutLock(currentContent);
-        if (currentLockData === null) {
-          logUnlockError("Failed to parse lock file");
-          process.exit(1);
-        }
-        if (currentLockData.pid !== pid) {
-          logUnlockError(
-            `Lock now held by a different PID (${currentLockData.pid}) — refusing to remove. Re-run nax unlock.`,
-          );
-          process.exit(1);
-        }
+        const blocked = await reverifyCheckoutLock(checkoutLockPath, pid);
+        if (blocked !== undefined) process.exit(blocked);
       }
 
       // Remove lock file — native unlink, not a shelled-out `rm` (portable across

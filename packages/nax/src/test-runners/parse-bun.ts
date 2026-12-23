@@ -65,13 +65,17 @@ const FILE_HEADER_RE = /\.(?:test|spec)\.[cm]?[jt]sx?:$/;
  * A block is bounded above by the previous failure's `(fail)` line, by a
  * per-test pass/fail glyph (verbose mode), by the file header, or by the line
  * that stands where captured output was dropped. Stopping at these is what keeps
- * one failure from borrowing another's message.
+ * one failure from borrowing another's message. A timeout's own reason is one of
+ * them: Bun prints it below the timed-out test's `(fail)` line, so it stands
+ * between two blocks and belongs to neither — left in, it became the assertion
+ * message of whichever failure came next.
  */
 function isBlockBoundary(trimmed: string): boolean {
   if (/^\(fail\)\s/.test(trimmed)) return true;
   if (/[✓✔✗✘]/.test(trimmed)) return true;
   if (FILE_HEADER_RE.test(trimmed)) return true;
   if (DANGLING_PROCESS_RE.test(trimmed)) return true;
+  if (TIMEOUT_REASON_RE.test(trimmed)) return true;
   if (isDroppedOutputLine(trimmed)) return true;
   return false;
 }
