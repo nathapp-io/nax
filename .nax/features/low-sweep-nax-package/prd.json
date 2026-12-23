@@ -3,7 +3,7 @@
   "feature": "low-sweep-nax-package",
   "branchName": "feat/low-sweep-nax-package",
   "createdAt": "2026-12-23T10:51:56.239Z",
-  "updatedAt": "2026-12-23T11:42:45.799Z",
+  "updatedAt": "2026-12-23T11:51:15.086Z",
   "userStories": [
     {
       "id": "US-001",
@@ -117,14 +117,20 @@
       ],
       "tags": [],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "simple",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 4 criteria -> simple (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 4 criteria -> simple (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "simple",
+        "modelTier": "fast",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "fast",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "packages/nax/src/bot/push-ledger.ts",
@@ -191,7 +197,8 @@
         },
         "costUsd": 0.000017241,
         "decidedAt": "2026-12-23T10:53:55.906Z"
-      }
+      },
+      "storyGitRef": "bed4cf925c8aa4190289b80210818b1b7dc3852d"
     },
     {
       "id": "US-003",
