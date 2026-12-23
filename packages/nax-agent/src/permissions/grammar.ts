@@ -1,3 +1,4 @@
+import { NaxError } from "#src/infra/index";
 import type { ToolGrant } from "./types.ts";
 
 /**
@@ -10,8 +11,15 @@ import type { ToolGrant } from "./types.ts";
 export function parseToolExpression(expression: string): ToolGrant {
   const open = expression.indexOf("(");
   if (open === -1) return { tool: expression.trim(), patterns: ["*"] };
+  const close = expression.lastIndexOf(")");
+  if (close < open) {
+    throw new NaxError(`Invalid permission rule expression: ${expression}`, "PERMISSION_RULE_INVALID", {
+      stage: "permissions",
+      expression,
+    });
+  }
   const tool = expression.slice(0, open).trim();
-  const inner = expression.slice(open + 1, expression.lastIndexOf(")"));
+  const inner = expression.slice(open + 1, close);
   const patterns = inner
     .split(",")
     .map((p) => p.trim())

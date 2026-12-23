@@ -10,6 +10,8 @@
  * exhausted or all-abstaining chain denies whether or not the last link is
  * total. A link that throws is treated as no answer, never as permission.
  */
+import { errorMessage } from "#src/infra/errors";
+import { getSafeLogger } from "#src/infra/index";
 import type { AskRequest } from "./types.ts";
 
 /** A link's answer. `abstain` means "no opinion, try the next link". */
@@ -90,7 +92,12 @@ export function chainAskLinks(links: readonly AskLink[]): AskResolver {
         let outcome: AskLinkOutcome;
         try {
           outcome = await link.resolve(req, control);
-        } catch {
+        } catch (error) {
+          getSafeLogger()?.warn("permissions", "Ask link threw; continuing to the next link", {
+            link: link.name,
+            tool: req.tool,
+            error: errorMessage(error),
+          });
           continue;
         }
         if (outcome.decision === "abstain") continue;
