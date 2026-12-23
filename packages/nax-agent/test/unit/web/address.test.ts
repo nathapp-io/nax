@@ -69,6 +69,50 @@ describe("isBlockedAddress", () => {
     expect(isBlockedAddress(ip)).toBe(false);
   });
 
+  test("blocks IPv4-compatible loopback", () => {
+    expect(isBlockedAddress("::127.0.0.1")).toBe(true);
+  });
+
+  test("blocks IPv4-translated private addresses", () => {
+    expect(isBlockedAddress("::ffff:0:10.0.0.1")).toBe(true);
+  });
+
+  test("blocks link-local IPv4 embedded in NAT64", () => {
+    expect(isBlockedAddress("64:ff9b::a9fe:a9fe")).toBe(true);
+  });
+
+  test("allows public IPv4 embedded in NAT64", () => {
+    expect(isBlockedAddress("64:ff9b::93.184.216.34")).toBe(false);
+  });
+
+  test("always blocks local-use NAT64", () => {
+    expect(isBlockedAddress("64:ff9b:1::1")).toBe(true);
+  });
+
+  test("blocks private IPv4 embedded in 6to4", () => {
+    expect(isBlockedAddress("2002:c0a8:0101::1")).toBe(true);
+  });
+
+  test("allows public IPv4 embedded in 6to4", () => {
+    expect(isBlockedAddress("2002:5db8:d822::1")).toBe(false);
+  });
+
+  test("always blocks Teredo addresses", () => {
+    expect(isBlockedAddress("2001:0:1234::1")).toBe(true);
+  });
+
+  test("does not block other addresses in 2001::/16", () => {
+    expect(isBlockedAddress("2001:4860:4860::8888")).toBe(false);
+  });
+
+  test("blocks compatible IPv4 0.0.2.3", () => {
+    expect(isBlockedAddress("::0.0.2.3")).toBe(true);
+  });
+
+  test("allows compatible public IPv4", () => {
+    expect(isBlockedAddress("::93.184.216.34")).toBe(false);
+  });
+
   test("a value that is not an address is refused rather than trusted", () => {
     expect(isBlockedAddress("not-an-address")).toBe(true);
   });
@@ -76,6 +120,12 @@ describe("isBlockedAddress", () => {
 
 describe("createCheckedLookup", () => {
   const lookup = createCheckedLookup({ allowOrigins: [], origin: "https://a.example" });
+
+  test("calls back with WEB_ADDRESS_BLOCKED for a blocked NAT64 answer", async () => {
+    stubSingleAddress("64:ff9b::7f00:1", 6);
+    const outcome = await runLookup(lookup);
+    expect(outcome.error?.code).toBe("WEB_ADDRESS_BLOCKED");
+  });
 
   test("calls back with a public address unchanged", async () => {
     stubSingleAddress("93.184.216.34");

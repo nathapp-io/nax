@@ -214,15 +214,38 @@ function isBlockedIpv4(bytes: readonly number[]): boolean {
   return first >= 240; // 240.0.0.0/4, reserved
 }
 
+/** IPv4 octets carried by a supported IPv6 transition form, or `null`. */
+function embeddedIpv4(groups: readonly number[]): number[] | null {
+  const allZero = groups.slice(0, 6).every((group) => group === 0);
+  if (allZero) return groupsToIpv4(groups.slice(6));
+  if (groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff) {
+    return groupsToIpv4(groups.slice(6));
+  }
+  if (groups.slice(0, 4).every((group) => group === 0) && groups[4] === 0xffff && groups[5] === 0) {
+    return groupsToIpv4(groups.slice(6));
+  }
+  if (groups[0] === 0x0064 && groups[1] === 0xff9b && groups.slice(2, 6).every((group) => group === 0)) {
+    return groupsToIpv4(groups.slice(6));
+  }
+  if (groups[0] === 0x2002) return groupsToIpv4(groups.slice(1, 3));
+  return null;
+}
+
+/** Expand two IPv6 groups to their four carried IPv4 octets. */
+function groupsToIpv4(groups: readonly number[]): number[] {
+  return groups.flatMap((group) => [group >> 8, group & 0xff]);
+}
+
 /** Whether the IPv6 groups fall inside any refused range or carry a blocked IPv4 address. */
 function isBlockedIpv6(groups: readonly number[]): boolean {
+  const embedded = embeddedIpv4(groups);
+  if (embedded !== null) return isBlockedIpv4(embedded);
   const leading = groups.slice(0, IPV6_GROUPS - 1);
   // :: (unspecified) and ::1 (loopback) are nothing but a final group of 0 or 1.
   if (leading.every((group) => group === 0)) return groups[IPV6_GROUPS - 1] <= 1;
-  // ::ffff:a.b.c.d is an IPv4 address wearing an IPv6 hat: same octets, same answer.
-  if (groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff) {
-    return isBlockedIpv4(groups.slice(6).flatMap((group) => [group >> 8, group & 0xff]));
-  }
+  // Local-use NAT64 and Teredo do not represent a safe fetch destination.
+  if (groups[0] === 0x0064 && groups[1] === 0xff9b && groups[2] === 1) return true;
+  if (groups[0] === 0x2001 && groups[1] === 0) return true;
   if ((groups[0] & 0xffc0) === 0xfe80) return true; // fe80::/10, link-local
   if ((groups[0] & 0xfe00) === 0xfc00) return true; // fc00::/7, unique local
   return (groups[0] & 0xff00) === 0xff00; // ff00::/8, multicast
