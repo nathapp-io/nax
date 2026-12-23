@@ -17,6 +17,7 @@ import type { Finding } from "@/findings/types";
 import type { UserStory } from "@/prd";
 import type { ReviewCheckName, ReviewCheckResult } from "@/review";
 import { isBlockingSeverity } from "@/review";
+import { markdownFence } from "@/utils/markdown-fence";
 import { storyPackageDir } from "@/utils/path-frame";
 import type { FailureRecord } from "../core";
 import { priorFailuresSection, universalConstitutionSection, universalContextSection } from "../core";
@@ -39,6 +40,7 @@ import {
   formatCheckErrors,
   formatCheckFinding,
   formatFailingTestsList,
+  formatFindingLocation,
   mechanicalRectification,
   semanticRectification,
   testEditHeadline,
@@ -133,8 +135,7 @@ function assertNever(value: never): never {
 
 function renderCheckBlock(check: ReviewCheckResult, opts?: RectifierRenderOpts): string {
   const parts: string[] = [];
-  const output = capTail(check.output, 4_000);
-  parts.push(`### ${check.check} (exit ${check.exitCode})\n`, `\`\`\`\n${output}\n\`\`\`\n`);
+  parts.push(`### ${check.check} (exit ${check.exitCode})\n`, `${markdownFence(capTail(check.output, 4_000))}\n`);
 
   // Defensive filter — only blocking-severity findings drive the fix prompt,
   // even if the caller populated `findings` with mixed severities.
@@ -261,7 +262,7 @@ export class RectifierPromptBuilder {
       .flatMap((c) =>
         (c.findings ?? [])
           .filter((f) => isBlockingSeverity(f.severity, threshold))
-          .map((f) => `- [${f.severity}] ${f.file ?? "unknown"}:${f.line ?? "?"} — ${f.message}`),
+          .map((f) => `- [${f.severity}] ${formatFindingLocation(f.file, f.line)} — ${f.message}`),
       )
       .join("\n");
 
@@ -354,7 +355,7 @@ Rules:
         if (c.findings && c.findings.length > 0) {
           return c.findings
             .filter((f) => isBlockingSeverity(f.severity, threshold))
-            .map((f) => `- [${f.severity}] ${f.file}:${f.line} — ${f.message}`);
+            .map((f) => `- [${f.severity}] ${formatFindingLocation(f.file, f.line)} — ${f.message}`);
         }
         // Lint raw output has no per-line severity, so the blocking filter above does not apply here.
         if (c.check === "lint" && c.output.trim()) {
@@ -429,13 +430,12 @@ Commit your fixes when done.${scopeConstraint}`;
     const threshold = opts?.blockingThreshold ?? "error";
     for (const check of failedChecks) {
       parts.push(`### ${check.check} (exit ${check.exitCode})\n`);
-      const output = capTail(check.output, 4_000);
-      parts.push(`\`\`\`\n${output}\n\`\`\`\n\n`);
+      parts.push(`${markdownFence(capTail(check.output, 4_000))}\n\n`);
       const blocking = (check.findings ?? []).filter((f) => isBlockingSeverity(f.severity, threshold));
       if (blocking.length > 0) {
         parts.push("Structured findings:\n");
         for (const f of blocking) {
-          parts.push(`- [${f.severity}] ${f.file}:${f.line} — ${f.message}\n`);
+          parts.push(`- [${f.severity}] ${formatFindingLocation(f.file, f.line)} — ${f.message}\n`);
         }
         parts.push("\n");
       }

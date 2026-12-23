@@ -224,4 +224,119 @@ describe("RectifierPromptBuilder.firstAttemptDelta", () => {
     expect(result).toContain("Structured findings:");
     expect(result).toMatchSnapshot();
   });
+
+  test("unknown structured finding uses the unknown-file location", () => {
+    const result = RectifierPromptBuilder.firstAttemptDelta(
+      [
+        makeReviewCheck("typecheck", {
+          findings: [makeFinding({ severity: "error", message: "missing location" })],
+        }),
+      ],
+      1,
+    );
+    expect(result).toContain("(unknown file) — missing location");
+  });
+
+  test("file-only structured finding omits the undefined line", () => {
+    const result = RectifierPromptBuilder.firstAttemptDelta(
+      [
+        makeReviewCheck("typecheck", {
+          findings: [makeFinding({ severity: "error", file: "src/only.ts", message: "missing line" })],
+        }),
+      ],
+      1,
+    );
+    expect(result).toContain("src/only.ts — missing line");
+    expect(result).not.toContain("src/only.ts:undefined");
+  });
+
+  test("fences check output longer than embedded backtick runs", () => {
+    const result = RectifierPromptBuilder.firstAttemptDelta(
+      [makeReviewCheck("typecheck", { output: "failure\n```\nend" })],
+      1,
+    );
+    expect(result).toContain("````\nfailure\n```\nend\n````");
+  });
+
+  test("preserves file:line and three-backtick output when there are no backticks", () => {
+    const result = RectifierPromptBuilder.firstAttemptDelta(
+      [
+        makeReviewCheck("typecheck", {
+          output: "plain output",
+          findings: [makeFinding({ severity: "error", file: "src/a.ts", line: 12, message: "bad" })],
+        }),
+      ],
+      1,
+    );
+    expect(result).toContain("src/a.ts:12");
+    expect(result).toContain("```\nplain output\n```");
+  });
+});
+
+describe("Rectifier prompt location and fence edge cases", () => {
+  test("review-failure re-prompt names an unknown finding location", () => {
+    const result = RectifierPromptBuilder.noOpReprompt(
+      [makeReviewCheck("typecheck", { findings: [makeFinding({ severity: "error", message: "unknown" })] })],
+      0,
+      1,
+    );
+    expect(result).toContain("(unknown file) — unknown");
+  });
+
+  test("test-file finding with no line prints only the file", () => {
+    const result = RectifierPromptBuilder.testWriterRectification(
+      [
+        makeReviewCheck("lint", {
+          findings: [makeFinding({ severity: "error", file: "test/a.test.ts", message: "lint issue" })],
+        }),
+      ],
+      STORY,
+    );
+    expect(result).toContain("test/a.test.ts — lint issue");
+    expect(result).not.toContain("test/a.test.ts:undefined");
+  });
+
+  test("review-failure re-prompt fences output containing a three-backtick line", () => {
+    const result = RectifierPromptBuilder.noOpReprompt(
+      [makeReviewCheck("typecheck", { output: "failure\n```\nend" })],
+      0,
+      1,
+    );
+    expect(result).toContain("````\nfailure\n```\nend\n````");
+  });
+
+  test("semantic rectification fences raw output with blocking findings", () => {
+    const result = RectifierPromptBuilder.reviewRectification(
+      [
+        makeReviewCheck("semantic", {
+          output: "failure\n```\nend",
+          findings: [makeFinding({ severity: "error", message: "semantic issue" })],
+        }),
+      ],
+      STORY,
+    );
+    expect(result).toContain("````\nfailure\n```\nend\n````");
+  });
+
+  test("semantic rectification fences raw output without blocking findings", () => {
+    const result = RectifierPromptBuilder.reviewRectification(
+      [makeReviewCheck("semantic", { output: "failure\n```\nend" })],
+      STORY,
+    );
+    expect(result).toContain("````\nfailure\n```\nend\n````");
+  });
+
+  test("failing-test prompt names an unknown finding location", () => {
+    const result = RectifierPromptBuilder.testWriterRectification(
+      [
+        makeReviewCheck("adversarial", {
+          findings: [makeFinding({ severity: "error", message: "source bug" })],
+        }),
+      ],
+      STORY,
+      { mode: "write-failing-test" },
+    );
+    expect(result).toContain("(unknown file) — source bug");
+    expect(result).not.toContain("unknown:?");
+  });
 });
