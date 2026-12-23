@@ -129,17 +129,27 @@ export async function onlyLedgerChangedSince(projectDir: string, feature: string
   return paths.length > 0 && paths.every((path) => path === ledger);
 }
 
+/** The destination path in one porcelain status line, unquoted when Git quoted it. */
+function uncommittedPath(line: string): string {
+  const body = line.slice(3);
+  const arrow = body.lastIndexOf(" -> ");
+  return unquotePorcelainPath(arrow === -1 ? body : body.slice(arrow + 4));
+}
+
 /**
  * Paths with uncommitted edits (modified, staged, untracked), minus nax-owned paths. Throws
  * `WORKFLOW_GIT_FAILED` on a git failure (nax#2550): it used to return [], which read as a clean tree.
  */
 export async function listUncommitted(projectDir: string): Promise<string[]> {
-  const result = await _workflowDeps.git(["status", "--porcelain", "--untracked-files=all"], projectDir);
+  const result = await _workflowDeps.git(
+    ["-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=all"],
+    projectDir,
+  );
   if (result.exitCode !== 0) throw gitReadError("status", result);
   return result.stdout
     .split("\n")
     .filter((line) => line.length > 3)
-    .map((line) => line.slice(3).replace(/^"|"$/g, "").split(" -> ").pop() ?? "")
+    .map(uncommittedPath)
     .filter((path) => path !== "" && !path.startsWith(".nax/") && !path.startsWith(".nax-"));
 }
 

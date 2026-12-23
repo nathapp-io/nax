@@ -341,6 +341,42 @@ describe("toolReadPaths — Bash diff flags and redirects (US-004)", () => {
   });
 });
 
+describe("toolReadPaths — shell separators and cd (US-004)", () => {
+  const paths = (command: string, root = "/repo") => toolReadPaths([call("Bash", { command })], root);
+
+  test.each([
+    ["git diff -- src/a.ts # src/b.ts", ["src/a.ts"]],
+    ["git diff -- src/a.ts # note\ngit diff -- src/b.ts", ["src/a.ts", "src/b.ts"]],
+    ["git diff -- src/a#b.ts", ["src/a#b.ts"]],
+    ["git diff -- src/a.ts & cat src/b.ts", ["src/a.ts"]],
+    ["git diff -- src/a.ts 2>&1", ["src/a.ts"]],
+    ["git diff -- src/a.ts &> out.txt", []],
+    ["cd packages && cd nax && git diff -- src/a.ts", ["packages/nax/src/a.ts"]],
+    ["cd pkg && cd .. && git diff -- a.ts", ["a.ts"]],
+    ["cd sub & git diff -- src/a.ts", ["src/a.ts"]],
+    ["cd pkg && cd /repo && git diff -- src/a.ts", ["src/a.ts"]],
+    ["cd && git diff -- a.ts", []],
+    ["cd - && git diff -- a.ts", []],
+    ["cd ~/x && git diff -- a.ts", []],
+    ["cd $DIR && git diff -- a.ts", []],
+    ["cd - && git diff -- /repo/a.ts", ["a.ts"]],
+    ["cd pkg || exit 1; git diff -- src/a.ts", ["pkg/src/a.ts"]],
+    ["git diff -- a.ts || git diff -- b.ts", ["a.ts"]],
+    ["true || cd x; git diff -- a.ts", ["a.ts"]],
+    ["cd / && git diff -- a.ts", []],
+  ])("credits expected paths for %s", (command, expected) => {
+    expect(paths(command)).toEqual(expected);
+  });
+
+  test("a quoted or escaped separator and comment marker stays ordinary text", () => {
+    expect(paths("git diff -- 'src/a&b.ts' src/a\\#b.ts src/a\\|b.ts")).toEqual([
+      "src/a&b.ts",
+      "src/a#b.ts",
+      "src/a|b.ts",
+    ]);
+  });
+});
+
 describe("toolReadPaths — dedupe and result size", () => {
   test("a path two calls both read is credited once (AC-13)", () => {
     const git = call("Git", { subcommand: "diff", paths: ["src/a.ts"] });

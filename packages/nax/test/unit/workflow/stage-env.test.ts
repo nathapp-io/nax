@@ -365,7 +365,7 @@ describe("buildStoryEnv — evidence and interrupt steps (US-005)", () => {
       calls.push(args);
       // US-007 F1: the auto-commit seam reports a commit only when HEAD moves, so give it a moving sha.
       if (args[0] === "rev-parse") return { stdout: `h${++head}\n`, exitCode: 0 };
-      return args[0] === "diff" ? { stdout: diff, exitCode: diffExitCode } : { stdout: status, exitCode: 0 };
+      return args.includes("diff") ? { stdout: diff, exitCode: diffExitCode } : { stdout: status, exitCode: 0 };
     };
     return calls;
   }
@@ -400,7 +400,7 @@ describe("buildStoryEnv — evidence and interrupt steps (US-005)", () => {
     const { env } = await buildStoryEnv(ctx, makeMockCallContext());
     expect(await env.steps.workSinceBase?.()).toEqual(["src/a.ts", "src/b.ts"]);
     expect(calls.some((args) => args[0] === "diff")).toBe(true);
-    expect(calls.some((args) => args[0] === "status")).toBe(true);
+    expect(calls.some((args) => args.includes("status"))).toBe(true);
   });
 
   test("AC-6: steps.autoCommitDirty commits the dirty tree once and answers true", async () => {

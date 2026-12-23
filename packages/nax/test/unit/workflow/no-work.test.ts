@@ -37,7 +37,7 @@ describe("storyChangedFiles", () => {
 
     expect(await storyChangedFiles(sc)).toEqual(["src/a.ts", "src/b.ts"]);
     expect(calls[0]).toEqual(["diff", "--name-only", "base1..HEAD"]);
-    expect(calls[1]?.[0]).toBe("status");
+    expect(calls[1]).toContain("status");
   });
 
   test("AC-1: an uncommitted-only file is still reported, and a nax-owned one is not", async () => {
