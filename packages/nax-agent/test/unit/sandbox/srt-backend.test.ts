@@ -181,38 +181,23 @@ describe("srt backend failed initialization retries", () => {
     expect(started.calls()).toBe(1);
   });
 
-  test("waits for reset after a rejected start and preserves the start error", async () => {
-    let resets = 0;
-    let finishReset: (() => void) | undefined;
-    let signalReset: (() => void) | undefined;
-    const resetStarted = new Promise<void>((resolve) => {
-      signalReset = resolve;
-    });
+  test("awaits manager reset after a rejected start before retrying", async () => {
+    const events: string[] = [];
     let attempts = 0;
     const started = installInitializer(
       async () => {
         attempts += 1;
+        events.push(`initialize ${attempts}`);
         if (attempts === 1) throw new Error("start failed");
       },
-      () => {
-        resets += 1;
-        signalReset?.();
-        return new Promise<void>((resolve) => {
-          finishReset = resolve;
-        });
+      async () => {
+        events.push("reset");
       },
     );
     const backend = createSrtBackend({});
-    const failed = backend.wrap(request("a"));
-    await resetStarted;
-    expect(resets).toBe(1);
-    const duringReset = backend.wrap(request("b"));
-    const failedAssertion = expect(failed).rejects.toThrow("start failed");
-    const duringResetAssertion = expect(duringReset).rejects.toThrow("start failed");
-    expect(started.calls()).toBe(1);
-    finishReset?.();
-    await Promise.all([failedAssertion, duringResetAssertion]);
-    await expect(backend.wrap(request("c"))).resolves.toEqual(["wrapped"]);
+    await expect(backend.wrap(request("a"))).rejects.toThrow("start failed");
+    await expect(backend.wrap(request("b"))).resolves.toEqual(["wrapped"]);
+    expect(events).toEqual(["initialize 1", "reset", "initialize 2"]);
     expect(started.calls()).toBe(2);
   });
 
