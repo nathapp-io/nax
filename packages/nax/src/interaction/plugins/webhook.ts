@@ -311,10 +311,6 @@ export class WebhookInteractionPlugin implements InteractionPlugin {
       return destroyedResponse;
     }
 
-    // Mark this ID as actively expected so deliverResponse() accepts its callback.
-    // receive() can be called without a prior send() in some flows (e.g. resume after restart).
-    this.registeredRequestIds.add(requestId);
-
     // Check if a response already arrived before receive() was called
     const early = this.pendingResponses.get(requestId);
     if (early) {
@@ -336,6 +332,8 @@ export class WebhookInteractionPlugin implements InteractionPlugin {
         });
       }
 
+      // Register after superseding the prior waiter so its cleanup cannot unregister this waiter.
+      this.registeredRequestIds.add(requestId);
       const timer = setTimeout(() => {
         this.clearReceiveTimer(requestId);
         this.receiveCallbacks.delete(requestId);

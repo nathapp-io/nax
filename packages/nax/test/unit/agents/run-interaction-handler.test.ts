@@ -78,6 +78,17 @@ describe("buildRunInteractionHandler — coding tools", () => {
     expect(res?.denied?.breach).toBe(true);
   });
 
+  test("US-007 AC-1: forwards question signal to the interaction bridge", async () => {
+    const signal = new AbortController().signal;
+    let actual: AbortSignal | undefined;
+    const handler = buildRunInteractionHandler({ interactionBridge: {
+      detectQuestion: async () => true,
+      onQuestionDetected: async (_text, receivedSignal) => { actual = receivedSignal; return "continue"; },
+    } });
+    await handler.onInteraction({ kind: "question", text: "Continue?", signal });
+    expect(actual).toBe(signal);
+  });
+
   test("returns null when no coding runtime is configured", async () => {
     const handler = buildRunInteractionHandler({});
     expect(await handler.onInteraction({ kind: "coding-tool", name: "Read", input: {} })).toBeNull();

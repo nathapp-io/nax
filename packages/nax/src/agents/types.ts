@@ -116,7 +116,7 @@ export interface AgentRunOptions {
   /** Interaction bridge for mid-session human interaction (ACP) */
   interactionBridge?: {
     detectQuestion: (text: string) => Promise<boolean>;
-    onQuestionDetected: (text: string) => Promise<string>;
+    onQuestionDetected: (text: string, signal?: AbortSignal) => Promise<string>;
   };
   /** Answers an `ask` verdict (P2); built at the execution stage. */
   askResolver?: import("@nathapp/nax-agent").AskResolver;

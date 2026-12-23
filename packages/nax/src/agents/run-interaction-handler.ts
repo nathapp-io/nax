@@ -81,7 +81,7 @@ export function buildRunInteractionHandler(options: RunInteractionOptions): Inte
       }
       if (req.kind === "question") {
         if (!interactionBridge) return null;
-        const answer = await interactionBridge.onQuestionDetected(req.text);
+        const answer = await interactionBridge.onQuestionDetected(req.text, req.signal);
         return { answer };
       }
       if (req.kind === "coding-tool") {

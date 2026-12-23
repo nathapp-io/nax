@@ -173,4 +173,68 @@ describe("buildInteractionBridge", () => {
       expect(receivedTimeout).toBe(42_000);
     });
   });
+
+  test("already-aborted signal answers continue without sending", async () => {
+    let sends = 0;
+    const plugin = makePlugin({ send: async () => { sends += 1; } });
+    const bridge = buildInteractionBridge(makeChainWithPlugin(plugin), { stage: "execution" });
+    const controller = new AbortController();
+    controller.abort();
+    const answer = await bridge?.onQuestionDetected("A question?", controller.signal);
+    expect(answer).toBe("continue");
+    expect(sends).toBe(0);
+  });
+
+  test("aborting a pending receive cancels once and answers without waiting", async () => {
+    let cancelId: string | undefined;
+    let receives = 0;
+    let markReceiving: (() => void) | undefined;
+    const receiving = new Promise<void>((resolve) => { markReceiving = resolve; });
+    const plugin = makePlugin({
+      receive: async () => { receives += 1; markReceiving?.(); return await new Promise<InteractionResponse>(() => {}); },
+      cancel: async (id) => { cancelId = id; },
+    });
+    const bridge = buildInteractionBridge(makeChainWithPlugin(plugin), { stage: "execution" });
+    const controller = new AbortController();
+    const pending = bridge?.onQuestionDetected("A question?", controller.signal);
+    await receiving;
+    controller.abort();
+    expect(await pending).toBe("continue");
+    expect(cancelId).toMatch(/^ix-execution-/);
+    expect(receives).toBe(1);
+  });
+
+  test("aborting a pending send answers immediately and cancels after send resolves", async () => {
+    let releaseSend: (() => void) | undefined;
+    let cancelCount = 0;
+    let receiveCount = 0;
+    const plugin = makePlugin({
+      send: async () => await new Promise<void>((resolve) => { releaseSend = resolve; }),
+      receive: async () => { receiveCount += 1; return { requestId: "x", action: "input", value: "x", respondedAt: 0 }; },
+      cancel: async () => { cancelCount += 1; },
+    });
+    const bridge = buildInteractionBridge(makeChainWithPlugin(plugin), { stage: "execution" });
+    const controller = new AbortController();
+    const pending = bridge?.onQuestionDetected("A question?", controller.signal);
+    await Promise.resolve();
+    controller.abort();
+    expect(await pending).toBe("continue");
+    expect(cancelCount).toBe(0);
+    releaseSend?.();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(cancelCount).toBe(1);
+    expect(receiveCount).toBe(0);
+  });
+
+  test("send errors propagate without abort and are swallowed after abort", async () => {
+    const error = new Error("send failed");
+    const bridge = buildInteractionBridge(makeChainWithPlugin(makePlugin({ send: async () => { throw error; } })), { stage: "execution" });
+    await expect(bridge?.onQuestionDetected("A question?")).rejects.toBe(error);
+    const controller = new AbortController();
+    const aborted = buildInteractionBridge(makeChainWithPlugin(makePlugin({ send: async () => { throw error; } })), { stage: "execution" });
+    const pending = aborted?.onQuestionDetected("A question?", controller.signal);
+    controller.abort();
+    expect(await pending).toBe("continue");
+  });
 });

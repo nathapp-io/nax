@@ -12,7 +12,7 @@ import type { InteractionStage } from "./types";
 /** Shape expected by AgentRunOptions.interactionBridge */
 export interface InteractionBridge {
   detectQuestion: (text: string) => Promise<boolean>;
-  onQuestionDetected: (text: string) => Promise<string>;
+  onQuestionDetected: (text: string, signal?: AbortSignal) => Promise<string>;
 }
 
 /** Context metadata attached to interaction events */
@@ -51,23 +51,57 @@ export function buildInteractionBridge(
   return {
     detectQuestion: async (text: string): Promise<boolean> => QUESTION_PATTERNS.some((p) => p.test(text)),
 
-    onQuestionDetected: async (text: string): Promise<string> => {
+    onQuestionDetected: async (text: string, signal?: AbortSignal): Promise<string> => {
+      if (signal?.aborted) return "continue";
       const requestId = `ix-${context.stage}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-      await plugin.send({
-        id: requestId,
-        type: "input",
-        featureName: context.featureName ?? "unknown",
-        storyId: context.storyId,
-        stage: context.stage,
-        summary: text,
-        fallback: "continue",
-        createdAt: Date.now(),
-      });
+      let aborted = false;
+      let sendResolved = false;
+      let cancelStarted = false;
+      let finishAbort!: () => void;
+      const abortAnswer = new Promise<{ aborted: true }>((resolve) => { finishAbort = () => resolve({ aborted: true }); });
+      const cancelOnce = async (): Promise<void> => {
+        if (cancelStarted || !plugin.cancel) return;
+        cancelStarted = true;
+        try { await plugin.cancel(requestId); } catch { /* Abort has already ended this question. */ }
+      };
+      const onAbort = (): void => {
+        aborted = true;
+        finishAbort();
+        if (sendResolved) void cancelOnce();
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
       try {
-        const response = await plugin.receive(requestId, timeoutMs);
-        return response.value ?? "continue";
-      } catch {
+        const sent = plugin.send({
+          id: requestId,
+          type: "input",
+          featureName: context.featureName ?? "unknown",
+          storyId: context.storyId,
+          stage: context.stage,
+          summary: text,
+          fallback: "continue",
+          createdAt: Date.now(),
+        });
+        const sendOutcome = sent.then(() => {
+          sendResolved = true;
+          if (aborted) void cancelOnce();
+        });
+        try {
+          const sentOrAborted = await Promise.race([sendOutcome.then(() => ({ sent: true as const })), abortAnswer]);
+          if ("aborted" in sentOrAborted) return "continue";
+        } catch (error) { if (aborted) return "continue"; throw error; }
+        if (aborted) return "continue";
+        const receive = plugin.receive(requestId, timeoutMs);
+        try {
+          const responseOrAbort = await Promise.race([receive.then((response) => ({ response })), abortAnswer]);
+          return "aborted" in responseOrAbort ? "continue" : responseOrAbort.response.value ?? "continue";
+        } catch {
+          return "continue";
+        }
+      } catch (error) {
+        if (!aborted) throw error;
         return "continue";
+      } finally {
+        signal?.removeEventListener("abort", onAbort);
       }
     },
   };

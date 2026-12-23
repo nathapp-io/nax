@@ -210,7 +210,7 @@ describe("nax-flow__send — the koda create under the turn's signal", () => {
     expect(result.content).not.toContain("the turn was cancelled during the koda request");
   });
 
-  test("still says nothing was pushed when the push fails on a cancelled turn (AC-11)", async () => {
+  test("reports unknown push outcome when push fails on a cancelled turn (AC-11)", async () => {
     const controller = new AbortController();
     _flowProviderDeps.commitAndPush = async () => {
       controller.abort();
@@ -219,7 +219,7 @@ describe("nax-flow__send — the koda create under the turn's signal", () => {
 
     const result = await send(input, controller.signal);
 
-    expect(result).toEqual({ isError: true, content: CANCELLED_NOTHING_PUSHED });
+    expect(result).toEqual({ isError: true, content: "[chat] the turn was cancelled during the push; branch feat/x may have been pushed" });
     expect(kodaCalls).toHaveLength(0);
   });
 });

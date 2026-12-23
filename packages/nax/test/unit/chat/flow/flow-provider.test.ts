@@ -315,7 +315,7 @@ describe("send — after the card", () => {
     expect(pushCalls[0]?.opts?.signal).toBe(controller.signal);
   });
 
-  test("an abort during the push returns the cancelled result and creates nothing (#2895)", async () => {
+  test("an abort during the push reports its outcome as unknown (#2895)", async () => {
     const controller = new AbortController();
     _flowProviderDeps.commitAndPush = async () => {
       controller.abort();
@@ -324,7 +324,7 @@ describe("send — after the card", () => {
 
     const result = await send(input, controller.signal);
 
-    expect(result).toEqual({ isError: true, content: "[chat] the turn was cancelled; nothing was pushed" });
+    expect(result).toEqual({ isError: true, content: "[chat] the turn was cancelled during the push; branch feat/x may have been pushed" });
     expect(kodaCalls).toHaveLength(0);
   });
 
