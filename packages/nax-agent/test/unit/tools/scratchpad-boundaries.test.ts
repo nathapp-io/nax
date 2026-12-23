@@ -10,15 +10,20 @@ import { SCRATCHPAD_DIR, scratchpadListTool, scratchpadReadTool } from "#src/too
 import { cleanupTempDir, makeTempDir } from "#test/helpers/index";
 
 let root: string;
+let outsideRoot: string;
 let scratchpad: string;
 
 beforeEach(() => {
   root = makeTempDir("nax-scratchpad-boundary-");
+  outsideRoot = makeTempDir("nax-scratchpad-outside-");
   scratchpad = join(root, SCRATCHPAD_DIR);
   mkdirSync(scratchpad, { recursive: true });
 });
 
-afterEach(() => cleanupTempDir(root));
+afterEach(() => {
+  cleanupTempDir(root);
+  cleanupTempDir(outsideRoot);
+});
 
 function context(target: string): ToolRunContext {
   return { root, resolvedPaths: [target], maxBytes: DEFAULT_TOOL_MAX_BYTES, maxFileBytes: DEFAULT_TOOL_MAX_FILE_BYTES };
@@ -51,8 +56,9 @@ describe("resolveWithin treats only a '..' path segment as traversal", () => {
 
 describe("ScratchpadList confines resolved entries to the scratchpad", () => {
   test("AC-4: excludes out.txt linked outside the root", async () => {
-    writeFileSync(join(root, "outside.txt"), "outside");
-    symlinkSync(join(root, "outside.txt"), join(scratchpad, "out.txt"));
+    const outside = join(outsideRoot, "outside.txt");
+    writeFileSync(outside, "outside");
+    symlinkSync(outside, join(scratchpad, "out.txt"));
     expect((await scratchpadListTool.run({}, context(scratchpad))).content).toBe("(no entries)");
   });
 
@@ -63,8 +69,9 @@ describe("ScratchpadList confines resolved entries to the scratchpad", () => {
   });
 
   test("AC-6: root notes.md link does not hide regular scratchpad notes.md", async () => {
-    writeFileSync(join(root, "outside.txt"), "outside");
-    symlinkSync(join(root, "outside.txt"), join(root, "notes.md"));
+    const outside = join(outsideRoot, "outside.txt");
+    writeFileSync(outside, "outside");
+    symlinkSync(outside, join(root, "notes.md"));
     writeFileSync(join(scratchpad, "notes.md"), "local");
     expect((await scratchpadListTool.run({}, context(scratchpad))).content).toBe("notes.md");
   });
@@ -74,13 +81,39 @@ describe("ScratchpadList confines resolved entries to the scratchpad", () => {
     symlinkSync(join(scratchpad, "notes.md"), join(scratchpad, "again.md"));
     expect((await scratchpadListTool.run({}, context(scratchpad))).content).toBe("again.md\nnotes.md");
   });
+
+  test("does not follow a directory symlink in the scratchpad", async () => {
+    mkdirSync(join(scratchpad, "real"), { recursive: true });
+    writeFileSync(join(scratchpad, "real", "a.txt"), "a");
+    symlinkSync(join(scratchpad, "real"), join(scratchpad, "linked"));
+    expect((await scratchpadListTool.run({}, context(scratchpad))).content).toBe("real/a.txt");
+  });
 });
 
-describe("ScratchpadRead rejects non-regular files without blocking", () => {
+describe("ScratchpadList rejects non-regular files without blocking", () => {
   test("AC-9: FIFO returns a named tool error", async () => {
     makeFifo(join(scratchpad, "waiting.fifo"));
     const result = await scratchpadReadTool.run({ path: "waiting.fifo" }, context(join(scratchpad, "waiting.fifo")));
     expect(result.isError).toBe(true);
     expect(result.content).toContain("waiting.fifo");
+  });
+});
+
+describe("ScratchpadList caps a large nested tree deterministically", () => {
+  test("lists the first 500 sorted paths from more than 500 nested files", async () => {
+    const paths: string[] = [];
+    for (let dir = 0; dir < 26; dir++) {
+      const name = `d${String(dir).padStart(2, "0")}`;
+      mkdirSync(join(scratchpad, name), { recursive: true });
+      for (let file = 0; file < 20; file++) {
+        const relativePath = `${name}/f${String(file).padStart(2, "0")}.txt`;
+        writeFileSync(join(scratchpad, relativePath), "x");
+        paths.push(relativePath);
+      }
+    }
+    const expected = paths.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).slice(0, 500);
+    const result = await scratchpadListTool.run({}, context(scratchpad));
+    expect(result.isError).toBeUndefined();
+    expect(result.content.split("\n")).toEqual(expected);
   });
 });

@@ -45,6 +45,12 @@ export interface AgentSpawnResult {
 export interface AgentGlobOptions {
   cwd: string;
   absolute: boolean;
+  /**
+   * Also yield symbolic links whose target is a regular file, without
+   * following directory links. Absent or false keeps the files-only contract
+   * (a symlinked file is excluded from a wildcard pattern).
+   */
+  includeFileSymlinks?: boolean;
 }
 
 export interface AgentRuntime {

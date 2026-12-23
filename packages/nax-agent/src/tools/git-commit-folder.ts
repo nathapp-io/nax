@@ -11,7 +11,16 @@ function nulPaths(output: string): string[] {
   return output.split("\0").filter((path) => path.length > 0);
 }
 
-/** Find changed nax-owned paths under kept paths and exclude them from git add. */
+/**
+ * List the changed paths under kept paths and split them into the nax-owned
+ * ones to leave out and the literal pathspecs for everything else.
+ *
+ * Staging only these positively classified paths -- each as
+ * `:(literal)<path>` -- keeps the add bounded to the snapshot the two
+ * listings agreed on. Naming the original folders instead would let a file
+ * created after the listing (a concurrent spill write, for example) enter the
+ * commit without ever passing the owned-path classification.
+ */
 async function folderStagePaths(
   git: GitRunner,
   root: string,
@@ -47,9 +56,10 @@ async function folderStagePaths(
       };
     }
     const ownedPaths = new Set(nulPaths(owned.stdout));
-    const skipped = nulPaths(changed.stdout).filter((path) => ownedPaths.has(path));
-    const excludes = skipped.map((path) => `:(exclude,literal)${path}`);
-    return { ok: true, pathspecs: [...keptPaths, ...excludes], skipped };
+    const changedPaths = nulPaths(changed.stdout);
+    const skipped = changedPaths.filter((path) => ownedPaths.has(path));
+    const pathspecs = changedPaths.filter((path) => !ownedPaths.has(path)).map((path) => `:(literal)${path}`);
+    return { ok: true, pathspecs, skipped };
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
@@ -58,6 +68,24 @@ async function folderStagePaths(
 export type StageFolderResult =
   | { readonly ok: true; readonly skipped: string[] }
   | { readonly ok: false; readonly error: string };
+
+async function checkKeptPathsMatch(
+  git: GitRunner,
+  root: string,
+  keptPaths: readonly string[],
+  timeoutMs: number,
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
+  const dryRun = await git(
+    ["add", "--dry-run", "--", ...keptPaths.map((path) => `:(literal)${path}`)],
+    root,
+    timeoutMs,
+  );
+  if (dryRun.timedOut || dryRun.exitCode !== 0) {
+    const detail = dryRun.stderr.trim() || (dryRun.timedOut ? "timed out" : `exit ${dryRun.exitCode}`);
+    return { ok: false, error: `git add failed: ${detail}` };
+  }
+  return { ok: true };
+}
 
 export async function stageCommitFolderPaths(
   git: GitRunner,
@@ -68,6 +96,13 @@ export async function stageCommitFolderPaths(
 ): Promise<StageFolderResult> {
   const paths = await folderStagePaths(git, root, keptPaths, ignorePatterns, timeoutMs);
   if (!paths.ok) return paths;
+  if (paths.pathspecs.length === 0) {
+    // Nothing in the snapshot is stageable. A dry run still reports an
+    // unmatched path the way the plain `git add` used to, without giving a
+    // concurrently created file a way back into the index.
+    const checked = await checkKeptPathsMatch(git, root, keptPaths, timeoutMs);
+    return checked.ok ? { ok: true, skipped: paths.skipped } : checked;
+  }
   const staged = await gitlinkSafeAdd(git, root, { pathspecs: paths.pathspecs, timeoutMs });
   if (staged.exitCode !== 0 || staged.timedOut) {
     return { ok: false, error: `git add failed: ${staged.stderr.trim() || `exit ${staged.exitCode}`}` };

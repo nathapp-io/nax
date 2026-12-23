@@ -111,10 +111,15 @@ describe("GitCommit named folders leave out nax-owned files (US-005)", () => {
 
   test("AC-7: literal pathspec excludes a non-ASCII path with pathspec metacharacters", async () => {
     const root = await repoWithSource();
+    const artifact = "pkg/.nax/scratchpad/né [x].md";
     scratch(root, "né [x].md");
     const result = await commit(root, ["pkg"]);
     expect(result.isError).toBeUndefined();
-    expect(git(root, "ls-tree", "-r", "--name-only", "HEAD").stdout).not.toContain("né [x].md");
+    const tree = git(root, "ls-tree", "-rz", "--name-only", "HEAD");
+    expect(tree.exitCode).toBe(0);
+    const names = tree.stdout.split("\0").filter((name) => name !== "");
+    expect(names).toContain("pkg/a.ts");
+    expect(names).not.toContain(artifact);
   });
 
   test("AC-8: only nax-owned folder changes return nothing-staged error and name the file", async () => {
@@ -176,5 +181,26 @@ describe("GitCommit named folders leave out nax-owned files (US-005)", () => {
     const result = await commit(root, ["pkg"]);
     expect(result.isError).toBeUndefined();
     expect(git(root, "ls-tree", "-r", "--name-only", "HEAD").stdout).not.toContain("pkg/a.ts");
+  });
+
+  test("a nax-owned file created after enumeration is not staged or committed", async () => {
+    const root = await repoWithSource();
+    const realSpawn = _gitDeps.spawn;
+    let injected = false;
+    _gitDeps.spawn = (cmd, options) => {
+      if (!injected && cmd.includes("add") && !cmd.includes("update-index")) {
+        injected = true;
+        scratch(root, "late.md");
+      }
+      return realSpawn(cmd, options);
+    };
+    const result = await commit(root, ["pkg"]);
+    expect(injected).toBe(true);
+    expect(result.isError).toBeUndefined();
+    const tree = git(root, "ls-tree", "-rz", "--name-only", "HEAD");
+    expect(tree.exitCode).toBe(0);
+    const names = tree.stdout.split("\0").filter((name) => name !== "");
+    expect(names).toContain("pkg/a.ts");
+    expect(names).not.toContain("pkg/.nax/scratchpad/late.md");
   });
 });

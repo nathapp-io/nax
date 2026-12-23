@@ -94,7 +94,7 @@ describe("glob tools resolve the runtime slot after module load", () => {
 
   test("ScratchpadList delegates to the installed synchronous scanner and sorts its results", async () => {
     mkdirSync(join(root, SCRATCHPAD_DIR), { recursive: true });
-    const calls: { pattern: string; opts: { cwd: string; absolute: boolean } }[] = [];
+    const calls: { pattern: string; opts: { cwd: string; absolute: boolean; includeFileSymlinks?: boolean } }[] = [];
     setAgentRuntime({
       ...nodeRuntime,
       *globSync(pattern, opts) {
@@ -105,6 +105,11 @@ describe("glob tools resolve the runtime slot after module load", () => {
     });
     const result = await scratchpadListTool.run({}, { root, resolvedPaths: [], maxBytes: 10000, maxFileBytes: 10000 });
     expect(result.content).toBe("a.txt\nb.txt");
-    expect(calls).toEqual([{ pattern: "**/*", opts: { cwd: join(root, SCRATCHPAD_DIR), absolute: false } }]);
+    expect(calls).toEqual([
+      {
+        pattern: "**/*",
+        opts: { cwd: join(root, SCRATCHPAD_DIR), absolute: false, includeFileSymlinks: true },
+      },
+    ]);
   });
 });

@@ -96,6 +96,51 @@ describe("chainAskLinks", () => {
     }
   });
 
+  test("AC-9: redacts request command text quoted by the thrown exception", async () => {
+    const warnings: string[] = [];
+    setAgentLogger({
+      warn: (_stage, message, data) => warnings.push(JSON.stringify({ message, data })),
+      error: () => {},
+      info: () => {},
+      debug: () => {},
+    });
+    try {
+      const failed: AskLink = {
+        name: "human",
+        resolve: () => Promise.reject(new Error("transport failure: echo s3cret")),
+      };
+      await chainAskLinks([failed]).resolve({ ...REQ, command: "echo s3cret", summary: "Bash" });
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).not.toContain("s3cret");
+      expect(warnings[0]).toContain("transport failure");
+    } finally {
+      setAgentLogger(null);
+    }
+  });
+
+  test("AC-9: redacts request summary text quoted by the thrown exception", async () => {
+    const warnings: string[] = [];
+    setAgentLogger({
+      warn: (_stage, message, data) => warnings.push(JSON.stringify({ message, data })),
+      error: () => {},
+      info: () => {},
+      debug: () => {},
+    });
+    try {
+      const summary = "Bash command=cat t0ps3cret";
+      const failed: AskLink = {
+        name: "human",
+        resolve: () => Promise.reject(new Error(`gate failed for ${summary}`)),
+      };
+      await chainAskLinks([failed]).resolve({ ...REQ, summary });
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).not.toContain("t0ps3cret");
+      expect(warnings[0]).toContain("gate failed for");
+    } finally {
+      setAgentLogger(null);
+    }
+  });
+
   test("AC-10: an abstaining link does not log a warning", async () => {
     const warnings: string[] = [];
     setAgentLogger({

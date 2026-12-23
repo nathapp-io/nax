@@ -13,7 +13,7 @@
  * stays the single seam.
  */
 
-import { constants, existsSync, lstatSync, readdirSync } from "node:fs";
+import { constants, existsSync, lstatSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { NaxError } from "#src/infra/nax-error";
@@ -82,18 +82,6 @@ const DIRECTORY_MODE = 0o755;
 // Atomic replacement creates a new inode: keep staged and replacement notes
 // owner-only, regardless of the process umask.
 const ENTRY_MODE = 0o600;
-
-/** Scratchpad entries, including file symlinks, without traversing linked directories. */
-function scratchpadEntries(directory: string, prefix = ""): string[] {
-  const entries: string[] = [];
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    if (entry.name.startsWith(".")) continue;
-    const relativePath = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
-    entries.push(relativePath);
-    if (entry.isDirectory()) entries.push(...scratchpadEntries(join(directory, entry.name), relativePath));
-  }
-  return entries;
-}
 
 interface DirectoryIdentity {
   readonly dev: number;
@@ -326,21 +314,25 @@ export const scratchpadListTool: CodingTool = {
     // should see a clean empty listing, not an ENOENT to recover from.
     if (!existsSync(scratchpad)) return { content: "(no entries)" };
 
-    const scanned = getAgentRuntime().globSync("**/*", { cwd: scratchpad, absolute: false });
-    const entries = [...new Set([...scanned, ...scratchpadEntries(scratchpad)])];
+    const scanned = getAgentRuntime().globSync("**/*", {
+      cwd: scratchpad,
+      absolute: false,
+      includeFileSymlinks: true,
+    });
     // Every entry is re-checked through resolveWithin before it is emitted.
-    // Symlinked directories are listed but never traversed; symlinked files
-    // resolve against the scratchpad root and are skipped when they escape it.
+    // The scanner yields file symlinks without traversing directory links, so
+    // a link planted inside the scratchpad cannot leak external paths the
+    // policy never saw: resolveWithin runs the symlink through
+    // isInside(realOrRaw(...)) and skips any entry that escapes.
     //
     // Sort first, then cap. Capping first would leak the scan's enumeration
     // order into the model, which is not what any caller expects from a
     // listing -- a deterministic alphabetical prefix is the useful signal
-    // when a scratchpad has grown past the cap. The caller materializes the
-    // full list before we see it, so the sort/cap are bounded by what the
-    // scan produced, not by anything the tool itself decided to walk.
-    const sorted = [...entries].sort();
+    // when a scratchpad has grown past the cap.
+    const entries = [...scanned];
+    entries.sort();
     const files: string[] = [];
-    for (const hit of sorted) {
+    for (const hit of entries) {
       if (files.length >= MAX_MATCHES) break;
       if (resolveWithin(scratchpad, hit, ctx.ownedPaths ?? EMPTY_OWNED_PATHS_POLICY) === null) continue;
       files.push(hit.split(sep).join("/"));
