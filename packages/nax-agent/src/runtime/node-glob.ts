@@ -28,7 +28,6 @@ function hasHiddenSegment(path: string, naxExempt: boolean): boolean {
 function scanOptions(pattern: string, opts: AgentGlobOptions) {
   const cwd = resolve(opts.cwd);
   const naxExempt = exemptsNaxDir(pattern);
-  const includeFileSymlinks = opts.includeFileSymlinks === true;
   if (!statSync(cwd).isDirectory()) {
     throw Object.assign(new Error(`ENOTDIR: not a directory, glob '${cwd}'`), { code: "ENOTDIR", path: cwd });
   }
@@ -39,13 +38,11 @@ function scanOptions(pattern: string, opts: AgentGlobOptions) {
   }
   const literalPrefix = relative(cwd, resolve(cwd, ...prefix));
   const symlinks = new Map<string, boolean>();
-  const blockedSymlink = (path: string, allowFileSymlink: boolean): boolean => {
+  const blockedSymlink = (path: string): boolean => {
     if (literalPrefix === path || literalPrefix.startsWith(`${path}${sep}`)) return false;
     if (!symlinks.has(path))
       symlinks.set(path, lstatSync(resolve(cwd, path), { throwIfNoEntry: false })?.isSymbolicLink() ?? false);
-    if (symlinks.get(path) !== true) return false;
-    if (!allowFileSymlink) return true;
-    return statSync(resolve(cwd, path), { throwIfNoEntry: false })?.isFile() !== true;
+    return symlinks.get(path) === true;
   };
   const exclude = (entry: Dirent): boolean => {
     const path = relative(cwd, resolve(cwd, entry.parentPath, entry.name));
@@ -54,26 +51,19 @@ function scanOptions(pattern: string, opts: AgentGlobOptions) {
     // entries. Check lexical ancestors too, allowing only the literal prefix.
     const parts = path.split(sep);
     for (let end = 1; end <= parts.length; end++) {
-      const leafFileSymlink = includeFileSymlinks && end === parts.length;
-      if (blockedSymlink(parts.slice(0, end).join(sep), leafFileSymlink)) return true;
+      if (blockedSymlink(parts.slice(0, end).join(sep))) return true;
     }
     return false;
   };
   return { cwd, withFileTypes: true as const, exclude };
 }
 
-function filePath(
-  entry: Dirent,
-  cwd: string,
-  absolute: boolean,
-  pattern: string,
-  includeFileSymlinks: boolean,
-): string | null {
+function filePath(entry: Dirent, cwd: string, absolute: boolean, pattern: string): string | null {
   const full = resolve(cwd, entry.parentPath, entry.name);
   if (
     !entry.isFile() &&
     !(
-      (includeFileSymlinks || !/[*?[{]/.test(pattern.replace(/\\./g, ""))) &&
+      !/[*?[{]/.test(pattern.replace(/\\./g, "")) &&
       entry.isSymbolicLink() &&
       statSync(full, { throwIfNoEntry: false })?.isFile()
     )
@@ -96,7 +86,7 @@ export async function* nodeGlob(pattern: string, opts: AgentGlobOptions): AsyncI
   const seen = new Set<string>();
   for await (const entry of glob(nodePattern(pattern), options)) {
     if (options.exclude(entry)) continue;
-    const path = filePath(entry, options.cwd, opts.absolute, pattern, opts.includeFileSymlinks === true);
+    const path = filePath(entry, options.cwd, opts.absolute, pattern);
     if (path !== null && !seen.has(path)) {
       seen.add(path);
       yield path;
@@ -109,7 +99,7 @@ export function* nodeGlobSync(pattern: string, opts: AgentGlobOptions): Iterable
   const seen = new Set<string>();
   for (const entry of globSync(nodePattern(pattern), options)) {
     if (options.exclude(entry)) continue;
-    const path = filePath(entry, options.cwd, opts.absolute, pattern, opts.includeFileSymlinks === true);
+    const path = filePath(entry, options.cwd, opts.absolute, pattern);
     if (path !== null && !seen.has(path)) {
       seen.add(path);
       yield path;

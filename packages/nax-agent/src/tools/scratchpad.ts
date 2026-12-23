@@ -13,7 +13,7 @@
  * stays the single seam.
  */
 
-import { constants, existsSync, lstatSync } from "node:fs";
+import { constants, existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { NaxError } from "#src/infra/nax-error";
@@ -25,7 +25,6 @@ import {
   withPinnedDirectory,
 } from "#src/internal/pinned-directory";
 import { realOrRaw } from "#src/internal/realpath";
-import { getAgentRuntime } from "#src/runtime/index";
 import { EMPTY_OWNED_PATHS_POLICY } from "./owned-paths.ts";
 import { resolveWithin } from "./policy.ts";
 import { readFileSlice } from "./read-file.ts";
@@ -82,6 +81,36 @@ const DIRECTORY_MODE = 0o755;
 // Atomic replacement creates a new inode: keep staged and replacement notes
 // owner-only, regardless of the process umask.
 const ENTRY_MODE = 0o600;
+
+/**
+ * Scratchpad entries: every regular file and every symlink whose target is a
+ * regular file, relative to `directory`, without descending into a linked
+ * folder. Hidden names are skipped, as the runtime's glob does.
+ *
+ * The runtime glob contract yields regular files only, so a wildcard pattern
+ * cannot surface a file symlink -- and `ScratchpadList` must see the links a
+ * caller left in the scratchpad to decide, through `resolveWithin`, whether
+ * one escapes. This walks the folder itself instead, lazily and by generator
+ * (never materializing a subtree to hand it on, so a large scratchpad cannot
+ * exhaust the stack or the argument list).
+ */
+function* scratchpadEntries(directory: string, prefix = ""): Generator<string> {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    if (entry.name.startsWith(".")) continue;
+    const path = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+    if (entry.isDirectory()) {
+      yield* scratchpadEntries(join(directory, entry.name), path);
+      continue;
+    }
+    if (entry.isSymbolicLink()) {
+      // A link to a folder is not a scratchpad entry (and is never walked); a
+      // link to a regular file is, and `resolveWithin` re-checks where it goes.
+      if (statSync(join(directory, entry.name), { throwIfNoEntry: false })?.isFile() === true) yield path;
+      continue;
+    }
+    if (entry.isFile()) yield path;
+  }
+}
 
 interface DirectoryIdentity {
   readonly dev: number;
@@ -314,16 +343,12 @@ export const scratchpadListTool: CodingTool = {
     // should see a clean empty listing, not an ENOENT to recover from.
     if (!existsSync(scratchpad)) return { content: "(no entries)" };
 
-    const scanned = getAgentRuntime().globSync("**/*", {
-      cwd: scratchpad,
-      absolute: false,
-      includeFileSymlinks: true,
-    });
+    const scanned = scratchpadEntries(scratchpad);
     // Every entry is re-checked through resolveWithin before it is emitted.
-    // The scanner yields file symlinks without traversing directory links, so
-    // a link planted inside the scratchpad cannot leak external paths the
-    // policy never saw: resolveWithin runs the symlink through
-    // isInside(realOrRaw(...)) and skips any entry that escapes.
+    // The walk yields file symlinks without traversing directory links, so a
+    // link planted inside the scratchpad cannot leak external paths the policy
+    // never saw: resolveWithin runs the symlink through isInside(realOrRaw(...))
+    // and skips any entry that escapes.
     //
     // Sort first, then cap. Capping first would leak the scan's enumeration
     // order into the model, which is not what any caller expects from a

@@ -183,6 +183,44 @@ describe("GitCommit named folders leave out nax-owned files (US-005)", () => {
     expect(git(root, "ls-tree", "-r", "--name-only", "HEAD").stdout).not.toContain("pkg/a.ts");
   });
 
+  test("B2: a tracked file replaced by a directory stages the deletion without its owned descendant", async () => {
+    const root = await repoWithSource();
+    writeFileSync(join(root, "pkg", "swap"), "tracked file\n");
+    git(root, "add", "pkg/swap");
+    git(root, "commit", "-m", "baseline");
+    const { rmSync } = await import("node:fs");
+    rmSync(join(root, "pkg", "swap"));
+    mkdirSync(join(root, "pkg", "swap", ".nax", "scratchpad"), { recursive: true });
+    writeFileSync(join(root, "pkg", "swap", "keep.ts"), "export const keep = 1;\n");
+    const artifact = join(root, "pkg", "swap", ".nax", "scratchpad", "n.md");
+    writeFileSync(artifact, "run artifact\n");
+
+    const result = await commit(root, ["pkg"]);
+
+    expect(result.isError).toBeUndefined();
+    const tree = git(root, "ls-tree", "-rz", "--name-only", "HEAD");
+    expect(tree.exitCode).toBe(0);
+    const names = tree.stdout.split("\0").filter((name) => name !== "");
+    expect(names).toContain("pkg/a.ts");
+    expect(names).toContain("pkg/swap/keep.ts");
+    expect(names).not.toContain("pkg/swap");
+    expect(names).not.toContain("pkg/swap/.nax/scratchpad/n.md");
+    expect(result.content).toContain("pkg/swap/.nax/scratchpad/n.md");
+    expect(git(root, "status", "--porcelain").stdout).toContain("?? pkg/swap/.nax/");
+  });
+
+  test("B6: a mixed request with a nonexistent path is refused before anything is staged", async () => {
+    const root = await repoWithSource();
+
+    const result = await commit(root, ["pkg/a.ts", "pkg/missing.ts"]);
+
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("pkg/missing.ts");
+    expect(result.content).toContain("git add failed:");
+    expect(git(root, "log", "--oneline").stdout.trim()).toBe("");
+    expect(git(root, "diff", "--cached", "--name-only").stdout.trim()).toBe("");
+  });
+
   test("a nax-owned file created after enumeration is not staged or committed", async () => {
     const root = await repoWithSource();
     const realSpawn = _gitDeps.spawn;

@@ -1,4 +1,3 @@
-import { lstatSync, statSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 import type { AgentRuntime, AgentSpawnResult } from "@nathapp/nax-agent";
 
@@ -22,38 +21,17 @@ function isVisibleGlobPath(path: string, exemptNax: boolean): boolean {
   );
 }
 
-/**
- * Whether a scan hit is a regular file or a symlink to one. Used only when
- * `includeFileSymlinks` is set: Bun's `onlyFiles` scan omits file symlinks,
- * and scanning without it also reports directories and directory symlinks.
- */
-function isFileOrFileSymlink(cwd: string, hit: string): boolean {
-  const full = resolve(cwd, hit);
-  const entry = lstatSync(full, { throwIfNoEntry: false });
-  if (entry === undefined) return false;
-  if (entry.isFile()) return true;
-  if (!entry.isSymbolicLink()) return false;
-  return statSync(full, { throwIfNoEntry: false })?.isFile() === true;
-}
-
-function scanOptions(cwd: string, includeFileSymlinks: boolean | undefined) {
-  return {
-    cwd,
-    onlyFiles: includeFileSymlinks !== true,
-    dot: false,
-    followSymlinks: false,
-  };
-}
-
 export const bunAgentRuntime: AgentRuntime = {
   async *glob(pattern, opts) {
     const cwd = resolve(opts.cwd);
     const exemptNax = hasLiteralNaxPrefix(pattern);
     for await (const hit of new Bun.Glob(pattern).scan({
-      ...scanOptions(cwd, opts.includeFileSymlinks),
-      absolute: opts.absolute,
+      ...opts,
+      cwd,
+      onlyFiles: true,
+      dot: false,
+      followSymlinks: false,
     })) {
-      if (opts.includeFileSymlinks === true && !isFileOrFileSymlink(cwd, hit)) continue;
       const path = opts.absolute ? relative(cwd, hit) : hit;
       if (isVisibleGlobPath(path, exemptNax)) yield hit;
     }
@@ -62,10 +40,12 @@ export const bunAgentRuntime: AgentRuntime = {
     const cwd = resolve(opts.cwd);
     const exemptNax = hasLiteralNaxPrefix(pattern);
     for (const hit of new Bun.Glob(pattern).scanSync({
-      ...scanOptions(cwd, opts.includeFileSymlinks),
-      absolute: opts.absolute,
+      ...opts,
+      cwd,
+      onlyFiles: true,
+      dot: false,
+      followSymlinks: false,
     })) {
-      if (opts.includeFileSymlinks === true && !isFileOrFileSymlink(cwd, hit)) continue;
       const path = opts.absolute ? relative(cwd, hit) : hit;
       if (isVisibleGlobPath(path, exemptNax)) yield hit;
     }

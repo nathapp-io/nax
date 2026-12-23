@@ -1,10 +1,15 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type GitRunner, gitlinkSafeAdd } from "#src/internal/git-add";
 
 export type FolderStagePaths =
-  | { readonly ok: true; readonly pathspecs: string[]; readonly skipped: string[] }
+  | {
+      readonly ok: true;
+      readonly pathspecs: string[];
+      readonly deletions: string[];
+      readonly skipped: string[];
+    }
   | { readonly ok: false; readonly error: string };
 
 function nulPaths(output: string): string[] {
@@ -12,10 +17,51 @@ function nulPaths(output: string): string[] {
 }
 
 /**
- * List the changed paths under kept paths and split them into the nax-owned
- * ones to leave out and the literal pathspecs for everything else.
+ * True when `path` is a real directory in the worktree. A tracked file
+ * replaced by one is listed by its old name, and git treats a pathspec naming
+ * that directory recursively -- even `:(literal)<path>`. A symlink to a
+ * directory is not one: git stages the link itself.
+ */
+function isDirectoryOnDisk(root: string, path: string): boolean {
+  return lstatSync(join(root, path), { throwIfNoEntry: false })?.isDirectory() === true;
+}
+
+/**
+ * Split the changed listing into the literal pathspecs to stage, the index
+ * deletions to record, and the nax-owned paths to leave out.
  *
- * Staging only these positively classified paths -- each as
+ * A path that is a directory on disk is a tracked file the worktree replaced
+ * with a folder. It carries no pathspec of its own: git would recurse through
+ * it, so an owned descendant would enter the commit without ever being
+ * classified. Its deletion is recorded as an index removal instead, and the
+ * listing's own entries for the folder's real contents carry the additions.
+ */
+function classifyChangedPaths(
+  root: string,
+  changedPaths: readonly string[],
+  ownedPaths: ReadonlySet<string>,
+): { pathspecs: string[]; deletions: string[]; skipped: string[] } {
+  const pathspecs: string[] = [];
+  const deletions: string[] = [];
+  const skipped: string[] = [];
+  for (const path of changedPaths) {
+    if (ownedPaths.has(path)) {
+      skipped.push(path);
+      continue;
+    }
+    if (isDirectoryOnDisk(root, path)) {
+      deletions.push(path);
+      continue;
+    }
+    pathspecs.push(`:(literal)${path}`);
+  }
+  return { pathspecs, deletions, skipped };
+}
+
+/**
+ * List the changed paths under kept paths and classify them.
+ *
+ * Staging only the positively classified literal paths -- each as
  * `:(literal)<path>` -- keeps the add bounded to the snapshot the two
  * listings agreed on. Naming the original folders instead would let a file
  * created after the listing (a concurrent spill write, for example) enter the
@@ -55,11 +101,7 @@ async function folderStagePaths(
         error: `git ls-files nax-owned paths failed${owned.timedOut ? " (timed out)" : ` (exit ${owned.exitCode})`}`,
       };
     }
-    const ownedPaths = new Set(nulPaths(owned.stdout));
-    const changedPaths = nulPaths(changed.stdout);
-    const skipped = changedPaths.filter((path) => ownedPaths.has(path));
-    const pathspecs = changedPaths.filter((path) => !ownedPaths.has(path)).map((path) => `:(literal)${path}`);
-    return { ok: true, pathspecs, skipped };
+    return { ok: true, ...classifyChangedPaths(root, nulPaths(changed.stdout), new Set(nulPaths(owned.stdout))) };
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
@@ -69,6 +111,12 @@ export type StageFolderResult =
   | { readonly ok: true; readonly skipped: string[] }
   | { readonly ok: false; readonly error: string };
 
+/**
+ * Validate every kept input path, as the plain `git add` this path replaced
+ * did: an unmatched pathspec is an error even when other kept paths classify
+ * into something stageable. A dry run answers that without staging anything,
+ * so a path matching nothing is refused before the index is touched.
+ */
 async function checkKeptPathsMatch(
   git: GitRunner,
   root: string,
@@ -87,6 +135,11 @@ async function checkKeptPathsMatch(
   return { ok: true };
 }
 
+function failure(step: string, result: { stderr: string; exitCode: number; timedOut?: boolean }): string {
+  const detail = result.stderr.trim() || (result.timedOut === true ? "timed out" : `exit ${result.exitCode}`);
+  return `${step} failed: ${detail}`;
+}
+
 export async function stageCommitFolderPaths(
   git: GitRunner,
   root: string,
@@ -96,16 +149,20 @@ export async function stageCommitFolderPaths(
 ): Promise<StageFolderResult> {
   const paths = await folderStagePaths(git, root, keptPaths, ignorePatterns, timeoutMs);
   if (!paths.ok) return paths;
-  if (paths.pathspecs.length === 0) {
-    // Nothing in the snapshot is stageable. A dry run still reports an
-    // unmatched path the way the plain `git add` used to, without giving a
-    // concurrently created file a way back into the index.
-    const checked = await checkKeptPathsMatch(git, root, keptPaths, timeoutMs);
-    return checked.ok ? { ok: true, skipped: paths.skipped } : checked;
+  const checked = await checkKeptPathsMatch(git, root, keptPaths, timeoutMs);
+  if (!checked.ok) return checked;
+  if (paths.pathspecs.length > 0) {
+    const staged = await gitlinkSafeAdd(git, root, { pathspecs: paths.pathspecs, timeoutMs });
+    if (staged.exitCode !== 0 || staged.timedOut) return { ok: false, error: failure("git add", staged) };
   }
-  const staged = await gitlinkSafeAdd(git, root, { pathspecs: paths.pathspecs, timeoutMs });
-  if (staged.exitCode !== 0 || staged.timedOut) {
-    return { ok: false, error: `git add failed: ${staged.stderr.trim() || `exit ${staged.exitCode}`}` };
+  if (paths.deletions.length > 0) {
+    // `update-index` rather than `git rm`: it records the removal of the
+    // tracked file the worktree replaced, without touching the directory that
+    // now holds its name.
+    const removed = await git(["update-index", "--force-remove", "--", ...paths.deletions], root, timeoutMs);
+    if (removed.exitCode !== 0 || removed.timedOut) {
+      return { ok: false, error: failure("git update-index", removed) };
+    }
   }
   return { ok: true, skipped: paths.skipped };
 }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { _argvExecDeps } from "#src/internal/argv-exec";
 import { _gitDeps } from "#src/internal/git-exec";
@@ -92,24 +92,21 @@ describe("glob tools resolve the runtime slot after module load", () => {
     expect(calls).toEqual([{ pattern: "*.ts", opts: { cwd: root, absolute: false } }]);
   });
 
-  test("ScratchpadList delegates to the installed synchronous scanner and sorts its results", async () => {
-    mkdirSync(join(root, SCRATCHPAD_DIR), { recursive: true });
-    const calls: { pattern: string; opts: { cwd: string; absolute: boolean; includeFileSymlinks?: boolean } }[] = [];
+  test("ScratchpadList sorts its own walk of the scratchpad, not through the installed scanner", async () => {
+    // The runtime glob yields regular files only, so a wildcard pattern cannot
+    // surface the file symlinks ScratchpadList must see and resolveWithin must
+    // judge. The listing walks the folder itself (B7) and still sorts.
+    const scratchpad = join(root, SCRATCHPAD_DIR);
+    mkdirSync(scratchpad, { recursive: true });
+    writeFileSync(join(scratchpad, "b.txt"), "b");
+    writeFileSync(join(scratchpad, "a.txt"), "a");
     setAgentRuntime({
       ...nodeRuntime,
-      *globSync(pattern, opts) {
-        calls.push({ pattern, opts });
-        yield "b.txt";
-        yield "a.txt";
+      globSync(): Iterable<string> {
+        throw new Error("ScratchpadList must not scan through the runtime glob");
       },
     });
     const result = await scratchpadListTool.run({}, { root, resolvedPaths: [], maxBytes: 10000, maxFileBytes: 10000 });
     expect(result.content).toBe("a.txt\nb.txt");
-    expect(calls).toEqual([
-      {
-        pattern: "**/*",
-        opts: { cwd: join(root, SCRATCHPAD_DIR), absolute: false, includeFileSymlinks: true },
-      },
-    ]);
   });
 });
