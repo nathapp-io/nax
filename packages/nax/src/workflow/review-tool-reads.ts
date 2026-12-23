@@ -125,9 +125,11 @@ interface WordScan {
   /** The quote the scanner stands inside, or `""` between them. */
   quote: "" | '"' | "'";
   /**
-   * Whether a bare redirect was just emitted and its target has not been taken yet: the next
+   * Whether a redirect operator was just read and its target has not been taken yet: the next
    * word is that target, so its digits are a file name and not the following operator's file
-   * descriptor (`2>2>/dev/null` is stderr to `2`, then stdout to `/dev/null`).
+   * descriptor (`2>2>/dev/null` is stderr to `2`, then stdout to `/dev/null`). It stays set over
+   * whitespace, because the shell allows a blank between a duplication operator and its target
+   * (`2>& 1`, `<& 0`).
    */
   targetPending: boolean;
 }
@@ -147,7 +149,7 @@ function flushWord(scan: WordScan): void {
   scan.quoted = false;
 }
 
-/** Consume the entire redirect operator: the pipe in `>|` is not a pipeline boundary. */
+/** Consume the entire output redirect operator: the pipe in `>|` is not a pipeline boundary. */
 function redirectRun(segment: string, index: number): string {
   let end = index + 1;
   // The shell removes unquoted continuations before recognizing the operator. Count their
@@ -158,10 +160,35 @@ function redirectRun(segment: string, index: number): string {
   return segment.slice(index, end);
 }
 
-/** Classify only actual operators here: unquoting a word can make it look like one. */
-function pushRedirect(scan: WordScan, fd: string): void {
+/** Consume the entire input redirect operator: `<<`, `<<<` and `<>` are one operator each. */
+function inputRun(segment: string, index: number): string {
+  let end = index + 1;
+  while (segment.startsWith("\\\n", end)) end += 2;
+  while (segment.charAt(end) === "<") end += 1;
+  if (segment.charAt(end) === ">") end += 1;
+  return segment.slice(index, end);
+}
+
+/** Whether a file descriptor number is stdout, written with any number of leading zeros. */
+function isStdoutFd(fd: string): boolean {
+  return /^0*1$/.test(fd);
+}
+
+/**
+ * The descriptor a redirect operator acts on: a whole unquoted digits word, never while an
+ * earlier operator's target is still owed (`2>2>` is stderr to the file `2`).
+ */
+function descriptorOf(scan: WordScan): string {
+  return scan.targetPending || scan.quoted || !/^\d+$/.test(scan.word) ? "" : scan.word;
+}
+
+/**
+ * Record a redirect operator and the descriptor it acts on, classified here because unquoting a
+ * word can make it look like an operator. The operator's target word has not been read yet.
+ */
+function pushRedirect(scan: WordScan, fd: string, redirectsStdout: boolean): void {
   if (fd === "") flushWord(scan);
-  scan.stdoutRedirected ||= fd === "" || /^0*1$/.test(fd);
+  scan.stdoutRedirected ||= redirectsStdout;
   scan.targetPending = true;
   scan.word = "";
   scan.started = false;
@@ -206,31 +233,40 @@ function escapedStep(segment: string, index: number, scan: WordScan): number | u
 const DUP_TARGET_END = /[\s;&|<>()]/;
 
 /**
- * Consume a descriptor-duplication operator — the `&` standing where a redirect's target
- * belongs (`2>&1`, `>&-`) together with the target word behind it. Returns the characters
- * taken, or 0 when the `&` at `index` is not one.
- *
- * Only a redirect operator puts the scanner in this position: `targetPending` is set by
- * `pushRedirect` and cleared as soon as its target is taken, and `started` is false until
- * that target begins — so the `&` of `> out &` (where the target word came first) is still
- * a command separator.
+ * Consume a descriptor-duplication `&` at `amp` — the `&` of `2>&1`, `0<&0`, `>&-` — together
+ * with the target word glued to it. The shell also accepts the target after whitespace
+ * (`2>& 1`), so the count covers only the `&` there and `targetPending` stays set: the word that
+ * follows is dropped as that target instead of credited as a pathspec.
  */
-function dupRun(segment: string, index: number, scan: WordScan): number {
-  if (segment.charAt(index) !== "&" || !scan.targetPending || scan.started) return 0;
-  if (segment.charAt(index + 1) === ">") return 0;
-  let end = index + 1;
+function dupRun(segment: string, amp: number, scan: WordScan): number {
+  let end = amp + 1;
   while (end < segment.length && !DUP_TARGET_END.test(segment.charAt(end))) end += 1;
-  return end - index;
+  scan.targetPending = end === amp + 1;
+  return end - amp;
+}
+
+/**
+ * Consume the redirect operator at `index` — output `>` or input `<` — with its file descriptor
+ * and any duplication glued to it (`2>&1`, `0<&0`). An output redirect on fd 1, and an input
+ * redirect claiming fd 1, take the command's output away from the model; a bare `<` reads a
+ * file into stdin and leaves stdout in place, so `git diff -- a.ts < in.txt` still showed it.
+ */
+function redirectStep(segment: string, index: number, scan: WordScan): number {
+  const input = segment.charAt(index) === "<";
+  const fd = descriptorOf(scan);
+  pushRedirect(scan, fd, input ? isStdoutFd(fd) : fd === "" || isStdoutFd(fd));
+  if (segment.charAt(index + 1) === "&") return 1 + dupRun(segment, index + 1, scan);
+  return (input ? inputRun(segment, index) : redirectRun(segment, index)).length;
 }
 
 /**
  * Consume one unit of `segment` at `index`, returning how many characters it
  * took. A unit is a character, a backslash escape, or a whole unquoted redirect
  * operator — so even `src/a.ts>/dev/null` redirects stdout. The
- * digits in front of a `>` are its file descriptor only when they are the whole
- * unquoted word (`2>`) and nothing has claimed them as a target already, so
- * `foo2>x` is the word `foo2` and the operator `>`, and `2>2>` is stderr to the
- * file `2` followed by a stdout redirect. A duplication target (`2>&1`) is taken
+ * digits in front of a redirect are its file descriptor only when they are the
+ * whole unquoted word (`2>`) and nothing has claimed them as a target already,
+ * so `foo2>x` is the word `foo2` and the operator `>`, and `2>2>` is stderr to
+ * the file `2` followed by a stdout redirect. A duplication target (`2>&1`) is taken
  * with its operator, so the `&` in it never reads as a list separator and the
  * target never surfaces as a word.
  */
@@ -248,20 +284,10 @@ function scanStep(segment: string, index: number, scan: WordScan): number {
   }
   if (ch === "&" && segment.charAt(index + 1) === ">") {
     const run = redirectRun(segment, index + 1);
-    pushRedirect(scan, "");
+    pushRedirect(scan, "", true);
     return 1 + run.length;
   }
-  const dup = dupRun(segment, index, scan);
-  if (dup > 0) {
-    scan.targetPending = false;
-    return dup;
-  }
-  if (ch === ">") {
-    const run = redirectRun(segment, index);
-    const fd = scan.targetPending || scan.quoted || !/^\d+$/.test(scan.word) ? "" : scan.word;
-    pushRedirect(scan, fd);
-    return run.length;
-  }
+  if (ch === ">" || ch === "<") return redirectStep(segment, index, scan);
   if (WORD_BREAK.test(ch)) {
     flushWord(scan);
     return 1;
@@ -280,10 +306,11 @@ interface ShellSegment {
 }
 
 /**
- * The separator an unquoted `&` starts, or `undefined` when it is part of a redirect:
- * `&>` is the redirect operator itself and the `&` that stands where a redirect's target
- * belongs is the duplication in `2>&1`. Neither ends the command, so `cmd 2>&1 >out` is one
- * command whose stdout goes to `out`, and `cd pkg 2>&1 && git diff` still moves the shell.
+ * The separator an unquoted `&` starts, or `undefined` when it is part of a redirect: `&>` is
+ * the redirect operator itself, and the `&` of a descriptor duplication (`2>&1`, `0<&0`) is
+ * taken by `redirectStep` before this sees it. A redirect that still owes its target keeps an
+ * `&` out of the list too, so `cmd 2>&1 >out` is one command whose stdout goes to `out`, and
+ * `cd pkg 2>&1 && git diff` still moves the shell.
  */
 function ampersandSeparator(command: string, index: number, scan: WordScan): string | undefined {
   if (command.charAt(index + 1) === ">") return undefined;
