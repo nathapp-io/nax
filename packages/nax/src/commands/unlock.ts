@@ -79,6 +79,20 @@ function parseFeatureLockRecord(raw: string): FeatureLockRecord | null {
   }
 }
 
+function parseCheckoutLock(raw: string): { pid: number; timestamp?: number } | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || !("pid" in parsed)) return null;
+    if (typeof parsed.pid !== "number" || !Number.isInteger(parsed.pid)) return null;
+    return {
+      pid: parsed.pid,
+      timestamp: "timestamp" in parsed && typeof parsed.timestamp === "number" ? parsed.timestamp : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Compute the project's output directory from `workdir`, mirroring the
  * findProjectDir → loadConfig → projectOutputDir chain used by
@@ -203,14 +217,19 @@ export async function unlockCommand(options: UnlockOptions): Promise<void> {
 
   if (exists) {
     // Read lock file
-    let lockData: { pid: number; timestamp: number } | undefined;
+    let lockData: { pid: number; timestamp?: number } | undefined;
     try {
       const lockContent = await lockFile.text();
-      lockData = JSON.parse(lockContent);
+      const parsed = parseCheckoutLock(lockContent);
+      if (parsed === null) {
+        logUnlockError("Failed to parse lock file");
+        checkoutAborted = true;
+      } else {
+        lockData = parsed;
+      }
     } catch {
       logUnlockError("Failed to parse lock file");
       checkoutAborted = true;
-      lockData = undefined;
     }
 
     if (lockData !== undefined) {
@@ -234,13 +253,17 @@ export async function unlockCommand(options: UnlockOptions): Promise<void> {
       // remove that new run's lock. Only delete if the PID we're about to remove is
       // still the one on disk.
       if (!options.force) {
-        let currentLockData: { pid: number; timestamp: number };
+        let currentContent: string;
         try {
-          const currentContent = await Bun.file(checkoutLockPath).text();
-          currentLockData = JSON.parse(currentContent);
+          currentContent = await Bun.file(checkoutLockPath).text();
         } catch {
           logUnlockInfo("Lock file disappeared before removal — nothing to do");
           process.exit(0);
+        }
+        const currentLockData = parseCheckoutLock(currentContent);
+        if (currentLockData === null) {
+          logUnlockError("Failed to parse lock file");
+          process.exit(1);
         }
         if (currentLockData.pid !== pid) {
           logUnlockError(

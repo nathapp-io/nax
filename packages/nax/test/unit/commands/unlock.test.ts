@@ -683,4 +683,49 @@ describe("unlockCommand", () => {
       }
     });
   });
+
+  describe("US-009: checkout lock records require an integer PID", () => {
+    test("AC-5/6: rejects null and keeps the lock file", async () => {
+      const lockPath = join(testDir, "nax.lock");
+      await Bun.write(lockPath, "null");
+
+      await run({ dir: testDir });
+
+      expect(exitCode).toBe(1);
+      expect(allOutput()).toContain("Failed to parse lock file");
+      expect(existsSync(lockPath)).toBe(true);
+    });
+
+    test("AC-7: rejects a string PID and keeps the lock file", async () => {
+      const lockPath = join(testDir, "nax.lock");
+      await Bun.write(lockPath, '{"pid":"12"}');
+
+      await run({ dir: testDir });
+
+      expect(exitCode).toBe(1);
+      expect(allOutput()).toContain("Failed to parse lock file");
+      expect(existsSync(lockPath)).toBe(true);
+    });
+
+    test("AC-8: removes a lock with a dead integer PID and exits successfully", async () => {
+      const lockPath = join(testDir, "nax.lock");
+      await writeLock(testDir, 999_999);
+
+      await run({ dir: testDir });
+
+      expect(exitCode === null || exitCode === 0).toBe(true);
+      expect(existsSync(lockPath)).toBe(false);
+    });
+
+    test("AC-9: force still rejects null and keeps the lock file", async () => {
+      const lockPath = join(testDir, "nax.lock");
+      await Bun.write(lockPath, "null");
+
+      await run({ dir: testDir, force: true });
+
+      expect(exitCode).toBe(1);
+      expect(allOutput()).toContain("Failed to parse lock file");
+      expect(existsSync(lockPath)).toBe(true);
+    });
+  });
 });

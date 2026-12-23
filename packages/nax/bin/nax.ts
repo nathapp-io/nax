@@ -713,6 +713,13 @@ program
     [],
   )
   .action(async (description, options) => {
+    try {
+      validateFeatureName(options.feature);
+    } catch (err) {
+      console.error(chalk.red(`Invalid feature name: ${(err as Error).message}`));
+      process.exit(1);
+    }
+
     // AC-3: Detect and reject old positional argument form
     if (description) {
       console.error(
