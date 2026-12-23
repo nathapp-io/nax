@@ -3,7 +3,7 @@
   "feature": "low-sweep-nax-package",
   "branchName": "feat/low-sweep-nax-package",
   "createdAt": "2026-12-23T10:51:56.239Z",
-  "updatedAt": "2026-12-23T12:59:15.999Z",
+  "updatedAt": "2026-12-23T13:30:54.547Z",
   "userStories": [
     {
       "id": "US-001",
@@ -624,14 +624,20 @@
       ],
       "tags": [],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 17 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 17 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "fast",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "fast",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "packages/nax/src/interaction/bridge-builder.ts",
@@ -699,7 +705,8 @@
         },
         "costUsd": 0.000020727000000000003,
         "decidedAt": "2026-12-23T10:53:55.906Z"
-      }
+      },
+      "storyGitRef": "144fec27732c4e1eabdf4c7b6f9591afcf14e030"
     },
     {
       "id": "US-008",
