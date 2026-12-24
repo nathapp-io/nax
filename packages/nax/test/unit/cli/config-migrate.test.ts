@@ -498,6 +498,29 @@ describe("nax config migrate — failures", () => {
     expect(result.err).toContain(".nax/config.json: could not be read");
   });
 
+  test("AC-19: a config path that cannot be inspected is named on stderr and returns 1", async () => {
+    // `NAX_GLOBAL_CONFIG_DIR` names a regular file, so `lstat` of the config files
+    // under it fails with ENOTDIR — an error that is not "there is nothing there".
+    const blocked = join(root, "not-a-directory");
+    writeFileSync(blocked, "not a directory\n");
+    process.env.NAX_GLOBAL_CONFIG_DIR = blocked;
+
+    const result = await migrate();
+
+    expect(result.code).toBe(1);
+    expect(result.err).toContain(join(blocked, "config.json"));
+  });
+
+  test("AC-19: a .nax/mono path that cannot be scanned is named on stderr and returns 1", async () => {
+    writeTextFile(projectConfigPath(), json({}));
+    writeTextFile(join(projectDir, ".nax", "mono"), "not a directory\n");
+
+    const result = await migrate();
+
+    expect(result.code).toBe(1);
+    expect(result.err).toContain(".nax/mono");
+  });
+
   test("AC-20: with one invalid file and --write, the other files are still rewritten", async () => {
     writeTextFile(globalConfigPath(), "{ not json");
     writeTextFile(projectConfigPath(), json(TIER_PLAN));
