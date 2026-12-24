@@ -383,6 +383,9 @@ describe("isTempOnly — words that are not spelled like a path", () => {
     'rm -rf $"$HOME" /tmp/x',
     'cp -r $"$HOME" /tmp/x',
     "cp `echo secret` /tmp/x",
+    // `$!` is empty with no background job, so these name the parent folder.
+    "cp -r $!.. /tmp/x",
+    "cp -r ..$! /tmp/x",
     "cd && echo * > /tmp/x",
   ])("cannot judge %j", (command) => {
     expect(isTempOnly(command, CWD)).toBe(false);

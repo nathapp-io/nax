@@ -78,9 +78,9 @@ function isPathLike(token: string): boolean {
 const TEXT_COMMANDS = new Set(["echo", "printf"]);
 
 /** An opaque word that cannot name a folder: its only `$` is the last character (a literal, as
- * in the pattern `error$`) or starts a number (`$?`, `$!`, `$#`). A second `$` always fails, `$$`
+ * in the pattern `error$`) or starts a number (`$?`, `$#`; `$!` can be empty). A second `$` always fails, `$$`
  * included: with its quotes gone, `$"$HOME"` reads `$$HOME`. */
-const HARMLESS_DOLLAR = /^[^$`]*\$(?:[?!#][^$`]*)?$/;
+const HARMLESS_DOLLAR = /^[^$`]*\$(?:[?#][^$`]*)?$/;
 
 /** True when `token` holds an expansion that could name a file. */
 function mayExpandToPath(token: PathToken): boolean {
