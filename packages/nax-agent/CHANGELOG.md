@@ -4,6 +4,14 @@ All notable changes to `@nathapp/nax-agent` are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While the version is `0.x`, a minor
 release may change the public API.
 
+## [0.96.20] - 2026-12-24
+
+### Fixed
+
+- The temp-only command check no longer passes a bare `$HOME`, or a command that may use the current
+  directory when that directory is unknown (#3231). For example, `cp -r $HOME /tmp/x` skipped the
+  safety check. Some harmless commands are now checked too, such as `ls > /tmp/x` after `cd $DIR`.
+
 ## [0.96.19] - 2026-12-24
 
 ### Fixed
