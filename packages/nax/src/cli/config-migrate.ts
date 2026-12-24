@@ -38,7 +38,6 @@ import {
   type ModelSelectorSite,
   type ModelsConfig,
   modelsOf,
-  PROJECT_LOCAL_CONFIG_FILE,
   validateDirectory,
 } from "@/config";
 import {
@@ -48,7 +47,7 @@ import {
   readConfigFile,
   surveyCandidates,
 } from "./config-migrate-files";
-import { loadedLayers, mergeLayers } from "./config-migrate-layers";
+import { loadViews, mergeLayers } from "./config-migrate-layers";
 
 /** Printed on a dry run that found something to rewrite (AC-23). */
 const UPGRADE_NOTE = "Upgrade every nax that shares these files first: older versions cannot read the tier spelling.";
@@ -146,11 +145,7 @@ const choiceMarker = (site: ModelSelectorSite): string => `\0${site.pathText}`;
  * and under which agent. Comparing model names cannot: an overlay may replace
  * the choice with the same name.
  */
-function loadedContext(target: ConfigTarget, docs: Migration["docs"], doc: Record<string, unknown>) {
-  const layers = loadedLayers(target, docs);
-  const hasLocal = target.layers.some(({ local }) => local && local !== target.path && docs.has(local));
-  const hasNamed = layers.length > target.layers.length;
-  if (!hasLocal && !hasNamed) return;
+function loadedContexts(target: ConfigTarget, docs: Migration["docs"], doc: Record<string, unknown>) {
   const marked = applyModelSelectorReplacements(
     doc,
     findModelSelectorSites(doc).map((site) => ({
@@ -158,15 +153,25 @@ function loadedContext(target: ConfigTarget, docs: Migration["docs"], doc: Recor
       value: { ...site.original, model: choiceMarker(site) },
     })),
   );
-  const effective = mergeLayers(layers, new Map(docs).set(target.path, marked), target.path, true);
-  const declared = declarations(effective);
-  if (!declared) return;
-  const agents = new Map(findModelSelectorSites(effective).map((site) => [site.model, site.agent]));
-  const sources = [
-    ...(hasLocal ? [PROJECT_LOCAL_CONFIG_FILE] : []),
-    ...(hasNamed ? ["the profile a config names"] : []),
-  ];
-  return { ...declared, agents, source: sources.join(" or ") };
+  const markedDocs = new Map(docs).set(target.path, marked);
+  return loadViews(target, docs).flatMap(({ layers, includeLocals, source }) => {
+    const effective = mergeLayers(layers, markedDocs, target.path, includeLocals);
+    const declared = declarations(effective);
+    if (!declared) return [];
+    const agents = new Map(findModelSelectorSites(effective).map((site) => [site.model, site.agent]));
+    return [{ ...declared, agents, source }];
+  });
+}
+
+/** How each load that still uses this file's choice reads it, under the agent that load gives it. */
+function loadedChoices(site: ModelSelectorSite, declared: FileModels) {
+  // An agent-only overlay inherits this choice but can change what it means. One
+  // that replaces the choice has no say in how this file spells its own.
+  return declared.loaded.flatMap((context) => {
+    const agent = context.agents.get(choiceMarker(site));
+    if (agent === undefined) return [];
+    return [{ agent, source: context.source, selected: classifySelectorSite({ agent, model: site.model }, context) }];
+  });
 }
 
 /** A selector as the report spells it: `{ agent: native, model: fast }`. */
@@ -187,7 +192,7 @@ interface FileModels {
   /** The file's own `models` over its layers' and the defaults. */
   readonly models: ModelsConfig;
   readonly defaultAgent: string;
-  readonly loaded: ReturnType<typeof loadedContext>;
+  readonly loaded: ReturnType<typeof loadedContexts>;
   /** Set when a layer could not be read, so no selector of this file may be rewritten. */
   readonly blockedReason: string | undefined;
 }
@@ -213,25 +218,20 @@ function decideSite(site: ModelSelectorSite, declared: FileModels): SiteDecision
   if (site.conflicting) return { kind: "skip", reason: CONFLICT_REASON };
   if (site.model.includes("$")) return { kind: "skip", reason: REFERENCE_REASON };
   const selected = classifySelectorSite(site, declared);
-  // An agent-only overlay inherits this choice but can change what it means. One
-  // that replaces the choice has no say in how this file spells its own.
-  const loadedAgent = declared.loaded?.agents.get(choiceMarker(site));
-  const loaded =
-    declared.loaded && loadedAgent !== undefined
-      ? classifySelectorSite({ agent: loadedAgent, model: site.model }, declared.loaded)
-      : undefined;
+  const loaded = loadedChoices(site, declared);
   if (selected.kind !== "tier") {
-    if (loaded?.kind !== "tier") return { kind: "none" };
-    return { kind: "skip", reason: `tier "${loaded.tier}" is declared only by ${declared.loaded?.source}` };
+    for (const choice of loaded) {
+      if (choice.selected.kind !== "tier") continue;
+      return { kind: "skip", reason: `tier "${choice.selected.tier}" is declared only by ${choice.source}` };
+    }
+    return { kind: "none" };
   }
   if (selected.viaDefaultAgentFallback) {
     return { kind: "skip", reason: `tier "${selected.tier}" is declared only by the default agent` };
   }
-  if (loaded && (loaded.kind !== "tier" || loaded.viaDefaultAgentFallback)) {
-    return {
-      kind: "skip",
-      reason: `with ${declared.loaded?.source}, ${loadedAgent} does not declare tier "${selected.tier}"`,
-    };
+  const veto = loaded.find((choice) => choice.selected.kind !== "tier" || choice.selected.viaDefaultAgentFallback);
+  if (veto) {
+    return { kind: "skip", reason: `with ${veto.source}, ${veto.agent} does not declare tier "${selected.tier}"` };
   }
   if (selected.effort !== undefined && site.noEffortSite !== undefined) return noEffortSkip(site, selected.effort);
   return rewritten(site, selected.tier, selected.effort);
@@ -274,7 +274,10 @@ function reportFailure(run: Migration, display: string, reason: string): void {
 /** The failed layer that leaves a file's tier names unknown, or undefined. */
 function blockedLayerOf(target: ConfigTarget, run: Migration): string | undefined {
   const failed = [...run.failedLayers];
-  for (const { path, local, base } of loadedLayers(target, run.docs)) {
+  for (const { path, local, base } of [
+    ...target.layers,
+    ...loadViews(target, run.docs).flatMap(({ layers }) => layers),
+  ]) {
     for (const file of [base, path, local]) {
       // A directory that could not be surveyed leaves every file below it unknown.
       const found = file && failed.find((entry) => file === entry || file.startsWith(`${entry}${sep}`));
@@ -317,7 +320,7 @@ async function handleTarget({ target, file }: SurveyedTarget, run: Migration): P
   if (!shared) return reportFailure(run, display, 'its "models" map does not parse');
   const declared: FileModels = {
     ...shared,
-    loaded: loadedContext(target, run.docs, file.doc),
+    loaded: loadedContexts(target, run.docs, file.doc),
     blockedReason:
       blocked === undefined
         ? undefined

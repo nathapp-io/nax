@@ -300,6 +300,28 @@ describe("loadConfig — the old spelling is converted at load (US-003)", () => 
     expect((await loadConfig(root)).plan.model).toEqual(plan.model);
   });
 
+  test("a named profile does not hide what the local overlay does under another profile", async () => {
+    const plan = { model: { agent: "pi", model: "opus" } };
+    await write(".nax/config.json", { profile: "work", models: { pi: { opus: "sonnet" } }, plan });
+    await write(".nax/config.local.json", { plan: { model: { agent: "claude" } } });
+    await write(".nax/profiles/work.json", { plan: { model: "fast" } });
+    await write(".nax/profiles/ci.json", {});
+    await migrate();
+    expect((await read(".nax/config.json")).plan).toEqual(plan);
+    const loaded = await loadConfig(root, { profile: "ci" });
+    expect(loaded.plan.model).toEqual({ agent: "claude", model: "opus" });
+  });
+
+  test("a profile named locally does not hide the one the shared config names", async () => {
+    const plan = { model: { agent: "pi", model: "opus" } };
+    await write(".nax/config.json", { profile: "work", models: { pi: { opus: "sonnet" } }, plan });
+    await write(".nax/config.local.json", { profile: "mine" });
+    await write(".nax/profiles/work.json", { plan: { model: { agent: "claude" } } });
+    await write(".nax/profiles/mine.json", {});
+    await migrate();
+    expect((await read(".nax/config.json")).plan).toEqual(plan);
+  });
+
   test("a tier only the named profile declares never authorizes a rewrite", async () => {
     const plan = { model: { agent: "native", model: "cheap" } };
     await write(".nax/config.json", { profile: "cheap", plan });

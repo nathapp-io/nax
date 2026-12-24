@@ -5,6 +5,7 @@ import {
   type ModelsConfig,
   mergePackageConfig,
   modelsOf,
+  PROJECT_LOCAL_CONFIG_FILE,
   parseProfileList,
 } from "@/config";
 import type { ConfigLayer, ConfigTarget } from "./config-migrate-files";
@@ -64,14 +65,14 @@ function namesIn(doc: RawConfig | undefined): string[] {
 }
 
 /** The profiles a scope's config files name, in `resolveProfileNames` order for the root scope. */
-function namedProfiles(scope: readonly ConfigLayer[], docs: Docs): ConfigLayer[] {
+function namedProfiles(scope: readonly ConfigLayer[], docs: Docs, includeLocals: boolean): ConfigLayer[] {
   const last = scope.at(-1);
   if (!last?.profiles) return [];
   const { dir, baseDir } = last.profiles;
   const names = [...scope]
     .reverse()
     // The global `config.local.json` never selects a profile.
-    .flatMap(({ kind, path, local }) => (kind === "project" && local ? [local, path] : [path]))
+    .flatMap(({ kind, path, local }) => (includeLocals && kind === "project" && local ? [local, path] : [path]))
     .map((path) => namesIn(docs.get(path)))
     .find((chain) => chain.length > 0);
   return (names ?? []).map((name) => ({
@@ -86,14 +87,39 @@ function namedProfiles(scope: readonly ConfigLayer[], docs: Docs): ConfigLayer[]
  * config files name. A target that is itself a profile joins the chain naming
  * it, and otherwise replaces that chain, as `--profile` does.
  */
-export function loadedLayers(target: ConfigTarget, docs: Docs): ConfigLayer[] {
+function loadedLayers(target: ConfigTarget, docs: Docs, includeLocals: boolean): ConfigLayer[] {
   const own = target.layers.find(({ kind }) => kind === "profile");
   const pkg = target.layers.find(({ kind }) => kind === "package");
   const root = target.layers.filter(({ kind }) => kind === "global" || kind === "project");
   const chain = (scope: readonly ConfigLayer[], profile: ConfigLayer | undefined): ConfigLayer[] => {
-    const named = namedProfiles(scope, docs);
+    const named = namedProfiles(scope, docs, includeLocals);
     return !profile || named.some(({ path }) => path === profile.path) ? named : [profile];
   };
   if (!pkg) return [...root, ...chain(root, own)];
   return [...root, ...chain(root, undefined), pkg, ...chain([pkg], own)];
+}
+
+/** One way the target can be loaded: the layers that apply, and what to call them in a report. */
+export interface LoadView {
+  readonly layers: readonly ConfigLayer[];
+  readonly includeLocals: boolean;
+  readonly source: string;
+}
+
+/**
+ * Every way a target is loaded beyond its own shared layers: with this machine's
+ * overlays but no named profile (`--profile` replaces it), as a machine without
+ * local files loads it, and as this machine loads it. They stay separate because
+ * one can hide what another shows, and a rewrite must be safe in all of them.
+ */
+export function loadViews(target: ConfigTarget, docs: Docs): LoadView[] {
+  const hasLocal = target.layers.some(({ local }) => local && local !== target.path && docs.has(local));
+  const shared = loadedLayers(target, docs, false);
+  const here = loadedLayers(target, docs, true);
+  const named = "the profile a config names";
+  return [
+    ...(hasLocal ? [{ layers: target.layers, includeLocals: true, source: PROJECT_LOCAL_CONFIG_FILE }] : []),
+    ...(shared.length > target.layers.length ? [{ layers: shared, includeLocals: false, source: named }] : []),
+    ...(here.length > target.layers.length ? [{ layers: here, includeLocals: true, source: named }] : []),
+  ];
 }
