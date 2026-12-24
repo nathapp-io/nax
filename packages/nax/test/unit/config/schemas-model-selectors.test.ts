@@ -183,6 +183,8 @@ describe("NaxConfigSchema — a model that names a tier (#3228)", () => {
     const [message] = messagesOf(input);
     expect(message).toContain('{ "agent": "native", "tier": "fast" }');
     expect(message).not.toContain('"effort"');
+    expect(message).toContain("a fallback rung carries no effort, so [low] is lost");
+    expect(message).not.toContain("nax config migrate");
   });
 
   test("a tier declared through a legacy flat models map is recognised", () => {

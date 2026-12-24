@@ -57,7 +57,7 @@ export interface AgentFallbackConfig {
   /**
    * Fallback map: agent name → ordered list of fallback targets, each a bare
    * agent name, `{ agent, tier }` naming the tier, or `{ agent, model }`
-   * (ConfiguredModel-style: `model` is a tier name or a literal id).
+   * (ConfiguredModel-style: `model` is a literal id).
    */
   map?: Record<string, (string | { agent: string; tier: string } | { agent: string; model: string })[]>;
   /** Maximum fallback hops per story (default: 2, min 1, max 10) */

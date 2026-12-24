@@ -517,7 +517,8 @@ converted that with a warning; now the config fails to load, and the error gives
 path and the spelling to write: `{ "agent": "claude", "tier": "powerful" }`, with
 `"effort": "high"` for `"powerful[high]"`. Run `nax config migrate` to list such
 selectors and `nax config migrate --write` to rewrite them; it works on a config that
-no longer loads. If you meant a model id that happens to match one of the agent's tier
+no longer loads. A tier that only a profile declares is reported, not rewritten: declare
+it in the config that names it too. If you meant a model id that happens to match one of the agent's tier
 names, write it with its provider prefix or rename the tier.
 
 `haiku`, `sonnet` and `opus` are model ids, not tier aliases (nax#2571):
@@ -595,7 +596,7 @@ elsewhere in the config is untouched.
 |:---|:---|:---|
 | Where it lives | `models.<agent>.<tier>` — `fast` / `balanced` / `powerful` per agent | `agent.modelAliases.<name>` — one name to one literal id |
 | How a reference is written | the bare tier name: `"balanced"`, `{ "agent": "claude", "tier": "powerful" }`, or `@sol` as a *value* inside a tier entry (that entry is still the tier, and its id is the expanded one) | `@name` or `@name[effort]`, only in the three positions above |
-| Default-agent fallback | Yes — a tier the named agent does not define resolves from the default agent's map | No — an alias is looked up only in `agent.modelAliases`; an unknown name is an error, never a tier lookup |
+| Default-agent fallback | Only for a bare tier string: one the running agent does not define resolves from the default agent's map. `{ agent, tier }` must be declared by that agent | No — an alias is looked up only in `agent.modelAliases`; an unknown name is an error, never a tier lookup |
 | Escalation | Yes — `autoMode.escalation` walks fast → balanced → powerful, and a routing profile follows the tier ladder | No — an expanded `{ agent, model }` reference is a pin, dispatched as written; an op pinned to a model swaps to its fallback agent at `balanced` |
 | What a value may hold | a model entry: a `provider/model[effort]` string, or a `ModelDef` object with `provider` and `model` (plus optional `pricing`, `contextWindow`, `env`) | one literal `provider/model[effort]` id, or an `acp:` target (agent files only). One level: an alias value is never another alias and never a tier name |
 

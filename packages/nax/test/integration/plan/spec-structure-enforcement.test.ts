@@ -22,7 +22,6 @@ import type { PRD } from "@/prd/types";
 const OUTPUT_PATH = "/tmp/workdir/.nax/features/feat-x/prd.json";
 const REJECTED_PATH = "/tmp/workdir/.nax/features/feat-x/prd.rejected.json";
 
-/** A real ModelsConfig — never a bottom-type cast, which is plugin-banned repo-wide. */
 /** US-001 to US-004; the planner folds US-004 into US-003, which is the divergence. */
 const SPEC_FOUR_STORIES = `# SPEC: fixture
 

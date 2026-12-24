@@ -52,6 +52,23 @@ describe("toExplicitModelSelector — a selector from outside a config file", ()
   });
 });
 
+describe("toExplicitModelSelector — a name that is a model id and the default agent's tier", () => {
+  const models = { native: { opus: "anthropic/claude-opus-5-5" }, claude: { fast: "haiku" } };
+
+  test("is the model id its own agent knows, as config load reads it", () => {
+    const selection = { agent: "claude", model: "opus" };
+    expect(toExplicitModelSelector(models, "native", selection)).toBe(selection);
+  });
+
+  test("is a tier when the agent itself declares it", () => {
+    const own = { ...models, claude: { opus: "sonnet" } };
+    expect(toExplicitModelSelector(own, "native", { agent: "claude", model: "opus" })).toEqual({
+      agent: "claude",
+      tier: "opus",
+    });
+  });
+});
+
 describe("MODEL_SELECTOR_SITES", () => {
   /** Paths sort as text, so the two lists compare in one order. */
   const byPath = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);

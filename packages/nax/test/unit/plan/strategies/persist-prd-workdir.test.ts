@@ -32,11 +32,6 @@ function makePrd(): PRD {
 }
 
 /**
- * A real ModelsConfig. Do NOT reach for the bottom-type cast here: that shape is
- * banned repo-wide by biome-plugins/no-as-never.grit, registered at biome.json's
- * ROOT `plugins` key so it covers test/ too. There are zero occurrences in the repo.
- */
-/**
  * A spec that declares the story's package-relative context file verbatim —
  * the shape `warnOnDroppedContextFiles` compares against the story.
  */

@@ -9,7 +9,7 @@
  * from a config file (a CLI flag, a chat session model), where a name may still be
  * either.
  *
- * `classifyModelSelector` is called inside this module and nowhere else in `src/`.
+ * `classifyModelSelector` decides which one a name is, here and at config load.
  */
 import { DEFAULT_AGENT_NAME } from "./agent-defaults";
 import { effortlessSiteName, MODEL_SELECTOR_SITES, type SiteHit, valuesAtSite } from "./model-selector-sites";

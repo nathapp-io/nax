@@ -9,12 +9,11 @@
  * Every refusal carries the config path (`plan.model`, `advisor.model`, …), so the
  * operator knows which selector to fix.
  */
-import { parseModelSpec } from "@nathapp/nax-agent";
 import type { z } from "zod";
 import { DEFAULT_AGENT_NAME } from "./agent-defaults";
 import { effortlessSiteName, MODEL_SELECTOR_SITES, valuesAtSite } from "./model-selector-sites";
 import type { ModelsConfig } from "./schema-types";
-import { isUnrecognizedLiteralModel, resolveTierMembership } from "./schema-types";
+import { classifyModelSelector, resolveTierMembership } from "./schema-types";
 
 /** The string at `key` of a selector object, or undefined when it holds none. */
 function stringAt(value: unknown, key: string): string | undefined {
@@ -69,20 +68,23 @@ function undeclaredTier(agent: string, tier: string, { models, defaultAgent }: D
 function tierNamingModel(
   agent: string,
   model: string,
-  effortless: boolean,
+  effortlessSite: string | undefined,
   { models, defaultAgent }: DeclaredModels,
 ): string | undefined {
-  const { model: name, effort } = parseModelSpec(model);
-  const membership = resolveTierMembership(models, agent, name, defaultAgent);
-  if (!membership.isTier) return undefined;
-  const withEffort = effort === undefined || effortless ? "" : `, "effort": ${JSON.stringify(effort)}`;
-  const spelling = `{ "agent": ${JSON.stringify(agent)}, "tier": ${JSON.stringify(name)}${withEffort} }`;
+  const named = classifyModelSelector(models, agent, model, defaultAgent);
+  if (named.kind === "model") return undefined;
+  const { tier, effort } = named;
+  const lost = effort !== undefined && effortlessSite !== undefined;
+  const withEffort = effort === undefined || lost ? "" : `, "effort": ${JSON.stringify(effort)}`;
+  const spelling = `{ "agent": ${JSON.stringify(agent)}, "tier": ${JSON.stringify(tier)}${withEffort} }`;
   const head = `"model" always names a model id, but "${model}" names a tier`;
-  if (!membership.viaDefaultAgentFallback) {
-    return `${head} of agent "${agent}" — write ${spelling}, or run \`nax config migrate\``;
+  const note = lost ? ` (${effortlessSite} carries no effort, so [${effort}] is lost)` : "";
+  if (named.viaDefaultAgentFallback) {
+    return `${head} that only the default agent "${defaultAgent}" declares — declare models.${agent}.${tier} and write ${spelling}${note}, or name a model id`;
   }
-  if (!isUnrecognizedLiteralModel(model, agent)) return undefined;
-  return `${head} that only the default agent "${defaultAgent}" declares — declare models.${agent}.${name} and write ${spelling}, or name a model id`;
+  // The migration leaves a selector whose effort it would lose to the operator.
+  const migrate = lost ? "" : ", or run `nax config migrate`";
+  return `${head} of agent "${agent}" — write ${spelling}${note}${migrate}`;
 }
 
 /** Refuse every selector object naming a tier it cannot name. Adds one issue per site, at its config path. */
@@ -98,7 +100,7 @@ export function validateConfiguredModelTierDeclarations(config: unknown, ctx: z.
         tier !== undefined
           ? undeclaredTier(agent, tier, declared)
           : model !== undefined
-            ? tierNamingModel(agent, model, effortlessSiteName(segments) !== undefined, declared)
+            ? tierNamingModel(agent, model, effortlessSiteName(segments), declared)
             : undefined;
       if (message !== undefined) ctx.addIssue({ code: "custom", path: [...path], message });
     }

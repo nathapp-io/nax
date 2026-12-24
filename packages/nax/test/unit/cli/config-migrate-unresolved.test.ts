@@ -64,6 +64,27 @@ describe("nax config migrate — old selectors it can only report", () => {
     expect((await loadConfig(root)).plan.model).toEqual({ agent: "native", tier: "powerful", effort: "high" });
   });
 
+  test("reports a tier that only a profile declares, naming the profile (#3228)", async () => {
+    writeTextFile(projectConfigPath(), planConfig({ agent: "native", model: "cheap" }));
+    const models = { native: { cheap: "anthropic/claude-sonnet-5" } };
+    writeTextFile(join(root, ".nax", "profiles", "cheap.json"), JSON.stringify({ models }));
+    await expect(loadConfig(root, { profile: "cheap" })).rejects.toThrow("names a tier");
+
+    const result = await migrate();
+
+    expect(result.out).toContain("skip     plan.model  { agent: native, model: cheap }");
+    expect(result.out).toContain('tier "cheap" is declared only by the profile .nax/profiles/cheap.json');
+  });
+
+  test("a model id is not reported because a profile gives another agent a tier of that name", async () => {
+    writeTextFile(projectConfigPath(), planConfig({ agent: "claude", model: "opus" }));
+    const models = { native: { opus: "anthropic/claude-opus-5-5" } };
+    writeTextFile(join(root, ".nax", "profiles", "work.json"), JSON.stringify({ models }));
+
+    expect((await migrate()).out).not.toContain("plan.model");
+    await expect(loadConfig(root, { profile: "work" })).resolves.toBeDefined();
+  });
+
   test("a model id without an agent is not reported", async () => {
     writeTextFile(projectConfigPath(), planConfig({ model: "openai/gpt-5" }));
 

@@ -45,7 +45,7 @@ const LlmRoutingConfigSchema = z.object({
   retryDelayMs: z.number().int().min(0, { message: "llm.retryDelayMs must be >= 0" }).optional(),
 });
 
-/** The two shapes a routing profile target takes: a tier of an agent, or a model (id or legacy tier). */
+/** The two shapes a routing profile target takes: a tier of an agent, or a model id. */
 export type AgentRoutingTarget = { agent: string; tier: string } | { agent: string; model: string };
 
 /**

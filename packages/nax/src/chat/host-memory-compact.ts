@@ -50,7 +50,17 @@
  */
 import type { ProviderTool, ToolProvider, ToolResult } from "@nathapp/nax-agent";
 import { errorMessage } from "@nathapp/nax-agent/internal";
-import { type ConfiguredModel, configuredModelName, getProjectKey, memoryConfigOf, type NaxConfig } from "@/config";
+import { resolveDefaultAgent } from "@/agents";
+import {
+  type ConfiguredModel,
+  configuredModelName,
+  DEFAULT_CONFIG,
+  getProjectKey,
+  memoryConfigOf,
+  type NaxConfig,
+  resolveConfiguredModel,
+  toExplicitModelSelector,
+} from "@/config";
 import type { Logger } from "@/logger";
 import { compactProjectMemory, type MemoryCompactOutcome, type MemoryHost, memoryIndexFill } from "@/memory";
 import {
@@ -225,6 +235,13 @@ function notAppliedLine(outcome: Exclude<MemoryCompactOutcome, { kind: "applied"
   }
   if (outcome.kind === "unparseable") return unparseableLine(outcome.reply);
   return `[memory] compaction did not apply: ${outcome.kind}`;
+}
+
+/** Throw what dispatch would for a tier nobody declares, so the person is not asked to approve it first. */
+function assertDispatchable(config: NaxConfig, model: ConfiguredModel): void {
+  const models = config.models ?? DEFAULT_CONFIG.models;
+  const defaultAgent = resolveDefaultAgent(config);
+  resolveConfiguredModel(models, defaultAgent, toExplicitModelSelector(models, defaultAgent, model), defaultAgent);
 }
 
 /** A configured model as the card and the archive name it: a tier as written, an object as `<agent>/<model>`. */
@@ -473,6 +490,7 @@ export function createHostMemoryCompact(input: HostMemoryCompactInput): HostMemo
     if (!canCompact(input.memory)) return { kind: "unsupported", line: UNSUPPORTED_LINE };
     try {
       const model = compactModelOf(request.model ?? input.currentModel());
+      assertDispatchable(input.config, model);
       if (request.approval === "card") {
         const answer = await ask(model, request.signal);
         if (answer !== undefined) return answer;

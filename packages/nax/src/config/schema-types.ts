@@ -270,11 +270,12 @@ export type ModelSelectorClass =
 
 /**
  * Classify the `model` of a `{ agent, model }` selector: the one place that
- * answers "tier or model?" (nax#2571). Every site that reads the object form
- * calls it, so they cannot drift apart.
+ * answers "tier or model?" (nax#2571). Config load, `nax config migrate` and the
+ * `--model` flags all ask it, so they cannot drift apart.
  *
  * A trailing `[effort]` suffix is split off first. The base is a tier when it
- * names one for `agent` (fallback-inclusive, `resolveTierMembership`);
+ * names one for `agent` (fallback-inclusive, `resolveTierMembership`), except that a
+ * model id the agent knows is never the default agent's tier of that name;
  * otherwise the whole string, suffix included, is a model id. No name is
  * aliased to a tier: `opus` is a model, never `powerful`.
  */
@@ -287,6 +288,8 @@ export function classifyModelSelector(
   const { model: base, effort } = parseModelSpec(model);
   const membership = resolveTierMembership(models, agent, base, defaultAgent);
   if (!membership.isTier) return { kind: "model", model };
+  // The default agent's tier says nothing about this agent, so a model id it knows is that model.
+  if (membership.viaDefaultAgentFallback && !isUnrecognizedLiteralModel(model, agent)) return { kind: "model", model };
   return {
     kind: "tier",
     tier: base,

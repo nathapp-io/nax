@@ -154,6 +154,12 @@ describe("checkBotModelOverride", () => {
     );
   });
 
+  test("a refused agent:tier override lists that agent's tiers, not the default agent's (#3228)", () => {
+    const config = { ...nativeTiers(tiers), models: { native: tiers, pi: { cheap: "pi/cheap-1" } } };
+    const reason = checkBotModelOverride(config, { agent: "pi", model: "fast" });
+    expect(reason).toEndWith("configured tiers: cheap");
+  });
+
   test("US-003 AC-5: an unresolvable tier is refused with the resolver's own reason", () => {
     expect(checkBotModelOverride(nativeTiers(tiers), "nope")).toStartWith(
       'invalid --model "nope": No model entry found',
