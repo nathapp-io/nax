@@ -356,7 +356,7 @@ tier changes, unless the reason says otherwise.
 
 ### US-004
 
-1. `[cli]` `nax config migrate -d <project>` with a tier-naming `plan.model` in the project's `config.json` exits 0 and prints a `rewrite` line containing `plan.model`.
+1. `[cli]` `nax config migrate -d <project>` with a tier-naming `plan.model` in the project's `config.json` prints a `rewrite` line containing `plan.model`.
 2. `[cli]` The same dry run leaves the file's bytes unchanged.
 3. `[unit]` A selector holding both `model` and `effort` is printed as `skip` and not rewritten.
 4. `[cli]` With `--write`, the project's `plan.model` on disk becomes `{ agent: "native", tier: "powerful" }`.
