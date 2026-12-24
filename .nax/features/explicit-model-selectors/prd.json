@@ -3,7 +3,7 @@
   "feature": "explicit-model-selectors",
   "branchName": "feat/explicit-model-selectors",
   "createdAt": "2026-12-24T04:35:42.057Z",
-  "updatedAt": "2026-12-24T05:47:55.480Z",
+  "updatedAt": "2026-12-24T06:18:03.012Z",
   "userStories": [
     {
       "id": "US-001",
@@ -401,14 +401,20 @@
       "dependencies": [
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 24 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 24 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "balanced",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "packages/nax/src/config/model-selector-convert.ts",
@@ -467,7 +473,8 @@
         },
         "costUsd": 0.000035532,
         "decidedAt": "2026-12-24T04:43:30.361Z"
-      }
+      },
+      "storyGitRef": "3d5a5111bf205b993b4c611d1c320da207fdcc58"
     },
     {
       "id": "US-005",
