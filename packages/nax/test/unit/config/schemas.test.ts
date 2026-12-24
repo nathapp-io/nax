@@ -438,7 +438,7 @@ describe("NaxConfigSchema — superRefine: tierOrder agent cross-section validat
         agents: {
           enabled: true,
           strategy: "off",
-          profiles: [{ id: "oc-bal", target: { agent: "opencode", model: "balanced" }, strengths: ["impl"] }],
+          profiles: [{ id: "oc-bal", target: { agent: "opencode", tier: "balanced" }, strengths: ["impl"] }],
         },
       },
       // DEFAULT_CONFIG tierOrder is tier-only: fast/balanced/powerful with no agent fields
@@ -478,7 +478,7 @@ describe("NaxConfigSchema — superRefine: tierOrder agent cross-section validat
         agents: {
           enabled: true,
           strategy: "off",
-          profiles: [{ id: "oc-fast", target: { agent: "opencode", model: "fast" }, strengths: ["impl"] }],
+          profiles: [{ id: "oc-fast", target: { agent: "opencode", tier: "fast" }, strengths: ["impl"] }],
         },
       },
       autoMode: {

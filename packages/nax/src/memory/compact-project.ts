@@ -44,7 +44,15 @@ import {
   type MemoryCompactionResult,
   validateMemoryCompactionPlan,
 } from "@nathapp/nax-agent/internal";
-import { type ConfiguredModel, type MemoryConfig, memoryConfigOf, type NaxConfig } from "@/config";
+import { resolveDefaultAgent } from "@/agents";
+import {
+  type ConfiguredModel,
+  DEFAULT_CONFIG,
+  type MemoryConfig,
+  memoryConfigOf,
+  type NaxConfig,
+  toExplicitModelSelector,
+} from "@/config";
 import {
   type CallContext,
   callOp,
@@ -166,9 +174,15 @@ function modelString(model: ConfiguredModel): string {
  * The model this one compaction runs with: the surface's override when it named one, and
  * `memory.compact.model` otherwise. One expression, so the dispatch and the archive it
  * records cannot name different models.
+ *
+ * The override does not come from a config file, so its `{ agent, model }` is read here
+ * (`toExplicitModelSelector`): a `model` naming a tier is that tier (US-003), as it is in
+ * every other selector a surface names. `memory.compact.model` was converted at load.
  */
 function compactionModelOf(input: CompactProjectMemoryInput, memory: MemoryConfig): ConfiguredModel {
-  return input.model ?? memory.compact.model;
+  if (input.model === undefined) return memory.compact.model;
+  const { config } = input;
+  return toExplicitModelSelector(config.models ?? DEFAULT_CONFIG.models, resolveDefaultAgent(config), input.model);
 }
 
 /**

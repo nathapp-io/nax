@@ -409,6 +409,18 @@ describe("compactProjectMemory — the model override (US-002)", () => {
       { expectedCandidates: COMPACT_CANDIDATES, plan: COMPACT_PLAN, model: "powerful", fillBefore: 0.5 },
     ]);
   });
+
+  // US-003 AC-21
+  test("AC-21 (US-003): an override naming a tier is handed the op as the explicit tier selector", async () => {
+    const h = makeCompactProjectHarness({
+      config: configuredModelConfig(),
+      model: { agent: "claude", model: "powerful" },
+    });
+
+    await compactProjectMemory(h.input);
+
+    expect(dispatchedModel(h)).toEqual({ agent: "claude", tier: "powerful" });
+  });
 });
 
 describe("compactProjectMemory — explicit tier selector (US-001)", () => {

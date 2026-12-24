@@ -69,8 +69,8 @@ function crossTransportLadderConfig() {
       fallback: {
         enabled: true,
         map: {
-          native: [{ agent: "claude", model: "balanced" }],
-          claude: [{ agent: "native", model: "balanced" }],
+          native: [{ agent: "claude", tier: "balanced" }],
+          claude: [{ agent: "native", tier: "balanced" }],
         },
         maxHopsPerStory: 3,
       },

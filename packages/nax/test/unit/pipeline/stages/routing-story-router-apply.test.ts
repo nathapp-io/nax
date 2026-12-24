@@ -41,9 +41,9 @@ function fixture(precedence: "router" | "plan" = "router", setup: "planned" | "u
           enabled: true,
           default: "native-luna",
           profiles: [
-            { id: "native-deepseek", strengths: [], target: { agent: "native", model: "balanced" } },
-            { id: "native-luna", strengths: [], target: { agent: "native", model: "fast" } },
-            { id: "claude-haiku", strengths: [], target: { agent: "claude", model: "fast" } },
+            { id: "native-deepseek", strengths: [], target: { agent: "native", tier: "balanced" } },
+            { id: "native-luna", strengths: [], target: { agent: "native", tier: "fast" } },
+            { id: "claude-haiku", strengths: [], target: { agent: "claude", tier: "fast" } },
             { id: "literal-pin", strengths: [], target: { agent: "native", model: "vendor/literal-model" } },
           ],
         },

@@ -112,17 +112,20 @@ describe("review follow-ups: spelling parity and agent-wide cooldown scope", () 
     return new AgentManager(config, undefined, { models: config.models });
   }
 
-  // `{ agent, model }` naming a tier and `{ agent, tier }` naming the same tier are
-  // the same target written two ways — ConfiguredModel parity is the whole point of
-  // the `.model` spelling. They diverged because availableCandidates filtered on
-  // `candidate.tier`, which a `.model` target does not carry until
-  // resolveFallbackDispatchTarget folds it in — and that ran AFTER the filter.
-  test("a `.model` target naming a tier is selected exactly like the `.tier` spelling", () => {
-    const asTier = manager({ native: [{ agent: "native", tier: "powerful" }] }).nextCandidate("native", 0, "native");
+  // After US-003 there is no guessing left at selection time: `{ agent, model }` is a
+  // model pin, whether or not the agent declares a tier of that name. A config's
+  // tier-naming selector was rewritten to `{ agent, tier }` at load, so what reaches
+  // the ladder under `model` is an id and is selected as one.
+  test("a `.model` target is selected as a pin, even when it names a configured tier", () => {
     const asModel = manager({ native: [{ agent: "native", model: "powerful" }] }).nextCandidate("native", 0, "native");
 
-    expect(asModel).toEqual({ agent: "native", tier: "powerful" });
-    expect(asModel).toEqual(asTier);
+    expect(asModel).toEqual({ agent: "native", model: "powerful" });
+  });
+
+  test("a `.tier` target is still selected as that tier", () => {
+    const asTier = manager({ native: [{ agent: "native", tier: "powerful" }] }).nextCandidate("native", 0, "native");
+
+    expect(asTier).toEqual({ agent: "native", tier: "powerful" });
   });
 
   // fail-auth is a CREDENTIALS failure: it belongs to the agent, not to one model,

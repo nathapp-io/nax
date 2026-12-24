@@ -121,35 +121,44 @@ describe("AgentManager PID lifecycle — configureRuntime", () => {
     expect(capturedOptions?.onPidExited).toBeUndefined();
   });
 
-  test("backfills models so an injected AgentManager resolves a { agent, model } tier-naming rung", () => {
+  test("backfills models so an injected AgentManager keys cooldowns on the resolved model", () => {
     // runtime/index.ts builds `agentManagerOpts` including `models: config.models` and,
     // when an AgentManager is injected via opts.agentManager, spreads that whole object
     // into configureRuntime(...). Before models is accepted there, it was silently
-    // dropped: an injected manager's `_models` stayed undefined forever, so a fallback
-    // rung shaped like `{ agent: "native", model: "powerful" }` never folded to
-    // `{ agent: "native", tier: "powerful" }` — it dispatched the literal string
-    // "powerful" as a model id, with no error and no log.
+    // dropped: an injected manager's `_models` stayed undefined forever, so two tiers
+    // pointing at one model id never shared a cooldown — the second stayed "healthy"
+    // and dispatched to the same dead provider.
+    const shared = "minimax/MiniMax-M2.7";
+    const failure: AdapterFailure = {
+      category: "availability",
+      outcome: "fail-rate-limit",
+      retriable: true,
+      message: "rate limited",
+    };
     const config = NaxConfigSchema.parse({
       agent: {
         protocol: "hybrid",
         default: "native",
-        fallback: { enabled: true, map: { native: [{ agent: "native", model: "powerful" }] } },
+        fallback: { enabled: true, map: { native: [{ agent: "native", tier: "fast" }] } },
       },
+      models: { native: { fast: shared, powerful: shared } },
     });
     // Constructed with no `models` — mirrors the injected-`opts.agentManager` path,
     // which never passes `models` to the constructor.
     const manager = new AgentManager(config);
 
-    // With no models available yet, "powerful" cannot be recognised as a tier name,
-    // so it stays a literal pin.
-    expect(manager.nextCandidate("native", 0, "native")).toEqual({ agent: "native", model: "powerful" });
+    // With no models yet, the cooldown can only key on the tier name, so the twin
+    // tier's cooldown is its own and that tier still reads as available.
+    manager.markUnavailable("native", failure, "fast");
+    expect(manager.isUnavailable("native", "powerful")).toBe(false);
 
-    manager.configureRuntime({ models: { native: { powerful: "opencode-go/deepseek-v4-flash" } } });
+    manager.configureRuntime({ models: { native: { fast: shared, powerful: shared } } });
+    manager.markUnavailable("native", failure, "fast");
 
-    // Once backfilled, "powerful" is recognised as a real tier key and folds to
-    // `{ agent, tier }` — proving `_models` actually reached fallback identity
-    // resolution, not just that `configureRuntime` accepted the option inertly.
-    expect(manager.nextCandidate("native", 0, "native")).toEqual({ agent: "native", tier: "powerful" });
+    // Once backfilled, both tiers resolve to the one model id and share the cooldown —
+    // proving `_models` actually reached fallback identity resolution, not just that
+    // `configureRuntime` accepted the option inertly.
+    expect(manager.isUnavailable("native", "powerful")).toBe(true);
   });
 });
 

@@ -203,11 +203,20 @@ describe("resolveConfiguredModel", () => {
   });
 
   test("resolves object selectors with tier labels through the object agent", () => {
-    const result = resolveConfiguredModel(models, "claude", { agent: "codex", model: "fast" }, "claude");
+    const result = resolveConfiguredModel(models, "claude", { agent: "codex", tier: "fast" }, "claude");
 
     expect(result.agent).toBe("codex");
     expect(result.modelTier).toBe("fast");
     expect(result.modelDef).toEqual({ provider: "openai", model: "gpt-5.4-mini" });
+  });
+
+  test("AC-13: a { agent, model } selector is a model pin, even when the agent declares that tier", () => {
+    const tiered: ModelsConfig = { native: { powerful: "anthropic/claude-opus-5-5" } };
+
+    const result = resolveConfiguredModel(tiered, "native", { agent: "native", model: "powerful" }, "native");
+
+    expect(result.modelTier).toBeUndefined();
+    expect(result.modelDef.model).toBe("powerful");
   });
 
   test("a shorthand name is a model the agent dispatches, not a tier (nax#2571)", () => {
@@ -252,7 +261,7 @@ describe("resolveTierMembership (spec §3)", () => {
   });
 
   test("custom tier resolves through the object form with modelTier set", () => {
-    const r = resolveConfiguredModel(models, "claude", { agent: "native", model: "turbo" }, "claude");
+    const r = resolveConfiguredModel(models, "claude", { agent: "native", tier: "turbo" }, "claude");
     expect(r).toEqual({
       agent: "native",
       modelDef: { provider: "opencode-go", model: "deepseek-v4-turbo" },
@@ -261,13 +270,13 @@ describe("resolveTierMembership (spec §3)", () => {
   });
 
   test("object and string spellings agree on a custom tier", () => {
-    const obj = resolveConfiguredModel(models, "native", { agent: "native", model: "cheap" }, "claude");
+    const obj = resolveConfiguredModel(models, "native", { agent: "native", tier: "cheap" }, "claude");
     const str = resolveConfiguredModel(models, "native", "cheap", "claude");
     expect(obj).toEqual(str);
   });
 
   test("fallback-tier membership keeps the target agent", () => {
-    const r = resolveConfiguredModel(models, "claude", { agent: "native", model: "balanced" }, "claude");
+    const r = resolveConfiguredModel(models, "claude", { agent: "native", tier: "balanced" }, "claude");
     expect(r.agent).toBe("native");
     expect(r.modelTier).toBe("balanced");
     expect(r.modelDef.model).toBe("claude-sonnet-5");
@@ -279,8 +288,8 @@ describe("resolveTierMembership (spec §3)", () => {
     initLogger({ level: "warn" });
     const removeSink = addSink((entry) => messages.push(entry.message));
     try {
-      resolveConfiguredModel(models, "claude", { agent: "native", model: "balanced" }, "claude");
-      expect(messages).toContain("Configured tier resolves via the default agent across a protocol boundary");
+      resolveConfiguredModel(models, "claude", { agent: "native", tier: "balanced" }, "claude");
+      expect(messages).toContain("Configured tier resolves via the default agent");
     } finally {
       removeSink();
       resetLogger();
@@ -295,9 +304,9 @@ describe("resolveTierMembership (spec §3)", () => {
       if (entry.message.startsWith("Configured tier resolves")) levels.push(entry.level);
     });
     try {
-      resolveConfiguredModel(models, "claude", { agent: "native", model: "balanced" }, "claude");
-      resolveConfiguredModel(models, "claude", { agent: "native", model: "balanced" }, "claude");
-      resolveConfiguredModel(models, "claude", { agent: "native", model: "fast" }, "claude");
+      resolveConfiguredModel(models, "claude", { agent: "native", tier: "balanced" }, "claude");
+      resolveConfiguredModel(models, "claude", { agent: "native", tier: "balanced" }, "claude");
+      resolveConfiguredModel(models, "claude", { agent: "native", tier: "fast" }, "claude");
       expect(levels).toEqual(["warn", "debug", "warn"]);
     } finally {
       removeSink();
@@ -370,7 +379,12 @@ describe("resolveConfiguredModel — effort suffix (US-001)", () => {
     const suffixed: ModelsConfig = {
       claude: { fast: "claude-haiku-5", balanced: "claude-sonnet-5[high]", powerful: "claude-opus-5" },
     };
-    const r = resolveConfiguredModel(suffixed, "claude", { agent: "claude", model: "balanced[low]" }, "claude");
+    const r = resolveConfiguredModel(
+      suffixed,
+      "claude",
+      { agent: "claude", tier: "balanced", effort: "low" },
+      "claude",
+    );
     expect(r.modelDef.model).toBe("claude-sonnet-5[low]");
   });
 
@@ -378,7 +392,7 @@ describe("resolveConfiguredModel — effort suffix (US-001)", () => {
     const suffixed: ModelsConfig = {
       claude: { fast: "claude-haiku-5", balanced: "claude-sonnet-5[high]", powerful: "claude-opus-5" },
     };
-    const r = resolveConfiguredModel(suffixed, "claude", { agent: "claude", model: "balanced" }, "claude");
+    const r = resolveConfiguredModel(suffixed, "claude", { agent: "claude", tier: "balanced" }, "claude");
     expect(r.modelDef.model).toBe("claude-sonnet-5[high]");
   });
 
@@ -387,7 +401,7 @@ describe("resolveConfiguredModel — effort suffix (US-001)", () => {
     const r = resolveConfiguredModel(
       { claude: { fast: "claude-haiku-5", balanced: entry, powerful: "claude-opus-5" } },
       "claude",
-      { agent: "claude", model: "balanced[medium]" },
+      { agent: "claude", tier: "balanced", effort: "medium" },
       "claude",
     );
     expect(r.modelDef.provider).toBe("anthropic");
@@ -399,7 +413,7 @@ describe("resolveConfiguredModel — effort suffix (US-001)", () => {
   });
 
   test("AC-8: a builtin tier name with a suffix resolves as that tier", () => {
-    const r = resolveConfiguredModel(models, "claude", { agent: "claude", model: "balanced[high]" }, "claude");
+    const r = resolveConfiguredModel(models, "claude", { agent: "claude", tier: "balanced", effort: "high" }, "claude");
     expect(r.modelTier).toBe("balanced");
     expect(r.modelDef.model).toBe("claude-sonnet-5[high]");
   });
@@ -480,14 +494,14 @@ describe("nax#2571: a shorthand name in { agent, model } is a model, never a tie
   }
 
   test("a tier name still resolves as a tier, with the suffix carried over", () => {
-    const r = resolveConfiguredModel(models, "claude", { agent: "native", model: "powerful[high]" }, "claude");
+    const r = resolveConfiguredModel(models, "claude", { agent: "native", tier: "powerful", effort: "high" }, "claude");
     expect(r.modelTier).toBe("powerful");
     expect(r.modelDef.model).toBe("openai-codex/gpt-6.1-sol[high]");
   });
 
   test("a tier the user named after a shorthand is a tier (tier-first precedence)", () => {
     const custom: ModelsConfig = { claude: { opus: "claude-opus-5-5" } };
-    const r = resolveConfiguredModel(custom, "claude", { agent: "claude", model: "opus[low]" }, "claude");
+    const r = resolveConfiguredModel(custom, "claude", { agent: "claude", tier: "opus", effort: "low" }, "claude");
     expect(r.modelTier).toBe("opus");
     expect(r.modelDef.model).toBe("claude-opus-5-5[low]");
   });
@@ -601,5 +615,23 @@ describe("resolveConfiguredModel — explicit tier selector", () => {
       "claude",
     );
     expect(r.modelDef.model).toBe("x/y[low]");
+  });
+
+  test("AC-16: a tier borrowed from the default agent warns for agents inside one transport too", () => {
+    const borrowed: ModelsConfig = { opencode: { cheap: "oc-cheap" } };
+    const entries: { message: string; data?: Record<string, unknown> }[] = [];
+    resetLogger();
+    initLogger({ level: "warn" });
+    const removeSink = addSink((entry) => entries.push(entry));
+    try {
+      resolveConfiguredModel(borrowed, "opencode", { agent: "pi", tier: "cheap" }, "opencode");
+    } finally {
+      removeSink();
+      resetLogger();
+    }
+
+    const warnings = entries.filter((entry) => entry.message.startsWith("Configured tier resolves"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.data).toMatchObject({ agent: "pi", tier: "cheap", defaultAgent: "opencode" });
   });
 });

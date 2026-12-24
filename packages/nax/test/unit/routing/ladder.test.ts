@@ -48,11 +48,11 @@ const crossAgent = cfg({
     { tier: "powerful", agent: "claude", attempts: 1 },
   ],
   profiles: [
-    profile("p1", "claude", "fast", ["a"]),
-    profile("p2", "codex", "fast", ["convention-touch"]),
-    profile("p3", "claude", "balanced", ["b"]),
-    profile("p4", "codex", "balanced", ["c"]),
-    profile("p5", "claude", "powerful", ["d"]),
+    tierProfile("p1", "claude", "fast", ["a"]),
+    tierProfile("p2", "codex", "fast", ["convention-touch"]),
+    tierProfile("p3", "claude", "balanced", ["b"]),
+    tierProfile("p4", "codex", "balanced", ["c"]),
+    tierProfile("p5", "claude", "powerful", ["d"]),
   ],
 });
 
@@ -96,7 +96,7 @@ describe("buildLadder", () => {
           { tier: "fast", agent: "claude", attempts: 1 },
           { tier: "powerful", agent: "claude", attempts: 1 },
         ],
-        profiles: [profile("ghost", "codex", "fast")],
+        profiles: [tierProfile("ghost", "codex", "fast")],
       }),
       (m) => warnings.push(m),
     );
@@ -121,7 +121,7 @@ describe("buildLadder", () => {
 
   test("rung without agent matches a profile on the default agent", () => {
     const ladder = buildLadder(
-      cfg({ tierOrder: [{ tier: "fast", attempts: 1 }], profiles: [profile("d", "claude", "fast", ["t"])] }),
+      cfg({ tierOrder: [{ tier: "fast", attempts: 1 }], profiles: [tierProfile("d", "claude", "fast", ["t"])] }),
     );
     expect(ladder[0]?.profileId).toBe("d");
     expect(ladder[0]?.agent).toBeUndefined();

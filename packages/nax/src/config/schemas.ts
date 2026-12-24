@@ -13,8 +13,6 @@ import {
 import { z } from "zod";
 import { DEFAULT_AGENT_NAME, DEFAULT_AGENT_PROTOCOL, DEFAULT_MODEL_MAPS } from "./agent-defaults";
 import { RESERVED_PROJECT_NAMES } from "./paths";
-import type { ModelsConfig } from "./schema-types";
-import { classifyModelSelector } from "./schema-types";
 import {
   DEFAULT_AGENT_ACP_SHELL_SANDBOX_CONFIG,
   DEFAULT_AGENT_GEMINI_ACP_CONFIG,
@@ -81,15 +79,9 @@ export {
   SemanticReviewConfigSchema,
 } from "./schemas-review";
 
-/** The tier a profile target names, or undefined for a model pin — classified exactly as dispatch does (nax#2571). */
-function profileTargetTier(
-  models: ModelsConfig,
-  target: AgentRoutingProfile["target"],
-  defaultAgent: string,
-): string | undefined {
-  if ("tier" in target) return target.tier;
-  const selected = classifyModelSelector(models, target.agent, target.model, defaultAgent);
-  return selected.kind === "tier" ? selected.tier : undefined;
+/** The tier a profile target names, or undefined for a model pin (US-003: `model` is always a model id). */
+function profileTargetTier(target: AgentRoutingProfile["target"]): string | undefined {
+  return "tier" in target ? target.tier : undefined;
 }
 
 export const NaxConfigSchema = z
@@ -525,11 +517,7 @@ export const NaxConfigSchema = z
       const pAgent = profile.target.agent;
       // Plan C (spec §4): a target that names a tier must bind to a rung; a target that names a
       // literal model is a pin — exempt from binding, and exempt from tier escalation.
-      const targetTier = profileTargetTier(
-        data.models ?? {},
-        profile.target,
-        data.agent?.default ?? DEFAULT_AGENT_NAME,
-      );
+      const targetTier = profileTargetTier(profile.target);
       const namesTier = targetTier !== undefined;
       const hasMatchingRung = tierOrder.some((r) => r.tier === targetTier && r.agent === pAgent);
       if (namesTier && !hasMatchingRung) {

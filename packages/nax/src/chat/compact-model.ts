@@ -11,7 +11,8 @@
  *
  * 1. `acp:<agent>[/<model>]` — an ACP brain, dispatched on the agent it names. ACP's own parser
  *    owns the grammar, so a malformed string throws its error rather than a second one written
- *    here. A brain with no model named compacts on that agent's `balanced` tier.
+ *    here. A brain with no model named compacts on that agent's `balanced` tier, which is
+ *    spelled as the explicit tier selector `{ agent, tier: "balanced" }` (US-003).
  * 2. A native `<provider>/<model>` — an agent-pinned `native` selection.
  * 3. Anything else is a tier name, exactly as a tier in the config is, and resolves against the
  *    default agent.
@@ -44,7 +45,13 @@ export function compactModelOf(model: string): ConfiguredModel {
   const trimmed = model.trim();
   if (trimmed === "") throw blankModel();
   const acp = parseChatAcpModel(trimmed);
-  if (acp !== undefined) return { agent: acp.agent, model: acp.model ?? ACP_DEFAULT_TIER };
+  if (acp !== undefined) {
+    // A brain with no model named compacts on its balanced tier: the explicit tier
+    // selector, so the selector never has to be read as a tier name (US-003).
+    return acp.model === undefined
+      ? { agent: acp.agent, tier: ACP_DEFAULT_TIER }
+      : { agent: acp.agent, model: acp.model };
+  }
   const { model: bare } = parseModelSpec(trimmed);
   return bare.includes("/") ? { agent: "native", model: bare } : bare;
 }

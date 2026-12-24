@@ -7,6 +7,7 @@ import {
   MODEL_ALIAS_PREFIX,
   type NaxConfig,
   resolveConfiguredModel,
+  toExplicitModelSelector,
 } from "../config";
 import { NaxError } from "../errors";
 
@@ -19,13 +20,24 @@ function expandOverride(config: NaxConfig, override: ConfiguredModel | undefined
   return { ...override, model: expandModelAliasRef(override.model, config.agent?.modelAliases ?? {}, OVERRIDE_PATH) };
 }
 
+/**
+ * The override as the explicit selector it names (US-003): `--model native:powerful`
+ * arrives as `{ agent, model }`, and a `model` that names a configured tier is that
+ * tier. Expanded first, so an `@alias` is read as the id it stands for.
+ */
+function explicitOverride(config: NaxConfig, override: ConfiguredModel | undefined): ConfiguredModel | undefined {
+  const expanded = expandOverride(config, override);
+  if (expanded === undefined) return undefined;
+  return toExplicitModelSelector(config.models ?? DEFAULT_CONFIG.models, resolveDefaultAgent(config), expanded);
+}
+
 /** Review/fix leave an unset model to the op; rulings default independently to fast. */
 export function botModel(
   config: NaxConfig,
   role: "review" | "fix" | "rulings",
   rawOverride?: ConfiguredModel,
 ): ConfiguredModel | undefined {
-  const override = expandOverride(config, rawOverride);
+  const override = explicitOverride(config, rawOverride);
   if (role === "rulings") return override ?? config.bot?.models.rulings ?? "fast";
   const workflowRole = role === "review" ? "branchReview" : "branchFix";
   const finishRole = role === "review" ? "quality" : "fix";
@@ -95,7 +107,7 @@ export function checkBotModelOverride(config: NaxConfig, model: ConfiguredModel 
   const defaultAgent = resolveDefaultAgent(config);
   try {
     // Throws MODEL_ALIAS_INVALID for an unknown or acp: alias; the literal then takes the normal check.
-    const expanded = expandOverride(config, model) as ConfiguredModel;
+    const expanded = explicitOverride(config, model) as ConfiguredModel;
     resolveConfiguredModel(config.models ?? DEFAULT_CONFIG.models, defaultAgent, expanded, defaultAgent);
     return undefined;
   } catch (error) {

@@ -8,7 +8,7 @@
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import { acpAdapterFor } from "../agents";
 import { ACP_AGENT_NAMES } from "../agents/acp";
-import { deepMergeConfig, type NaxConfig } from "../config";
+import { convertConfigModelSelectors, deepMergeConfig, defaultConfigWarn, type NaxConfig } from "../config";
 import { loadProfile } from "../config/profile";
 import { NaxError } from "../errors";
 import { getSafeLogger } from "../logger";
@@ -160,12 +160,15 @@ export async function validateContestants(
  */
 export function buildContestantConfig(baseConfig: NaxConfig, profileData: Record<string, unknown>): NaxConfig {
   const merged = deepMergeConfig<NaxConfig>(baseConfig as unknown as Record<string, unknown>, profileData);
+  // US-003 — a raw profile overlay may spell a selector the old way and the
+  // merged result is never parsed, so the conversion runs here too.
+  const converted = convertConfigModelSelectors(merged, defaultConfigWarn);
   return {
-    ...merged,
+    ...converted,
     agent: {
-      ...merged.agent,
+      ...converted.agent,
       fallback: {
-        ...merged.agent?.fallback,
+        ...converted.agent?.fallback,
         enabled: false,
       },
     },

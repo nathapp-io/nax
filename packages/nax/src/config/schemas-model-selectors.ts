@@ -4,8 +4,8 @@
  * A `{ agent, tier }` object names a tier, so at config load that tier must be
  * declared by the selector's agent or by the default agent (`resolveTierMembership`,
  * the same fallback-inclusive lookup dispatch makes). The `{ agent, model }`
- * spelling is deliberately not checked here: until US-003 its `model` may still
- * be a tier label or a literal id, and its behaviour is unchanged.
+ * spelling is not checked here: after US-003 its `model` is always a model id,
+ * and its tier-naming forebears were rewritten by `convertConfigModelSelectors`.
  *
  * `agent.fallback.map` rungs are the one exemption, for the same reason they are
  * exempt from the `[effort]`-suffix refusal: `{ agent, tier }` rungs are
@@ -16,35 +16,23 @@
  */
 import type { z } from "zod";
 import { DEFAULT_AGENT_NAME } from "./agent-defaults";
+import { MODEL_SELECTOR_SITES } from "./model-selector-convert";
 import type { ModelsConfig } from "./schema-types";
 import { resolveTierMembership } from "./schema-types";
 
 /** A path segment matching every index of an array. */
 const ARRAY_WILDCARD = "*";
 
-/** Every config path that holds a `ConfiguredModel` selector. */
-const SELECTOR_SITE_PATHS: readonly (readonly string[])[] = [
-  ["plan", "model"],
-  ["routing", "llm", "model"],
-  ["review", "semantic", "model"],
-  ["review", "adversarial", "model"],
-  ["review", "fixReview", "model"],
-  ["finish", "reviewers", "spec"],
-  ["finish", "reviewers", "quality"],
-  ["finish", "reviewers", "narrative"],
-  ["finish", "reviewers", "fix"],
-  ["advisor", "model"],
-  ["advisor", "fallbackModels", ARRAY_WILDCARD],
-  ["bot", "models", "review"],
-  ["bot", "models", "fix"],
-  ["bot", "models", "checks"],
-  ["bot", "models", "rulings"],
-  ["workflow", "models", "storyReview"],
-  ["workflow", "models", "branchReview"],
-  ["workflow", "models", "branchFix"],
-  ["memory", "compact", "model"],
-  ["routing", "agents", "profiles", ARRAY_WILDCARD, "target"],
-];
+/** The one selector site this rule leaves alone: a fallback rung is exempt. */
+const FALLBACK_RUNG_SITE = ["agent", "fallback", "map", ARRAY_WILDCARD, ARRAY_WILDCARD].join(".");
+
+/**
+ * Every config path that holds a `ConfiguredModel` selector this rule checks.
+ * The site list itself is `MODEL_SELECTOR_SITES`, owned by the converter.
+ */
+const SELECTOR_SITE_PATHS: readonly (readonly string[])[] = MODEL_SELECTOR_SITES.filter(
+  (segments) => segments.join(".") !== FALLBACK_RUNG_SITE,
+);
 
 /** One `{ agent, tier }` selector found at its config path. */
 interface TierSelector {

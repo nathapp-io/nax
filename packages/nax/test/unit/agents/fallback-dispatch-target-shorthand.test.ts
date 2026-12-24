@@ -1,11 +1,16 @@
 /**
- * nax#2571: a fallback target `{ agent, model }` is classified exactly like
- * `resolveConfiguredModel` classifies it. A shorthand name (`opus`) is a model
- * pin, never the agent's tier; a tier name with an `[effort]` suffix is still
- * that tier, and the dropped effort is reported.
+ * A fallback target `{ agent, model }` is a model pin (US-003).
+ *
+ * A config's tier-naming `model` is rewritten to `{ agent, tier }` at load
+ * (`convertConfigModelSelectors`) and a routing profile target against a suffix
+ * the same way, so what reaches `resolveFallbackDispatchTarget` under `model` is
+ * a model id — including a Claude shorthand (`opus`), which is a model, never an
+ * agent's tier (nax#2571). A model id this agent cannot be expected to know
+ * still dispatches as written, but warns once: before nax#2571 it silently meant
+ * the agent's `powerful` tier.
  */
 import { describe, expect, test } from "bun:test";
-import { resolveFallbackDispatchTarget, sameFallbackHop } from "@/agents/fallback-model-identity";
+import { resolveFallbackDispatchTarget } from "@/agents/fallback-model-identity";
 import type { ModelsConfig } from "@/config";
 import { addSink, initLogger, resetLogger } from "@/logger";
 
@@ -35,7 +40,6 @@ function warnMessages(fn: () => void): string[] {
 }
 
 const LITERAL_WARN = "Fallback target model is neither a tier nor a recognizable model id — dispatching as a literal";
-const EFFORT_WARN = "Fallback target effort suffix is ignored: a fallback tier carries no effort";
 
 describe("resolveFallbackDispatchTarget: shorthand names (nax#2571)", () => {
   test("claude opus[medium] stays a pin, without a warning", () => {
@@ -65,36 +69,24 @@ describe("resolveFallbackDispatchTarget: shorthand names (nax#2571)", () => {
     expect(messages).toContain(LITERAL_WARN);
   });
 
-  test("a bare tier name becomes the tier spelling", () => {
+  test("AC-14: a model that names a declared tier is still a pin, and is left exactly as written", () => {
     expect(resolveFallbackDispatchTarget(models, "claude", { agent: "native", model: "powerful" })).toEqual({
+      agent: "native",
+      model: "powerful",
+    });
+  });
+
+  test("a suffixed tier name is left as a pin too — nothing splits a suffix off at dispatch", () => {
+    expect(resolveFallbackDispatchTarget(models, "claude", { agent: "native", model: "powerful[high]" })).toEqual({
+      agent: "native",
+      model: "powerful[high]",
+    });
+  });
+
+  test("a target that names no model at all is returned as it came", () => {
+    expect(resolveFallbackDispatchTarget(models, "claude", { agent: "native", tier: "powerful" })).toEqual({
       agent: "native",
       tier: "powerful",
     });
-  });
-
-  test("a suffixed tier name keeps its tier (object entry intact) and warns that the effort is dropped", () => {
-    const messages = warnMessages(() => {
-      expect(resolveFallbackDispatchTarget(models, "claude", { agent: "native", model: "powerful[high]" })).toEqual({
-        agent: "native",
-        tier: "powerful",
-      });
-    });
-    expect(messages).toContain(EFFORT_WARN);
-  });
-
-  test("the converted target is the same hop as its tier twin (exclusion parity)", () => {
-    const converted = resolveFallbackDispatchTarget(models, "claude", { agent: "native", model: "powerful[high]" });
-    expect(
-      sameFallbackHop(
-        models,
-        "claude",
-        "native",
-        converted.agent,
-        "powerful",
-        undefined,
-        converted.tier,
-        converted.model,
-      ),
-    ).toBe(true);
   });
 });

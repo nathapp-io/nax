@@ -29,7 +29,7 @@ function ladderConfig() {
       protocol: "hybrid",
       fallback: {
         enabled: true,
-        map: { native: [{ agent: "native", model: "powerful" }, "claude"] },
+        map: { native: [{ agent: "native", tier: "powerful" }, "claude"] },
         maxHopsPerStory: 2,
         onQualityFailure: false,
         rebuildContext: false,

@@ -7,6 +7,7 @@ export {
   NATIVE_AGENT_NAME,
 } from "./agent-defaults";
 export { configureNaxCredentials, readGlobalAuthConfig } from "./auth";
+export { defaultConfigWarn } from "./compat-shims";
 export { rejectGlobalOnlyKeys } from "./global-only-keys";
 export { BASH_DECLARING_STAGES, findInertBashStages } from "./inert-bash-stages";
 export {
@@ -21,6 +22,11 @@ export { createConfigLoader } from "./loader-runtime";
 export { mergePackageConfig } from "./merge";
 export { deepMergeConfig } from "./merger";
 export { expandConfigModelAliases, expandModelAliasRef, MODEL_ALIAS_PREFIX } from "./model-alias-expand";
+export {
+  convertConfigModelSelectors,
+  MODEL_SELECTOR_SITES,
+  toExplicitModelSelector,
+} from "./model-selector-convert";
 export { loadConfigForPackage } from "./package-config";
 export { packageConfigCache } from "./package-config-cache";
 export type { DeclaredStallDetection } from "./package-layer";

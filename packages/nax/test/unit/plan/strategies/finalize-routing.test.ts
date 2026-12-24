@@ -17,8 +17,8 @@ const agentRouting: AgentRoutingConfig = {
   enabled: true,
   default: "opencode-structural",
   profiles: [
-    { id: "opencode-structural", target: { agent: "opencode", model: "fast" }, strengths: ["mechanical"] },
-    { id: "claude-final", target: { agent: "claude", model: "balanced" }, strengths: ["design"] },
+    { id: "opencode-structural", target: { agent: "opencode", tier: "fast" }, strengths: ["mechanical"] },
+    { id: "claude-final", target: { agent: "claude", tier: "balanced" }, strengths: ["design"] },
   ],
 };
 
