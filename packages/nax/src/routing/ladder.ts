@@ -50,9 +50,9 @@ function seedsFromComplexity(config: NaxConfig): RungSeed[] {
   return seeds;
 }
 
-/** The tier a profile target names: `tier`, or the legacy `model` string (compared as today). */
-function profileTargetTier(target: AgentRoutingProfile["target"]): string {
-  return "tier" in target ? target.tier : target.model;
+/** The tier a profile target names, or undefined for a model pin (US-003: `model` is always a model id). */
+function profileTargetTier(target: AgentRoutingProfile["target"]): string | undefined {
+  return "tier" in target ? target.tier : undefined;
 }
 
 /** Rung index -> owning profile index, for every profile that names a ladder rung. */
@@ -65,9 +65,12 @@ function matchedProfileIndices(
   const matched = new Map<number, number>();
   for (const [index, p] of profiles.entries()) {
     const tier = profileTargetTier(p.target);
-    const rungIndex = seeds.findIndex(
-      (s) => s.tier === tier && rungAgent(s) === p.target.agent && TIER_LEVEL[s.tier] !== undefined,
-    );
+    const rungIndex =
+      tier === undefined
+        ? -1
+        : seeds.findIndex(
+            (s) => s.tier === tier && rungAgent(s) === p.target.agent && TIER_LEVEL[s.tier] !== undefined,
+          );
     if (rungIndex < 0) {
       warn(`routing profile ${p.id} matches no ladder rung`);
       continue;

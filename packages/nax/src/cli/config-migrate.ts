@@ -22,7 +22,7 @@
  * when every file was handled and 1 when any file could not be read, parsed or
  * written — a bad file is named on stderr and the others are still handled.
  */
-import { chmod, lstat, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { errorMessage } from "@nathapp/nax-agent/internal";
@@ -37,7 +37,6 @@ import {
   findProjectDir,
   GLOBAL_LOCAL_CONFIG_FILE,
   globalConfigDir,
-  listProfiles,
   type ModelSelectorReplacement,
   type ModelSelectorSite,
   type ModelsConfig,
@@ -178,17 +177,23 @@ async function inspectEntry(path: string): Promise<EntryKind> {
   }
 }
 
-/** A profile file's `json` sibling discovery: `listProfiles`' own scan, filtered to one directory. */
-async function profileTargets(
-  scopeRoot: string,
-  profilesDir: string,
-  layers: readonly string[],
-): Promise<ConfigTarget[]> {
-  const entries = await listProfiles(scopeRoot);
-  return entries
-    .filter((entry) => dirname(entry.path) === profilesDir)
-    .sort((left, right) => byPath(left.path, right.path))
-    .map((entry) => ({ path: entry.path, layers, localFile: null }));
+/** A profile file's `json` sibling discovery: one profiles directory, only ENOENT is absence. */
+async function profileTargets(profilesDir: string, layers: readonly string[], run: Migration): Promise<ConfigTarget[]> {
+  let files: string[];
+  try {
+    files = await readdir(profilesDir);
+  } catch (err) {
+    // Only a missing profiles directory is the common no-profiles case. Any
+    // other failure (ENOTDIR, EACCES, EIO) leaves files unread, so it is
+    // reported against the directory and the other scopes still run.
+    if (isMissingPath(err)) return [];
+    reportFailure(run, displayPath(profilesDir, run.projectRoot), errorMessage(err));
+    return [];
+  }
+  return files
+    .filter((file) => file.endsWith(".json"))
+    .map((file) => ({ path: join(profilesDir, file), layers, localFile: null }))
+    .sort((left, right) => byPath(left.path, right.path));
 }
 
 /** The package dirs of `.nax/mono`, or the reason the scan could not run. */
@@ -231,21 +236,21 @@ async function packageTargets(
     targets.push({ path: monoConfig, layers: base, localFile: null });
     const packageRoot = join(projectRoot, packageDir);
     targets.push(
-      ...(await profileTargets(packageRoot, join(projectConfigDir(packageRoot), "profiles"), [...base, monoConfig])),
+      ...(await profileTargets(join(projectConfigDir(packageRoot), "profiles"), [...base, monoConfig], run)),
     );
   }
   return targets;
 }
 
 /** Every candidate file of the global scope, then — with a project — of the project scope. */
-async function surveyCandidates(workdir: string, naxDir: string | null, run: Migration): Promise<ConfigTarget[]> {
+async function surveyCandidates(naxDir: string | null, run: Migration): Promise<ConfigTarget[]> {
   const projectRoot = run.projectRoot;
   const globalConfigPath = join(globalConfigDir(), "config.json");
   const globalLocalPath = join(globalConfigDir(), GLOBAL_LOCAL_CONFIG_FILE);
   const candidates: ConfigTarget[] = [
     { path: globalConfigPath, layers: [], localFile: globalLocalPath },
     { path: globalLocalPath, layers: [globalConfigPath], localFile: null },
-    ...(await profileTargets(projectRoot ?? workdir, join(globalConfigDir(), "profiles"), [globalConfigPath])),
+    ...(await profileTargets(join(globalConfigDir(), "profiles"), [globalConfigPath], run)),
   ];
   if (projectRoot === null || naxDir === null) return candidates;
   const projectConfigPath = join(naxDir, "config.json");
@@ -254,7 +259,7 @@ async function surveyCandidates(workdir: string, naxDir: string | null, run: Mig
   candidates.push(
     { path: projectConfigPath, layers: [globalConfigPath], localFile: projectLocalPath },
     { path: projectLocalPath, layers: base, localFile: null },
-    ...(await profileTargets(projectRoot, join(projectConfigDir(projectRoot), "profiles"), base)),
+    ...(await profileTargets(join(projectConfigDir(projectRoot), "profiles"), base, run)),
     ...(await packageTargets(projectRoot, naxDir, base, run)),
   );
   return candidates;
@@ -431,14 +436,15 @@ function reportFailure(run: Migration, display: string, reason: string): void {
 /**
  * Load a target's sibling `config.local.json` ahead of its own turn, so the
  * tier a machine declares there can be told apart from the shared file's
- * (AC-13). Only a readable regular file is remembered here: an absent,
- * symlinked or unreadable sibling was reported by the survey and otherwise
- * gets its own turn to report it.
+ * (AC-13). A readable regular file or symlink is remembered here (a symlink is
+ * only read, never written): an absent or unreadable sibling was reported by
+ * the survey and otherwise gets its own turn to report it.
  */
 async function loadLocalSibling(target: ConfigTarget, run: Migration): Promise<void> {
   const path = target.localFile;
   if (path === null || run.docs.has(path)) return;
-  if ((await inspectEntry(path)).kind !== "file") return;
+  const kind = (await inspectEntry(path)).kind;
+  if (kind !== "file" && kind !== "symlink") return;
   const read = await readConfigFile(path);
   if (read.ok) run.docs.set(path, read.doc);
 }
@@ -450,6 +456,12 @@ async function handleTarget(target: ConfigTarget, run: Migration): Promise<void>
   if (entry.kind === "unreadable") return reportFailure(run, display, entry.reason);
   if (entry.kind === "symlink") {
     run.deps.writeOut(`${display}\n  ${"skip".padEnd(LABEL_WIDTH)}  (file)  it is a symlink, never written through\n`);
+    // Never write through a symlink, but its declarations still classify every
+    // file layered over it — omitting them could rewrite a valid pin into an
+    // undeclared tier. A layer that cannot be read fails the run.
+    const read = await readConfigFile(target.path);
+    if (!read.ok) return reportFailure(run, display, read.reason);
+    run.docs.set(target.path, read.doc);
     return;
   }
   // An `absent` entry here means the file vanished since the survey; the read
@@ -527,7 +539,7 @@ export async function configMigrateCommand(
     skips: 0,
     failed: false,
   };
-  const targets = await existingTargets(await surveyCandidates(workdir, naxDir, run), run);
+  const targets = await existingTargets(await surveyCandidates(naxDir, run), run);
   // Each target's layers precede it in the survey, so one pass reads them in order.
   for (const target of targets) await handleTarget(target, run);
   printSummary(run);

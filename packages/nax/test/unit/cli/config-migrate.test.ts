@@ -31,6 +31,7 @@ import {
   displayPath,
   registerConfigMigrateCommand,
 } from "@/cli/config-migrate";
+import { loadConfig } from "@/config";
 
 const BIN = join(import.meta.dir, "..", "..", "..", "bin", "nax.ts");
 const UPGRADE_NOTE = "Upgrade every nax that shares these files first: older versions cannot read the tier spelling.";
@@ -462,6 +463,27 @@ describe("nax config migrate — what it reports and never rewrites", () => {
     expect(lstatSync(projectConfigPath()).isSymbolicLink()).toBe(true);
     expect(readFileSync(target, "utf8")).toBe(targetText);
   });
+
+  test("B1: a symlinked layer's declarations still classify dependent selectors and the result loads", async () => {
+    // The symlinked global layer deletes `claude.powerful` and makes claude the
+    // default agent, so the project's `{ agent: "claude", model: "powerful" }`
+    // is a valid model pin — rewriting it to a tier would fail the next load.
+    writeTextFile(projectConfigPath(), planConfig({ agent: "claude", model: "powerful" }));
+    const target = join(root, "linked-global.json");
+    const targetText = json({ agent: { default: "claude" }, models: { claude: { powerful: null } } });
+    writeTextFile(target, targetText);
+    symlinkSync(target, globalConfigPath());
+
+    const result = await migrate({ write: true });
+
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("skip");
+    expect(lstatSync(globalConfigPath()).isSymbolicLink()).toBe(true);
+    expect(readFileSync(target, "utf8")).toBe(targetText);
+    expect(planModelOf(projectConfigPath())).toEqual({ agent: "claude", model: "powerful" });
+    const loaded = await loadConfig(projectDir);
+    expect(loaded.plan.model).toEqual({ agent: "claude", model: "powerful" });
+  });
 });
 
 describe("nax config migrate — failures", () => {
@@ -519,6 +541,48 @@ describe("nax config migrate — failures", () => {
 
     expect(result.code).toBe(1);
     expect(result.err).toContain(".nax/mono");
+  });
+
+  test("B3: an unreadable global profiles directory is named on stderr, other scopes still run, and returns 1", async () => {
+    const profiles = join(globalDir, "profiles");
+    writeTextFile(profiles, "not a directory\n");
+    writeTextFile(projectConfigPath(), json(TIER_PLAN));
+
+    const result = await migrate({ write: true });
+
+    expect(result.code).toBe(1);
+    expect(result.err).toContain(profiles);
+    expect(planModelOf(projectConfigPath())).toEqual({ agent: "native", tier: "powerful" });
+  });
+
+  test("B3: an unreadable project profiles directory is named on stderr and returns 1", async () => {
+    writeTextFile(projectConfigPath(), json(TIER_PLAN));
+    writeTextFile(join(projectDir, ".nax", "profiles"), "not a directory\n");
+
+    const result = await migrate();
+
+    expect(result.code).toBe(1);
+    expect(result.err).toContain(".nax/profiles");
+  });
+
+  test("B3: an unreadable package profiles directory is named on stderr and returns 1", async () => {
+    writeTextFile(projectConfigPath(), json({}));
+    writeTextFile(join(projectDir, ".nax", "mono", "packages", "a", "config.json"), json({}));
+    writeTextFile(join(projectDir, "packages", "a", ".nax", "profiles"), "not a directory\n");
+
+    const result = await migrate();
+
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("packages/a/.nax/profiles");
+  });
+
+  test("B3: absent profile directories are not failures", async () => {
+    writeTextFile(projectConfigPath(), json(TIER_PLAN));
+
+    const result = await migrate();
+
+    expect(result.code).toBe(0);
+    expect(result.err).toBe("");
   });
 
   test("AC-20: with one invalid file and --write, the other files are still rewritten", async () => {

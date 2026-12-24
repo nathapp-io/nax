@@ -141,6 +141,19 @@ describe("buildLadder", () => {
     expect(ladder[0]?.tier).toBe("fast");
     expect(ladder[0]?.profileId).toBe("native-fast");
   });
+
+  test("B2: a model pin whose model equals a ladder tier label does not attach to that rung", () => {
+    const warnings: string[] = [];
+    const ladder = buildLadder(
+      cfg({
+        tierOrder: [{ tier: "fast", agent: "claude", attempts: 1 }],
+        profiles: [profile("pin-fast", "claude", "fast")],
+      }),
+      (m) => warnings.push(m),
+    );
+    expect(ladder[0]?.profileId).toBeUndefined();
+    expect(warnings).toEqual(["routing profile pin-fast matches no ladder rung"]);
+  });
 });
 
 describe("pickRung", () => {
