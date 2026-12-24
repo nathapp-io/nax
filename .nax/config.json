@@ -52,7 +52,7 @@
         "native": [
           {
             "agent": "native",
-            "model": "powerful"
+            "tier": "powerful"
           },
           {
             "agent": "native",
