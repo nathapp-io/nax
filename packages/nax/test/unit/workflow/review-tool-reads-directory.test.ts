@@ -102,6 +102,7 @@ describe("toolReadPaths — a git diff that may not have run", () => {
     "test -f x &&\n  git diff -- a.ts || true",
     "true ||\ngit diff -- a.ts",
     "cat <<EOF &&\ngit diff -- a.ts\nEOF",
+    "true && <<EOF\ngit diff -- a.ts\nEOF",
     "if test -f x\nthen\ngit diff -- a.ts\nfi",
     "while read f\ndo\ngit diff -- a.ts\ndone",
     "show() {\ngit diff -- a.ts\n}",

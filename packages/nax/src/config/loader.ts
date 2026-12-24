@@ -15,16 +15,7 @@ import {
   defaultConfigWarn,
   warnSecuritySensitiveOverrides,
 } from "./compat-shims";
-import {
-  rejectDeadQualityFlags,
-  rejectLegacyAgentKeys,
-  rejectLegacyRectificationKeys,
-  rejectPipelineModeKeys,
-  rejectRemovedPlanModes,
-  validatePermissionsBlock,
-  warnQualityCommandChains,
-  warnScopedTestCommand,
-} from "./config-guards";
+import { rejectPipelineModeKeys, warnQualityCommandChains, warnScopedTestCommand } from "./config-guards";
 import { loadGlobalConfigRaw } from "./global-files";
 import { rejectGlobalOnlyKeys } from "./global-only-keys";
 import {
@@ -34,6 +25,7 @@ import {
   rejectSecretServerOverride,
 } from "./mcp-secret-servers";
 import { mergePackageConfig } from "./merge";
+import { rejectInvalidMergedConfig } from "./merged-config-guards";
 import { deepMergeConfig } from "./merger";
 import { expandConfigModelAliases } from "./model-alias-expand";
 import { convertConfigModelSelectors } from "./model-selector-convert";
@@ -237,17 +229,7 @@ function applyCliOverridesLayer(
  * Shared exit path for `loadConfig` once every layer above has merged.
  */
 function finalizeAndValidateRootConfig(rawConfig: Record<string, unknown>): NaxConfig {
-  // ADR-012 Phase 6 — reject pre-migration agent keys with a migration pointer.
-  // Must run BEFORE Zod safeParse, otherwise .strip() silently drops the keys.
-  rejectLegacyAgentKeys(rawConfig);
-  // Rectification-config consolidation — reject the four legacy attempt-cap keys
-  // that were split across quality.autofix and execution.rectification before
-  // unification. Same Zod-strip rationale.
-  rejectLegacyRectificationKeys(rawConfig);
-  rejectDeadQualityFlags(rawConfig);
-  rejectRemovedPlanModes(rawConfig);
-  // The block is enforced now, so validate it rather than reject it.
-  validatePermissionsBlock(rawConfig);
+  rejectInvalidMergedConfig(rawConfig);
   // Strip the removed no-op keys and the removed stage names (warn-and-strip,
   // not throw — see config-guards.ts for the divergence rationale). Runs AFTER
   // the reject guards and BEFORE safeParse, so the removed key is gone before

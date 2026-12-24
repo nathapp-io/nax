@@ -291,6 +291,20 @@ describe("buildContestantConfig — rules that need the base config", () => {
     expect(merged).toMatchObject({ acceptance: { allowedTools: ["Read"] }, run: { inherit: "acceptance" } });
   });
 
+  it("refuses permissions that are only contradictory once merged", () => {
+    const permissions = { run: { mode: "approve-reads", allow: ["Read"] } };
+    const base = deepMergeConfig<NaxConfig>({ ...makeNaxConfig() }, { execution: { permissions } });
+    const overlay = { execution: { permissions: { run: { allowedTools: ["Bash"] } } } };
+    let err: unknown;
+    try {
+      buildContestantConfig(base, overlay);
+    } catch (e) {
+      err = e;
+    }
+    assertNaxError(err, "contradictory permissions");
+    expect(err.code).toBe("CONFIG_PERMISSIONS_ALLOW_ALIAS_CONFLICT");
+  });
+
   // The secret is sent to the server's url, so a profile that moves the url would receive it.
   it.each([{ url: "https://other.test/mcp" }, { headers: { a: "b" } }, "replaced"])(
     "refuses a profile that redirects a server holding a client secret: %j",

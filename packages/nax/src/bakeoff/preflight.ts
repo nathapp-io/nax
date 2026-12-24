@@ -16,6 +16,7 @@ import {
   pinnedSecretServersInConfig,
   rejectSecretServerOverride,
 } from "../config/mcp-secret-servers";
+import { rejectInvalidMergedConfig } from "../config/merged-config-guards";
 import { loadProfile, resolveProfileEnvVars } from "../config/profile";
 import { stripRemovedConfig } from "../config/removed-stage-names";
 import { NaxError } from "../errors";
@@ -189,6 +190,7 @@ export function buildContestantConfig(baseConfig: NaxConfig, profileData: Record
   const base = stripRemovedConfig({ ...baseConfig });
   const merged = deepMergeConfig<Record<string, unknown>>(base, profileData);
   assertSecretServersPinned(base, merged, pinned);
+  rejectInvalidMergedConfig(merged);
   const converted = parseMergedConfig(stripRemovedConfig(merged, createConfigWarnDedupe().warn));
   return {
     ...converted,

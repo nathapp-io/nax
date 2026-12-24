@@ -331,7 +331,7 @@ function* segments(command: string): Generator<ShellSegment> {
     flushWord(scan);
     // A line may end after `&&`, `||` or `|`: the list goes on, so this newline separates nothing.
     if (separator === "\n" && continued && scan.out.length === 0) {
-      if (heredoc) return;
+      if (heredoc || scan.heredoc) return;
       index += 1;
       continue;
     }

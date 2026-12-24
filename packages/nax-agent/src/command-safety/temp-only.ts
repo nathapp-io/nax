@@ -19,8 +19,8 @@
  *
  * Two words that are not spelled like a path are judged as one: an expansion
  * (`$HOME` may name any folder), and, while the frame is unknown, a bare
- * argument (`Documents` after `cd` is a folder in the home directory). A command
- * with no argument to judge there is refused: `ls` reads the folder it is in.
+ * argument (`Documents` after `cd` is a folder in the home directory). There, only
+ * commands that touch nothing but their operands pass: `ls` reads the folder it is in.
  *
  * This is a no-ask filter; a `false` return is information only, never a
  * decision.
@@ -77,13 +77,18 @@ function isPathLike(token: string): boolean {
 /** Commands that print their arguments: a bare word there is text, not a file. */
 const TEXT_COMMANDS = new Set(["echo", "printf"]);
 
-/** Expansions that are always a number: exit status, process ids and the argument count. */
-const NUMERIC_EXPANSIONS = /\$[?$!#]/g;
+/** An opaque word that cannot name a folder: its only `$` is the last character (a literal, as
+ * in the pattern `error$`) or starts a number (`$?`, `$!`, `$#`). A second `$` always fails, `$$`
+ * included: with its quotes gone, `$"$HOME"` reads `$$HOME`. */
+const HARMLESS_DOLLAR = /^[^$`]*\$(?:[?!#][^$`]*)?$/;
 
 /** True when `token` holds an expansion that could name a file. */
 function mayExpandToPath(token: PathToken): boolean {
-  return token.opaque && token.text.replace(NUMERIC_EXPANSIONS, "").includes("$");
+  return token.opaque && !HARMLESS_DOLLAR.test(token.text);
 }
+
+/** A glob: even `echo *` reads the directory it runs in. */
+const GLOB = /[*?[]/;
 
 /** True when `segment` only prints its arguments. Into a pipe they may become file names. */
 function printsText(segment: BashSegment): boolean {
@@ -98,13 +103,19 @@ function mustJudge(token: PathToken, index: number, segment: BashSegment, frame:
   if (index > 0 && segment.tokens[0]?.text === "cd") return false;
   if (mayExpandToPath(token)) return true;
   if (index === 0 || frame !== undefined) return false;
-  return !printsText(segment) && !isOptionFlag(token.text);
+  if (printsText(segment)) return GLOB.test(token.text);
+  return !isOptionFlag(token.text);
 }
 
-/** True when `segment` may work on the directory it runs in without naming it,
- * as `ls` or `grep -r -epattern` do. */
+/** Commands that touch only the files they are given. */
+const OPERAND_COMMANDS = new Set(["cat", "head", "tail", "cp", "mv", "rm", "mkdir", "touch"]);
+
+/** True when `segment` may work on the directory it runs in without naming it, as `ls`
+ * and `grep -r -f /tmp/patterns` do. Any command not known to need operands counts. */
 function usesDirectoryImplicitly(segment: BashSegment, judgedArgument: boolean): boolean {
-  return segment.tokens.length > 0 && !judgedArgument && segment.tokens[0]?.text !== "cd" && !printsText(segment);
+  const command = segment.tokens[0]?.text;
+  if (command === undefined || command === "cd" || printsText(segment)) return false;
+  return !judgedArgument || !OPERAND_COMMANDS.has(command);
 }
 
 /** True when `token` is a shell option flag the predicate must skip past to

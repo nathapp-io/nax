@@ -372,9 +372,18 @@ describe("isTempOnly — words that are not spelled like a path", () => {
     // No argument to judge: the command works on the unknown directory itself.
     "cd $HOME && ls -R > /tmp/x",
     "cd && grep -r -epassword > /tmp/x",
+    // One temp argument does not prove the directory unused.
+    "cd && grep -r -f /tmp/p > /tmp/x",
+    "cd && find -newer /tmp/x",
+    'cp -r $""$HOME /tmp/x',
     // A pipe can turn printed text into file names.
     "cd && echo secrets.txt | cpio -o > /tmp/x",
     "cp $?$HOME /tmp/x",
+    // `$"$HOME"` is a translated string: the outer `$` goes and `$HOME` expands.
+    'rm -rf $"$HOME" /tmp/x',
+    'cp -r $"$HOME" /tmp/x',
+    "cp `echo secret` /tmp/x",
+    "cd && echo * > /tmp/x",
   ])("cannot judge %j", (command) => {
     expect(isTempOnly(command, CWD)).toBe(false);
   });
@@ -385,8 +394,10 @@ describe("isTempOnly — words that are not spelled like a path", () => {
     "cd sub && cp a.ts /tmp/x",
     "cd /tmp/work && tar cf out.tar src",
     "cd && cat -n /tmp/a",
+    "cd && rm -f /tmp/a",
     "echo '$HOME' > /tmp/x",
     'cat /tmp/x; echo "exit=$?"',
+    'grep -n "error$" /tmp/a.log',
   ])("still judges %j", (command) => {
     expect(isTempOnly(command, CWD)).toBe(true);
   });
