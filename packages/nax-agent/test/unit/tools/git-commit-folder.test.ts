@@ -134,13 +134,16 @@ describe("GitCommit named folders leave out nax-owned files (US-005)", () => {
     expect(git(root, "log", "-1", "--format=%s").stdout.trim()).toBe("baseline");
   });
 
-  test("AC-9: changed-file listing failure never stages", async () => {
+  test.each([
+    { name: "new-file", failing: (cmd: readonly string[]) => cmd.includes("--others") && !cmd.includes("--ignored") },
+    { name: "changed-file", failing: (cmd: readonly string[]) => cmd.includes("--name-only") },
+  ])("AC-9: $name listing failure never stages", async ({ failing }) => {
     const root = await repoWithSource();
     const calls: string[][] = [];
     _gitDeps.spawn = makeSpawn(({ cmd }) => {
       calls.push(cmd);
       if (cmd.includes("check-ignore")) return makeSpawnResult({ exitCode: 1 });
-      if (cmd.includes("ls-files") && cmd.includes("--modified")) {
+      if (failing(cmd)) {
         return makeSpawnResult({ exitCode: 128, stderr: "fatal" });
       }
       if (cmd.includes("ls-files")) return makeSpawnResult({ exitCode: 0 });
