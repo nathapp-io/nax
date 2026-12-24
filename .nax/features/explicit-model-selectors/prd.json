@@ -3,7 +3,7 @@
   "feature": "explicit-model-selectors",
   "branchName": "feat/explicit-model-selectors",
   "createdAt": "2026-12-24T04:35:42.057Z",
-  "updatedAt": "2026-12-24T04:35:42.057Z",
+  "updatedAt": "2026-12-24T05:06:40.839Z",
   "userStories": [
     {
       "id": "US-001",
@@ -35,14 +35,20 @@
       ],
       "tags": [],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 22 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 22 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "balanced",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "packages/nax/src/config/schema-types.ts",
@@ -52,7 +58,53 @@
         "packages/nax/src/precheck/checks-model-resolution-walk.ts"
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "apply",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.54,
+        "answers": {
+          "difficulty": 2.46,
+          "config_or_rename": 0,
+          "new_subsystem": 0.96,
+          "security_critical": 0.02,
+          "novel_algorithm": 0.04,
+          "convention_heavy": 0.11
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1464,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000030744,
+        "decidedAt": "2026-12-24T04:43:30.361Z"
+      },
+      "storyGitRef": "c74ca3b81a37ce6d521b4cc412c251961e5d1608"
     },
     {
       "id": "US-002",
@@ -89,7 +141,52 @@
         "packages/nax/test/integration/config/merger.test.ts"
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "apply",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.79,
+        "answers": {
+          "difficulty": 1.21,
+          "config_or_rename": 0.01,
+          "new_subsystem": 0.24,
+          "security_critical": 0.01,
+          "novel_algorithm": 0.03,
+          "convention_heavy": 0.09
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 925,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000019425,
+        "decidedAt": "2026-12-24T04:43:30.361Z"
+      }
     },
     {
       "id": "US-003",
@@ -209,7 +306,52 @@
         }
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "apply",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.62,
+        "answers": {
+          "difficulty": 2.62,
+          "config_or_rename": 0.01,
+          "new_subsystem": 1,
+          "security_critical": 0.03,
+          "novel_algorithm": 0.11,
+          "convention_heavy": 0.13
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1880,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.00003948,
+        "decidedAt": "2026-12-24T04:43:30.361Z"
+      }
     },
     {
       "id": "US-004",
@@ -266,7 +408,52 @@
         "packages/nax/test/unit/cli/config-migrate.test.ts"
       ],
       "workdir": "packages/nax",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "apply",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.66,
+        "answers": {
+          "difficulty": 2.66,
+          "config_or_rename": 0,
+          "new_subsystem": 0.99,
+          "security_critical": 0.97,
+          "novel_algorithm": 0.11,
+          "convention_heavy": 0.24
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1692,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000035532,
+        "decidedAt": "2026-12-24T04:43:30.361Z"
+      }
     },
     {
       "id": "US-005",
@@ -299,7 +486,53 @@
         "docs/guides/configuration.md",
         "docs/guides/cli-reference.md"
       ],
-      "workdirSource": "defaulted"
+      "workdirSource": "defaulted",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "apply",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.09,
+        "answers": {
+          "difficulty": 1.63,
+          "config_or_rename": 0.02,
+          "new_subsystem": 0.52,
+          "security_critical": 0.81,
+          "novel_algorithm": 0.09,
+          "convention_heavy": 0.22
+        },
+        "fallback": "low-confidence",
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1902,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000039942000000000005,
+        "decidedAt": "2026-12-24T04:43:30.361Z"
+      }
     }
   ],
   "outOfScope": [
