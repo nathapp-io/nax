@@ -77,12 +77,37 @@ interface ModelNamingSelector {
   readonly model: string;
 }
 
+/**
+ * One `{ agent, model }` selector found at a config site, as both the load-time
+ * converter and `nax config migrate` (US-004) read it. The paths, the site key
+ * and the no-effort site name all come from {@link MODEL_SELECTOR_SITES}, so
+ * the two cannot disagree about where a selector lives.
+ */
+export interface ModelSelectorSite {
+  /** The path to this selector, e.g. `["plan", "model"]`. */
+  readonly path: readonly (string | number)[];
+  /** The same path as an operator writes it, e.g. `plan.model`. */
+  readonly pathText: string;
+  readonly agent: string;
+  readonly model: string;
+  /** The object also holds `tier` or `effort` — the schema's own refusal, left for it to report. */
+  readonly conflicting: boolean;
+  /** The name of a site that assigns a ladder rung and carries no effort, or undefined. */
+  readonly noEffortSite: string | undefined;
+}
+
+/** A selector object as it sits at a site, with the keys that make it unreadable. */
+interface SelectorAtSite extends ModelNamingSelector {
+  readonly conflicting: boolean;
+}
+
 interface SiteHit {
   readonly path: readonly (string | number)[];
   readonly value: unknown;
 }
 
-interface Replacement {
+/** One value to put at a config path. */
+export interface ModelSelectorReplacement {
   readonly path: readonly (string | number)[];
   readonly value: unknown;
 }
@@ -103,29 +128,29 @@ function setOwn(target: Record<string, unknown>, key: string, value: unknown): v
 }
 
 /** The config's `models` as `ModelMapSchema` parses it, or undefined when it does not parse. */
-function modelsOf(config: Record<string, unknown>): ModelsConfig | undefined {
+export function modelsOf(config: Record<string, unknown>): ModelsConfig | undefined {
   const parsed = ModelMapSchema.safeParse(config.models);
   return parsed.success ? (parsed.data as ModelsConfig) : undefined;
 }
 
 /** The config's default agent, or the built-in one when the config names none. */
-function defaultAgentOf(config: Record<string, unknown>): string {
+export function defaultAgentOf(config: Record<string, unknown>): string {
   const agent = config.agent;
   if (!isPlainObject(agent)) return DEFAULT_AGENT_NAME;
   return typeof agent.default === "string" && agent.default !== "" ? agent.default : DEFAULT_AGENT_NAME;
 }
 
 /**
- * The selector when `value` is a `{ agent, model }` object carrying neither a
- * `tier` nor an `effort` key. Those two are the schema's own refusals, so a
- * selector holding one is left for the schema to report.
+ * The `{ agent, model }` shape the value has, when it has one — including the
+ * `tier`/`effort` keys the schema refuses beside it, so a caller that only
+ * reports (`nax config migrate`) can say so while the converter leaves the
+ * object for the schema to refuse.
  */
-function modelNamingSelectorOf(value: unknown): ModelNamingSelector | undefined {
+function selectorAtSite(value: unknown): SelectorAtSite | undefined {
   if (!isPlainObject(value)) return undefined;
-  if (Object.hasOwn(value, "tier") || Object.hasOwn(value, "effort")) return undefined;
   const { agent, model } = value as { agent?: unknown; model?: unknown };
   if (typeof agent !== "string" || typeof model !== "string") return undefined;
-  return { agent, model };
+  return { agent, model, conflicting: Object.hasOwn(value, "tier") || Object.hasOwn(value, "effort") };
 }
 
 /** Walk one path template, pushing every value it reaches (wildcards fan out). */
@@ -186,6 +211,39 @@ function explicitTierSelector(
 }
 
 /**
+ * Every `{ agent, model }` selector in a raw config, in site order.
+ *
+ * The one walk over {@link MODEL_SELECTOR_SITES}: the load-time converter and
+ * `nax config migrate` (US-004) both read the selectors it returns, so a site
+ * added to the list is seen by both. Selectors the schema refuses for holding
+ * `tier` or `effort` beside `model` are included with `conflicting` set — the
+ * converter leaves them for the schema, the migration reports them.
+ *
+ * @param config - A raw config document, as JSON parsed it
+ */
+export function findModelSelectorSites(config: Record<string, unknown>): ModelSelectorSite[] {
+  const sites: ModelSelectorSite[] = [];
+  for (const segments of MODEL_SELECTOR_SITES) {
+    const hits: SiteHit[] = [];
+    collectPath(config, segments, 0, [], hits);
+    const siteKey = segments.join(".");
+    for (const hit of hits) {
+      const selector = selectorAtSite(hit.value);
+      if (selector === undefined) continue;
+      sites.push({
+        path: hit.path,
+        pathText: pathText(hit.path),
+        agent: selector.agent,
+        model: selector.model,
+        conflicting: selector.conflicting,
+        noEffortSite: noEffortSiteName(siteKey),
+      });
+    }
+  }
+  return sites;
+}
+
+/**
  * Convert every tier-naming `{ agent, model }` selector in a merged raw config
  * to the explicit `{ agent, tier, effort? }` shape, warning once per site.
  *
@@ -203,39 +261,29 @@ export function convertConfigModelSelectors<T>(config: T, warn: (msg: string) =>
   const models = modelsOf(config);
   if (models === undefined) return config;
   const context: ConvertContext = { models, defaultAgent: defaultAgentOf(config), warn };
-  const replacements: Replacement[] = [];
-  for (const segments of MODEL_SELECTOR_SITES) {
-    const hits: SiteHit[] = [];
-    collectPath(config, segments, 0, [], hits);
-    const siteKey = segments.join(".");
-    for (const hit of hits) {
-      const selector = modelNamingSelectorOf(hit.value);
-      if (selector === undefined) continue;
-      const converted = convertAt(selector, hit.path, siteKey, context);
-      if (converted !== undefined) replacements.push({ path: hit.path, value: converted });
-    }
+  const replacements: ModelSelectorReplacement[] = [];
+  for (const site of findModelSelectorSites(config)) {
+    // A selector holding `tier` or `effort` too is the schema's own refusal to report.
+    if (site.conflicting) continue;
+    const converted = convertAt(site, context);
+    if (converted !== undefined) replacements.push({ path: site.path, value: converted });
   }
   if (replacements.length === 0) return config;
-  return applyReplacements(config, replacements) as unknown as T;
+  return applyModelSelectorReplacements(config, replacements) as unknown as T;
 }
 
 /** Rewrite one selector, warn about it, and hand back the new value. */
-function convertAt(
-  selector: ModelNamingSelector,
-  path: readonly (string | number)[],
-  siteKey: string,
-  context: ConvertContext,
-): ConfiguredModelTierObject | undefined {
+function convertAt(site: ModelSelectorSite, context: ConvertContext): ConfiguredModelTierObject | undefined {
+  const selector: ModelNamingSelector = { agent: site.agent, model: site.model };
   const explicit = explicitTierSelector(context.models, context.defaultAgent, selector);
   if (explicit === undefined) return undefined;
-  const noEffortSite = noEffortSiteName(siteKey);
-  const effort = noEffortSite === undefined ? explicit.effort : undefined;
+  const effort = site.noEffortSite === undefined ? explicit.effort : undefined;
   const rewritten: ConfiguredModelTierObject = {
     agent: explicit.agent,
     tier: explicit.tier,
     ...(effort === undefined ? {} : { effort }),
   };
-  context.warn(conversionMessage(selector, rewritten, path, noEffortSite));
+  context.warn(conversionMessage(selector, rewritten, site.path, site.noEffortSite));
   return rewritten;
 }
 
@@ -265,10 +313,17 @@ function conversionMessage(
   return `${head}; its [${effort}] effort suffix is dropped, because ${noEffortSite} carries no effort`;
 }
 
-/** Apply every replacement, copying only the containers on the way to one. */
-function applyReplacements(
+/**
+ * Apply every replacement, copying only the containers on the way to one — so
+ * every key order and every untouched value of the input survive unchanged.
+ *
+ * @param config - The raw config document
+ * @param replacements - The values to put at their paths, in order
+ * @returns A copy of the config carrying the replacements
+ */
+export function applyModelSelectorReplacements(
   config: Record<string, unknown>,
-  replacements: readonly Replacement[],
+  replacements: readonly ModelSelectorReplacement[],
 ): Record<string, unknown> {
   let out: unknown = config;
   for (const replacement of replacements) out = replaceAt(out, replacement.path, 0, replacement.value);

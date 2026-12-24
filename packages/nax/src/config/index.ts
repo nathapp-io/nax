@@ -23,8 +23,14 @@ export { mergePackageConfig } from "./merge";
 export { deepMergeConfig } from "./merger";
 export { expandConfigModelAliases, expandModelAliasRef, MODEL_ALIAS_PREFIX } from "./model-alias-expand";
 export {
+  applyModelSelectorReplacements,
   convertConfigModelSelectors,
+  defaultAgentOf,
+  findModelSelectorSites,
   MODEL_SELECTOR_SITES,
+  type ModelSelectorReplacement,
+  type ModelSelectorSite,
+  modelsOf,
   toExplicitModelSelector,
 } from "./model-selector-convert";
 export { loadConfigForPackage } from "./package-config";
@@ -37,8 +43,10 @@ export {
   featureIdInvalidReason,
   featuresDir,
   findProjectDir,
+  GLOBAL_LOCAL_CONFIG_FILE,
   globalConfigDir,
   PROJECT_FEATURES_DIR,
+  PROJECT_LOCAL_CONFIG_FILE,
   PROJECT_NAX_DIR,
   projectConfigDir,
   RESERVED_PROJECT_NAMES,

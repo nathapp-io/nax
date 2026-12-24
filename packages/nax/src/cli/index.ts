@@ -71,6 +71,13 @@ export {
 export { FIELD_DESCRIPTIONS } from "./config-descriptions";
 export { type ConfigDisplayActionOptions, configDisplayAction } from "./config-display-action";
 export {
+  _configMigrateDeps,
+  type ConfigMigrateDeps,
+  type ConfigMigrateOptions,
+  configMigrateCommand,
+  registerConfigMigrateCommand,
+} from "./config-migrate";
+export {
   _confirmDeps,
   type ConfirmChannel,
   type ConfirmDefault,

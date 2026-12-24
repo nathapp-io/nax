@@ -62,6 +62,7 @@ import {
   registerBotCommand,
   registerChatCommand,
   registerCompletionCommand,
+  registerConfigMigrateCommand,
   registerCostCommand,
   registerGatesCommand,
   registerMemoryCommand,
@@ -876,6 +877,11 @@ const configCmd = program
       process.exit(1);
     }
   });
+
+// US-004: `nax config migrate` — rewrite old `{ agent, model: "<tier>" }` selectors on disk. The
+// parent above keeps its `-d, --dir` and its display action; `migrate` reads the directory through
+// `optsWithGlobals`, so `nax config migrate -d <dir>` works with the option after the subcommand.
+registerConfigMigrateCommand(configCmd);
 
 // ── config profile ────────────────────────────────────
 const configProfileCmd = configCmd.command("profile").description("Manage config profiles");
