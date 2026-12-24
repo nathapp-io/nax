@@ -23,7 +23,7 @@ a lower layer's selector instead of mixing with it, and `nax config migrate` rew
 
 Applies to: all stories.
 
-nax is a Bun-workspace monorepo. Every story works in `packages/nax`. Source files are limited to 600 lines and test files to
+nax is a Bun-workspace monorepo. US-001 to US-004 work in `packages/nax`; US-005 edits `docs/guides/` at the repository root. Source files are limited to 600 lines and test files to
 800. `src/config/schemas.ts` (555 lines) and `src/config/loader.ts` (591 lines) are close to the limit, so new logic goes into
 new files.
 
@@ -212,6 +212,8 @@ Workdir: `packages/nax`. Depends on US-001.
 ### US-003: Old spellings are converted at load and nothing guesses afterwards
 
 Workdir: `packages/nax`. Depends on US-001, US-002.
+
+Tests this story may modify: each keeps its intent. Only the spelling of a tier changes, unless that file's reason says otherwise.
 
 ### US-004: `nax config migrate` rewrites old spellings
 
