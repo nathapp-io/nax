@@ -55,9 +55,20 @@ function applyOverrideKey(result: Record<string, unknown>, key: string, override
     return;
   }
 
-  // Recursive merge for plain objects
+  // A model/tier override replaces the choice made by a lower selector.
+  // Effort belongs to that choice, so it is discarded with the old selector fields.
   if (isPlainObject(overrideValue) && isPlainObject(baseValue)) {
-    result[key] = deepMergeConfig(baseValue as Record<string, unknown>, overrideValue as Record<string, unknown>);
+    const lowerIsSelector =
+      typeof baseValue.agent === "string" &&
+      (typeof baseValue.model === "string" || typeof baseValue.tier === "string");
+    const overlayChangesChoice = "model" in overrideValue || "tier" in overrideValue;
+    const mergeBase =
+      lowerIsSelector && overlayChangesChoice
+        ? Object.fromEntries(
+            Object.entries(baseValue).filter(([field]) => !["model", "tier", "effort"].includes(field)),
+          )
+        : baseValue;
+    result[key] = deepMergeConfig(mergeBase, overrideValue);
     return;
   }
 

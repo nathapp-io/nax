@@ -249,6 +249,19 @@ describe("loadConfig — profile activation (US-002)", () => {
     expect(config.profile).toBe("fast");
   });
 
+  test("profile selector replaces the global plan.model selector choice", async () => {
+    writeJson(join(globalDir, "config.json"), {
+      plan: { model: { agent: "native", model: "openai/gpt-5.4-mini" } },
+    });
+    writeJson(join(globalDir, "profiles", "fast.json"), {
+      plan: { model: { agent: "native", tier: "powerful" } },
+    });
+
+    const config = await loadConfig(projectDir, { profile: "fast" });
+
+    expect(config.plan.model).toEqual({ agent: "native", tier: "powerful" });
+  });
+
   // AC 2: NAX_PROFILE=fast applies fast profile when no CLI override
   test("NAX_PROFILE env var applies the named profile when no CLI profile override is present", async () => {
     writeJson(join(globalDir, "profiles", "fast.json"), {
