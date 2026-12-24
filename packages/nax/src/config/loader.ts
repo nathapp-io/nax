@@ -450,8 +450,10 @@ export async function loadPackageOverrideWithConfig(options: {
     stripRemovedConfig(base as unknown as Record<string, unknown>),
     data.layers,
   );
-  // Keep the registry whitelist, but don't restore tiers the profile removed from the merged map.
-  const merged = { ...mergePackageConfig(cleanRoot, resolved as Partial<NaxConfig>), models: resolved.models };
+  // Keep the registry whitelist, but take the sections that declare tiers or hold selectors
+  // as resolved: they already merge over the root, and merging again restores what a profile removed.
+  const { agent, models, routing, review } = resolved as Partial<NaxConfig>;
+  const merged = { ...mergePackageConfig(cleanRoot, resolved as Partial<NaxConfig>), agent, models, routing, review };
   // Pin the root-only keys BEFORE the validation: a package's root-only
   // `execution.*` value is warned about and dropped, never validated.
   const pinned = pinRootOnlyKeysRaw(

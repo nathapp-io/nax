@@ -134,17 +134,29 @@ export function displayPath(path: string, projectRoot: string | null): string {
 function mergePackageLayer(root: Record<string, unknown>, doc: Record<string, unknown>): Record<string, unknown> {
   const models = modelsOf(root, DEFAULT_CONFIG.models);
   if (!models) return root;
-  const override = doc.models == null ? undefined : modelsOf(doc);
-  if (doc.models != null && !override) return doc;
-  const merged = mergePackageConfig({ ...DEFAULT_CONFIG, models }, { models: override });
+  // The loader merges the package's map unparsed, so a legacy flat map declares no tier here either.
+  const merged = mergePackageConfig({ ...DEFAULT_CONFIG, models }, { models: doc.models as ModelsConfig });
   return { ...deepMergeConfig<Record<string, unknown>>(root, doc), models: merged.models };
 }
 
+/** `loadProfile` settles a project profile's nulls against the global one, before any config layer. */
+function layerDocument(
+  { path, base }: ConfigTarget["layers"][number],
+  docs: ReadonlyMap<string, Record<string, unknown>>,
+): Record<string, unknown> | undefined {
+  const doc = docs.get(path);
+  return doc && base ? deepMergeConfig<Record<string, unknown>>(docs.get(base) ?? {}, doc) : doc;
+}
+
 /** Replay the same ordered layers twice: shared declarations authorize, machine-local ones only veto. */
-function mergeLayers(target: ConfigTarget, docs: Migration["docs"], includeLocals: boolean): Record<string, unknown> {
+function mergeLayers(
+  target: ConfigTarget,
+  docs: ReadonlyMap<string, Record<string, unknown>>,
+  includeLocals: boolean,
+): Record<string, unknown> {
   let merged: Record<string, unknown> = { models: DEFAULT_CONFIG.models };
   for (const layer of target.layers) {
-    const doc = docs.get(layer.path);
+    const doc = layerDocument(layer, docs);
     const local = layer.local && (includeLocals || layer.local === target.path) ? docs.get(layer.local) : undefined;
     // Global files merge with each other before defaults; project-local is a separate overlay.
     if (layer.kind === "global" && doc && local) {
@@ -165,13 +177,29 @@ function declarations(config: Record<string, unknown>) {
   return models && { models, defaultAgent: defaultAgentOf(config) };
 }
 
-function localContext(target: ConfigTarget, docs: Migration["docs"]) {
+/** Stands in for a selector's `model` during a merge. NUL cannot occur in a real model id. */
+const choiceMarker = (site: ModelSelectorSite): string => `\0${site.pathText}`;
+
+/**
+ * What the machine-local overlays make of this file's selectors. Each `model` is
+ * replaced by a marker before the merge, so a marker that survives proves the
+ * local config still uses this file's choice, and under which agent. Comparing
+ * model names cannot: an overlay may replace the choice with the same name.
+ */
+function localContext(target: ConfigTarget, docs: Migration["docs"], doc: Record<string, unknown>) {
   if (!target.layers.some(({ local }) => local && local !== target.path && docs.has(local))) return;
-  const effective = mergeLayers(target, docs, true);
+  const marked = applyModelSelectorReplacements(
+    doc,
+    findModelSelectorSites(doc).map((site) => ({
+      path: site.path,
+      value: { ...site.original, model: choiceMarker(site) },
+    })),
+  );
+  const effective = mergeLayers(target, new Map(docs).set(target.path, marked), true);
   const declared = declarations(effective);
   if (!declared) return;
-  const sites = new Map(findModelSelectorSites(effective).map((site) => [site.pathText, site]));
-  return { ...declared, sites };
+  const agents = new Map(findModelSelectorSites(effective).map((site) => [site.model, site.agent]));
+  return { ...declared, agents };
 }
 
 /** A selector as the report spells it: `{ agent: native, model: fast }`. */
@@ -218,10 +246,13 @@ function decideSite(site: ModelSelectorSite, declared: FileModels): SiteDecision
   if (site.conflicting) return { kind: "skip", reason: CONFLICT_REASON };
   if (site.model.includes("$")) return { kind: "skip", reason: REFERENCE_REASON };
   const selected = classifySelectorSite(site, declared);
-  // An agent-only overlay inherits this choice but can change what it means.
-  const effective = declared.local?.sites.get(site.pathText);
-  const inherited = effective?.model === site.model ? effective : site;
-  const local = declared.local && classifySelectorSite(inherited, declared.local);
+  // An agent-only overlay inherits this choice but can change what it means. One
+  // that replaces the choice has no say in how this file spells its own.
+  const localAgent = declared.local?.agents.get(choiceMarker(site));
+  const local =
+    declared.local && localAgent !== undefined
+      ? classifySelectorSite({ agent: localAgent, model: site.model }, declared.local)
+      : undefined;
   if (selected.kind !== "tier") {
     if (local?.kind !== "tier") return { kind: "none" };
     return { kind: "skip", reason: `tier "${local.tier}" is declared only by ${PROJECT_LOCAL_CONFIG_FILE}` };
@@ -232,7 +263,7 @@ function decideSite(site: ModelSelectorSite, declared: FileModels): SiteDecision
   if (local && (local.kind !== "tier" || local.viaDefaultAgentFallback)) {
     return {
       kind: "skip",
-      reason: `with ${PROJECT_LOCAL_CONFIG_FILE}, ${inherited.agent} does not declare tier "${selected.tier}"`,
+      reason: `with ${PROJECT_LOCAL_CONFIG_FILE}, ${localAgent} does not declare tier "${selected.tier}"`,
     };
   }
   if (selected.effort !== undefined && site.noEffortSite !== undefined) return noEffortSkip(site, selected.effort);
@@ -275,7 +306,8 @@ function reportFailure(run: Migration, display: string, reason: string): void {
 
 /** The failed layer that leaves a file's tier names unknown, or undefined. */
 function blockedLayerOf(target: ConfigTarget, run: Migration): string | undefined {
-  for (const { path, local } of target.layers) {
+  for (const { path, local, base } of target.layers) {
+    if (base && run.failedLayers.has(base)) return base;
     if (run.failedLayers.has(path)) return path;
     if (local && run.failedLayers.has(local)) return local;
   }
@@ -315,7 +347,7 @@ async function handleTarget({ target, file }: SurveyedTarget, run: Migration): P
   if (!shared) return reportFailure(run, display, 'its "models" map does not parse');
   const declared: FileModels = {
     ...shared,
-    local: localContext(target, run.docs),
+    local: localContext(target, run.docs, file.doc),
     blockedReason:
       blocked === undefined
         ? undefined

@@ -4,7 +4,13 @@ import { join } from "node:path";
 import { parseModelSpec } from "@nathapp/nax-agent";
 import { assertDefined, assertNaxError, cleanupTempDir, makeTempDir } from "@test/helpers";
 import { _configMigrateDeps, configMigrateCommand } from "@/cli/config-migrate";
-import { loadConfig, loadConfigForWorkdir, loadPackageOverrideWithConfig, resolveConfiguredModel } from "@/config";
+import {
+  loadConfig,
+  loadConfigForWorkdir,
+  loadPackageOverrideWithConfig,
+  packageConfigCache,
+  resolveConfiguredModel,
+} from "@/config";
 
 describe("loadConfig — explicit tier selector refusals", () => {
   let root: string;
@@ -106,6 +112,10 @@ describe("loadConfig — the old spelling is converted at load (US-003)", () => 
     await Bun.write(join(root, path), JSON.stringify(value));
   }
 
+  async function read(path: string): Promise<Record<string, unknown>> {
+    return await Bun.file(join(root, path)).json();
+  }
+
   async function migrate() {
     const code = await configMigrateCommand({ dir: root, write: true }, { ..._configMigrateDeps, writeOut: () => {} });
     expect(code).toBe(0);
@@ -185,6 +195,73 @@ describe("loadConfig — the old spelling is converted at load (US-003)", () => 
     await migrate();
     const config = await loadConfigForWorkdir(join(root, ".nax/config.json"), "api");
     expect(config.review.semantic?.model).toEqual(pin);
+  });
+
+  // #3224: the migration must replay the loader's own merges, never approximate them.
+  test("migration leaves a pin alone when a package declares a legacy flat models map", async () => {
+    const pin = { agent: "claude", model: "opus" };
+    await write(".nax/config.json", { agent: { default: "claude" } });
+    await write(".nax/mono/api/config.json", { models: { opus: "sonnet" }, review: { semantic: { model: pin } } });
+    const load = () => loadConfigForWorkdir(join(root, ".nax/config.json"), "api");
+    expect((await load()).review.semantic?.model).toEqual(pin);
+    await migrate();
+    packageConfigCache.clear();
+    expect((await load()).review.semantic?.model).toEqual(pin);
+    expect((await read(".nax/mono/api/config.json")).review).toEqual({ semantic: { model: pin } });
+  });
+
+  test("migration consumes a project profile's models:null before it reaches the root", async () => {
+    const pin = { agent: "claude", model: "powerful" };
+    await write(".nax/config.json", { agent: { default: "claude" }, models: { claude: { powerful: null } } });
+    await write(".nax/profiles/work.json", { models: null, plan: { model: pin } });
+    expect((await loadConfig(root, { profile: "work" })).plan.model).toEqual(pin);
+    await migrate();
+    expect((await loadConfig(root, { profile: "work" })).plan.model).toEqual(pin);
+  });
+
+  test("migration reads a project profile over the global profile of the same name", async () => {
+    await write(".nax/config.json", {});
+    await write(".global-nax/profiles/work.json", { models: { claude: { cheap: "sonnet" } } });
+    await write(".nax/profiles/work.json", { plan: { model: { agent: "claude", model: "cheap" } } });
+    const tier = { agent: "claude", tier: "cheap" };
+    expect((await loadConfig(root, { profile: "work" })).plan.model).toEqual(tier);
+    await migrate();
+    expect((await read(".nax/profiles/work.json")).plan).toEqual({ model: tier });
+    expect((await loadConfig(root, { profile: "work" })).plan.model).toEqual(tier);
+  });
+
+  test("migration rewrites a shared selector whose choice the local overlay replaces", async () => {
+    await write(".nax/config.json", {
+      models: { pi: { opus: "sonnet" } },
+      plan: { model: { agent: "pi", model: "opus" } },
+    });
+    const pin = { agent: "claude", model: "opus" };
+    await write(".nax/config.local.json", { plan: { model: pin } });
+    expect((await loadConfig(root)).plan.model).toEqual(pin);
+    await migrate();
+    expect((await read(".nax/config.json")).plan).toEqual({ model: { agent: "pi", tier: "opus" } });
+    expect((await loadConfig(root)).plan.model).toEqual(pin);
+  });
+
+  test.each([
+    ["the selector", { semantic: { model: null } }],
+    ["the review section", null],
+  ])("both package loaders agree when a profile resets models and %s", async (_name, review) => {
+    await write(".nax/config.json", {
+      models: { claude: { custom: "sonnet" } },
+      review: { semantic: { model: { agent: "claude", tier: "custom" } } },
+    });
+    await write(".nax/mono/api/config.json", { profile: "reset" });
+    await write(".global-nax/profiles/reset.json", { models: null, review });
+    const workdir = await loadConfigForWorkdir(join(root, ".nax/config.json"), "api");
+    const registry = await loadPackageOverrideWithConfig({
+      repoRoot: root,
+      packageDir: "api",
+      rootConfig: await loadConfig(root),
+    });
+    assertDefined(registry, "package override");
+    expect(registry.config.models).toEqual(workdir.models);
+    expect(registry.config.review.semantic).toEqual(workdir.review.semantic);
   });
 
   test("AC-1: plan.model written with a tier name loads as the explicit tier selector", async () => {
