@@ -386,6 +386,9 @@ describe("isTempOnly — words that are not spelled like a path", () => {
     // `$!` is empty with no background job, so these name the parent folder.
     "cp -r $!.. /tmp/x",
     "cp -r ..$! /tmp/x",
+    // `$""` is an empty translated string, so this is `..` too.
+    'cp -r ..$"" /tmp/x',
+    "cp -r ..$'' /tmp/x",
     "cd && echo * > /tmp/x",
   ])("cannot judge %j", (command) => {
     expect(isTempOnly(command, CWD)).toBe(false);
@@ -400,7 +403,6 @@ describe("isTempOnly — words that are not spelled like a path", () => {
     "cd && rm -f /tmp/a",
     "echo '$HOME' > /tmp/x",
     'cat /tmp/x; echo "exit=$?"',
-    'grep -n "error$" /tmp/a.log',
   ])("still judges %j", (command) => {
     expect(isTempOnly(command, CWD)).toBe(true);
   });

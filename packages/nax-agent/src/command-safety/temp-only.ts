@@ -77,14 +77,14 @@ function isPathLike(token: string): boolean {
 /** Commands that print their arguments: a bare word there is text, not a file. */
 const TEXT_COMMANDS = new Set(["echo", "printf"]);
 
-/** An opaque word that cannot name a folder: its only `$` is the last character (a literal, as
- * in the pattern `error$`) or starts a number (`$?`, `$#`; `$!` can be empty). A second `$` always fails, `$$`
- * included: with its quotes gone, `$"$HOME"` reads `$$HOME`. */
-const HARMLESS_DOLLAR = /^[^$`]*\$(?:[?#][^$`]*)?$/;
+/** An opaque word whose only `$` starts `$?` or `$#`. Both always print a digit, so the word can
+ * never shrink to `..`. Any other `$` is judged, even one bash keeps or drops: the lexer has
+ * removed the quotes, so `..$""` (which is `..`) reads `..$`, and `$"$HOME"` reads `$$HOME`. */
+const NUMERIC_WORD = /^[^$`]*\$[?#][^$`]*$/;
 
 /** True when `token` holds an expansion that could name a file. */
 function mayExpandToPath(token: PathToken): boolean {
-  return token.opaque && !HARMLESS_DOLLAR.test(token.text);
+  return token.opaque && !NUMERIC_WORD.test(token.text);
 }
 
 /** A glob: even `echo *` reads the directory it runs in. */
