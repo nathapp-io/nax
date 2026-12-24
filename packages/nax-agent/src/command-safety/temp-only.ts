@@ -19,7 +19,8 @@
  *
  * Two words that are not spelled like a path are judged as one: an expansion
  * (`$HOME` may name any folder), and, while the frame is unknown, a bare
- * argument (`Documents` after `cd` is a folder in the home directory).
+ * argument (`Documents` after `cd` is a folder in the home directory). A command
+ * with no argument to judge there is refused: `ls` reads the folder it is in.
  *
  * This is a no-ask filter; a `false` return is information only, never a
  * decision.
@@ -76,15 +77,34 @@ function isPathLike(token: string): boolean {
 /** Commands that print their arguments: a bare word there is text, not a file. */
 const TEXT_COMMANDS = new Set(["echo", "printf"]);
 
+/** Expansions that are always a number: exit status, process ids and the argument count. */
+const NUMERIC_EXPANSIONS = /\$[?$!#]/g;
+
+/** True when `token` holds an expansion that could name a file. */
+function mayExpandToPath(token: PathToken): boolean {
+  return token.opaque && token.text.replace(NUMERIC_EXPANSIONS, "").includes("$");
+}
+
+/** True when `segment` only prints its arguments. Into a pipe they may become file names. */
+function printsText(segment: BashSegment): boolean {
+  return TEXT_COMMANDS.has(segment.tokens[0]?.text ?? "") && segment.separator !== "|";
+}
+
 /** True when `token` must be judged: a path-like word, an expansion, or an
  * argument (never the command word or an option) in an unknown directory.
  * The target of a `cd` only moves the frame, so `frameAfter` settles it. */
-function mustJudge(token: PathToken, command: string | undefined, frame: string | undefined): boolean {
+function mustJudge(token: PathToken, index: number, segment: BashSegment, frame: string | undefined): boolean {
   if (isPathLike(token.text)) return true;
-  if (command === "cd") return false;
-  if (token.opaque) return true;
-  if (command === undefined || frame !== undefined) return false;
-  return !TEXT_COMMANDS.has(command) && !isOptionFlag(token.text);
+  if (index > 0 && segment.tokens[0]?.text === "cd") return false;
+  if (mayExpandToPath(token)) return true;
+  if (index === 0 || frame !== undefined) return false;
+  return !printsText(segment) && !isOptionFlag(token.text);
+}
+
+/** True when `segment` may work on the directory it runs in without naming it,
+ * as `ls` or `grep -r -epattern` do. */
+function usesDirectoryImplicitly(segment: BashSegment, judgedArgument: boolean): boolean {
+  return segment.tokens.length > 0 && !judgedArgument && segment.tokens[0]?.text !== "cd" && !printsText(segment);
 }
 
 /** True when `token` is a shell option flag the predicate must skip past to
@@ -232,13 +252,16 @@ function classifySegment(
     if (verdict === "refuse") return { hasTempPath, refused: true };
     if (verdict === "temp") hasTempPath = true;
   }
+  let judgedArgument = false;
   for (const [index, token] of segment.tokens.entries()) {
     const judged = { text: flagValue(token.text) ?? token.text, opaque: token.opaque };
-    if (!mustJudge(judged, index === 0 ? undefined : segment.tokens[0]?.text, frame)) continue;
+    if (!mustJudge(judged, index, segment, frame)) continue;
+    judgedArgument ||= index > 0;
     const verdict = classify(judged, frame, cwd);
     if (verdict === "refuse") return { hasTempPath, refused: true };
     if (verdict === "temp") hasTempPath = true;
   }
+  if (frame === undefined && usesDirectoryImplicitly(segment, judgedArgument)) return { hasTempPath, refused: true };
   return { hasTempPath, refused: false };
 }
 

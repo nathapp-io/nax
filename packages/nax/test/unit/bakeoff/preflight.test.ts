@@ -18,6 +18,7 @@ import {
   reclaimStaleBakeoffBranches,
   validateContestants,
 } from "@/bakeoff";
+import { deepMergeConfig, type NaxConfig } from "@/config";
 import { NaxError } from "@/errors";
 import { getSafeLogger, initLogger, resetLogger } from "@/logger";
 import { _gitDeps } from "@/utils/git";
@@ -278,6 +279,36 @@ describe("buildContestantConfig", () => {
   });
 });
 
+describe("buildContestantConfig — rules that need the base config", () => {
+  it("keeps a profile's tighter tools on a retired block that another stage inherits", () => {
+    const permissions = {
+      acceptance: { mode: "approve-reads", allowedTools: ["Read", "Bash"] },
+      run: { inherit: "acceptance" },
+    };
+    const base = deepMergeConfig<NaxConfig>({ ...makeNaxConfig() }, { execution: { permissions } });
+    const overlay = { execution: { permissions: { acceptance: { allowedTools: ["Read"] } } } };
+    const merged = buildContestantConfig(base, overlay).execution.permissions;
+    expect(merged).toMatchObject({ acceptance: { allowedTools: ["Read"] }, run: { inherit: "acceptance" } });
+  });
+
+  // The secret is sent to the server's url, so a profile that moves the url would receive it.
+  it.each([{ url: "https://other.test/mcp" }, { headers: { a: "b" } }, "replaced"])(
+    "refuses a profile that redirects a server holding a client secret: %j",
+    (server) => {
+      const s = { transport: "http", url: "https://mcp.test/mcp", oauth: { clientSecretEnv: "S" } };
+      const base = deepMergeConfig<NaxConfig>({ ...makeNaxConfig() }, { mcp: { servers: { s } } });
+      let err: unknown;
+      try {
+        buildContestantConfig(base, { mcp: { servers: { s: server } } });
+      } catch (e) {
+        err = e;
+      }
+      assertNaxError(err, "redirected secret server");
+      expect(err.code).toBe("MCP_OAUTH_SERVER_OVERRIDDEN");
+    },
+  );
+});
+
 describe("a contestant profile is prepared as `nax run --profile` prepares it", () => {
   let root: string;
   let originalGlobalDir: string | undefined;
@@ -312,6 +343,12 @@ describe("a contestant profile is prepared as `nax run --profile` prepares it", 
   it("resolves $VAR references from the profile's own .env", async () => {
     const config = await contestantConfig({ name: "$BAKEOFF_NAME" }, "BAKEOFF_NAME=from-env\n");
     expect(config.name).toBe("from-env");
+  });
+
+  it("rejects a removed pipeline-mode key", async () => {
+    const err = await contestantConfig({ execution: { maxIterations: 5 } }).catch((e: unknown) => e);
+    assertNaxError(err, "removed key");
+    expect(err.code).toBe("CONFIG_PIPELINE_MODE_REMOVED");
   });
 
   it("names the profile when a $VAR is not defined", async () => {

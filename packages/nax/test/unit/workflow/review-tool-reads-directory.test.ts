@@ -97,6 +97,11 @@ describe("toolReadPaths — a git diff that may not have run", () => {
     "test -f x && git diff -- a.ts & wait",
     "test -f x && git diff -- a.ts | head; echo done",
     "test -f x && { ls; git diff -- a.ts; }; echo done",
+    "test -f x &&\ngit diff -- a.ts; echo done",
+    "test -f x && # note\n\n  git diff -- a.ts\necho done",
+    "test -f x &&\n  git diff -- a.ts || true",
+    "true ||\ngit diff -- a.ts",
+    "cat <<EOF &&\ngit diff -- a.ts\nEOF",
     "if test -f x\nthen\ngit diff -- a.ts\nfi",
     "while read f\ndo\ngit diff -- a.ts\ndone",
     "show() {\ngit diff -- a.ts\n}",
@@ -117,6 +122,9 @@ describe("toolReadPaths — a git diff that may not have run", () => {
     ["test -f x && ls; git diff -- a.ts; echo done", ["a.ts"]],
     ["{ ls; git diff -- a.ts; }", ["a.ts"]],
     ["grep 'foo(' x; git diff -- a.ts", ["a.ts"]],
+    ['grep "main()" x; git diff -- a.ts', ["a.ts"]],
+    ["grep main\\(\\) x; git diff -- a.ts", ["a.ts"]],
+    ["cd pkg &&\ngit diff -- a.ts", ["pkg/a.ts"]],
   ])("still credits %j", (command, expected) => {
     expect(paths(command)).toEqual(expected);
   });

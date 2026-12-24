@@ -75,6 +75,8 @@ const WORD_BREAK = /\s/;
 interface WordScan {
   /** Only argument words, never redirect operators or targets. */
   readonly out: string[];
+  /** Positions in `out` of words that held a quote or an escape, so are text and never syntax. */
+  readonly quotedWords: Set<number>;
   stdoutRedirected: boolean;
   /** The word in progress, quotes already stripped. */
   word: string;
@@ -99,6 +101,7 @@ interface WordScan {
 function newScan(): WordScan {
   return {
     out: [],
+    quotedWords: new Set(),
     stdoutRedirected: false,
     word: "",
     started: false,
@@ -112,7 +115,10 @@ function newScan(): WordScan {
 /** Push the word in progress, if any, and start a new one. An emitted word is never left pending. */
 function flushWord(scan: WordScan): void {
   if (scan.started) {
-    if (!scan.targetPending) scan.out.push(scan.word);
+    if (!scan.targetPending) {
+      if (scan.quoted) scan.quotedWords.add(scan.out.length);
+      scan.out.push(scan.word);
+    }
     scan.targetPending = false;
   }
   scan.word = "";
@@ -285,6 +291,21 @@ function separatorAt(command: string, index: number, scan: WordScan): string | u
   return undefined;
 }
 
+/** Separators that need another command, so the line after one belongs to the same list. */
+const CONTINUING_SEPARATORS: ReadonlySet<string> = new Set(["&&", "||", "|"]);
+
+/** The index of the newline that ends the comment at `index`, or the end of the command. */
+function commentEnd(command: string, index: number): number {
+  const end = command.indexOf("\n", index);
+  return end === -1 ? command.length : end;
+}
+
+/** Whether the command after `separator` may be judged: not after `||`, and a pipe or `&` keeps the answer. */
+function allowedAfter(separator: string, allowed: boolean): boolean {
+  if (separator === "||") return false;
+  return separator === ";" || separator === "&&" || separator === "\n" ? true : allowed;
+}
+
 /**
  * Shell segment scanning keeps comments, asynchronous lists and conditional lists distinct.
  * It stops at the first heredoc body: those lines are text, and where they end depends on a
@@ -295,11 +316,12 @@ function* segments(command: string): Generator<ShellSegment> {
   let piped = false;
   let allowed = true;
   let heredoc = false;
+  let continued = false;
   let index = 0;
   while (index < command.length) {
     const separator = separatorAt(command, index, scan);
     if (separator === "#") {
-      while (index < command.length && command.charAt(index) !== "\n") index++;
+      index = commentEnd(command, index);
       continue;
     }
     if (separator === undefined) {
@@ -307,11 +329,17 @@ function* segments(command: string): Generator<ShellSegment> {
       continue;
     }
     flushWord(scan);
+    // A line may end after `&&`, `||` or `|`: the list goes on, so this newline separates nothing.
+    if (separator === "\n" && continued && scan.out.length === 0) {
+      if (heredoc) return;
+      index += 1;
+      continue;
+    }
+    continued = CONTINUING_SEPARATORS.has(separator);
     yield { scan, separator, allowed, piped };
     heredoc ||= scan.heredoc;
     if (heredoc && separator === "\n") return;
-    if (separator === "||") allowed = false;
-    else if (separator === ";" || separator === "&&" || separator === "\n") allowed = true;
+    allowed = allowedAfter(separator, allowed);
     piped = separator === "|" || separator === "||";
     scan = newScan();
     index += separator.length;
@@ -449,8 +477,10 @@ interface CreditTrack {
 }
 
 /** Whether a segment opens a body that runs only sometimes: `if`, a loop, `case` or a function. */
-function opensUncertainBody(parts: readonly string[]): boolean {
-  const words = parts.filter((word) => !GROUP_WORDS.some((group) => group === word));
+function opensUncertainBody(scan: WordScan): boolean {
+  // Unquoted words only: `grep "main()"` searches for a function, it does not define one.
+  const syntax = scan.out.filter((_word, index) => !scan.quotedWords.has(index));
+  const words = syntax.filter((word) => !GROUP_WORDS.some((group) => group === word));
   return COMPOUND_WORDS.some((word) => word === words[0]) || /^[^()]+\(\)/.test(words.slice(0, 2).join(""));
 }
 
@@ -465,7 +495,7 @@ function creditSegment(credit: CreditTrack, segment: ShellSegment, shown: readon
   if (parts.length > 0) {
     if (credit.ended) credit.pending = [];
     credit.ended = false;
-    credit.compound ||= opensUncertainBody(parts) || (credit.conditional && opensGroup(parts));
+    credit.compound ||= opensUncertainBody(scan) || (credit.conditional && opensGroup(parts));
     if (!credit.compound) (credit.conditional ? credit.pending : credit.paths).push(...shown);
     credit.conditional ||= !isDiffCommand(parts) && !RELIABLE_COMMANDS.some((word) => word === parts[0]);
   }

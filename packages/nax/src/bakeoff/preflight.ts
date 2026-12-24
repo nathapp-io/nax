@@ -10,6 +10,12 @@ import { acpAdapterFor } from "../agents";
 import { ACP_AGENT_NAMES } from "../agents/acp";
 import { deepMergeConfig, type NaxConfig, parseMergedConfig } from "../config";
 import { applyConfigCompatShims, createConfigWarnDedupe } from "../config/compat-shims";
+import { rejectPipelineModeKeys } from "../config/config-guards";
+import {
+  assertSecretServersPinned,
+  pinnedSecretServersInConfig,
+  rejectSecretServerOverride,
+} from "../config/mcp-secret-servers";
 import { loadProfile, resolveProfileEnvVars } from "../config/profile";
 import { stripRemovedConfig } from "../config/removed-stage-names";
 import { NaxError } from "../errors";
@@ -55,14 +61,16 @@ export interface PreflightCallableDeps {
 
 /**
  * Load a contestant's profile with the same preparation `loadConfig` gives a profile layer.
- * The merged contestant config is validated, so a `$VAR` reference or a retired key that
- * `nax run --profile` accepts must not reach it raw and stop the whole bake-off.
+ * The merged contestant config is validated, so a `$VAR` reference or a legacy value that
+ * `nax run --profile` accepts must not reach it raw and stop the whole bake-off. The rules
+ * that need the base config run in `buildContestantConfig`.
  */
 async function loadContestantProfile(name: string, projectRoot: string): Promise<Record<string, unknown>> {
   const raw = await loadProfile(name, projectRoot);
   const resolved = await resolveProfileEnvVars(name, projectRoot, raw, `Profile "${name}"`);
-  const dedupe = createConfigWarnDedupe();
-  return stripRemovedConfig(applyConfigCompatShims(resolved, getSafeLogger(), dedupe), dedupe.warn);
+  const shimmed = applyConfigCompatShims(resolved, getSafeLogger(), createConfigWarnDedupe());
+  rejectPipelineModeKeys(shimmed, `profile "${name}"`);
+  return shimmed;
 }
 
 /**
@@ -173,8 +181,15 @@ export async function validateContestants(
  * overlay (a bake-off contestant never falls back to a different agent).
  */
 export function buildContestantConfig(baseConfig: NaxConfig, profileData: Record<string, unknown>): NaxConfig {
-  const merged = deepMergeConfig<Record<string, unknown>>({ ...baseConfig }, profileData);
-  const converted = parseMergedConfig(merged);
+  // A profile may not redirect a server the global config gives a client secret (US-005).
+  const pinned = pinnedSecretServersInConfig(baseConfig);
+  rejectSecretServerOverride(profileData, pinned, "contestant profile");
+  // The base carries schema defaults for retired keys, so strip those silently first. The merged
+  // result is stripped too, not the profile alone: a retired block stays while a stage inherits it.
+  const base = stripRemovedConfig({ ...baseConfig });
+  const merged = deepMergeConfig<Record<string, unknown>>(base, profileData);
+  assertSecretServersPinned(base, merged, pinned);
+  const converted = parseMergedConfig(stripRemovedConfig(merged, createConfigWarnDedupe().warn));
   return {
     ...converted,
     agent: {

@@ -369,6 +369,12 @@ describe("isTempOnly — words that are not spelled like a path", () => {
     "cd - && cp -r Documents /tmp/x",
     "cd && cp --from=Documents /tmp/x",
     "cd /tmp/gone && true; cp secret /tmp/x",
+    // No argument to judge: the command works on the unknown directory itself.
+    "cd $HOME && ls -R > /tmp/x",
+    "cd && grep -r -epassword > /tmp/x",
+    // A pipe can turn printed text into file names.
+    "cd && echo secrets.txt | cpio -o > /tmp/x",
+    "cp $?$HOME /tmp/x",
   ])("cannot judge %j", (command) => {
     expect(isTempOnly(command, CWD)).toBe(false);
   });
@@ -380,6 +386,7 @@ describe("isTempOnly — words that are not spelled like a path", () => {
     "cd /tmp/work && tar cf out.tar src",
     "cd && cat -n /tmp/a",
     "echo '$HOME' > /tmp/x",
+    'cat /tmp/x; echo "exit=$?"',
   ])("still judges %j", (command) => {
     expect(isTempOnly(command, CWD)).toBe(true);
   });
