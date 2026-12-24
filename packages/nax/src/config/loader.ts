@@ -450,23 +450,20 @@ export async function loadPackageOverrideWithConfig(options: {
     stripRemovedConfig(base as unknown as Record<string, unknown>),
     data.layers,
   );
-  // Keep the registry whitelist, but take the sections that declare tiers or hold selectors
-  // as resolved: they already merge over the root, and merging again restores what a profile removed.
-  const { agent, models, routing, review } = resolved as Partial<NaxConfig>;
-  const merged = { ...mergePackageConfig(cleanRoot, resolved as Partial<NaxConfig>), agent, models, routing, review };
   // Pin the root-only keys BEFORE the validation: a package's root-only
   // `execution.*` value is warned about and dropped, never validated.
-  const pinned = pinRootOnlyKeysRaw(
-    omitUndefinedTesting(merged as unknown as Record<string, unknown>),
-    rootConfig,
-    packageDir,
-    warnDedupe.warn,
-  );
-  const config = validatePackageConfig(pinned, packageDir, data.chain, warnDedupe);
+  const pinned = pinRootOnlyKeysRaw(omitUndefinedTesting(resolved), rootConfig, packageDir, warnDedupe.warn);
+  // Validate what `loadConfigForWorkdir` validates, and only then apply the registry whitelist.
+  const validated = validatePackageConfig(pinned, packageDir, data.chain, warnDedupe);
+  // These sections already merge over the root: merging again would restore what a profile removed.
+  const { agent, models, routing, review } = validated;
   // Bridge only package-declared commands: resolved includes inherited review commands,
   // which must not masquerade as explicit overrides of profile quality commands.
-  config.review.commands = mergePackageConfig(rootConfig, overlay).review.commands;
-  return { overlay, config };
+  const inherited =
+    resolved.review === undefined ? { ...rootConfig, review: { ...rootConfig.review, commands: {} } } : rootConfig;
+  const { commands } = mergePackageConfig(inherited, overlay).review;
+  const whitelisted = mergePackageConfig(rootConfig, validated);
+  return { overlay, config: { ...whitelisted, agent, models, routing, review: { ...review, commands } } };
 }
 
 /**

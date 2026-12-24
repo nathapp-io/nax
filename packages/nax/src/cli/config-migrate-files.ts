@@ -5,13 +5,15 @@ import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import { GLOBAL_LOCAL_CONFIG_FILE, globalConfigDir, PROJECT_LOCAL_CONFIG_FILE, projectConfigDir } from "@/config";
 
-interface ConfigLayer {
+export interface ConfigLayer {
   readonly kind: "global" | "project" | "package" | "profile";
   readonly path: string;
   /** Applied at this layer for the local veto, never to authorize shared rewrites. */
   readonly local?: string;
   /** The same-named global profile that `loadProfile` merges this profile over. */
   readonly base?: string;
+  /** Where the profiles this config file names are read from, for a config layer. */
+  readonly profiles?: { readonly dir: string; readonly baseDir?: string };
 }
 
 export interface ConfigTarget {
@@ -133,7 +135,7 @@ export async function surveyCandidates(naxDir: string | null, survey: Survey): P
   const global = globalConfigDir();
   const shared = join(global, "config.json");
   const local = join(global, GLOBAL_LOCAL_CONFIG_FILE);
-  const globals: ConfigLayer[] = [{ kind: "global", path: shared, local }];
+  const globals: ConfigLayer[] = [{ kind: "global", path: shared, local, profiles: { dir: join(global, "profiles") } }];
   const targets: ConfigTarget[] = [
     { path: shared, layers: globals },
     { path: local, layers: globals },
@@ -144,7 +146,11 @@ export async function surveyCandidates(naxDir: string | null, survey: Survey): P
   if (!(await safeDirectory(root, naxDir, survey))) return targets;
   const project = join(naxDir, "config.json");
   const projectLocal = join(naxDir, PROJECT_LOCAL_CONFIG_FILE);
-  const base: ConfigLayer[] = [...globals, { kind: "project", path: project, local: projectLocal }];
+  const baseDir = join(global, "profiles");
+  const base: ConfigLayer[] = [
+    ...globals,
+    { kind: "project", path: project, local: projectLocal, profiles: { dir: join(naxDir, "profiles"), baseDir } },
+  ];
   targets.push(
     { path: project, layers: base },
     { path: projectLocal, layers: base },
@@ -154,9 +160,12 @@ export async function surveyCandidates(naxDir: string | null, survey: Survey): P
   if (!(await safeDirectory(root, mono, survey))) return targets;
   for (const pkg of await packageDirs(mono, survey)) {
     const path = join(mono, pkg, "config.json");
-    const layers: ConfigLayer[] = [...base, { kind: "package", path }];
-    targets.push({ path, layers });
     const dir = projectConfigDir(join(root, pkg));
+    const layers: ConfigLayer[] = [
+      ...base,
+      { kind: "package", path, profiles: { dir: join(dir, "profiles"), baseDir } },
+    ];
+    targets.push({ path, layers });
     targets.push(...(await profiles({ root, dir, baseDir: global }, layers, survey)));
   }
   return targets;

@@ -31,16 +31,13 @@ import {
   applyModelSelectorReplacements,
   classifySelectorSite,
   DEFAULT_CONFIG,
-  deepMergeConfig,
   defaultAgentOf,
   findModelSelectorSites,
   findProjectDir,
   type ModelSelectorReplacement,
   type ModelSelectorSite,
   type ModelsConfig,
-  mergePackageConfig,
   modelsOf,
-  PROJECT_LOCAL_CONFIG_FILE,
   validateDirectory,
 } from "@/config";
 import {
@@ -50,6 +47,7 @@ import {
   readConfigFile,
   surveyCandidates,
 } from "./config-migrate-files";
+import { loadViews, mergeLayers } from "./config-migrate-layers";
 
 /** Printed on a dry run that found something to rewrite (AC-23). */
 const UPGRADE_NOTE = "Upgrade every nax that shares these files first: older versions cannot read the tier spelling.";
@@ -130,47 +128,6 @@ export function displayPath(path: string, projectRoot: string | null): string {
   return homeRel === undefined ? path : `~/${homeRel}`;
 }
 
-/** Packages inherit a parsed root map even for `models: null`; only profiles deep-merge over that map. */
-function mergePackageLayer(root: Record<string, unknown>, doc: Record<string, unknown>): Record<string, unknown> {
-  const models = modelsOf(root, DEFAULT_CONFIG.models);
-  if (!models) return root;
-  // The loader merges the package's map unparsed, so a legacy flat map declares no tier here either.
-  const merged = mergePackageConfig({ ...DEFAULT_CONFIG, models }, { models: doc.models as ModelsConfig });
-  return { ...deepMergeConfig<Record<string, unknown>>(root, doc), models: merged.models };
-}
-
-/** `loadProfile` settles a project profile's nulls against the global one, before any config layer. */
-function layerDocument(
-  { path, base }: ConfigTarget["layers"][number],
-  docs: ReadonlyMap<string, Record<string, unknown>>,
-): Record<string, unknown> | undefined {
-  const doc = docs.get(path);
-  return doc && base ? deepMergeConfig<Record<string, unknown>>(docs.get(base) ?? {}, doc) : doc;
-}
-
-/** Replay the same ordered layers twice: shared declarations authorize, machine-local ones only veto. */
-function mergeLayers(
-  target: ConfigTarget,
-  docs: ReadonlyMap<string, Record<string, unknown>>,
-  includeLocals: boolean,
-): Record<string, unknown> {
-  let merged: Record<string, unknown> = { models: DEFAULT_CONFIG.models };
-  for (const layer of target.layers) {
-    const doc = layerDocument(layer, docs);
-    const local = layer.local && (includeLocals || layer.local === target.path) ? docs.get(layer.local) : undefined;
-    // Global files merge with each other before defaults; project-local is a separate overlay.
-    if (layer.kind === "global" && doc && local) {
-      merged = deepMergeConfig(merged, deepMergeConfig(doc, local));
-    } else if (layer.kind === "package" && doc) {
-      merged = mergePackageLayer(merged, doc);
-    } else {
-      if (doc) merged = deepMergeConfig(merged, doc);
-      if (local) merged = deepMergeConfig(merged, local);
-    }
-  }
-  return merged;
-}
-
 /** Use the same schema defaults as the loader after a null reset. */
 function declarations(config: Record<string, unknown>) {
   const models = modelsOf(config, DEFAULT_CONFIG.models);
@@ -181,13 +138,14 @@ function declarations(config: Record<string, unknown>) {
 const choiceMarker = (site: ModelSelectorSite): string => `\0${site.pathText}`;
 
 /**
- * What the machine-local overlays make of this file's selectors. Each `model` is
- * replaced by a marker before the merge, so a marker that survives proves the
- * local config still uses this file's choice, and under which agent. Comparing
- * model names cannot: an overlay may replace the choice with the same name.
+ * What a load makes of this file's selectors once machine-local overlays and the
+ * profiles named in config files apply. These may veto a rewrite, never
+ * authorize one. Each `model` is replaced by a marker before the merge, so a
+ * marker that survives proves the loaded config still uses this file's choice,
+ * and under which agent. Comparing model names cannot: an overlay may replace
+ * the choice with the same name.
  */
-function localContext(target: ConfigTarget, docs: Migration["docs"], doc: Record<string, unknown>) {
-  if (!target.layers.some(({ local }) => local && local !== target.path && docs.has(local))) return;
+function loadedContexts(target: ConfigTarget, docs: Migration["docs"], doc: Record<string, unknown>) {
   const marked = applyModelSelectorReplacements(
     doc,
     findModelSelectorSites(doc).map((site) => ({
@@ -195,11 +153,25 @@ function localContext(target: ConfigTarget, docs: Migration["docs"], doc: Record
       value: { ...site.original, model: choiceMarker(site) },
     })),
   );
-  const effective = mergeLayers(target, new Map(docs).set(target.path, marked), true);
-  const declared = declarations(effective);
-  if (!declared) return;
-  const agents = new Map(findModelSelectorSites(effective).map((site) => [site.model, site.agent]));
-  return { ...declared, agents };
+  const markedDocs = new Map(docs).set(target.path, marked);
+  return loadViews(target, docs).flatMap(({ layers, includeLocals, source }) => {
+    const effective = mergeLayers(layers, markedDocs, target.path, includeLocals);
+    const declared = declarations(effective);
+    if (!declared) return [];
+    const agents = new Map(findModelSelectorSites(effective).map((site) => [site.model, site.agent]));
+    return [{ ...declared, agents, source }];
+  });
+}
+
+/** How each load that still uses this file's choice reads it, under the agent that load gives it. */
+function loadedChoices(site: ModelSelectorSite, declared: FileModels) {
+  // An agent-only overlay inherits this choice but can change what it means. One
+  // that replaces the choice has no say in how this file spells its own.
+  return declared.loaded.flatMap((context) => {
+    const agent = context.agents.get(choiceMarker(site));
+    if (agent === undefined) return [];
+    return [{ agent, source: context.source, selected: classifySelectorSite({ agent, model: site.model }, context) }];
+  });
 }
 
 /** A selector as the report spells it: `{ agent: native, model: fast }`. */
@@ -220,7 +192,7 @@ interface FileModels {
   /** The file's own `models` over its layers' and the defaults. */
   readonly models: ModelsConfig;
   readonly defaultAgent: string;
-  readonly local: ReturnType<typeof localContext>;
+  readonly loaded: ReturnType<typeof loadedContexts>;
   /** Set when a layer could not be read, so no selector of this file may be rewritten. */
   readonly blockedReason: string | undefined;
 }
@@ -246,25 +218,20 @@ function decideSite(site: ModelSelectorSite, declared: FileModels): SiteDecision
   if (site.conflicting) return { kind: "skip", reason: CONFLICT_REASON };
   if (site.model.includes("$")) return { kind: "skip", reason: REFERENCE_REASON };
   const selected = classifySelectorSite(site, declared);
-  // An agent-only overlay inherits this choice but can change what it means. One
-  // that replaces the choice has no say in how this file spells its own.
-  const localAgent = declared.local?.agents.get(choiceMarker(site));
-  const local =
-    declared.local && localAgent !== undefined
-      ? classifySelectorSite({ agent: localAgent, model: site.model }, declared.local)
-      : undefined;
+  const loaded = loadedChoices(site, declared);
   if (selected.kind !== "tier") {
-    if (local?.kind !== "tier") return { kind: "none" };
-    return { kind: "skip", reason: `tier "${local.tier}" is declared only by ${PROJECT_LOCAL_CONFIG_FILE}` };
+    for (const choice of loaded) {
+      if (choice.selected.kind !== "tier") continue;
+      return { kind: "skip", reason: `tier "${choice.selected.tier}" is declared only by ${choice.source}` };
+    }
+    return { kind: "none" };
   }
   if (selected.viaDefaultAgentFallback) {
     return { kind: "skip", reason: `tier "${selected.tier}" is declared only by the default agent` };
   }
-  if (local && (local.kind !== "tier" || local.viaDefaultAgentFallback)) {
-    return {
-      kind: "skip",
-      reason: `with ${PROJECT_LOCAL_CONFIG_FILE}, ${localAgent} does not declare tier "${selected.tier}"`,
-    };
+  const veto = loaded.find((choice) => choice.selected.kind !== "tier" || choice.selected.viaDefaultAgentFallback);
+  if (veto) {
+    return { kind: "skip", reason: `with ${veto.source}, ${veto.agent} does not declare tier "${selected.tier}"` };
   }
   if (selected.effort !== undefined && site.noEffortSite !== undefined) return noEffortSkip(site, selected.effort);
   return rewritten(site, selected.tier, selected.effort);
@@ -306,10 +273,16 @@ function reportFailure(run: Migration, display: string, reason: string): void {
 
 /** The failed layer that leaves a file's tier names unknown, or undefined. */
 function blockedLayerOf(target: ConfigTarget, run: Migration): string | undefined {
-  for (const { path, local, base } of target.layers) {
-    if (base && run.failedLayers.has(base)) return base;
-    if (run.failedLayers.has(path)) return path;
-    if (local && run.failedLayers.has(local)) return local;
+  const failed = [...run.failedLayers];
+  for (const { path, local, base } of [
+    ...target.layers,
+    ...loadViews(target, run.docs).flatMap(({ layers }) => layers),
+  ]) {
+    for (const file of [base, path, local]) {
+      // A directory that could not be surveyed leaves every file below it unknown.
+      const found = file && failed.find((entry) => file === entry || file.startsWith(`${entry}${sep}`));
+      if (found) return found;
+    }
   }
 }
 
@@ -343,11 +316,11 @@ async function handleTarget({ target, file }: SurveyedTarget, run: Migration): P
     return;
   }
   const blocked = blockedLayerOf(target, run);
-  const shared = declarations(mergeLayers(target, run.docs, false));
+  const shared = declarations(mergeLayers(target.layers, run.docs, target.path, false));
   if (!shared) return reportFailure(run, display, 'its "models" map does not parse');
   const declared: FileModels = {
     ...shared,
-    local: localContext(target, run.docs, file.doc),
+    loaded: loadedContexts(target, run.docs, file.doc),
     blockedReason:
       blocked === undefined
         ? undefined
