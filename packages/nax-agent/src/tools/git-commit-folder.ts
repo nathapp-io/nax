@@ -9,7 +9,7 @@ export type FolderStagePaths =
       readonly pathspecs: string[];
       readonly deletions: string[];
       readonly skipped: string[];
-      /** Submodule entries already in the index under the kept paths. */
+      /** Submodule entries in the index under the kept paths, still in the worktree's own folders. */
       readonly gitlinks: string[];
     }
   | { readonly ok: false; readonly error: string };
@@ -29,18 +29,19 @@ function isDirectoryOnDisk(root: string, path: string): boolean {
 }
 
 /**
- * True when a folder above `path` is no longer a real directory: a file or a
+ * The folder above `path` that is no longer a real directory, if any: a file or a
  * symlink took its name. Git still lists the old child, but it is gone from the
  * worktree, and no pathspec can name it: `lstat` fails with ENOTDIR below a file,
  * and git refuses a path beyond a symbolic link.
  */
-function isBelowReplacedFolder(root: string, path: string): boolean {
+function replacedFolderAbove(root: string, path: string): string | undefined {
   const parent = dirname(path);
-  if (parent === "." || parent === path) return false;
+  if (parent === "." || parent === path) return undefined;
   // Topmost first: below a replaced folder, `lstat` would throw or follow the link.
-  if (isBelowReplacedFolder(root, parent)) return true;
+  const above = replacedFolderAbove(root, parent);
+  if (above !== undefined) return above;
   const entry = lstatSync(join(root, parent), { throwIfNoEntry: false });
-  return entry !== undefined && !entry.isDirectory();
+  return entry !== undefined && !entry.isDirectory() ? parent : undefined;
 }
 
 /**
@@ -63,7 +64,9 @@ function isNestedRepository(path: string, gitlinks: ReadonlySet<string>): boolea
  * commit without ever being classified. Its deletion is recorded as an index
  * removal instead, and the listing's own entries for the folder's real contents
  * carry the additions. The reverse, a folder replaced by a file or a symlink,
- * leaves its old children in the listing; they are index removals too.
+ * leaves its old children in the listing; they are index removals too. That
+ * holds for a nax-owned child as well when its replacement is being staged: the
+ * index cannot hold both, so the child leaves the commit and was not skipped.
  */
 function classifyChangedPaths(
   root: string,
@@ -75,12 +78,15 @@ function classifyChangedPaths(
   const deletions: string[] = [];
   const skipped: string[] = [];
   // Git lists a conflicted path once per side; staged twice, a deleted one is unknown the second time.
-  for (const path of new Set(changedPaths)) {
+  const changed = new Set(changedPaths);
+  for (const path of changed) {
+    const replaced = replacedFolderAbove(root, path);
     if (ownedPaths.has(path)) {
-      skipped.push(path);
+      const replacementStaged = replaced !== undefined && changed.has(replaced) && !ownedPaths.has(replaced);
+      (replacementStaged ? deletions : skipped).push(path);
       continue;
     }
-    if (isBelowReplacedFolder(root, path) || (!isNestedRepository(path, gitlinks) && isDirectoryOnDisk(root, path))) {
+    if (replaced !== undefined || (!isNestedRepository(path, gitlinks) && isDirectoryOnDisk(root, path))) {
       deletions.push(path);
       continue;
     }
@@ -96,6 +102,39 @@ function classifyChangedPaths(
  */
 function literalPathspecs(paths: readonly string[]): string[] {
   return paths.map((path) => `:(literal)${path}`);
+}
+
+/**
+ * Every new, changed or deleted path under the kept pathspecs.
+ *
+ * `ls-files --modified` would answer in one call, but it dies on the whole index when the
+ * folder above any submodule has become a symlink, even for a commit elsewhere.
+ * `git diff` does not. `--ignore-submodules=dirty` compares a submodule's HEAD only, so git
+ * never runs inside it (#2210), and `diff.autoRefreshIndex` leaves out a file that was only
+ * touched.
+ */
+async function listChangedPaths(
+  git: GitRunner,
+  root: string,
+  kept: readonly string[],
+  timeoutMs: number,
+): Promise<{ readonly ok: true; readonly paths: string[] } | { readonly ok: false; readonly error: string }> {
+  const listings = [
+    ["ls-files", "-z", "--others", "--exclude-standard"],
+    [
+      ...["-c", "diff.autoRefreshIndex=true", "diff", "-z", "--name-only", "--relative"],
+      ...["--no-renames", "--no-ext-diff", "--ignore-submodules=dirty"],
+    ],
+  ];
+  const paths: string[] = [];
+  for (const listing of listings) {
+    const listed = await git([...listing, "--", ...kept], root, timeoutMs);
+    if (listed.timedOut || listed.exitCode !== 0) {
+      return { ok: false, error: failure("git changed-path listing", listed) };
+    }
+    paths.push(...nulPaths(listed.stdout));
+  }
+  return { ok: true, paths };
 }
 
 /**
@@ -115,17 +154,8 @@ async function folderStagePaths(
   timeoutMs: number,
 ): Promise<FolderStagePaths> {
   const kept = literalPathspecs(keptPaths);
-  const changed = await git(
-    ["ls-files", "-z", "--others", "--modified", "--exclude-standard", "--", ...kept],
-    root,
-    timeoutMs,
-  );
-  if (changed.timedOut || changed.exitCode !== 0) {
-    return {
-      ok: false,
-      error: `git ls-files changed paths failed${changed.timedOut ? " (timed out)" : ` (exit ${changed.exitCode})`}`,
-    };
-  }
+  const changed = await listChangedPaths(git, root, kept, timeoutMs);
+  if (!changed.ok) return changed;
 
   const indexed = await git(["ls-files", "--stage", "-z", "--", ...kept], root, timeoutMs);
   if (indexed.timedOut || indexed.exitCode !== 0) return { ok: false, error: failure("git ls-files index", indexed) };
@@ -149,8 +179,9 @@ async function folderStagePaths(
     const ownedPaths = new Set(nulPaths(owned.stdout));
     return {
       ok: true,
-      ...classifyChangedPaths(root, nulPaths(changed.stdout), ownedPaths, new Set(gitlinks)),
-      gitlinks,
+      ...classifyChangedPaths(root, changed.paths, ownedPaths, new Set(gitlinks)),
+      // One below a replaced folder is gone: git never enters it, and cannot exclude a path beyond a symlink.
+      gitlinks: gitlinks.filter((path) => replacedFolderAbove(root, path) === undefined),
     };
   } finally {
     rmSync(folder, { recursive: true, force: true });
@@ -232,10 +263,8 @@ export async function stageCommitFolderPaths(
   if (!paths.ok) return paths;
   const checked = await checkKeptPathsMatch(git, root, keptPaths, paths.gitlinks, timeoutMs);
   if (!checked.ok) return checked;
-  for (const pathspecs of commandLineBatches(paths.pathspecs)) {
-    const staged = await gitlinkSafeAdd(git, root, { pathspecs, timeoutMs });
-    if (staged.exitCode !== 0 || staged.timedOut) return { ok: false, error: failure("git add", staged) };
-  }
+  // Removals first: `gitlinkSafeAdd` excludes every gitlink it finds in the index, and one
+  // below a symlink that replaced its folder is a path git refuses to be given.
   for (const deletions of commandLineBatches(paths.deletions)) {
     // `update-index` rather than `git rm`: it records the removal of the
     // tracked file the worktree replaced, without touching the directory that
@@ -244,6 +273,10 @@ export async function stageCommitFolderPaths(
     if (removed.exitCode !== 0 || removed.timedOut) {
       return { ok: false, error: failure("git update-index", removed) };
     }
+  }
+  for (const pathspecs of commandLineBatches(paths.pathspecs)) {
+    const staged = await gitlinkSafeAdd(git, root, { pathspecs, timeoutMs });
+    if (staged.exitCode !== 0 || staged.timedOut) return { ok: false, error: failure("git add", staged) };
   }
   return { ok: true, skipped: paths.skipped };
 }

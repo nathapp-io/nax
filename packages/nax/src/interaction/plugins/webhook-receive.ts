@@ -20,8 +20,9 @@ interface ReceiveSetup {
 export class WebhookReceiveCoordinator {
   private readonly setupTails = new Map<string, Promise<void>>();
   /**
-   * How many times `cancel` has run for an ID. A receive takes the count when it is called
-   * and compares it before it registers anything.
+   * How many times `cancel` has run for an ID while a setup was pending. A receive takes the
+   * count when it is called and compares it before it registers anything. The entry goes with
+   * the ID's last pending setup: nobody is left to compare it.
    *
    * `cancel` clears the plugin's maps synchronously, but a setup that was still queued
    * behind another, or awaiting the server, would otherwise run on and register the id
@@ -38,6 +39,7 @@ export class WebhookReceiveCoordinator {
    * lives in.
    */
   cancel(requestId: string): void {
+    if (!this.setupTails.has(requestId)) return;
     this.cancellations.set(requestId, (this.cancellations.get(requestId) ?? 0) + 1);
   }
 
@@ -64,7 +66,9 @@ export class WebhookReceiveCoordinator {
     await previous;
     return () => {
       release();
-      if (this.setupTails.get(requestId) === tail) this.setupTails.delete(requestId);
+      if (this.setupTails.get(requestId) !== tail) return;
+      this.setupTails.delete(requestId);
+      this.cancellations.delete(requestId);
     };
   }
 
