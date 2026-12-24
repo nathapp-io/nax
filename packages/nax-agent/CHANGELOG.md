@@ -4,6 +4,18 @@ All notable changes to `@nathapp/nax-agent` are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While the version is `0.x`, a minor
 release may change the public API.
 
+## [0.96.19] - 2026-12-24
+
+### Fixed
+
+- The temp-only command check trusts a `cd` only inside its own `&&` list, and never after `||`.
+  Before, a command after a `cd` that failed could read outside the allowed folders without the
+  safety check (#3222).
+- `GitCommit` no longer fails for the whole repository when a folder holding a submodule was
+  replaced by a symlink (#3222).
+- A tracked nax run file under a replaced folder leaves the commit, so it is no longer reported as
+  skipped (#3222).
+
 ## [0.96.18] - 2026-12-23
 
 ### Changed
