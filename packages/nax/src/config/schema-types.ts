@@ -164,6 +164,17 @@ export function isConfiguredModelTierObject(selection: ConfiguredModel): selecti
   return typeof selection !== "string" && "tier" in selection;
 }
 
+/**
+ * The tier or model id a selector names, as a record or a message spells it. A tier's `effort`
+ * keeps the `tier[effort]` form, so two efforts of one tier never read the same. The agent is
+ * left to the caller: a bare tier string has none, and each surface has its own separator.
+ */
+export function configuredModelName(selection: ConfiguredModel): string {
+  if (typeof selection === "string") return selection;
+  if (!isConfiguredModelTierObject(selection)) return selection.model;
+  return selection.effort === undefined ? selection.tier : `${selection.tier}[${selection.effort}]`;
+}
+
 export interface ResolvedConfiguredModel {
   agent: string;
   modelDef: ModelDef;

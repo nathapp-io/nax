@@ -9,7 +9,16 @@ import { errorMessage } from "@nathapp/nax-agent/internal";
 import { acpAdapterFor } from "../agents";
 import { ACP_AGENT_NAMES } from "../agents/acp";
 import { deepMergeConfig, type NaxConfig, parseMergedConfig } from "../config";
-import { loadProfile } from "../config/profile";
+import { applyConfigCompatShims, createConfigWarnDedupe } from "../config/compat-shims";
+import { rejectPipelineModeKeys } from "../config/config-guards";
+import {
+  assertSecretServersPinned,
+  pinnedSecretServersInConfig,
+  rejectSecretServerOverride,
+} from "../config/mcp-secret-servers";
+import { rejectInvalidMergedConfig } from "../config/merged-config-guards";
+import { loadProfile, resolveProfileEnvVars } from "../config/profile";
+import { stripRemovedConfig } from "../config/removed-stage-names";
 import { NaxError } from "../errors";
 import { getSafeLogger } from "../logger";
 import { gitWithTimeout } from "../utils/git";
@@ -36,7 +45,7 @@ export interface PreflightDeps {
   /** Takes the agent *name*; asks its registry adapter. */
   isInstalled: (agentName: string) => boolean | Promise<boolean>;
   hasAcpAdapterEntry: (name: string) => boolean;
-  /** Resolves a `--compare` entry (a profile name) to its raw overlay data. */
+  /** Resolves a `--compare` entry (a profile name) to its overlay data, ready to merge. */
   loadProfile: (profileName: string, projectRoot: string) => Promise<Record<string, unknown>>;
 }
 
@@ -52,6 +61,20 @@ export interface PreflightCallableDeps {
 }
 
 /**
+ * Load a contestant's profile with the same preparation `loadConfig` gives a profile layer.
+ * The merged contestant config is validated, so a `$VAR` reference or a legacy value that
+ * `nax run --profile` accepts must not reach it raw and stop the whole bake-off. The rules
+ * that need the base config run in `buildContestantConfig`.
+ */
+async function loadContestantProfile(name: string, projectRoot: string): Promise<Record<string, unknown>> {
+  const raw = await loadProfile(name, projectRoot);
+  const resolved = await resolveProfileEnvVars(name, projectRoot, raw, `Profile "${name}"`);
+  const shimmed = applyConfigCompatShims(resolved, getSafeLogger(), createConfigWarnDedupe());
+  rejectPipelineModeKeys(shimmed, `profile "${name}"`);
+  return shimmed;
+}
+
+/**
  * Injectable dependencies. Tests override individual entries.
  *
  * `isInstalled` asks the registry's adapter (see
@@ -61,7 +84,7 @@ export interface PreflightCallableDeps {
 export const _preflightDeps: PreflightDeps = {
   isInstalled: (agentName: string) => acpAdapterFor(agentName).isInstalled(),
   hasAcpAdapterEntry: (name: string) => ACP_AGENT_NAMES.has(name),
-  loadProfile: (profileName: string, projectRoot: string) => loadProfile(profileName, projectRoot),
+  loadProfile: loadContestantProfile,
 };
 
 /**
@@ -159,8 +182,16 @@ export async function validateContestants(
  * overlay (a bake-off contestant never falls back to a different agent).
  */
 export function buildContestantConfig(baseConfig: NaxConfig, profileData: Record<string, unknown>): NaxConfig {
-  const merged = deepMergeConfig<Record<string, unknown>>({ ...baseConfig }, profileData);
-  const converted = parseMergedConfig(merged);
+  // A profile may not redirect a server the global config gives a client secret (US-005).
+  const pinned = pinnedSecretServersInConfig(baseConfig);
+  rejectSecretServerOverride(profileData, pinned, "contestant profile");
+  // The base carries schema defaults for retired keys, so strip those silently first. The merged
+  // result is stripped too, not the profile alone: a retired block stays while a stage inherits it.
+  const base = stripRemovedConfig({ ...baseConfig });
+  const merged = deepMergeConfig<Record<string, unknown>>(base, profileData);
+  assertSecretServersPinned(base, merged, pinned);
+  rejectInvalidMergedConfig(merged);
+  const converted = parseMergedConfig(stripRemovedConfig(merged, createConfigWarnDedupe().warn));
   return {
     ...converted,
     agent: {

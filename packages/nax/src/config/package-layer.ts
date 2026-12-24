@@ -33,14 +33,12 @@ import type { Logger } from "../logger";
 import { applyConfigCompatShims, type ConfigWarnDedupe } from "./compat-shims";
 import {
   rejectDeadQualityFlags,
-  rejectLegacyAgentKeys,
   rejectLegacyRectificationKeys,
   rejectPipelineModeKeys,
-  rejectRemovedPlanModes,
-  validatePermissionsBlock,
   warnQualityCommandChains,
 } from "./config-guards";
 import { resolveEnvVars, UnresolvedEnvVarError } from "./dotenv";
+import { rejectInvalidMergedConfig } from "./merged-config-guards";
 import { expandConfigModelAliases } from "./model-alias-expand";
 import { convertConfigModelSelectors } from "./model-selector-convert";
 import { PROJECT_NAX_DIR } from "./paths";
@@ -247,12 +245,7 @@ export function validatePackageConfig(
   profileChain: readonly string[],
   warnDedupe: ConfigWarnDedupe,
 ): NaxConfig {
-  rejectLegacyAgentKeys(rawMerged);
-  rejectLegacyRectificationKeys(rawMerged);
-  rejectDeadQualityFlags(rawMerged);
-  rejectRemovedPlanModes(rawMerged);
-  // The block is enforced now, so validate it rather than reject it.
-  validatePermissionsBlock(rawMerged);
+  rejectInvalidMergedConfig(rawMerged);
   const stripped = stripRemovedConfig(rawMerged, warnDedupe.warn);
   // MODEL_ALIAS_INVALID keeps its own code; only add the package to its context.
   let expanded: Record<string, unknown>;

@@ -34,10 +34,12 @@ import {
   defaultAgentOf,
   findModelSelectorSites,
   findProjectDir,
+  findUnresolvedSelectors,
   type ModelSelectorReplacement,
   type ModelSelectorSite,
   type ModelsConfig,
   modelsOf,
+  type UnresolvedSelector,
   validateDirectory,
 } from "@/config";
 import {
@@ -237,6 +239,26 @@ function decideSite(site: ModelSelectorSite, declared: FileModels): SiteDecision
   return rewritten(site, selected.tier, selected.effort);
 }
 
+/**
+ * Why a selector this file does not fully state is only reported, or undefined when it names no
+ * tier. The file does not say which agent applies, so a tier of any agent counts: a report too
+ * many costs a look, while a missed one leaves a file that a later nax refuses to load.
+ */
+function unresolvedReason(selector: UnresolvedSelector, declared: FileModels): string | undefined {
+  if (declared.blockedReason !== undefined) return declared.blockedReason;
+  if (selector.model.includes("$")) return REFERENCE_REASON;
+  const namesTier = [declared, ...declared.loaded].some((context) =>
+    (selector.agent === undefined ? Object.keys(context.models) : [selector.agent]).some(
+      (agent) => classifySelectorSite({ agent, model: selector.model }, context).kind === "tier",
+    ),
+  );
+  if (!namesTier) return undefined;
+  if (selector.moveTo !== undefined) {
+    return `finish.autoFlow is retired: move it to ${selector.moveTo}, then run this again`;
+  }
+  return 'it inherits its "agent" from another file: write "tier" (and "effort") instead of "model" here';
+}
+
 /** Every selector finding of one file, in site order. */
 function classifyFile(doc: Record<string, unknown>, declared: FileModels): FileFindings {
   const lines: string[] = [];
@@ -255,6 +277,14 @@ function classifyFile(doc: Record<string, unknown>, declared: FileModels): FileF
       lines.push(`  ${"rewrite".padEnd(LABEL_WIDTH)}  ${site.pathText}  ${before} -> ${decision.after}`);
       replacements.push({ path: site.path, value: decision.value });
     }
+  }
+  for (const selector of findUnresolvedSelectors(doc)) {
+    const reason = unresolvedReason(selector, declared);
+    if (reason === undefined) continue;
+    const named: [string, string][] = selector.agent === undefined ? [] : [["agent", selector.agent]];
+    const before = spellSelector([...named, ["model", selector.model]]);
+    lines.push(`  ${"skip".padEnd(LABEL_WIDTH)}  ${selector.pathText}  ${before}  ${reason}`);
+    skips += 1;
   }
   return { lines, replacements, skips };
 }

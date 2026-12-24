@@ -136,7 +136,6 @@ export function sameFallbackHop(
  */
 export function resolveFallbackDispatchTarget(
   models: ModelsConfig | undefined,
-  _defaultAgent: string,
   target: FallbackTarget,
 ): FallbackTarget {
   if (target.model === undefined || !models) return target;

@@ -1,6 +1,29 @@
 /** A path segment matching every index of an array and every key of a record. */
 export const WILDCARD = "*";
 
+/** One value found at a config path. */
+export interface SiteHit {
+  readonly path: readonly (string | number)[];
+  readonly value: unknown;
+}
+
+/** Every value one path template reaches in a config (wildcards fan out). */
+export function valuesAtSite(
+  node: unknown,
+  segments: readonly string[],
+  path: readonly (string | number)[] = [],
+): SiteHit[] {
+  const [segment, ...rest] = segments;
+  if (segment === undefined) return [{ path, value: node }];
+  if (segment === WILDCARD && Array.isArray(node)) {
+    return node.flatMap((item, i) => valuesAtSite(item, rest, [...path, i]));
+  }
+  if (node === null || typeof node !== "object" || Array.isArray(node)) return [];
+  const record = node as Record<string, unknown>;
+  const keys = segment === WILDCARD ? Object.keys(record) : Object.hasOwn(record, segment) ? [segment] : [];
+  return keys.flatMap((key) => valuesAtSite(record[key], rest, [...path, key]));
+}
+
 /**
  * Every config path that holds a model selector, as the schema places them.
  *

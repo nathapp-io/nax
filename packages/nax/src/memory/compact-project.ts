@@ -47,6 +47,7 @@ import {
 import { resolveDefaultAgent } from "@/agents";
 import {
   type ConfiguredModel,
+  configuredModelName,
   DEFAULT_CONFIG,
   type MemoryConfig,
   memoryConfigOf,
@@ -166,8 +167,8 @@ export const _compactProjectDeps: {
  * model id as written, and the object form as `<agent>/<model>`.
  */
 function modelString(model: ConfiguredModel): string {
-  if (typeof model === "string") return model;
-  return `${model.agent}/${"tier" in model ? model.tier : model.model}`;
+  const name = configuredModelName(model);
+  return typeof model === "string" ? name : `${model.agent}/${name}`;
 }
 
 /**

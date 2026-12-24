@@ -2,6 +2,7 @@ import { errorMessage } from "@nathapp/nax-agent/internal";
 import { resolveDefaultAgent } from "../agents";
 import {
   type ConfiguredModel,
+  configuredModelName,
   DEFAULT_CONFIG,
   expandModelAliasRef,
   MODEL_ALIAS_PREFIX,
@@ -77,8 +78,8 @@ const ACCEPTED_MODEL_FORMS = "accepted forms: <tier> or <agent>:<model>";
 
 /** The override as the user wrote it: the tier string, or the `agent:model` pair it parses to. */
 function overrideText(model: ConfiguredModel): string {
-  if (typeof model === "string") return model;
-  return "tier" in model ? `${model.agent}:${model.tier}` : `${model.agent}:${model.model}`;
+  const name = configuredModelName(model);
+  return typeof model === "string" ? name : `${model.agent}:${name}`;
 }
 
 /** The default agent's declared tiers, in config order; `none` when it has no entry at all. */

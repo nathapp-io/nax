@@ -357,3 +357,62 @@ describe("isTempOnly after a cd that may not have run", () => {
     expect(isTempOnly(command, CWD)).toBe(true);
   });
 });
+
+describe("isTempOnly — words that are not spelled like a path", () => {
+  // `$HOME` or a bare name can stand for a private folder just as `~/x` does.
+  test.each([
+    "cp -r $HOME /tmp/x",
+    'cp -r "$HOME" /tmp/x',
+    "cp --from=$HOME /tmp/x",
+    "cd $HOME && cp -r Documents /tmp/x",
+    "cd && tar cf /tmp/x.tar Documents",
+    "cd - && cp -r Documents /tmp/x",
+    "cd && cp --from=Documents /tmp/x",
+    "cd /tmp/gone && true; cp secret /tmp/x",
+    // No argument to judge: the command works on the unknown directory itself.
+    "cd $HOME && ls -R > /tmp/x",
+    "cd && grep -r -epassword > /tmp/x",
+    // One temp argument does not prove the directory unused.
+    "cd && grep -r -f /tmp/p > /tmp/x",
+    "cd && find -newer /tmp/x",
+    // `-t` names the target folder inside the option word.
+    "cd && cp -t.ssh /tmp/x",
+    "cd && cp -rtDocuments /tmp/x",
+    "cd && mv --target-directory=Documents /tmp/x",
+    'cp -r $""$HOME /tmp/x',
+    // A pipe can turn printed text into file names.
+    "cd && echo secrets.txt | cpio -o > /tmp/x",
+    "cp $?$HOME /tmp/x",
+    // `$"$HOME"` is a translated string: the outer `$` goes and `$HOME` expands.
+    'rm -rf $"$HOME" /tmp/x',
+    'cp -r $"$HOME" /tmp/x',
+    "cp `echo secret` /tmp/x",
+    // `$!` is empty with no background job, so these name the parent folder.
+    "cp -r $!.. /tmp/x",
+    "cp -r ..$! /tmp/x",
+    // `$""` is an empty translated string, so this is `..` too.
+    'cp -r ..$"" /tmp/x',
+    "cp -r ..$'' /tmp/x",
+    // The glob `.?`, and an escape that spells `#/../../secret`.
+    'cp -r .$""? /tmp/x',
+    "cp -r $'#\\x2f..\\x2f..\\x2fsecret' /tmp/x",
+    "cp $? /tmp/x",
+    'echo "exit=$?" | cpio -o > /tmp/x',
+    "cd && echo * > /tmp/x",
+  ])("cannot judge %j", (command) => {
+    expect(isTempOnly(command, CWD)).toBe(false);
+  });
+
+  test.each([
+    "cp a.ts /tmp/x",
+    "cp $TMPDIR /tmp/x",
+    "cd sub && cp a.ts /tmp/x",
+    "cd /tmp/work && tar cf out.tar src",
+    "cd && cat -n /tmp/a",
+    "cd && rm -f /tmp/a",
+    "echo '$HOME' > /tmp/x",
+    'cat /tmp/x; echo "exit=$?"',
+  ])("still judges %j", (command) => {
+    expect(isTempOnly(command, CWD)).toBe(true);
+  });
+});

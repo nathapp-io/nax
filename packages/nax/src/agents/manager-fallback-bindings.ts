@@ -36,8 +36,7 @@ export function createFallbackIdentityBindings(
   const map = config.agent?.fallback?.map;
   const modelId = (agent: string, tier?: string, model?: string): string | undefined =>
     resolveFallbackModelId(getModels(), agent, tier, getDefault(), model);
-  const resolveTarget = (t: FallbackTarget): FallbackTarget =>
-    resolveFallbackDispatchTarget(getModels(), getDefault(), t);
+  const resolveTarget = (t: FallbackTarget): FallbackTarget => resolveFallbackDispatchTarget(getModels(), t);
   const sameHop = (a: string, b: string | undefined, at?: string, am?: string, bt?: string, bm?: string): boolean =>
     sameFallbackHop(getModels(), getDefault(), a, b, at, am, bt, bm);
   const depthOf = (agent: string, t: FallbackTarget): number =>

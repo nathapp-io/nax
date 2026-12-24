@@ -14,8 +14,13 @@
  * `||`. That cd is trusted only as far as its own `&&` list goes: past it, a
  * later command also runs when the cd failed, so the frame is unknown. Other
  * `cd` forms, directory-stack commands, and indirect `cd` invocations make the
- * frame unknown too, so later relative path-like tokens fail the predicate. A
- * refused lex or an undefined `cwd` also fails it.
+ * frame unknown too, so later relative arguments fail the predicate. A refused
+ * lex or an undefined `cwd` also fails it.
+ *
+ * Two words that are not spelled like a path are judged as one: an expansion
+ * (`$HOME` may name any folder), and, while the frame is unknown, a bare
+ * argument (`Documents` after `cd` is a folder in the home directory). There, only
+ * commands that touch nothing but their operands pass: `ls` reads the folder it is in.
  *
  * This is a no-ask filter; a `false` return is information only, never a
  * decision.
@@ -67,6 +72,46 @@ type Verdict = "temp" | "allowed" | "refuse";
  * contains a `/`, equals `.` or `..`, or starts with `~`. */
 function isPathLike(token: string): boolean {
   return token.includes("/") || token === "." || token === ".." || token.startsWith("~");
+}
+
+/** Commands that print their arguments: a bare word there is text, not a file. */
+const TEXT_COMMANDS = new Set(["echo", "printf"]);
+
+/** A word whose only `$` starts `$?` or `$#`, as in `echo "exit=$?"`. Trusted only where the word is
+ * printed: the lexer has removed the quotes, so for a command that opens files the same text can
+ * hide a path (`.$""?` is the glob `.?`, which matches `..`). */
+const NUMERIC_WORD = /^[^$`]*\$[?#][^$`]*$/;
+
+/** A glob: even `echo *` reads the directory it runs in. */
+const GLOB = /[*?[]/;
+
+/** True when `segment` only prints its arguments. Into a pipe they may become file names. */
+function printsText(segment: BashSegment): boolean {
+  return TEXT_COMMANDS.has(segment.tokens[0]?.text ?? "") && segment.separator !== "|";
+}
+
+/** True when `token` must be judged: a path-like word, an expansion, or an
+ * argument (never the command word or an option) in an unknown directory.
+ * The target of a `cd` only moves the frame, so `frameAfter` settles it. */
+function mustJudge(token: PathToken, index: number, segment: BashSegment, frame: string | undefined): boolean {
+  if (isPathLike(token.text)) return true;
+  if (index > 0 && segment.tokens[0]?.text === "cd") return false;
+  if (token.opaque && !(printsText(segment) && NUMERIC_WORD.test(token.text))) return true;
+  if (index === 0 || frame !== undefined) return false;
+  if (printsText(segment)) return GLOB.test(token.text);
+  return !isOptionFlag(token.text);
+}
+
+/** Commands that touch only the files they are given as separate words. Not `cp` or `mv`:
+ * GNU's `-tDocuments` names a folder inside an option. */
+const OPERAND_COMMANDS = new Set(["cat", "head", "tail", "rm", "mkdir", "touch"]);
+
+/** True when `segment` may work on the directory it runs in without naming it, as `ls`
+ * and `grep -r -f /tmp/patterns` do. Any command not known to need operands counts. */
+function usesDirectoryImplicitly(segment: BashSegment, judgedArgument: boolean): boolean {
+  const command = segment.tokens[0]?.text;
+  if (command === undefined || command === "cd" || printsText(segment)) return false;
+  return !judgedArgument || !OPERAND_COMMANDS.has(command);
 }
 
 /** True when `token` is a shell option flag the predicate must skip past to
@@ -214,14 +259,16 @@ function classifySegment(
     if (verdict === "refuse") return { hasTempPath, refused: true };
     if (verdict === "temp") hasTempPath = true;
   }
-  for (const token of segment.tokens) {
-    const value = flagValue(token.text);
-    const judgedText = value ?? token.text;
-    if (!isPathLike(judgedText)) continue;
-    const verdict = classify({ text: judgedText, opaque: token.opaque }, frame, cwd);
+  let judgedArgument = false;
+  for (const [index, token] of segment.tokens.entries()) {
+    const judged = { text: flagValue(token.text) ?? token.text, opaque: token.opaque };
+    if (!mustJudge(judged, index, segment, frame)) continue;
+    judgedArgument ||= index > 0;
+    const verdict = classify(judged, frame, cwd);
     if (verdict === "refuse") return { hasTempPath, refused: true };
     if (verdict === "temp") hasTempPath = true;
   }
+  if (frame === undefined && usesDirectoryImplicitly(segment, judgedArgument)) return { hasTempPath, refused: true };
   return { hasTempPath, refused: false };
 }
 
@@ -229,7 +276,7 @@ function classifySegment(
  * `cwd`, and the three allowlisted /dev entries — and at least one of those
  * paths is a literal temp root. A refused lex, an undefined `cwd`, or any
  * unjudgeable token (URL, attached short option, opaque non-`$TMPDIR`, or a
- * relative path after an unresolvable cd) returns false. */
+ * relative argument after an unresolvable cd) returns false. */
 export function isTempOnly(command: string, cwd: string | undefined): boolean {
   if (cwd === undefined || cwd === "") return false;
   const lexed = lexBashCommand(command);

@@ -44,7 +44,7 @@ const LITERAL_WARN = "Fallback target model is neither a tier nor a recognizable
 describe("resolveFallbackDispatchTarget: shorthand names (nax#2571)", () => {
   test("claude opus[medium] stays a pin, without a warning", () => {
     const messages = warnMessages(() => {
-      expect(resolveFallbackDispatchTarget(models, "claude", { agent: "claude", model: "opus[medium]" })).toEqual({
+      expect(resolveFallbackDispatchTarget(models, { agent: "claude", model: "opus[medium]" })).toEqual({
         agent: "claude",
         model: "opus[medium]",
       });
@@ -53,7 +53,7 @@ describe("resolveFallbackDispatchTarget: shorthand names (nax#2571)", () => {
   });
 
   test("claude opus (no suffix) stays a pin", () => {
-    expect(resolveFallbackDispatchTarget(models, "claude", { agent: "claude", model: "opus" })).toEqual({
+    expect(resolveFallbackDispatchTarget(models, { agent: "claude", model: "opus" })).toEqual({
       agent: "claude",
       model: "opus",
     });
@@ -61,7 +61,7 @@ describe("resolveFallbackDispatchTarget: shorthand names (nax#2571)", () => {
 
   test("opencode opus stays a pin, not the opencode powerful tier, and warns", () => {
     const messages = warnMessages(() => {
-      expect(resolveFallbackDispatchTarget(models, "claude", { agent: "opencode", model: "opus" })).toEqual({
+      expect(resolveFallbackDispatchTarget(models, { agent: "opencode", model: "opus" })).toEqual({
         agent: "opencode",
         model: "opus",
       });
@@ -70,21 +70,21 @@ describe("resolveFallbackDispatchTarget: shorthand names (nax#2571)", () => {
   });
 
   test("AC-14: a model that names a declared tier is still a pin, and is left exactly as written", () => {
-    expect(resolveFallbackDispatchTarget(models, "claude", { agent: "native", model: "powerful" })).toEqual({
+    expect(resolveFallbackDispatchTarget(models, { agent: "native", model: "powerful" })).toEqual({
       agent: "native",
       model: "powerful",
     });
   });
 
   test("a suffixed tier name is left as a pin too — nothing splits a suffix off at dispatch", () => {
-    expect(resolveFallbackDispatchTarget(models, "claude", { agent: "native", model: "powerful[high]" })).toEqual({
+    expect(resolveFallbackDispatchTarget(models, { agent: "native", model: "powerful[high]" })).toEqual({
       agent: "native",
       model: "powerful[high]",
     });
   });
 
   test("a target that names no model at all is returned as it came", () => {
-    expect(resolveFallbackDispatchTarget(models, "claude", { agent: "native", tier: "powerful" })).toEqual({
+    expect(resolveFallbackDispatchTarget(models, { agent: "native", tier: "powerful" })).toEqual({
       agent: "native",
       tier: "powerful",
     });

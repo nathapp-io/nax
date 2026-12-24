@@ -50,7 +50,7 @@
  */
 import type { ProviderTool, ToolProvider, ToolResult } from "@nathapp/nax-agent";
 import { errorMessage } from "@nathapp/nax-agent/internal";
-import { type ConfiguredModel, getProjectKey, memoryConfigOf, type NaxConfig } from "@/config";
+import { type ConfiguredModel, configuredModelName, getProjectKey, memoryConfigOf, type NaxConfig } from "@/config";
 import type { Logger } from "@/logger";
 import { compactProjectMemory, type MemoryCompactOutcome, type MemoryHost, memoryIndexFill } from "@/memory";
 import {
@@ -229,8 +229,8 @@ function notAppliedLine(outcome: Exclude<MemoryCompactOutcome, { kind: "applied"
 
 /** A configured model as the card and the archive name it: a tier as written, an object as `<agent>/<model>`. */
 function modelString(model: ConfiguredModel): string {
-  if (typeof model === "string") return model;
-  return `${model.agent}/${"tier" in model ? model.tier : model.model}`;
+  const name = configuredModelName(model);
+  return typeof model === "string" ? name : `${model.agent}/${name}`;
 }
 
 /**
