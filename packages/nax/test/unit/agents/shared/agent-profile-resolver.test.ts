@@ -151,3 +151,17 @@ describe("resolveAgentAssignment: shorthand names and effort suffixes (nax#2571)
     );
   });
 });
+
+describe("resolveAgentAssignment — explicit tier target (US-001)", () => {
+  test("AC-14: a { agent, tier } target sets profileModelTier and no profileModelPin", () => {
+    const tierRouting: AgentRoutingConfig = {
+      enabled: true,
+      default: undefined,
+      profiles: [{ id: "p1", target: { agent: "claude", tier: "balanced" }, strengths: ["design"] }],
+    };
+
+    const assignment = resolveAgentAssignment("p1", tierRouting, "US-001", models, "claude");
+    expect(assignment).toEqual({ agent: "claude", agentProfileId: "p1", profileModelTier: "balanced" });
+    expect(assignment).not.toHaveProperty("profileModelPin");
+  });
+});

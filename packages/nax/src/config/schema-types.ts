@@ -144,7 +144,25 @@ export interface ConfiguredModelObject {
   model: string;
 }
 
-export type ConfiguredModel = ModelTier | ConfiguredModelObject;
+/**
+ * An explicit tier selector: that tier of that agent (US-001).
+ *
+ * `effort` replaces any effort the resolved tier entry carries. A tier name
+ * with an `[effort]` suffix is refused at config load — the suffix is not part
+ * of the tier name, and `effort` is how a selector overrides one.
+ */
+export interface ConfiguredModelTierObject {
+  agent: string;
+  tier: ModelTier;
+  effort?: string;
+}
+
+export type ConfiguredModel = ModelTier | ConfiguredModelTierObject | ConfiguredModelObject;
+
+/** True when `selection` is the `{ agent, tier, effort? }` explicit tier shape. */
+export function isConfiguredModelTierObject(selection: ConfiguredModel): selection is ConfiguredModelTierObject {
+  return typeof selection !== "string" && "tier" in selection;
+}
 
 export interface ResolvedConfiguredModel {
   agent: string;
@@ -305,6 +323,24 @@ export function resolveConfiguredModel(
       agent: preferredAgent,
       modelDef: resolveModelForAgent(models, preferredAgent, selection, defaultAgent),
       modelTier: selection,
+    };
+  }
+
+  if (isConfiguredModelTierObject(selection)) {
+    const { agent, tier, effort } = selection;
+    const membership = resolveTierMembership(models, agent, tier, defaultAgent);
+    if (membership.viaDefaultAgentFallback && (agent === "native") !== (defaultAgent === "native")) {
+      getSafeLogger()?.warnOnce(
+        "config",
+        "Configured tier resolves via the default agent across a protocol boundary",
+        { agent, tier, defaultAgent },
+        `${agent}|${tier}`,
+      );
+    }
+    return {
+      agent,
+      modelDef: withEffort(resolveModelForAgent(models, agent, tier, defaultAgent), effort),
+      modelTier: tier,
     };
   }
 

@@ -3,7 +3,9 @@
  * Extracted from schemas.ts to stay within the 600-line file limit.
  */
 
+import { parseModelSpec } from "@nathapp/nax-agent";
 import { z } from "zod";
+import type { ConfiguredModel } from "./schema-types";
 
 /**
  * One threshold-based rate override (nax#1847), mirroring nax-ai's
@@ -334,11 +336,76 @@ export const ModelTierSchema = z
     message:
       'an @alias is a model id, not a tier; where a model pin is accepted, write { "agent": "<agent>", "model": "<value>" }',
   });
-const ConfiguredModelObjectSchema = z.object({
-  agent: z.string().min(1, "agent must be non-empty"),
-  model: z.string().min(1, "model must be non-empty"),
-});
-export const ConfiguredModelSchema = z.union([ModelTierSchema, ConfiguredModelObjectSchema]);
+/**
+ * A model selector object: `{ agent, tier, effort? }` (US-001) or the older
+ * `{ agent, model }`. Refusals are explicit here rather than left to a union of
+ * strict objects, which would report only "Invalid input" and leave the
+ * operator guessing which key was wrong. Keys the shape does not know are
+ * stripped, as they always have been.
+ */
+const ConfiguredModelObjectSchema = z
+  .object({
+    agent: z.string().min(1, "agent must be non-empty"),
+    tier: z.string().min(1, "tier must be non-empty").optional(),
+    model: z.string().min(1, "model must be non-empty").optional(),
+    effort: z.string().min(1, "effort must be non-empty").optional(),
+  })
+  .superRefine((value, ctx) => {
+    const { tier, model, effort } = value;
+    if (tier !== undefined && model !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["tier"],
+        message: 'selects both "tier" and "model" — a selector names exactly one of the two',
+      });
+      return;
+    }
+    if (tier === undefined && model === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: [],
+        message: 'a model selector object must name either "tier" or "model"',
+      });
+      return;
+    }
+    if (model !== undefined && effort !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["effort"],
+        message: '"effort" applies only to a "tier" selector — a "model" id carries its own [effort] suffix',
+      });
+    }
+    if (tier !== undefined) {
+      const suffix = parseModelSpec(tier).effort;
+      if (suffix !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["tier"],
+          message: `"tier" "${tier}" carries an [${suffix}] suffix — the suffix is not part of a tier name; use the "effort" key instead`,
+        });
+      }
+    }
+  });
+/**
+ * The transform narrows the parsed object to the two shapes `ConfiguredModel`
+ * declares — `{ agent, tier, effort? }` or `{ agent, model }` — so a consumer
+ * can narrow on `"tier" in selection` without an optional-field dance. It runs
+ * only after the union accepted a value whose refusals already passed, so the
+ * issue messages above are unaffected.
+ */
+export const ConfiguredModelSchema = z
+  .union([ModelTierSchema, ConfiguredModelObjectSchema])
+  .transform((selection): ConfiguredModel => {
+    if (typeof selection === "string") return selection;
+    if (selection.tier !== undefined) {
+      return {
+        agent: selection.agent,
+        tier: selection.tier,
+        ...(selection.effort !== undefined ? { effort: selection.effort } : {}),
+      };
+    }
+    return { agent: selection.agent, model: selection.model ?? "" };
+  });
 
 export const TierConfigSchema = z.object({
   tier: z.string().min(1, "Tier name must be non-empty"),

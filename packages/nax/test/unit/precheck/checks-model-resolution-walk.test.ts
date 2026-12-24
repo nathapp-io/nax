@@ -85,3 +85,29 @@ describe("collectConfiguredModelPins — review.fixReview.model (US-001)", () =>
     expect(reviewKeyPaths.sort(byCodePoint)).toEqual(["review.adversarial.model", "review.semantic.model"]);
   });
 });
+
+describe("collectConfiguredModelPins — explicit tier selector (US-001)", () => {
+  test("AC-17: plan.model { agent, tier } pins the tier entry's id with tierReference", () => {
+    const { pins } = collectConfiguredModelPins({
+      agent: { default: "native" },
+      models: { native: { powerful: "anthropic/claude-opus-5-5" } },
+      plan: { model: { agent: "native", tier: "powerful" } },
+    });
+
+    const pin = pins.find((candidate) => candidate.keyPath === "plan.model");
+    expect(pin?.tierReference).toBe(true);
+    expect(pin?.model).toBe("anthropic/claude-opus-5-5");
+  });
+
+  test("AC-18: plan.model { agent: pi, tier: cheap } pins the default agent's id", () => {
+    const { pins } = collectConfiguredModelPins({
+      agent: { default: "native" },
+      models: { native: { cheap: "opencode-go/deepseek-v4-flash" } },
+      plan: { model: { agent: "pi", tier: "cheap" } },
+    });
+
+    const pin = pins.find((candidate) => candidate.keyPath === "plan.model");
+    expect(pin?.tierReference).toBe(true);
+    expect(pin?.model).toBe("opencode-go/deepseek-v4-flash");
+  });
+});

@@ -167,3 +167,19 @@ describe("agentProfileInstruction — ordered rubric", () => {
     expect(text).toContain("never invent");
   });
 });
+
+describe("agentCapabilityCards — explicit tier target (US-001)", () => {
+  it("AC-19: prints a { agent, tier } target's tier in the Tier column", () => {
+    const profiles: AgentRoutingProfile[] = [
+      {
+        id: "tier-profile",
+        target: { agent: "claude", tier: "balanced" },
+        strengths: ["design"],
+      },
+    ];
+
+    const result = OneShotPromptBuilder.agentCapabilityCards(profiles);
+
+    expect(result).toContain("| tier-profile | claude | balanced | design | — | — | — |");
+  });
+});

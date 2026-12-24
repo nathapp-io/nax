@@ -579,3 +579,27 @@ describe("B3: only a key an agent declares is a tier", () => {
     expect(() => resolveConfiguredModel(models, "native", "constructor", "native")).toThrow(NaxError);
   });
 });
+
+describe("resolveConfiguredModel — explicit tier selector", () => {
+  const models: ModelsConfig = {
+    claude: { fast: "claude-haiku-5", balanced: "claude-sonnet-5", powerful: "claude-opus-5" },
+  };
+
+  test("AC-12: { agent, tier } resolves exactly like the bare tier string", () => {
+    const object = resolveConfiguredModel(models, "claude", { agent: "claude", tier: "powerful" }, "claude");
+    const string = resolveConfiguredModel(models, "claude", "powerful", "claude");
+    expect(object).toEqual(string);
+    expect(object.modelTier).toBe("powerful");
+  });
+
+  test("AC-13: a tier selector's effort replaces the effort the tier entry carries", () => {
+    const suffixed: ModelsConfig = { claude: { powerful: "x/y[high]" } };
+    const r = resolveConfiguredModel(
+      suffixed,
+      "claude",
+      { agent: "claude", tier: "powerful", effort: "low" },
+      "claude",
+    );
+    expect(r.modelDef.model).toBe("x/y[low]");
+  });
+});

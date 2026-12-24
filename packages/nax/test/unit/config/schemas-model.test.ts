@@ -1,5 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { TierConfigSchema } from "@/config";
+import { ConfiguredModelSchema, TierConfigSchema } from "@/config";
+
+describe("ConfiguredModelSchema — explicit tier selector", () => {
+  test("AC-1: accepts { agent, tier } and returns it with both keys", () => {
+    const result = ConfiguredModelSchema.parse({ agent: "native", tier: "powerful" });
+    expect(result).toEqual({ agent: "native", tier: "powerful" });
+  });
+
+  test("AC-2: accepts { agent, tier, effort } and keeps effort", () => {
+    const result = ConfiguredModelSchema.parse({ agent: "native", tier: "powerful", effort: "high" });
+    expect(result).toEqual({ agent: "native", tier: "powerful", effort: "high" });
+  });
+});
 
 describe("TierConfigSchema", () => {
   test("parses valid tier without agent", () => {

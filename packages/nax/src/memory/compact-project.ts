@@ -158,7 +158,8 @@ export const _compactProjectDeps: {
  * model id as written, and the object form as `<agent>/<model>`.
  */
 function modelString(model: ConfiguredModel): string {
-  return typeof model === "string" ? model : `${model.agent}/${model.model}`;
+  if (typeof model === "string") return model;
+  return `${model.agent}/${"tier" in model ? model.tier : model.model}`;
 }
 
 /**

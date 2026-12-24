@@ -41,6 +41,7 @@ import {
 import { ForgeConfigSchema } from "./schemas-forge";
 import {
   AgentConfigSchema,
+  type AgentRoutingProfile,
   DEFAULT_AGENT_CODEX_ACP_CONFIG,
   DEFAULT_AGENT_IDLE_WATCHDOG_CONFIG,
   DEFAULT_AGENT_TIMEOUT_RETRY_CONFIG,
@@ -55,6 +56,7 @@ import {
 import { McpConfigSchema } from "./schemas-mcp";
 import { MemoryConfigSchema, validateMemoryProvider } from "./schemas-memory";
 import { ConfiguredModelSchema, ModelMapSchema } from "./schemas-model";
+import { validateConfiguredModelTierDeclarations } from "./schemas-model-selectors";
 import { validateProtocolGate } from "./schemas-protocol-gate";
 import { ReportersConfigSchema } from "./schemas-reporters";
 import { ResourcesConfigSchema } from "./schemas-resources";
@@ -82,11 +84,11 @@ export {
 /** The tier a profile target names, or undefined for a model pin — classified exactly as dispatch does (nax#2571). */
 function profileTargetTier(
   models: ModelsConfig,
-  agent: string,
-  model: string,
+  target: AgentRoutingProfile["target"],
   defaultAgent: string,
 ): string | undefined {
-  const selected = classifyModelSelector(models, agent, model, defaultAgent);
+  if ("tier" in target) return target.tier;
+  const selected = classifyModelSelector(models, target.agent, target.model, defaultAgent);
   return selected.kind === "tier" ? selected.tier : undefined;
 }
 
@@ -520,13 +522,12 @@ export const NaxConfigSchema = z
     // Profile↔ladder binding: every profile whose target names a tier must map to a rung in tierOrder
     const profiles = data.routing.agents?.profiles ?? [];
     for (const [pi, profile] of profiles.entries()) {
-      const { agent: pAgent, model: pModel } = profile.target;
+      const pAgent = profile.target.agent;
       // Plan C (spec §4): a target that names a tier must bind to a rung; a target that names a
       // literal model is a pin — exempt from binding, and exempt from tier escalation.
       const targetTier = profileTargetTier(
         data.models ?? {},
-        pAgent,
-        pModel,
+        profile.target,
         data.agent?.default ?? DEFAULT_AGENT_NAME,
       );
       const namesTier = targetTier !== undefined;
@@ -550,6 +551,7 @@ export const NaxConfigSchema = z
     // Cross-section: the protocol gate decides which agents `models` may name,
     // and what shape a native model id must take. See schemas-protocol-gate.ts.
     validateProtocolGate(data, ctx);
+    validateConfiguredModelTierDeclarations(data, ctx);
     validateMemoryProvider(data, ctx);
     validateChatCompaction(data, ctx);
   });

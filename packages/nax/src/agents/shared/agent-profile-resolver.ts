@@ -1,5 +1,5 @@
-import type { AgentRoutingConfig, AgentRoutingProfile, ModelsConfig, ModelTier } from "@/config";
-import { classifyModelSelector } from "@/config";
+import type { AgentRoutingConfig, AgentRoutingProfile, ModelSelectorClass, ModelsConfig, ModelTier } from "@/config";
+import { classifyModelSelector, resolveTierMembership } from "@/config";
 import { getSafeLogger } from "@/logger";
 
 const NATIVE_AGENT = "native";
@@ -44,9 +44,20 @@ export function resolveAgentAssignment(
 }
 
 function toAssignment(p: AgentRoutingProfile, models: ModelsConfig, defaultAgent: string): ResolvedAgentAssignment {
-  const selected = classifyModelSelector(models, p.target.agent, p.target.model, defaultAgent);
+  const target = p.target;
+  // A `{ agent, tier }` target names a tier outright; `{ agent, model }` is classified as
+  // dispatch classifies it (`model` may still name a tier until US-003).
+  const selected: ModelSelectorClass =
+    "tier" in target
+      ? {
+          kind: "tier",
+          tier: target.tier,
+          viaDefaultAgentFallback: resolveTierMembership(models, target.agent, target.tier, defaultAgent)
+            .viaDefaultAgentFallback,
+        }
+      : classifyModelSelector(models, target.agent, target.model, defaultAgent);
   if (selected.kind === "model") {
-    return { agent: p.target.agent, agentProfileId: p.id, profileModelPin: p.target.model };
+    return { agent: target.agent, agentProfileId: p.id, profileModelPin: selected.model };
   }
   const targetModel = selected.tier;
   if (selected.effort !== undefined) {
@@ -58,14 +69,14 @@ function toAssignment(p: AgentRoutingProfile, models: ModelsConfig, defaultAgent
       `profile-effort|${p.id}`,
     );
   }
-  if (selected.viaDefaultAgentFallback && (p.target.agent === NATIVE_AGENT) !== (defaultAgent === NATIVE_AGENT)) {
+  if (selected.viaDefaultAgentFallback && (target.agent === NATIVE_AGENT) !== (defaultAgent === NATIVE_AGENT)) {
     // Spec §2 step 2: the fallback-resolved entry may name a provider this agent's protocol cannot serve.
     getSafeLogger()?.warn("routing", "Profile tier resolves only via the default agent across a protocol boundary", {
       profileId: p.id,
-      agent: p.target.agent,
+      agent: target.agent,
       tier: targetModel,
       defaultAgent,
     });
   }
-  return { agent: p.target.agent, agentProfileId: p.id, profileModelTier: targetModel };
+  return { agent: target.agent, agentProfileId: p.id, profileModelTier: targetModel };
 }

@@ -14,9 +14,8 @@ const OVERRIDE_PATH = "--model";
 
 /** An `{ agent, model: "@name[effort]" }` override with `model` expanded; every other value is returned as is. */
 function expandOverride(config: NaxConfig, override: ConfiguredModel | undefined): ConfiguredModel | undefined {
-  if (override === undefined || typeof override === "string" || !override.model.startsWith(MODEL_ALIAS_PREFIX)) {
-    return override;
-  }
+  if (override === undefined || typeof override === "string" || "tier" in override) return override;
+  if (!override.model.startsWith(MODEL_ALIAS_PREFIX)) return override;
   return { ...override, model: expandModelAliasRef(override.model, config.agent?.modelAliases ?? {}, OVERRIDE_PATH) };
 }
 
@@ -66,7 +65,8 @@ const ACCEPTED_MODEL_FORMS = "accepted forms: <tier> or <agent>:<model>";
 
 /** The override as the user wrote it: the tier string, or the `agent:model` pair it parses to. */
 function overrideText(model: ConfiguredModel): string {
-  return typeof model === "string" ? model : `${model.agent}:${model.model}`;
+  if (typeof model === "string") return model;
+  return "tier" in model ? `${model.agent}:${model.tier}` : `${model.agent}:${model.model}`;
 }
 
 /** The default agent's declared tiers, in config order; `none` when it has no entry at all. */

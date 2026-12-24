@@ -14,10 +14,19 @@ function profile(id: string, agent: string, model: string, traits: string[] = []
   };
 }
 
+function tierProfile(id: string, agent: string, tier: string, traits: string[] = []) {
+  return {
+    id,
+    target: { agent, tier },
+    strengths: ["x"],
+    affinity: { taskTypes: traits },
+  };
+}
+
 function cfg(opts: {
   tierOrder?: Rung[];
   complexityRouting?: Record<string, unknown>;
-  profiles?: ReturnType<typeof profile>[];
+  profiles?: (ReturnType<typeof profile> | ReturnType<typeof tierProfile>)[];
   defaultAgent?: string;
 }): NaxConfig {
   return makeNaxConfig({
@@ -116,6 +125,21 @@ describe("buildLadder", () => {
     );
     expect(ladder[0]?.profileId).toBe("d");
     expect(ladder[0]?.agent).toBeUndefined();
+  });
+
+  test("AC-16: a { agent, tier } profile target attaches to that agent's rung", () => {
+    const ladder = buildLadder(
+      cfg({
+        tierOrder: [
+          { tier: "fast", agent: "native", attempts: 1 },
+          { tier: "balanced", agent: "native", attempts: 1 },
+        ],
+        profiles: [tierProfile("native-fast", "native", "fast")],
+      }),
+    );
+    expect(ladder[0]?.agent).toBe("native");
+    expect(ladder[0]?.tier).toBe("fast");
+    expect(ladder[0]?.profileId).toBe("native-fast");
   });
 });
 

@@ -1,7 +1,7 @@
-import { afterAll, describe, expect, test } from "bun:test";
-import { makeTestRuntime } from "@test/helpers";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
+import { makeMockAgentManager, makeMockRuntime, makeTestRuntime } from "@test/helpers";
 import type { AdviceQuestion, AdvisorReply } from "@/advisor";
-import { type AdvisorCallContext, decisionDraftFor } from "@/advisor/service-helpers";
+import { type AdvisorCallContext, decisionDraftFor, describeModel, isCoolingFor } from "@/advisor/service-helpers";
 
 const runtime = makeTestRuntime();
 afterAll(async () => {
@@ -46,5 +46,24 @@ describe("decisionDraftFor inspected files", () => {
     expect(decision?.action).toEqual({ type: "approve" });
     if (files === undefined) expect(decision).not.toHaveProperty("inspectedFiles");
     else expect(decision).toHaveProperty("inspectedFiles", [...files]);
+  });
+});
+
+describe("isCoolingFor and describeModel — explicit tier selector (US-001)", () => {
+  test("AC-20: asks isUnavailable for the tier of a { agent, tier } model", () => {
+    const manager = makeMockAgentManager();
+    const spy = spyOn(manager, "isUnavailable").mockReturnValue(false);
+    const runtime = makeMockRuntime({ agentManager: manager });
+    const tierContext: AdvisorCallContext = {
+      ...context,
+      callCtx: { runtime, packageView: runtime.packages.repo(), packageDir: "/repo", agentName: "native" },
+    };
+
+    expect(isCoolingFor(tierContext)({ agent: "native", tier: "powerful" })).toBe(false);
+    expect(spy).toHaveBeenCalledWith("native", "powerful", undefined);
+  });
+
+  test("AC-21: describeModel names a { agent, tier } model as agent:tier", () => {
+    expect(describeModel({ agent: "native", tier: "powerful" })).toBe("native:powerful");
   });
 });
