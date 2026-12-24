@@ -10,6 +10,8 @@ interface ConfigLayer {
   readonly path: string;
   /** Applied at this layer for the local veto, never to authorize shared rewrites. */
   readonly local?: string;
+  /** The same-named global profile that `loadProfile` merges this profile over. */
+  readonly base?: string;
 }
 
 export interface ConfigTarget {
@@ -110,7 +112,7 @@ async function packageDirs(mono: string, survey: Survey): Promise<string[]> {
 }
 
 async function profiles(
-  scope: { root: string; dir: string },
+  scope: { root: string; dir: string; baseDir?: string },
   layers: readonly ConfigLayer[],
   survey: Survey,
 ): Promise<ConfigTarget[]> {
@@ -122,7 +124,8 @@ async function profiles(
     .sort(byPath)
     .map((file) => {
       const path = join(dir, file);
-      return { path, layers: [...layers, { kind: "profile", path }] };
+      const base = scope.baseDir && join(scope.baseDir, "profiles", file);
+      return { path, layers: [...layers, { kind: "profile", path, base }] };
     });
 }
 
@@ -145,7 +148,7 @@ export async function surveyCandidates(naxDir: string | null, survey: Survey): P
   targets.push(
     { path: project, layers: base },
     { path: projectLocal, layers: base },
-    ...(await profiles({ root, dir: naxDir }, base, survey)),
+    ...(await profiles({ root, dir: naxDir, baseDir: global }, base, survey)),
   );
   const mono = join(naxDir, "mono");
   if (!(await safeDirectory(root, mono, survey))) return targets;
@@ -154,7 +157,7 @@ export async function surveyCandidates(naxDir: string | null, survey: Survey): P
     const layers: ConfigLayer[] = [...base, { kind: "package", path }];
     targets.push({ path, layers });
     const dir = projectConfigDir(join(root, pkg));
-    targets.push(...(await profiles({ root, dir }, layers, survey)));
+    targets.push(...(await profiles({ root, dir, baseDir: global }, layers, survey)));
   }
   return targets;
 }
