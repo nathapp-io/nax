@@ -21,13 +21,15 @@ a lower layer's selector instead of mixing with it, and `nax config migrate` rew
 
 ## Design
 
+Applies to: all stories.
+
 nax is a Bun-workspace monorepo. Every story works in `packages/nax`. Source files are limited to 600 lines and test files to
 800. `src/config/schemas.ts` (555 lines) and `src/config/loader.ts` (591 lines) are close to the limit, so new logic goes into
 new files.
 
-Applies to: all stories.
+### Selector shapes
 
-### Selector shapes (US-001)
+Applies to: US-001, US-005.
 
 Baseline: `ConfiguredModel` in `src/config/schema-types.ts` is a tier string or `{ agent, model }`. The baseline only locates
 the code.
@@ -70,7 +72,9 @@ These read a selector or profile target and must treat `{ agent, tier }` as a ti
 The type checker may not flag the last two groups, so check each by hand. Until US-003, `{ agent, model }` keeps today's
 meaning in all of them.
 
-### Layer merging (US-002)
+### Layer merging
+
+Applies to: US-002, US-005.
 
 The rule lives in `deepMergeConfig` (`src/config/merger.ts`). When the lower value is a selector (an object with a string `agent`
 and a string `model` or `tier`) and the overlay object sets `tier` or `model`, the lower value's `model`, `tier` and `effort`
@@ -123,7 +127,9 @@ Borrowed tiers: a tier the named agent lacks still resolves from the default age
 `resolveAgentAssignment` now warn on every such borrow by an object selector, not only across the native/ACP boundary. Each keeps
 its existing message without the words "across a protocol boundary".
 
-### CLI Behavior (US-004)
+### CLI Behavior
+
+Applies to: US-004, US-005.
 
 `nax config migrate [-d <dir>] [--write]`
 
