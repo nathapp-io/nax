@@ -332,3 +332,28 @@ describe("isTempOnly", () => {
     expect(isTempOnly("cd && cat /tmp/a", CWD)).toBe(true);
   });
 });
+
+describe("isTempOnly after a cd that may not have run", () => {
+  // Each command reads the project's own parent directory when the cd fails or is skipped.
+  test.each([
+    "cd /tmp/gone && true; cat ../secret",
+    "cd /tmp/gone && true\ncat ../secret",
+    "cd /tmp/gone && true || cat ../secret",
+    "cd /tmp/gone && true & cat ../secret",
+    "cd /tmp/gone && ls | sort; cat ../secret",
+    "true || cd /tmp/gone && cat ../secret",
+    "true; cd /tmp/gone && true; cat ../secret",
+  ])("cannot judge a relative path in %j", (command) => {
+    expect(isTempOnly(command, CWD)).toBe(false);
+  });
+
+  test.each([
+    "cd /tmp/work && make && cat ./out",
+    "cd /tmp/work && cat ./in | sort > ./out",
+    "cd /tmp/work && make; cat /tmp/work/out",
+    "cd /tmp/work && make; cd /tmp/other && cat ./out",
+    "cat ./a.ts; cp ./a.ts /tmp/x",
+  ])("still judges %j", (command) => {
+    expect(isTempOnly(command, CWD)).toBe(true);
+  });
+});

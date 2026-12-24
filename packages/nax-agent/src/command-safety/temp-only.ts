@@ -10,9 +10,11 @@
  *
  * A segment containing an exact network-client word is never temp-only.
  * The frame (working-directory proxy) advances only through a `cd <target>`
- * segment whose separator is `&&` and which was not piped into. Other `cd`
- * forms, directory-stack commands, and indirect `cd` invocations make the
- * frame unknown, so later relative path-like tokens fail the predicate. A
+ * segment whose separator is `&&` and which was not piped into or reached by
+ * `||`. That cd is trusted only as far as its own `&&` list goes: past it, a
+ * later command also runs when the cd failed, so the frame is unknown. Other
+ * `cd` forms, directory-stack commands, and indirect `cd` invocations make the
+ * frame unknown too, so later relative path-like tokens fail the predicate. A
  * refused lex or an undefined `cwd` also fails it.
  *
  * This is a no-ask filter; a `false` return is information only, never a
@@ -167,8 +169,9 @@ function classify(token: PathToken, frame: string | undefined, cwd: string): Ver
 }
 
 /** The frame a segment leaves behind. Directory changes are trusted only
- * for `cd <target> &&` when the prior segment did not pipe into the cd. All
- * other cd forms and any directory-stack command make the frame unknown. */
+ * for `cd <target> &&` when the prior segment did not pipe into the cd, and
+ * was not an `||` that may have skipped it. All other cd forms and any
+ * directory-stack command make the frame unknown. */
 function frameAfter(
   segment: BashSegment,
   previous: BashSegment | undefined,
@@ -180,12 +183,18 @@ function frameAfter(
   if (hasLaterDirectoryCommand) return undefined;
   if (command?.text === "pushd" || command?.text === "popd") return undefined;
   if (command?.text !== "cd") return frame;
-  if (segment.separator !== "&&" || previous?.separator === "|") return undefined;
+  if (segment.separator !== "&&" || previous?.separator === "|" || previous?.separator === "||") return undefined;
   const target = rest.find((token) => !isOptionFlag(token.text));
   if (target === undefined || target.text === "-") return undefined;
   if (classify({ text: target.text, opaque: target.opaque }, frame, cwd) === "refuse") return undefined;
   if (target.text.startsWith("/")) return posix.normalize(target.text);
   return frame === undefined ? undefined : posix.normalize(posix.join(frame, target.text));
+}
+
+/** True when the command after `segment` runs only if `segment` was reached:
+ * `&&`, or the next stage of the same pipeline. */
+function continuesList(segment: BashSegment): boolean {
+  return segment.separator === "&&" || segment.separator === "|";
 }
 
 /** Classifies every path-like token and redirect target in one segment.
@@ -229,6 +238,7 @@ export function isTempOnly(command: string, cwd: string | undefined): boolean {
   const normalizedCwd = posix.normalize(cwd);
   if (normalizedCwd === "" || normalizedCwd === ".") return false;
   let frame: string | undefined = normalizedCwd;
+  let listStart: string | undefined = frame;
   let hasTempPath = false;
 
   let previous: BashSegment | undefined;
@@ -238,6 +248,11 @@ export function isTempOnly(command: string, cwd: string | undefined): boolean {
     if (outcome.refused) return false;
     if (outcome.hasTempPath) hasTempPath = true;
     frame = frameAfter(segment, previous, frame, normalizedCwd);
+    if (!continuesList(segment)) {
+      // The next command runs whether or not this list's cd worked.
+      if (frame !== listStart) frame = undefined;
+      listStart = frame;
+    }
     previous = segment;
   }
 
