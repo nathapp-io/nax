@@ -129,6 +129,13 @@ describe("config/merger", () => {
     const merge = (base: Record<string, unknown>, override: Record<string, unknown>) =>
       deepMergeConfig<Record<string, unknown>>(base, override);
 
+    test("keeps unrelated aliases and custom tiers whose names resemble selector fields", () => {
+      const names = { agent: "x/a", model: "x/m", effort: "x/e", tier: "x/t" };
+      const override = { model: "x/new" };
+      const config = (map: Record<string, string>) => ({ agent: { modelAliases: map }, models: { native: map } });
+      expect(merge(config(names), config(override))).toEqual(config({ ...names, ...override }));
+    });
+
     test("replaces lower selector choice when the overlay sets a selector choice", () => {
       expect(
         merge(

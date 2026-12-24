@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { parseModelSpec } from "@nathapp/nax-agent";
 import { assertNaxError, cleanupTempDir, makeTempDir } from "@test/helpers";
-import { loadConfig, loadConfigForWorkdir } from "@/config/loader";
+import { loadConfig, loadConfigForWorkdir, resolveConfiguredModel } from "@/config";
 
 describe("loadConfig — explicit tier selector refusals", () => {
   let root: string;
@@ -19,6 +20,40 @@ describe("loadConfig — explicit tier selector refusals", () => {
     cleanupTempDir(root);
     if (originalGlobalDir === undefined) delete process.env.NAX_GLOBAL_CONFIG_DIR;
     else process.env.NAX_GLOBAL_CONFIG_DIR = originalGlobalDir;
+  });
+
+  test.each([
+    [{ model: "powerful", effort: 1 }, /effort.*model/],
+    [{ tier: "powerful", effort: 1 }, /effort.*string/],
+    [{ tier: 1 }, /tier.*string/],
+    [{ model: false, tier: "powerful" }, /tier.*model/],
+    [{ tier: "powerful", effort: "[low]" }, /effort.*bracket/],
+    [{ tier: "powerful", effort: "high]" }, /effort.*bracket/],
+  ] as const)("names the path and offending keys for %j", async (choice, diagnostic) => {
+    const plan = { model: { agent: "claude", ...choice } };
+    await Bun.write(join(root, ".nax", "config.json"), JSON.stringify({ plan }));
+    const err = await loadConfig(root).catch((e: unknown) => e);
+    assertNaxError(err, "invalid selector");
+    expect(err.code).toBe("CONFIG_SCHEMA_INVALID");
+    expect(err.message).toContain("plan.model");
+    expect(err.message).toMatch(diagnostic);
+  });
+
+  test("an explicit effort survives resolution and model-spec parsing", async () => {
+    const plan = { model: { agent: "claude", tier: "powerful", effort: "low" } };
+    await Bun.write(join(root, ".nax", "config.json"), JSON.stringify({ plan }));
+    const config = await loadConfig(root);
+    const { modelDef } = resolveConfiguredModel(config.models, "claude", config.plan.model, "claude");
+    expect(parseModelSpec(modelDef.model)).toEqual({ model: "opus", effort: "low" });
+  });
+
+  test("a null models reset restores built-in tiers before legacy conversion", async () => {
+    const plan = { model: { agent: "claude", model: "powerful" } };
+    await Bun.write(join(root, ".nax", "config.json"), JSON.stringify({ plan, models: null }));
+    const config = await loadConfig(root);
+    expect(config.plan.model).toEqual({ agent: "claude", tier: "powerful" });
+    const resolved = resolveConfiguredModel(config.models, "claude", config.plan.model, "claude");
+    expect(resolved.modelDef.model).toBe("opus");
   });
 
   test("AC-3: plan.model naming both tier and model is refused with the path and both keys", async () => {

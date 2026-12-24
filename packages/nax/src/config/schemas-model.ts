@@ -336,30 +336,50 @@ export const ModelTierSchema = z
     message:
       'an @alias is a model id, not a tier; where a model pin is accepted, write { "agent": "<agent>", "model": "<value>" }',
   });
-/**
- * A model selector object: `{ agent, tier, effort? }` (US-001) or the older
- * `{ agent, model }`. Refusals are explicit here rather than left to a union of
- * strict objects, which would report only "Invalid input" and leave the
- * operator guessing which key was wrong. Keys the shape does not know are
- * stripped, as they always have been.
- */
+/** Check incompatible keys before field types can abort a union branch with just "Invalid input". */
+export function selectorKeys(site: "selector" | "routing profile target" | "fallback rung") {
+  return z.unknown().superRefine((value, ctx) => {
+    if (typeof value !== "object" || value === null) return;
+    for (const [key, field] of Object.entries(value)) {
+      if (["agent", "tier", "model", "effort"].includes(key) && typeof field !== "string") {
+        ctx.addIssue({ code: "custom", path: [key], message: `"${key}" must be a string` });
+      }
+    }
+    const model = Object.hasOwn(value, "model");
+    if (model && Object.hasOwn(value, "tier")) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["tier"],
+        message: `selects both "tier" and "model" — a ${site} names exactly one of the two`,
+      });
+    }
+    if (Object.hasOwn(value, "effort") && (model || site !== "selector")) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["effort"],
+        message:
+          site === "selector"
+            ? '"effort" applies only to a "tier" selector — a "model" id carries its own [effort] suffix'
+            : `"effort" is not accepted on a ${site} — a ladder rung carries no effort; remove the key`,
+      });
+    }
+  });
+}
+
+/** Unknown selector keys are still stripped. */
 const ConfiguredModelObjectSchema = z
   .object({
     agent: z.string().min(1, "agent must be non-empty"),
     tier: z.string().min(1, "tier must be non-empty").optional(),
     model: z.string().min(1, "model must be non-empty").optional(),
-    effort: z.string().min(1, "effort must be non-empty").optional(),
+    effort: z
+      .string()
+      .min(1, "effort must be non-empty")
+      .refine((effort) => !effort.includes("[") && !effort.includes("]"), "effort must not contain brackets")
+      .optional(),
   })
   .superRefine((value, ctx) => {
-    const { tier, model, effort } = value;
-    if (tier !== undefined && model !== undefined) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["tier"],
-        message: 'selects both "tier" and "model" — a selector names exactly one of the two',
-      });
-      return;
-    }
+    const { tier, model } = value;
     if (tier === undefined && model === undefined) {
       ctx.addIssue({
         code: "custom",
@@ -367,13 +387,6 @@ const ConfiguredModelObjectSchema = z
         message: 'a model selector object must name either "tier" or "model"',
       });
       return;
-    }
-    if (model !== undefined && effort !== undefined) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["effort"],
-        message: '"effort" applies only to a "tier" selector — a "model" id carries its own [effort] suffix',
-      });
     }
     if (tier !== undefined) {
       const suffix = parseModelSpec(tier).effort;
@@ -393,8 +406,8 @@ const ConfiguredModelObjectSchema = z
  * only after the union accepted a value whose refusals already passed, so the
  * issue messages above are unaffected.
  */
-export const ConfiguredModelSchema = z
-  .union([ModelTierSchema, ConfiguredModelObjectSchema])
+export const ConfiguredModelSchema = selectorKeys("selector")
+  .pipe(z.union([ModelTierSchema, ConfiguredModelObjectSchema]))
   .transform((selection): ConfiguredModel => {
     if (typeof selection === "string") return selection;
     if (selection.tier !== undefined) {

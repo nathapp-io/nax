@@ -16,6 +16,7 @@ export {
   loadConfigForWorkdir,
   loadPackageOverride,
   loadPackageOverrideWithConfig,
+  parseMergedConfig,
 } from "./loader";
 export type { ConfigLoader } from "./loader-runtime";
 export { createConfigLoader } from "./loader-runtime";
@@ -24,6 +25,7 @@ export { deepMergeConfig } from "./merger";
 export { expandConfigModelAliases, expandModelAliasRef, MODEL_ALIAS_PREFIX } from "./model-alias-expand";
 export {
   applyModelSelectorReplacements,
+  classifySelectorSite,
   convertConfigModelSelectors,
   defaultAgentOf,
   findModelSelectorSites,

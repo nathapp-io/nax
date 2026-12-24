@@ -261,10 +261,7 @@ function finalizeAndValidateRootConfig(rawConfig: Record<string, unknown>): NaxC
   // supplied the command.
   warnQualityCommandChains(stripped, defaultConfigWarn);
 
-  // US-006 — warn (never throw) when a declared scoped-test command cannot be
-  // scoped: no `{{files}}` placeholder, or identical to the full-suite command.
-  // Immediately beside the chain nudge, on the same post-merge placement, so
-  // both read from the same resolved config.
+  // US-006 — warn when a declared scoped-test command cannot be scoped.
   warnScopedTestCommand(stripped, defaultConfigWarn);
 
   // Expand `@alias` model references on the final merged config so a profile or
@@ -272,7 +269,13 @@ function finalizeAndValidateRootConfig(rawConfig: Record<string, unknown>): NaxC
   // rewrite any old `{ agent, model: "<tier>" }` selector as `{ agent, tier }`,
   // warning through `defaultConfigWarn` — config loads before the logger is up.
   const expanded = expandConfigModelAliases(stripped);
-  const result = NaxConfigSchema.safeParse(convertConfigModelSelectors(expanded, defaultConfigWarn));
+  return applyWorkflowMode(parseMergedConfig(expanded));
+}
+
+/** Validate merged root and contestant configs before dispatch. */
+export function parseMergedConfig(expanded: Record<string, unknown>): NaxConfig {
+  const converted = convertConfigModelSelectors(expanded, defaultConfigWarn, DEFAULT_CONFIG.models);
+  const result = NaxConfigSchema.safeParse(converted);
   if (!result.success) {
     const errors = result.error.issues.map((err) => {
       const path = String(err.path.join("."));
@@ -284,7 +287,7 @@ function finalizeAndValidateRootConfig(rawConfig: Record<string, unknown>): NaxC
     });
   }
 
-  return applyWorkflowMode(result.data as NaxConfig);
+  return result.data as NaxConfig;
 }
 
 /**

@@ -67,6 +67,33 @@ describe("NaxConfigSchema — explicit tier selector refusals", () => {
     expect(messages.join("\n")).toContain("effort");
   });
 
+  const routing = (target: unknown) => ({
+    routing: { strategy: "keyword", agents: { profiles: [{ id: "p1", target, strengths: ["x"] }] } },
+  });
+  const fallback = (target: unknown) => ({ agent: { fallback: { map: { claude: [target] } } } });
+
+  test.each([
+    ["routing.agents.profiles.0.target", routing],
+    ["agent.fallback.map.claude.0", fallback],
+  ] as const)("rejects both selector keys at %s even with a malformed value", (path, input) => {
+    for (const model of ["x/y", 42]) {
+      const result = NaxConfigSchema.safeParse(input({ agent: "native", tier: "fast", model }));
+      expect(result.success).toBe(false);
+      if (result.success) return;
+      const issue = result.error.issues.find((item) => item.path.join(".") === `${path}.tier`);
+      expect(issue?.message).toMatch(/both.*tier.*model/);
+    }
+  });
+
+  test("a suffixed routing tier tells the user to remove the suffix", () => {
+    expect(messagesOf(routing({ agent: "native", tier: "fast[low]" })).join("\n")).toContain("remove the suffix");
+  });
+
+  test("a fallback tier keeps its suffix exemption", () => {
+    const rung = { agent: "native", tier: "fast[low]" };
+    expect(NaxConfigSchema.parse(fallback(rung)).agent.fallback.map.claude).toEqual([rung]);
+  });
+
   test("AC-11: accepts plan.model { agent, model } with an unknown key and drops it", () => {
     const result = NaxConfigSchema.safeParse({
       plan: { model: { agent: "native", model: "anthropic/claude-opus-5-5", note: "x" } },

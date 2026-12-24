@@ -16,7 +16,7 @@ import {
   DEFAULT_AGENT_GEMINI_ACP_CONFIG,
   DEFAULT_AGENT_OPENCODE_ACP_CONFIG,
 } from "./schemas-acp-agents";
-import { ConfiguredModelSchema, ModelTierSchema, ProviderCatalogOverrideSchema } from "./schemas-model";
+import { ConfiguredModelSchema, ModelTierSchema, ProviderCatalogOverrideSchema, selectorKeys } from "./schemas-model";
 import { AcpSubagentsConfigSchema, ModelAliasesSchema } from "./schemas-model-alias";
 import { StoryClassifierConfigSchema, StoryRouterConfigSchema } from "./schemas-router";
 
@@ -59,26 +59,9 @@ const AgentRoutingTargetObjectSchema = z
     agent: z.string().min(1),
     tier: ModelTierSchema.optional(),
     model: ModelTierSchema.optional(),
-    effort: z.unknown().optional(),
   })
   .superRefine((target, ctx) => {
     const { tier, model } = target;
-    if (target.effort !== undefined) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["effort"],
-        message:
-          '"effort" is not accepted on a routing profile target — a profile assigns a ladder rung, which carries no effort; remove the key',
-      });
-    }
-    if (tier !== undefined && model !== undefined) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["tier"],
-        message: 'selects both "tier" and "model" — a profile target names exactly one of the two',
-      });
-      return;
-    }
     if (tier === undefined && model === undefined) {
       ctx.addIssue({
         code: "custom",
@@ -107,7 +90,7 @@ const AgentRoutingTargetObjectSchema = z
 
 export const AgentRoutingProfileSchema = z.object({
   id: z.string().min(1),
-  target: AgentRoutingTargetObjectSchema,
+  target: selectorKeys("routing profile target").pipe(AgentRoutingTargetObjectSchema),
   strengths: z.array(z.string().min(1)).min(1),
   weaknesses: z.array(z.string().min(1)).optional(),
   costTier: z.enum(["low", "medium", "high"]).optional(),
@@ -251,24 +234,8 @@ const FallbackRungObjectSchema = z
     agent: z.string().min(1),
     tier: z.string().min(1).optional(),
     model: z.string().min(1).optional(),
-    effort: z.unknown().optional(),
   })
   .superRefine((rung, ctx) => {
-    if (rung.effort !== undefined) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["effort"],
-        message: '"effort" is not accepted on a fallback rung — a fallback rung carries no effort; remove the key',
-      });
-    }
-    if (rung.tier !== undefined && rung.model !== undefined) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["tier"],
-        message: 'selects both "tier" and "model" — a fallback rung names exactly one of the two',
-      });
-      return;
-    }
     if (rung.tier === undefined && rung.model === undefined) {
       ctx.addIssue({
         code: "custom",
@@ -278,12 +245,14 @@ const FallbackRungObjectSchema = z
     }
   });
 
-const FallbackTargetSchema = z.union([z.string().min(1), FallbackRungObjectSchema]).transform((rung) => {
-  if (typeof rung === "string") return rung;
-  return rung.tier !== undefined
-    ? { agent: rung.agent, tier: rung.tier }
-    : { agent: rung.agent, model: rung.model ?? "" };
-});
+const FallbackTargetSchema = selectorKeys("fallback rung")
+  .pipe(z.union([z.string().min(1), FallbackRungObjectSchema]))
+  .transform((rung) => {
+    if (typeof rung === "string") return rung;
+    return rung.tier !== undefined
+      ? { agent: rung.agent, tier: rung.tier }
+      : { agent: rung.agent, model: rung.model ?? "" };
+  });
 
 const AgentFallbackConfigSchema = z.object({
   enabled: z.boolean().default(false),

@@ -247,8 +247,16 @@ describe("buildContestantConfig", () => {
     expect(merged.agent?.fallback?.enabled).toBe(false);
   });
 
-  // US-003 AC-24: bake-off merges a raw profile onto a loaded config and never
-  // parses the result, so the merged selectors are converted here.
+  it.each([
+    [{ tier: "fast", model: "x/y" }, /plan\.model.*tier.*model/],
+    [{ tier: "undeclared" }, /plan\.model.*undeclared/],
+    [{ model: "x/y", effort: "low" }, /plan\.model.*effort/],
+  ] as const)("rejects an invalid contestant selector %j before dispatch", (choice, diagnostic) => {
+    const plan = { model: { agent: "native", ...choice } };
+    expect(() => buildContestantConfig(makeNaxConfig(), { plan })).toThrow(diagnostic);
+  });
+
+  // US-003 AC-24: bake-off merges a raw profile onto a loaded config.
   it("AC-24: converts the profile's old plan.model spelling to the explicit tier", () => {
     const base = makeNaxConfig();
     const merged = buildContestantConfig(base, { plan: { model: { agent: "native", model: "powerful" } } });
