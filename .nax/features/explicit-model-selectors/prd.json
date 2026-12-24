@@ -3,7 +3,7 @@
   "feature": "explicit-model-selectors",
   "branchName": "feat/explicit-model-selectors",
   "createdAt": "2026-12-24T04:35:42.057Z",
-  "updatedAt": "2026-12-24T06:18:03.012Z",
+  "updatedAt": "2026-12-24T06:36:16.524Z",
   "userStories": [
     {
       "id": "US-001",
@@ -493,15 +493,18 @@
         "US-003",
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "no-test",
         "reasoning": "compiled from the spec: 6 criteria -> medium (1-4 simple, 5-9 medium, 10+ complex)",
-        "noTestJustification": "documentation only."
+        "noTestJustification": "documentation only.",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "docs/guides/configuration.md",
@@ -553,7 +556,8 @@
         },
         "costUsd": 0.000039942000000000005,
         "decidedAt": "2026-12-24T04:43:30.361Z"
-      }
+      },
+      "storyGitRef": "238c4f35287df1afa1d86ad3f0d20c31f87c9b75"
     }
   ],
   "outOfScope": [
