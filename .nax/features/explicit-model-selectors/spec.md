@@ -45,7 +45,7 @@ strict objects reports only "Invalid input", so it does not meet this rule.
 
 - both `tier` and `model`
 - `effort` together with `model`
-- a `tier` carrying an `[effort]` suffix; the message says to use `effort`
+- a `tier` carrying an `[effort]` suffix; the message says to use `effort`, or on a profile target to remove the suffix
 - `{ agent, tier }` naming a tier that neither that agent nor the default agent declares in `models`
 
 Routing profile targets and `agent.fallback.map` rungs refuse `effort` too: a ladder rung carries none. A fallback rung is
@@ -67,7 +67,7 @@ These read a selector or profile target and must treat `{ agent, tier }` as a ti
 - `isCoolingFor` and `describeModel` in `src/advisor/service-helpers.ts`
 - the two private `modelString` helpers, in `src/memory/compact-project.ts` and `src/chat/host-memory-compact.ts`
 
-The type checker does not flag the last two groups, so check each by hand. Until US-003, `{ agent, model }` keeps today's
+The type checker may not flag the last two groups, so check each by hand. Until US-003, `{ agent, model }` keeps today's
 meaning in all of them.
 
 ### Layer merging (US-002)
@@ -138,11 +138,15 @@ Files, each only when it exists:
 
 With no project at `<dir>`, only the global files are read.
 
-Tier names for a file come from its own `models` merged over the project's (project and package files only), the global config's
-and the built-in defaults. The default agent for a file is `agent.default` from the same merge. A selector is rewritten only
-when `model` names a tier of that same agent. The command classifies through the converter's module.
+Tier names for a file come from its own `models` merged over the lower layers' and the built-in defaults: the global
+`config.json` for a global file, plus the project's `config.json` for a project or package file, plus the package's
+`.nax/mono/<package>/config.json` for a package profile. The `models` of a `config.local.json` count only for that file itself,
+so a shared file is never rewritten to a tier that only one machine declares. The default agent for a file is `agent.default`
+from the same merge. A selector is rewritten only when `model` names a tier of that same agent. The command classifies through
+the converter's module.
 
-Reported, never rewritten: a tier borrowed from the default agent; a suffixed tier on a profile target or fallback rung; a value
+Reported, never rewritten: a tier borrowed from the default agent; a `model` naming a suffixed tier on a profile target or fallback
+rung; a tier declared only by the same directory's `config.local.json`; a value
 containing `$`; a selector that holds `model` together with `tier` or `effort`.
 
 Output goes to stdout, errors to stderr:
@@ -155,8 +159,9 @@ Output goes to stdout, errors to stderr:
 Upgrade every nax that shares these files first: older versions cannot read the tier spelling.
 ```
 
-Only selectors are printed, never other file content. A rewritten file is saved with `atomicWriteText` as two-space JSON with
-its key order and its final newline (or lack of one) kept. Exit code is 0 when every file was handled and 1 when any file could
+Only selectors are printed, never other file content. A rewritten file is saved atomically, through a temporary
+file created with the original's permission mode and then renamed, as two-space JSON with its key order, its final newline (or
+lack of one) and its permission mode kept. `atomicWriteText` does not keep the mode, and a config file can hold secrets. Exit code is 0 when every file was handled and 1 when any file could
 not be read, parsed or written.
 
 ### Failure Handling
@@ -167,6 +172,7 @@ Applies to: US-003, US-004.
 |---|---|---|
 | `models` does not parse | convert nothing; the load fails with today's schema error | US-003 |
 | a config file is not valid JSON | name the file on stderr, handle the others, exit 1 | US-004 |
+| a file's merged `models` map does not parse | name the file on stderr, handle the others, exit 1 | US-004 |
 | a write fails | name the file on stderr, handle the others, exit 1 | US-004 |
 | a config file is a symlink | report it as skipped, never write through or replace it | US-004 |
 
@@ -180,6 +186,7 @@ Applies to: US-003, US-004.
 - Editing this repository's own `.nax/config.json`: a maintainer runs `nax config migrate` after the release.
 - `nax setup` output: `src/operations/setup-generate.ts` keeps validating generated config with the schema alone, without the converter.
 - US-004 only: selectors under legacy key locations that a load-time shim still lifts, such as `finish.autoFlow.reviewers`; they are converted at load but not rewritten on disk.
+- US-004 only: a selector fragment with a `model` but no `agent`, which inherits its agent from a lower layer, is not rewritten or reported.
 - US-004 only: another process editing a config file between the command's read and its write is not detected.
 - US-004 only: preserving hand formatting such as one-line arrays in a rewritten file.
 
@@ -240,7 +247,7 @@ Workdir: `.`. Depends on US-003, US-004.
 - `packages/nax/src/config/profile.ts` — `listProfiles`
 - `packages/nax/src/config/secret-scan.ts` — `configPaths`, how package configs are found
 - `packages/nax/src/cli/agents-run.ts` — command registration and `parentDir`
-- `packages/nax/src/utils/json-file.ts` — `atomicWriteText`
+- `packages/nax/src/utils/json-file.ts` — `atomicWriteText`, the temp-then-rename pattern to follow
 
 **US-005**
 
@@ -272,7 +279,7 @@ tier changes, unless the reason says otherwise.
 - `packages/nax/test/unit/agents/shared/agent-profile-resolver.test.ts` — tier targets use `{ agent, tier }`. The "suffixed tier name is still that tier, and the dropped effort is reported" case moves to the converter's test, since the resolver no longer sees a suffix.
 - `packages/nax/test/unit/agents/fallback-dispatch-target-shorthand.test.ts` — the cases where a tier-naming `model` becomes a tier target now assert that the target stays a pin. The suffix case moves to the converter's test.
 - `packages/nax/test/unit/agents/fallback-model-targets.test.ts` — "a `.model` target naming a tier is selected exactly like the `.tier` spelling" describes the removed guess. It asserts that the `.model` target is selected as a pin.
-- `packages/nax/test/unit/agents/manager-complete.test.ts` — "backfills models so an injected AgentManager resolves a { agent, model } tier-naming rung" uses that rung to show the backfill. It keeps testing the backfill with a `{ agent, tier }` rung.
+- `packages/nax/test/unit/agents/manager-complete.test.ts` — "backfills models so an injected AgentManager resolves a { agent, model } tier-naming rung" uses that rung to show the backfill. A `{ agent, tier }` rung is returned the same with or without `models`, so the case must observe the backfill another way: map two tiers of one agent to one model id, and show that marking one tier unavailable makes the other unavailable only after `configureRuntime`.
 - `packages/nax/test/unit/agents/hop-endpoint-marking.test.ts` — the fallback map rung `{ agent: "native", model: "powerful" }` becomes `{ agent: "native", tier: "powerful" }`.
 - `packages/nax/test/unit/agents/ladder-across-ops.test.ts` — the tier-naming fallback rung becomes `{ agent, tier }`.
 - `packages/nax/test/unit/agents/ladder-cross-transport-composite.test.ts` — the two tier-naming fallback rungs become `{ agent, tier }`.
@@ -358,23 +365,23 @@ tier changes, unless the reason says otherwise.
 
 1. `[cli]` `nax config migrate -d <project>` with a tier-naming `plan.model` in the project's `config.json` prints a `rewrite` line containing `plan.model`.
 2. `[cli]` The same dry run leaves the file's bytes unchanged.
-3. `[unit]` A selector holding both `model` and `effort` is printed as `skip` and not rewritten.
-4. `[cli]` With `--write`, the project's `plan.model` on disk becomes `{ agent: "native", tier: "powerful" }`.
-5. `[unit]` A rewrite keeps the order of the file's top-level keys.
-6. `[unit]` A rewritten file ends with a newline exactly when the original did.
+3. `[cli]` With `--write`, the project's `plan.model` on disk becomes `{ agent: "native", tier: "powerful" }`.
+4. `[unit]` A rewrite keeps the order of the file's top-level keys.
+5. `[unit]` A rewritten file ends with a newline exactly when the original did.
+6. `[unit]` A rewritten file whose permission mode was `0600` still has mode `0600`.
 7. `[unit]` With `--write`, a file with nothing to rewrite keeps its exact bytes, including one-line arrays.
-8. `[unit]` A tier-naming selector in the global `config.local.json` is rewritten.
-9. `[unit]` A tier-naming selector in a global profile is rewritten.
-10. `[unit]` A tier-naming selector in `.nax/mono/packages/a/config.json` is rewritten.
-11. `[unit]` A tier-naming selector in `packages/a/.nax/profiles/x.json` is rewritten.
-12. `[unit]` `{ agent: "native", model: "powerful[high]" }` at `plan.model` is rewritten to `{ agent: "native", tier: "powerful", effort: "high" }`.
-13. `[unit]` A global profile naming a tier declared only in the project's `models` is not rewritten.
+8. `[unit]` A tier-naming selector is rewritten in each of the global `config.local.json` and a global `profiles/x.json`.
+9. `[unit]` A tier-naming selector in `.nax/mono/packages/a/config.json` is rewritten.
+10. `[unit]` A selector in `packages/a/.nax/profiles/x.json` naming a tier declared only in `.nax/mono/packages/a/config.json` is rewritten.
+11. `[unit]` `{ agent: "native", model: "powerful[high]" }` at `plan.model` is rewritten to `{ agent: "native", tier: "powerful", effort: "high" }`.
+12. `[unit]` A global profile naming a tier declared only in the project's `models` is not rewritten.
+13. `[unit]` A selector in the project's `config.json` naming a tier declared only in the project's `config.local.json` is printed as `skip` and not rewritten.
 14. `[unit]` A selector whose tier only the default agent declares is printed as `skip` and not rewritten.
-15. `[unit]` A suffixed tier on an `agent.fallback.map` rung is printed as `skip` and not rewritten.
+15. `[unit]` `{ agent, model: "powerful[high]" }` is printed as `skip` and not rewritten on each of an `agent.fallback.map` rung and a routing profile target.
 16. `[unit]` A selector whose `model` contains `$` is printed as `skip` and not rewritten.
-17. `[unit]` A selector holding both `tier` and `model` is printed as `skip` and not rewritten.
+17. `[unit]` A selector holding `model` together with `tier` or `effort` is printed as `skip` and not rewritten.
 18. `[unit]` Migrating a file whose `auth` block holds the value `sk-test` prints no text that includes `sk-test`.
-19. `[unit]` A file that is not valid JSON is named on stderr and the command returns 1.
+19. `[unit]` A file that is not valid JSON, or whose `models` map does not parse, is named on stderr and the command returns 1.
 20. `[unit]` With one invalid file and `--write`, the other files are still rewritten.
 21. `[unit]` When a write fails, the command names the file on stderr and returns 1.
 22. `[unit]` With `--write`, a config file that is a symlink is printed as `skip` and stays a symlink with its target's bytes unchanged.
