@@ -484,6 +484,31 @@ describe("nax config migrate — what it reports and never rewrites", () => {
     const loaded = await loadConfig(projectDir);
     expect(loaded.plan.model).toEqual({ agent: "claude", model: "powerful" });
   });
+
+  test("B1: an unreadable symlinked layer blocks rewrites of dependent files", async () => {
+    // With the global layer unreadable, the project's `{ agent: "claude", model: "powerful" }`
+    // looks like a tier under the built-in defaults. Rewriting it would make the
+    // next load refuse the tier once the layer is readable again.
+    writeTextFile(projectConfigPath(), planConfig({ agent: "claude", model: "powerful" }));
+    const target = join(root, "unreadable-global.json");
+    const targetText = json({ agent: { default: "claude" }, models: { claude: { powerful: null } } });
+    writeTextFile(target, targetText);
+    symlinkSync(target, globalConfigPath());
+    chmodSync(target, 0o000);
+
+    const result = await migrate({ write: true }).finally(() => {
+      chmodSync(target, 0o600);
+    });
+
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("config.json");
+    expect(result.err).toContain("could not be read");
+    expect(result.out).toContain("skip     plan.model");
+    expect(result.out).toContain("a layer it merges over could not be read");
+    expect(planModelOf(projectConfigPath())).toEqual({ agent: "claude", model: "powerful" });
+    const loaded = await loadConfig(projectDir);
+    expect(loaded.plan.model).toEqual({ agent: "claude", model: "powerful" });
+  });
 });
 
 describe("nax config migrate — failures", () => {
@@ -585,8 +610,8 @@ describe("nax config migrate — failures", () => {
     expect(result.err).toBe("");
   });
 
-  test("AC-20: with one invalid file and --write, the other files are still rewritten", async () => {
-    writeTextFile(globalConfigPath(), "{ not json");
+  test("AC-20: with one invalid file and --write, the other independent files are still rewritten", async () => {
+    writeTextFile(join(globalDir, "profiles", "bad.json"), "{ not json");
     writeTextFile(projectConfigPath(), json(TIER_PLAN));
 
     const result = await migrate({ write: true });
@@ -594,6 +619,19 @@ describe("nax config migrate — failures", () => {
     expect(result.code).toBe(1);
     expect(result.err).toContain("not valid JSON");
     expect(planModelOf(projectConfigPath())).toEqual({ agent: "native", tier: "powerful" });
+  });
+
+  test("B1: an invalid layer blocks dependent rewrites", async () => {
+    writeTextFile(globalConfigPath(), "{ not json");
+    writeTextFile(projectConfigPath(), json(TIER_PLAN));
+
+    const result = await migrate({ write: true });
+
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("not valid JSON");
+    expect(result.out).toContain("skip     plan.model");
+    expect(result.out).toContain("a layer it merges over could not be read");
+    expect(planModelOf(projectConfigPath())).toEqual({ agent: "native", model: "powerful" });
   });
 
   test("AC-21: a write that fails is named on stderr, the other files still written, exit 1", async () => {

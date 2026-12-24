@@ -20,7 +20,8 @@
  *
  * A dry run is the default. `--write` applies the rewrites. The exit code is 0
  * when every file was handled and 1 when any file could not be read, parsed or
- * written — a bad file is named on stderr and the others are still handled.
+ * written — a bad file is named on stderr and any file classified against it
+ * is skipped rather than rewritten, while the others are still handled.
  */
 import { chmod, lstat, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -73,6 +74,8 @@ interface Migration {
   readonly write: boolean;
   /** Every file read so far, keyed by path. A file that failed to read is absent. */
   readonly docs: Map<string, Record<string, unknown>>;
+  /** Config files that could not be read or parsed: files layered over them must not be rewritten. */
+  readonly failedLayers: Set<string>;
   readonly projectRoot: string | null;
   readonly deps: ConfigMigrateDeps;
   rewrites: number;
@@ -274,6 +277,7 @@ async function existingTargets(candidates: readonly ConfigTarget[], run: Migrati
     const entry = await inspectEntry(candidate.path);
     if (entry.kind === "absent") continue;
     if (entry.kind === "unreadable") {
+      run.failedLayers.add(candidate.path);
       reportFailure(run, displayPath(candidate.path, run.projectRoot), entry.reason);
       continue;
     }
@@ -347,6 +351,8 @@ interface FileModels {
   readonly defaultAgent: string;
   /** The same merge plus the sibling `config.local.json`, for telling its tiers apart (AC-13). */
   readonly localModels: ModelsConfig | undefined;
+  /** Set when a layer could not be read, so no selector of this file may be rewritten. */
+  readonly blockedReason: string | undefined;
 }
 
 /** A selector that names no tier of its own — only the sibling `config.local.json` may declare one. */
@@ -373,6 +379,7 @@ function rewritten(site: ModelSelectorSite, tier: string, effort: string | undef
 
 /** What one site's selector comes to, against the models its own file declares. */
 function decideSite(site: ModelSelectorSite, declared: FileModels): SiteDecision {
+  if (declared.blockedReason !== undefined) return { kind: "skip", reason: declared.blockedReason };
   if (site.conflicting) return { kind: "skip", reason: CONFLICT_REASON };
   if (site.model.includes("$")) return { kind: "skip", reason: REFERENCE_REASON };
   const selected = classifyModelSelector(declared.models, site.agent, site.model, declared.defaultAgent);
@@ -447,29 +454,47 @@ async function loadLocalSibling(target: ConfigTarget, run: Migration): Promise<v
   if (kind !== "file" && kind !== "symlink") return;
   const read = await readConfigFile(path);
   if (read.ok) run.docs.set(path, read.doc);
+  else run.failedLayers.add(path);
+}
+
+/** The failed layer that leaves a file's tier names unknown, or undefined. */
+function blockedLayerOf(target: ConfigTarget, run: Migration): string | undefined {
+  const found = [...target.layers, target.localFile].find((path) => path !== null && run.failedLayers.has(path));
+  return found ?? undefined;
 }
 
 /** Handle one file: read it, classify its selectors, and write it in `--write` mode. */
 async function handleTarget(target: ConfigTarget, run: Migration): Promise<void> {
   const display = displayPath(target.path, run.projectRoot);
   const entry = await inspectEntry(target.path);
-  if (entry.kind === "unreadable") return reportFailure(run, display, entry.reason);
+  if (entry.kind === "unreadable") {
+    run.failedLayers.add(target.path);
+    return reportFailure(run, display, entry.reason);
+  }
   if (entry.kind === "symlink") {
     run.deps.writeOut(`${display}\n  ${"skip".padEnd(LABEL_WIDTH)}  (file)  it is a symlink, never written through\n`);
     // Never write through a symlink, but its declarations still classify every
     // file layered over it — omitting them could rewrite a valid pin into an
-    // undeclared tier. A layer that cannot be read fails the run.
+    // undeclared tier. A layer that cannot be read fails the run and blocks
+    // every file layered over it from being rewritten.
     const read = await readConfigFile(target.path);
-    if (!read.ok) return reportFailure(run, display, read.reason);
+    if (!read.ok) {
+      run.failedLayers.add(target.path);
+      return reportFailure(run, display, read.reason);
+    }
     run.docs.set(target.path, read.doc);
     return;
   }
   // An `absent` entry here means the file vanished since the survey; the read
   // below reports it as one more file it could not read.
   const read = await readConfigFile(target.path);
-  if (!read.ok) return reportFailure(run, display, read.reason);
+  if (!read.ok) {
+    run.failedLayers.add(target.path);
+    return reportFailure(run, display, read.reason);
+  }
   run.docs.set(target.path, read.doc);
   await loadLocalSibling(target, run);
+  const blocked = blockedLayerOf(target, run);
   const merged = mergeLayers(target, run.docs);
   const models = modelsOf(merged);
   if (models === undefined) return reportFailure(run, display, 'its "models" map does not parse');
@@ -477,6 +502,10 @@ async function handleTarget(target: ConfigTarget, run: Migration): Promise<void>
     models,
     defaultAgent: defaultAgentOf(merged),
     localModels: localModelsOf(target, merged, run.docs),
+    blockedReason:
+      blocked === undefined
+        ? undefined
+        : `a layer it merges over could not be read (${displayPath(blocked, run.projectRoot)})`,
   };
   const findings = classifyFile(read.doc, declared);
   if (findings.lines.length === 0) return;
@@ -532,6 +561,7 @@ export async function configMigrateCommand(
   const run: Migration = {
     write: options.write === true,
     docs: new Map(),
+    failedLayers: new Set(),
     projectRoot: naxDir === null ? null : dirname(naxDir),
     deps,
     rewrites: 0,
