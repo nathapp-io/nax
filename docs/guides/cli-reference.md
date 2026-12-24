@@ -1188,6 +1188,39 @@ nax config profile create <name>   # Create an empty profile
 
 All `config` subcommands accept `-d, --dir <path>`.
 
+**Migrate old selector spellings:**
+
+```bash
+nax config migrate                 # Dry run: show selectors it would rewrite
+nax config migrate -d <dir>        # The same, for the project at <dir>
+nax config migrate --write         # Rewrite the files in place
+```
+
+Rewrites the older `{ "agent": "…", "model": "<tier>" }` selector spelling to
+the explicit `{ "agent": "…", "tier": "<tier>" }` shape (adding `"effort"` when
+the old `model` carried an `[effort]` suffix) across the global `~/.nax/` files
+(`config.json`, `config.local.json`, `profiles/*.json`), the same three under
+the project's `.nax/`, every `.nax/mono/<package>/config.json`, and each such
+package's `.nax/profiles/*.json`. Only selectors are printed, never other file
+content. A selector whose `model` names a declared tier is rewritten; one
+naming a model id is left alone and not reported. Other selectors are reported
+as `skip` and left unchanged: a tier borrowed from the default agent, a tier
+declared only by a `config.local.json`, a value holding `$`, a suffixed tier on
+a profile target or fallback rung, or one holding `model` together with `tier`
+or `effort`.
+
+The command is a **dry run by default**: it writes nothing and prints the
+`rewrite` and `skip` lines plus a summary. Pass `--write` to apply the rewrites;
+each rewritten file is saved atomically and keeps its key order, final newline
+(or lack of one) and permission mode.
+
+**Upgrade every nax that shares `~/.nax` before using `--write`:** older
+versions cannot read the `{ "agent": …, "tier": … }` spelling.
+
+Exit codes: `0` when every file was handled, `1` when any file could not be
+read, parsed or written (the error is printed on stderr and the other files are
+still handled).
+
 ---
 
 ### `nax context`
