@@ -375,6 +375,10 @@ describe("isTempOnly — words that are not spelled like a path", () => {
     // One temp argument does not prove the directory unused.
     "cd && grep -r -f /tmp/p > /tmp/x",
     "cd && find -newer /tmp/x",
+    // `-t` names the target folder inside the option word.
+    "cd && cp -t.ssh /tmp/x",
+    "cd && cp -rtDocuments /tmp/x",
+    "cd && mv --target-directory=Documents /tmp/x",
     'cp -r $""$HOME /tmp/x',
     // A pipe can turn printed text into file names.
     "cd && echo secrets.txt | cpio -o > /tmp/x",

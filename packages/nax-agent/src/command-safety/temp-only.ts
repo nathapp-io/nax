@@ -102,8 +102,9 @@ function mustJudge(token: PathToken, index: number, segment: BashSegment, frame:
   return !isOptionFlag(token.text);
 }
 
-/** Commands that touch only the files they are given. */
-const OPERAND_COMMANDS = new Set(["cat", "head", "tail", "cp", "mv", "rm", "mkdir", "touch"]);
+/** Commands that touch only the files they are given as separate words. Not `cp` or `mv`:
+ * GNU's `-tDocuments` names a folder inside an option. */
+const OPERAND_COMMANDS = new Set(["cat", "head", "tail", "rm", "mkdir", "touch"]);
 
 /** True when `segment` may work on the directory it runs in without naming it, as `ls`
  * and `grep -r -f /tmp/patterns` do. Any command not known to need operands counts. */
