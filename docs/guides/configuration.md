@@ -504,10 +504,10 @@ which one it is:
 
 A `{ agent, tier }` selector's tier must be declared by that agent or by the
 default agent in `models` (an `agent.fallback.map` rung is exempt), and its
-`tier` may not carry an `[effort]` suffix — write `"effort"` instead. A selector
-may not hold both `tier` and `model`, nor `effort` beside `model`; a routing
-profile target and a fallback rung accept no `effort` at all, because a ladder
-rung carries none.
+`tier` may not carry an `[effort]` suffix — write `"effort"` instead, or on a
+routing profile target remove the suffix. A selector may not hold both `tier`
+and `model`, nor `effort` beside `model`; a routing profile target and a
+fallback rung accept no `effort` at all, because a ladder rung carries none.
 
 **A tier-naming `model` is still converted at load.** Older configs spell a
 tier in `model` — `{ "agent": "claude", "model": "powerful" }`. Loading one logs
@@ -524,12 +524,18 @@ unrecognised id falls back to the default `balanced` model instead).
 A model id is a pin, and pins behave differently from tiers: a pinned routing
 profile does not escalate up the tier ladder, and an op pinned to a model swaps
 to its fallback agent at `balanced`. A config that relied on `opus` meaning
-`powerful` for escalation should name the tier. A suffixed tier name
-(`powerful[high]`) is that tier; in a routing profile or a fallback target the
-suffix is ignored with a warning, since a ladder rung carries no effort. Before
-nax#2571 a profile target such as `fast[high]` was a pin that dispatched with its
-effort; it now binds to the `(agent, fast)` rung, so config load fails when that
-rung is missing. Use a literal model id to keep the effort.
+`powerful` for escalation should name the tier. A suffixed `tier` name
+(`{ "agent": "claude", "tier": "powerful[high]" }`) is refused at config load:
+the suffix is not part of a tier name — put the effort in the `effort` key —
+and on a routing profile target the message says to remove the suffix, because
+a ladder rung carries no effort. The one exemption is an `agent.fallback.map`
+rung, which accepts a `{ agent, tier }` rung as written, undeclared or suffixed.
+The older `{ "agent": "claude", "model": "powerful[high]" }` spelling at a
+routing profile target or fallback rung is still converted at load with the
+suffix dropped and a warning. Before nax#2571 a profile target such as
+`fast[high]` was a pin that dispatched with its effort; it now binds to the
+`(agent, fast)` rung, so config load fails when that rung is missing. Use a
+literal model id to keep the effort.
 
 **A higher layer replaces the lower layer's choice.** When a higher config
 layer sets `tier` or `model` on a selector a lower layer wrote, the lower
