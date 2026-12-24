@@ -96,11 +96,15 @@ interface MigrateResult {
 }
 
 /** Run the command with recording streams, against the temp dirs by default. */
-async function migrate(options: { write?: boolean; dir?: string } = {}): Promise<MigrateResult> {
+async function migrate(
+  options: { write?: boolean; dir?: string } = {},
+  overrides: Partial<ConfigMigrateDeps> = {},
+): Promise<MigrateResult> {
   const out: string[] = [];
   const err: string[] = [];
   const deps: ConfigMigrateDeps = {
     ..._configMigrateDeps,
+    ...overrides,
     writeOut: (text: string): void => {
       out.push(text);
     },
@@ -205,6 +209,22 @@ describe("nax config migrate — the CLI", () => {
 });
 
 describe("nax config migrate — the rewritten file", () => {
+  test("replaces model in place without printing or losing unrelated selector properties", async () => {
+    const note = { private: "do not print" };
+    writeTextFile(projectConfigPath(), planConfig({ model: "fast[low]", note, agent: "native" }));
+    const result = await migrate({ write: true });
+    expect(result.out).not.toContain(note.private);
+    expect(readFileSync(projectConfigPath(), "utf8")).toBe(
+      planConfig({ tier: "fast", effort: "low", note, agent: "native" }),
+    );
+  });
+
+  test("a null models reset restores the defaults for migration", async () => {
+    writeTextFile(projectConfigPath(), json({ ...TIER_PLAN, models: null }));
+    expect((await migrate({ write: true })).code).toBe(0);
+    expect(planModelOf(projectConfigPath())).toEqual({ agent: "native", tier: "powerful" });
+  });
+
   test("AC-4: a rewrite keeps the order of the file's top-level keys", async () => {
     writeTextFile(projectConfigPath(), json({ zeta: 1, plan: TIER_PLAN.plan, alpha: 2 }));
 
@@ -289,6 +309,47 @@ describe("nax config migrate — which files it reads", () => {
     expect(result.out.indexOf("profiles/a.json")).toBeLessThan(result.out.indexOf("profiles/b.json"));
   });
 
+  test("does not survey or rewrite profiles through a directory symlink", async () => {
+    writeTextFile(projectConfigPath(), json({}));
+    const outside = join(root, "external", "x.json");
+    writeTextFile(outside, json(TIER_PLAN));
+    symlinkSync(dirname(outside), join(projectDir, ".nax", "profiles"));
+    const result = await migrate({ write: true });
+    expect(readFileSync(outside, "utf8")).toBe(json(TIER_PLAN));
+    expect(result.out + result.err).toContain(".nax/profiles");
+    expect(result.out).not.toContain("plan.model");
+  });
+
+  test("does not follow a symlink in a package root on the way to profiles", async () => {
+    writeTextFile(projectConfigPath(), json({}));
+    writeTextFile(join(projectDir, ".nax", "mono", "a", "config.json"), json({}));
+    const outside = join(root, "external", ".nax", "profiles", "x.json");
+    writeTextFile(outside, json(TIER_PLAN));
+    symlinkSync(join(root, "external"), join(projectDir, "a"));
+    await migrate({ write: true });
+    expect(readFileSync(outside, "utf8")).toBe(json(TIER_PLAN));
+  });
+
+  test("surveys hidden packages and their profiles, reporting file symlinks without replacing them", async () => {
+    writeTextFile(projectConfigPath(), json({}));
+    const mono = join(projectDir, ".nax", "mono", ".hidden");
+    const config = join(mono, "a", "config.json");
+    const linked = join(mono, "b", "config.json");
+    const target = join(root, "target.json");
+    const profile = join(projectDir, ".hidden", "b", ".nax", "profiles", "x.json");
+    writeTextFile(config, json(TIER_PLAN));
+    writeTextFile(target, json(TIER_PLAN));
+    writeTextFile(profile, json(TIER_PLAN));
+    mkdirSync(dirname(linked));
+    symlinkSync(target, linked);
+    const result = await migrate({ write: true });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain(".hidden/b/config.json\n  skip");
+    expect(lstatSync(linked).isSymbolicLink()).toBe(true);
+    expect(readFileSync(target, "utf8")).toBe(json(TIER_PLAN));
+    for (const path of [config, profile]) expect(planModelOf(path)).toEqual({ agent: "native", tier: "powerful" });
+  });
+
   test("AC-9: a tier-naming selector in .nax/mono/packages/a/config.json is rewritten", async () => {
     writeTextFile(projectConfigPath(), json({}));
     const mono = join(projectDir, ".nax", "mono", "packages", "a", "config.json");
@@ -324,6 +385,20 @@ describe("nax config migrate — which files it reads", () => {
 
     expect(readFileSync(profile, "utf8")).toBe(text);
     expect(result.out).not.toContain("plan.model");
+  });
+
+  test("a local tier removal keeps the shared model a loadable literal pin", async () => {
+    const pin = { agent: "claude", model: "opus" };
+    writeTextFile(
+      projectConfigPath(),
+      json({ agent: { default: "claude" }, models: { claude: { opus: "opus" } }, plan: { model: pin } }),
+    );
+    writeTextFile(projectLocalPath(), json({ models: { claude: { opus: null } } }));
+    expect((await loadConfig(projectDir)).plan.model).toEqual(pin);
+    const result = await migrate({ write: true });
+    expect(result.out).toContain("skip     plan.model");
+    expect(result.out).toContain("config.local.json");
+    expect((await loadConfig(projectDir)).plan.model).toEqual(pin);
   });
 
   test("AC-13: a selector naming a tier only config.local.json declares is skipped", async () => {
@@ -494,15 +569,21 @@ describe("nax config migrate — what it reports and never rewrites", () => {
     const targetText = json({ agent: { default: "claude" }, models: { claude: { powerful: null } } });
     writeTextFile(target, targetText);
     symlinkSync(target, globalConfigPath());
-    chmodSync(target, 0o000);
 
-    const result = await migrate({ write: true }).finally(() => {
-      chmodSync(target, 0o600);
-    });
+    const result = await migrate(
+      { write: true },
+      {
+        readText: async (path) => {
+          if (path === globalConfigPath()) throw new Error("EACCES");
+          return _configMigrateDeps.readText(path);
+        },
+      },
+    );
 
     expect(result.code).toBe(1);
     expect(result.err).toContain("config.json");
     expect(result.err).toContain("could not be read");
+    expect(result.out).toContain("skip     (file)");
     expect(result.out).toContain("skip     plan.model");
     expect(result.out).toContain("a layer it merges over could not be read");
     expect(planModelOf(projectConfigPath())).toEqual({ agent: "claude", model: "powerful" });
@@ -566,6 +647,35 @@ describe("nax config migrate — failures", () => {
 
     expect(result.code).toBe(1);
     expect(result.err).toContain(".nax/mono");
+  });
+
+  test("a profiles enumeration error is reported without stopping other scopes", async () => {
+    const profiles = join(globalDir, "profiles");
+    mkdirSync(profiles);
+    writeTextFile(projectConfigPath(), json(TIER_PLAN));
+    const result = await migrate(
+      { write: true },
+      {
+        readdir: async (path) => {
+          if (path === profiles) throw new Error("EACCES");
+          return _configMigrateDeps.readdir(path);
+        },
+      },
+    );
+    expect(result.code).toBe(1);
+    expect(result.err).toContain(`${profiles}: EACCES`);
+    expect(planModelOf(projectConfigPath())).toEqual({ agent: "native", tier: "powerful" });
+  });
+
+  test("does not descend into linked directories inside mono", async () => {
+    writeTextFile(projectConfigPath(), json({}));
+    const mono = join(projectDir, ".nax", "mono");
+    mkdirSync(mono);
+    const outside = join(root, "external", "config.json");
+    writeTextFile(outside, json(TIER_PLAN));
+    symlinkSync(dirname(outside), join(mono, "linked"));
+    await migrate({ write: true });
+    expect(readFileSync(outside, "utf8")).toBe(json(TIER_PLAN));
   });
 
   test("B3: an unreadable global profiles directory is named on stderr, other scopes still run, and returns 1", async () => {
@@ -639,23 +749,18 @@ describe("nax config migrate — failures", () => {
     writeTextFile(projectConfigPath(), json({}));
     const localText = json(TIER_PLAN);
     writeTextFile(projectLocalPath(), localText);
-    const err: string[] = [];
-    const deps: ConfigMigrateDeps = {
-      ..._configMigrateDeps,
-      writeOut: (): void => {},
-      writeErr: (text: string): void => {
-        err.push(text);
+    const result = await migrate(
+      { write: true },
+      {
+        writeFileAtomic: async (path, content, mode) => {
+          if (path === projectLocalPath()) throw new Error("EACCES: permission denied");
+          await _configMigrateDeps.writeFileAtomic(path, content, mode);
+        },
       },
-      writeFileAtomic: async (path: string, content: string, mode: number): Promise<void> => {
-        if (path === projectLocalPath()) throw new Error("EACCES: permission denied");
-        await _configMigrateDeps.writeFileAtomic(path, content, mode);
-      },
-    };
+    );
 
-    const code = await configMigrateCommand({ dir: projectDir, write: true }, deps);
-
-    expect(code).toBe(1);
-    expect(err.join("")).toContain(".nax/config.local.json");
+    expect(result.code).toBe(1);
+    expect(result.err).toContain(".nax/config.local.json");
     expect(readFileSync(projectLocalPath(), "utf8")).toBe(localText);
     expect(planModelOf(globalConfigPath())).toEqual({ agent: "native", tier: "powerful" });
   });
