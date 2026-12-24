@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir } from "node:fs/promises";
+import { mkdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { parseModelSpec } from "@nathapp/nax-agent";
 import { assertDefined, assertNaxError, cleanupTempDir, makeTempDir } from "@test/helpers";
@@ -262,6 +262,108 @@ describe("loadConfig — the old spelling is converted at load (US-003)", () => 
     assertDefined(registry, "package override");
     expect(registry.config.models).toEqual(workdir.models);
     expect(registry.config.review.semantic).toEqual(workdir.review.semantic);
+  });
+
+  // #3225: the loader always applies a profile the config file names, so the migration must see it.
+  test.each([
+    ["switches the agent", "pi", { plan: { model: { agent: "claude" } } }, { agent: "claude", model: "opus" }],
+    ["removes the tier", "claude", { models: { claude: { opus: null } } }, { agent: "claude", model: "opus" }],
+  ])("migration leaves a selector alone when the named profile %s", async (_name, agent, profile, loaded) => {
+    const plan = { model: { agent, model: "opus" } };
+    await write(".nax/config.json", { profile: "work", models: { [agent]: { opus: "sonnet" } }, plan });
+    await write(".nax/profiles/work.json", profile);
+    expect((await loadConfig(root)).plan.model).toEqual(loaded);
+    await migrate();
+    expect((await read(".nax/config.json")).plan).toEqual(plan);
+    expect((await loadConfig(root)).plan.model).toEqual(loaded);
+  });
+
+  test.each(["root", "package"])("migration honors a %s-named profile for a package selector", async (scope) => {
+    const review = { semantic: { model: { agent: "claude", model: "opus" } } };
+    const named = { profile: "work" };
+    await write(".nax/config.json", { models: { claude: { opus: "sonnet" } }, ...(scope === "root" ? named : {}) });
+    await write(".nax/mono/api/config.json", { review, ...(scope === "package" ? named : {}) });
+    await write(".global-nax/profiles/work.json", { models: { claude: { opus: null } } });
+    await migrate();
+    expect((await read(".nax/mono/api/config.json")).review).toEqual(review);
+    const config = await loadConfigForWorkdir(join(root, ".nax/config.json"), "api");
+    expect(config.review.semantic?.model).toEqual(review.semantic.model);
+  });
+
+  test("migration checks a named profile together with the rest of its chain", async () => {
+    const plan = { model: { agent: "claude", model: "opus" } };
+    await write(".nax/config.json", { profile: "work,last", models: { claude: { opus: "sonnet" } } });
+    await write(".nax/profiles/work.json", { plan });
+    await write(".nax/profiles/last.json", { models: { claude: { opus: null } } });
+    await migrate();
+    expect((await read(".nax/profiles/work.json")).plan).toEqual(plan);
+    expect((await loadConfig(root)).plan.model).toEqual(plan.model);
+  });
+
+  test("a tier only the named profile declares never authorizes a rewrite", async () => {
+    const plan = { model: { agent: "native", model: "cheap" } };
+    await write(".nax/config.json", { profile: "cheap", plan });
+    await write(".nax/profiles/cheap.json", { models: { native: { cheap: "anthropic/claude-sonnet-5" } } });
+    await migrate();
+    expect((await read(".nax/config.json")).plan).toEqual(plan);
+  });
+
+  test("migration skips a project profile whose global base sits behind a symlinked directory", async () => {
+    const plan = { model: { agent: "claude", model: "powerful" } };
+    await write(".nax/config.json", { agent: { default: "claude" } });
+    await write("elsewhere/work.json", { models: { claude: { powerful: null } } });
+    await mkdir(join(root, ".global-nax"), { recursive: true });
+    await symlink(join(root, "elsewhere"), join(root, ".global-nax", "profiles"));
+    await write(".nax/profiles/work.json", { plan });
+    const deps = { ..._configMigrateDeps, writeOut: () => {}, writeErr: () => {} };
+    expect(await configMigrateCommand({ dir: root, write: true }, deps)).toBe(1);
+    expect((await read(".nax/profiles/work.json")).plan).toEqual(plan);
+    expect((await loadConfig(root, { profile: "work" })).plan.model).toEqual(plan.model);
+  });
+
+  async function loadBoth() {
+    const rootConfig = await loadConfig(root);
+    const workdir = await loadConfigForWorkdir(join(root, ".nax/config.json"), "api");
+    const registry = await loadPackageOverrideWithConfig({ repoRoot: root, packageDir: "api", rootConfig });
+    assertDefined(registry, "package override");
+    return { rootConfig, workdir, registry: registry.config };
+  }
+
+  const custom = { agent: "claude", tier: "custom" };
+  test.each([
+    [{ plan: { model: custom } }, { plan: null }],
+    [{ memory: { compact: { model: custom } } }, { memory: { compact: { model: null } } }],
+    [{ bot: { models: { review: custom } } }, { bot: { models: { review: null } } }],
+    [{ finish: { reviewers: { spec: custom } } }, { finish: { reviewers: { spec: null } } }],
+  ])("the registry loads a package profile that resets models and %j", async (selection, reset) => {
+    await write(".nax/config.json", { models: { claude: { custom: "sonnet" } }, ...selection });
+    await write(".nax/mono/api/config.json", { profile: "reset" });
+    await write(".global-nax/profiles/reset.json", { models: null, ...reset });
+    const { rootConfig, workdir, registry } = await loadBoth();
+    expect(registry.models).toEqual(workdir.models);
+    // These sections belong to the root: the registry validates the reset but keeps the root's values.
+    const { plan, memory, bot, finish } = registry;
+    expect({ plan, memory, bot, finish }).toEqual({
+      plan: rootConfig.plan,
+      memory: rootConfig.memory,
+      bot: rootConfig.bot,
+      finish: rootConfig.finish,
+    });
+  });
+
+  test("the registry keeps the root's plan when a package profile sets another", async () => {
+    await write(".nax/config.json", { plan: { model: { agent: "claude", tier: "fast" } } });
+    await write(".nax/mono/api/config.json", { profile: "own" });
+    await write(".global-nax/profiles/own.json", { plan: { model: { agent: "claude", tier: "powerful" } } });
+    expect((await loadBoth()).registry.plan.model).toEqual({ agent: "claude", tier: "fast" });
+  });
+
+  test("both package loaders drop the root's review commands when a profile nulls review", async () => {
+    await write(".nax/config.json", { review: { commands: { test: "root-test" } } });
+    await write(".nax/mono/api/config.json", { profile: "reset" });
+    await write(".global-nax/profiles/reset.json", { review: null });
+    const { workdir, registry } = await loadBoth();
+    expect(registry.review.commands).toEqual(workdir.review.commands);
   });
 
   test("AC-1: plan.model written with a tier name loads as the explicit tier selector", async () => {
