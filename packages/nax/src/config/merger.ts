@@ -18,6 +18,15 @@ import type { NaxConfig } from "./schema";
 
 export { DANGEROUS_MERGE_KEYS };
 
+function isSelectorPath(path: readonly string[]): boolean {
+  // Global files merge before the compatibility shim lifts autoFlow reviewers.
+  // Normalize only for matching: legacy locations are not disk migration sites.
+  const canonical = path[0] === "finish" && path[1] === "autoFlow" ? ["finish", ...path.slice(2)] : path;
+  return MODEL_SELECTOR_SITES.some(
+    (site) => site.length === canonical.length && site.every((field, i) => field === canonical[i]),
+  );
+}
+
 /**
  * Apply one override key to the in-place result accumulator. Every branch of
  * the original loop settled the key (`continue`), so there is no fall-through:
@@ -65,7 +74,7 @@ function applyOverrideKey(result: Record<string, unknown>, path: readonly string
     const lowerIsSelector =
       typeof baseValue.agent === "string" &&
       (typeof baseValue.model === "string" || typeof baseValue.tier === "string") &&
-      MODEL_SELECTOR_SITES.some((site) => site.length === path.length && site.every((field, i) => field === path[i]));
+      isSelectorPath(path);
     const overlayChangesChoice = "model" in overrideValue || "tier" in overrideValue;
     const mergeBase =
       lowerIsSelector && overlayChangesChoice

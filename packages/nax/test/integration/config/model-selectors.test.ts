@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { parseModelSpec } from "@nathapp/nax-agent";
-import { assertNaxError, cleanupTempDir, makeTempDir } from "@test/helpers";
-import { loadConfig, loadConfigForWorkdir, resolveConfiguredModel } from "@/config";
+import { assertDefined, assertNaxError, cleanupTempDir, makeTempDir } from "@test/helpers";
+import { _configMigrateDeps, configMigrateCommand } from "@/cli/config-migrate";
+import { loadConfig, loadConfigForWorkdir, loadPackageOverrideWithConfig, resolveConfiguredModel } from "@/config";
 
 describe("loadConfig — explicit tier selector refusals", () => {
   let root: string;
@@ -99,6 +100,91 @@ describe("loadConfig — the old spelling is converted at load (US-003)", () => 
     cleanupTempDir(root);
     if (originalGlobalDir === undefined) delete process.env.NAX_GLOBAL_CONFIG_DIR;
     else process.env.NAX_GLOBAL_CONFIG_DIR = originalGlobalDir;
+  });
+
+  async function write(path: string, value: unknown) {
+    await Bun.write(join(root, path), JSON.stringify(value));
+  }
+
+  async function migrate() {
+    const code = await configMigrateCommand({ dir: root, write: true }, { ..._configMigrateDeps, writeOut: () => {} });
+    expect(code).toBe(0);
+  }
+
+  test("global local choice replaces a legacy reviewer before the autoFlow shim lifts it", async () => {
+    const legacy = (quality: unknown) => ({ finish: { autoFlow: { reviewers: { quality } } } });
+    await write(".global-nax/config.json", legacy({ agent: "claude", model: "sonnet" }));
+    await write(".global-nax/config.local.json", legacy({ tier: "fast" }));
+    const config = await loadConfig(root);
+    expect(config.finish?.reviewers?.quality).toEqual({ agent: "claude", tier: "fast" });
+  });
+
+  test("both package loaders resolve a profile models reset against built-in tiers", async () => {
+    await write(".nax/config.json", { agent: { default: "claude" }, models: { claude: { powerful: null } } });
+    await write(".nax/mono/api/config.json", { profile: "reset" });
+    // Select a global profile at package scope: its null reaches the package merge
+    // rather than being consumed by loadProfile's project-over-global merge.
+    await write(".global-nax/profiles/reset.json", {
+      models: null,
+      review: { semantic: { model: { agent: "claude", model: "powerful" } } },
+    });
+    const workdir = await loadConfigForWorkdir(join(root, ".nax/config.json"), "api");
+    const registry = await loadPackageOverrideWithConfig({
+      repoRoot: root,
+      packageDir: "api",
+      rootConfig: await loadConfig(root),
+    });
+    assertDefined(registry, "package override");
+    for (const config of [workdir, registry.config]) {
+      const choice = config.review.semantic?.model;
+      assertDefined(choice, "semantic review selector");
+      expect(choice).toEqual({ agent: "claude", tier: "powerful" });
+      expect(resolveConfiguredModel(config.models, "claude", choice, "claude").modelDef.model).toBe("opus");
+    }
+  });
+
+  test("migration preserves a project profile pin when project-local config deletes its tier", async () => {
+    const pin = { agent: "claude", model: "opus" };
+    await write(".nax/config.json", { models: { claude: { opus: "sonnet" } } });
+    await write(".nax/config.local.json", { models: { claude: { opus: null } } });
+    await write(".nax/profiles/work.json", { plan: { model: pin } });
+    expect((await loadConfig(root, { profile: "work" })).plan.model).toEqual(pin);
+    await migrate();
+    expect((await loadConfig(root, { profile: "work" })).plan.model).toEqual(pin);
+  });
+
+  test("migration checks the agent that locally inherits the shared choice", async () => {
+    await write(".nax/config.json", {
+      models: { pi: { opus: "sonnet" } },
+      plan: { model: { agent: "pi", model: "opus" } },
+    });
+    await write(".nax/config.local.json", { plan: { model: { agent: "claude" } } });
+    const pin = { agent: "claude", model: "opus" };
+    expect((await loadConfig(root)).plan.model).toEqual(pin);
+    await migrate();
+    expect((await loadConfig(root)).plan.model).toEqual(pin);
+  });
+
+  test("migration respects a package models:null inheriting a root with a deleted tier", async () => {
+    const pin = { agent: "claude", model: "powerful" };
+    await write(".nax/config.json", { agent: { default: "claude" }, models: { claude: { powerful: null } } });
+    await write(".nax/mono/api/config.json", { models: null, review: { semantic: { model: pin } } });
+    await migrate();
+    const config = await loadConfigForWorkdir(join(root, ".nax/config.json"), "api");
+    expect(config.review.semantic?.model).toEqual(pin);
+  });
+
+  test.each([false, true])("migration honors local removals for package selectors (profile: %s)", async (profile) => {
+    const pin = { agent: "claude", model: "opus" };
+    const selection = { review: { semantic: { model: pin } } };
+    await write(".global-nax/config.json", { models: { claude: { opus: "sonnet" } } });
+    await write(".global-nax/config.local.json", { models: { claude: { opus: null } } });
+    await write(".nax/config.json", {});
+    await write(".nax/mono/api/config.json", profile ? { profile: "work" } : selection);
+    if (profile) await write("api/.nax/profiles/work.json", selection);
+    await migrate();
+    const config = await loadConfigForWorkdir(join(root, ".nax/config.json"), "api");
+    expect(config.review.semantic?.model).toEqual(pin);
   });
 
   test("AC-1: plan.model written with a tier name loads as the explicit tier selector", async () => {

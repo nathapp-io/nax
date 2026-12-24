@@ -268,12 +268,12 @@ function finalizeAndValidateRootConfig(rawConfig: Record<string, unknown>): NaxC
   // CLI override that repoints an alias reaches every reference. US-003: then
   // rewrite any old `{ agent, model: "<tier>" }` selector as `{ agent, tier }`,
   // warning through `defaultConfigWarn` — config loads before the logger is up.
-  const expanded = expandConfigModelAliases(stripped);
-  return applyWorkflowMode(parseMergedConfig(expanded));
+  return applyWorkflowMode(parseMergedConfig(stripped));
 }
 
-/** Validate merged root and contestant configs before dispatch. */
-export function parseMergedConfig(expanded: Record<string, unknown>): NaxConfig {
+/** Expand aliases, convert selectors and validate merged root and contestant configs before dispatch. */
+export function parseMergedConfig(merged: Record<string, unknown>): NaxConfig {
+  const expanded = expandConfigModelAliases(merged);
   const converted = convertConfigModelSelectors(expanded, defaultConfigWarn, DEFAULT_CONFIG.models);
   const result = NaxConfigSchema.safeParse(converted);
   if (!result.success) {
@@ -450,8 +450,8 @@ export async function loadPackageOverrideWithConfig(options: {
     stripRemovedConfig(base as unknown as Record<string, unknown>),
     data.layers,
   );
-  // Retain the registry's package-mergeable whitelist. Root-only pinning happens in hydrate.
-  const merged = mergePackageConfig(cleanRoot, resolved as Partial<NaxConfig>);
+  // Keep the registry whitelist, but don't restore tiers the profile removed from the merged map.
+  const merged = { ...mergePackageConfig(cleanRoot, resolved as Partial<NaxConfig>), models: resolved.models };
   // Pin the root-only keys BEFORE the validation: a package's root-only
   // `execution.*` value is warned about and dropped, never validated.
   const pinned = pinRootOnlyKeysRaw(

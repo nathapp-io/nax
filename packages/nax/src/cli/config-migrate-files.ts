@@ -5,12 +5,17 @@ import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import { GLOBAL_LOCAL_CONFIG_FILE, globalConfigDir, PROJECT_LOCAL_CONFIG_FILE, projectConfigDir } from "@/config";
 
+interface ConfigLayer {
+  readonly kind: "global" | "project" | "package" | "profile";
+  readonly path: string;
+  /** Applied at this layer for the local veto, never to authorize shared rewrites. */
+  readonly local?: string;
+}
+
 export interface ConfigTarget {
   readonly path: string;
-  /** Shared layers only, furthest ancestor first. */
-  readonly layers: readonly string[];
-  /** The sibling overlay may veto a rewrite but never authorize one. */
-  readonly localFile: string | null;
+  /** Ordered from global through the layer containing this target. */
+  readonly layers: readonly ConfigLayer[];
 }
 
 export interface ConfigDocument {
@@ -106,7 +111,7 @@ async function packageDirs(mono: string, survey: Survey): Promise<string[]> {
 
 async function profiles(
   scope: { root: string; dir: string },
-  layers: readonly string[],
+  layers: readonly ConfigLayer[],
   survey: Survey,
 ): Promise<ConfigTarget[]> {
   const dir = join(scope.dir, "profiles");
@@ -115,36 +120,41 @@ async function profiles(
     .map((entry) => entry.name)
     .filter((file) => file.endsWith(".json"))
     .sort(byPath)
-    .map((file) => ({ path: join(dir, file), layers, localFile: null }));
+    .map((file) => {
+      const path = join(dir, file);
+      return { path, layers: [...layers, { kind: "profile", path }] };
+    });
 }
 
 export async function surveyCandidates(naxDir: string | null, survey: Survey): Promise<ConfigTarget[]> {
   const global = globalConfigDir();
   const shared = join(global, "config.json");
   const local = join(global, GLOBAL_LOCAL_CONFIG_FILE);
+  const globals: ConfigLayer[] = [{ kind: "global", path: shared, local }];
   const targets: ConfigTarget[] = [
-    { path: shared, layers: [], localFile: local },
-    { path: local, layers: [shared], localFile: null },
-    ...(await profiles({ root: global, dir: global }, [shared], survey)),
+    { path: shared, layers: globals },
+    { path: local, layers: globals },
+    ...(await profiles({ root: global, dir: global }, globals, survey)),
   ];
   if (naxDir === null) return targets;
   const root = dirname(naxDir);
   if (!(await safeDirectory(root, naxDir, survey))) return targets;
   const project = join(naxDir, "config.json");
   const projectLocal = join(naxDir, PROJECT_LOCAL_CONFIG_FILE);
-  const base = [shared, project];
+  const base: ConfigLayer[] = [...globals, { kind: "project", path: project, local: projectLocal }];
   targets.push(
-    { path: project, layers: [shared], localFile: projectLocal },
-    { path: projectLocal, layers: base, localFile: null },
+    { path: project, layers: base },
+    { path: projectLocal, layers: base },
     ...(await profiles({ root, dir: naxDir }, base, survey)),
   );
   const mono = join(naxDir, "mono");
   if (!(await safeDirectory(root, mono, survey))) return targets;
   for (const pkg of await packageDirs(mono, survey)) {
     const path = join(mono, pkg, "config.json");
-    targets.push({ path, layers: base, localFile: null });
+    const layers: ConfigLayer[] = [...base, { kind: "package", path }];
+    targets.push({ path, layers });
     const dir = projectConfigDir(join(root, pkg));
-    targets.push(...(await profiles({ root, dir }, [...base, path], survey)));
+    targets.push(...(await profiles({ root, dir }, layers, survey)));
   }
   return targets;
 }

@@ -256,6 +256,20 @@ describe("buildContestantConfig", () => {
     expect(() => buildContestantConfig(makeNaxConfig(), { plan })).toThrow(diagnostic);
   });
 
+  it("expands a contestant's aliases before validating native tiers", () => {
+    const config = buildContestantConfig(makeNaxConfig(), {
+      agent: { modelAliases: { sol: "openai/gpt-5" } },
+      models: { native: { cheap: "@sol" } },
+    });
+    expect(config.models.native?.cheap).toBe("openai/gpt-5");
+  });
+
+  it("expands aliases in object selectors against the merged contestant config", () => {
+    const base = makeNaxConfig({ agent: { modelAliases: { sol: "openai/gpt-5" } } });
+    const config = buildContestantConfig(base, { plan: { model: { agent: "native", model: "@sol" } } });
+    expect(config.plan.model).toEqual({ agent: "native", model: "openai/gpt-5" });
+  });
+
   // US-003 AC-24: bake-off merges a raw profile onto a loaded config.
   it("AC-24: converts the profile's old plan.model spelling to the explicit tier", () => {
     const base = makeNaxConfig();
