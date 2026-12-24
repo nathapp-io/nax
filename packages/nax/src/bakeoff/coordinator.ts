@@ -82,11 +82,16 @@ export async function runBakeoff(
 
   const { validAgents, errors, profileData } = await merged.validateContestants(options.agents, options.projectRoot);
 
+  // Reject any malformed profile before the first contestant can incur spend.
+  const contestants = validAgents.map((agent) => ({
+    agent,
+    config: buildContestantConfig(options.config, profileData[agent] ?? {}),
+  }));
   const results: ContestantResult[] = [];
-  for (const agent of validAgents) {
+  for (const { agent, config } of contestants) {
     const contestantOptions: ContestantOptions = {
       projectRoot: options.projectRoot,
-      config: buildContestantConfig(options.config, profileData[agent] ?? {}),
+      config,
       maxCostUsd: options.maxCostUsd,
       feature: options.feature,
       outputDir: options.outputDir,

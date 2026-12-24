@@ -59,7 +59,7 @@ function ladderConfig() {
       fallback: {
         enabled: true,
         map: {
-          native: [{ agent: "native", model: "powerful" }, { agent: "native", model: NATIVE_C_MODEL }, "claude"],
+          native: [{ agent: "native", tier: "powerful" }, { agent: "native", model: NATIVE_C_MODEL }, "claude"],
         },
         maxHopsPerStory: 3,
       },
@@ -273,10 +273,9 @@ describe("a story's ladder across two callOp-dispatched operations (nax#1965 rea
     const config = ladderConfig();
     // `models` must be injected explicitly — `AgentManagerConfig` deliberately
     // excludes it (ADR-019), and `configureRuntime` (called by `createRuntime`
-    // below) does not backfill `_models` after construction. Without this, a
-    // fallback target spelled `{ agent, model: "powerful" }` never resolves
-    // through `resolveFallbackDispatchTarget` and dispatches "powerful" as a
-    // literal model id instead of the configured tier.
+    // below) does not backfill `_models` after construction. Without it, the
+    // `{ agent, tier: "powerful" }` rung cannot resolve its tier's model id and
+    // the ladder's model-identity keying has nothing to compare.
     const realAgentManager = new AgentManager(config, undefined, { models: config.models });
     const runtime = makeTestRuntime({ config, agentManager: realAgentManager, featureName: FEATURE_NAME });
     createdRuntimes.push(runtime);

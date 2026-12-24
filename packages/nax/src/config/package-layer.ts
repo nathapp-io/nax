@@ -42,10 +42,11 @@ import {
 } from "./config-guards";
 import { resolveEnvVars, UnresolvedEnvVarError } from "./dotenv";
 import { expandConfigModelAliases } from "./model-alias-expand";
+import { convertConfigModelSelectors } from "./model-selector-convert";
 import { PROJECT_NAX_DIR } from "./paths";
 import { sensitiveFilteredProcessEnv } from "./profile";
 import { stripRemovedConfig } from "./removed-stage-names";
-import { type NaxConfig, NaxConfigSchema } from "./schema";
+import { DEFAULT_CONFIG, type NaxConfig, NaxConfigSchema } from "./schema";
 import { SparseStallDetectionConfigSchema } from "./schemas-execution";
 
 /** The policy fields a package may declare, with no defaults applied. */
@@ -263,7 +264,13 @@ export function validatePackageConfig(
     }
     throw err;
   }
-  const result = NaxConfigSchema.safeParse(expanded);
+  // US-003 — the same conversion the root chain runs, at the same point, so a
+  // package's old `{ agent, model: "<tier>" }` selector reaches the schema as
+  // the explicit tier shape. One dedupe per package resolution, so a package
+  // and its profile declaring the same site warn once.
+  const result = NaxConfigSchema.safeParse(
+    convertConfigModelSelectors(expanded, warnDedupe.warn, DEFAULT_CONFIG.models),
+  );
   if (!result.success) {
     const errors = result.error.issues.map((err) => {
       const path = String(err.path.join("."));

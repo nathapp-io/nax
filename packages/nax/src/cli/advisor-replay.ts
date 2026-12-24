@@ -11,8 +11,16 @@ import { basename, join } from "node:path";
 import { errorMessage, gitWithTimeout } from "@nathapp/nax-agent/internal";
 import type { AdviceAuditRecord, AdviceLabel } from "@/advisor";
 import { adviceAuditDir, readAdviceAudit, readLabels } from "@/advisor";
-import type { ConfiguredModel } from "@/config";
-import { expandModelAliasRef, featureDir, loadConfig, MODEL_ALIAS_PREFIX } from "@/config";
+import { resolveDefaultAgent } from "@/agents";
+import type { ConfiguredModel, NaxConfig } from "@/config";
+import {
+  DEFAULT_CONFIG,
+  expandModelAliasRef,
+  featureDir,
+  loadConfig,
+  MODEL_ALIAS_PREFIX,
+  toExplicitModelSelector,
+} from "@/config";
 import { NaxError } from "@/errors";
 import type { AdviseOpOutput, CallContext } from "@/operations";
 import { adviseOp, callOp } from "@/operations";
@@ -130,12 +138,14 @@ function artifactId(r: AdviceAuditRecord): string {
   return r.result.decision?.id ?? r.question.id;
 }
 
-/** Parse `--model` once; an `agent:@name` override expands from the loaded config's aliases. */
-function resolveModelOption(
-  model: string | undefined,
-  aliases: Readonly<Record<string, string>>,
-): ConfiguredModel | undefined {
+/**
+ * Parse `--model` once; an `agent:@name` override expands from the loaded
+ * config's aliases, and an `agent:<name>` whose name is a configured tier
+ * becomes that tier's explicit selector (US-003).
+ */
+function resolveModelOption(model: string | undefined, config: NaxConfig): ConfiguredModel | undefined {
   if (!model) return undefined;
+  const aliases = config.agent?.modelAliases ?? {};
   const i = model.indexOf(":");
   if (i <= 0) {
     if (model.startsWith(MODEL_ALIAS_PREFIX)) {
@@ -148,8 +158,10 @@ function resolveModelOption(
     return model;
   }
   const parsed = { agent: model.slice(0, i), model: model.slice(i + 1) };
-  if (!parsed.model.startsWith(MODEL_ALIAS_PREFIX)) return parsed;
-  return { ...parsed, model: expandModelAliasRef(parsed.model, aliases, "--model") };
+  const expanded = parsed.model.startsWith(MODEL_ALIAS_PREFIX)
+    ? { ...parsed, model: expandModelAliasRef(parsed.model, aliases, "--model") }
+    : parsed;
+  return toExplicitModelSelector(config.models ?? DEFAULT_CONFIG.models, resolveDefaultAgent(config), expanded);
 }
 
 async function loadRecords(auditDir: string, id?: string): Promise<AdviceAuditRecord[]> {
@@ -284,7 +296,7 @@ export async function runAdvisorReplay(
   const { ctx, close } = await deps.buildCallContext(opts.dir, opts.feature);
   const rows: ReplayRow[] = [];
   try {
-    const model = resolveModelOption(opts.model, ctx.config?.agent?.modelAliases ?? {});
+    const model = resolveModelOption(opts.model, ctx.config ?? DEFAULT_CONFIG);
     for (const [index, r] of records.entries()) {
       const { row, out } = await replayOne(deps, ctx, r, { ...opts, index }, model);
       rows.push(row);

@@ -378,4 +378,12 @@ describe("nax advisor replay — model alias overrides", () => {
       expect(h.models).toEqual([{ agent: "native", model: SOL }]);
     });
   });
+
+  test("AC-20 (US-003): an agent:tier override names the explicit tier selector", async () => {
+    await withTempDir(async (dir) => {
+      const h = await setup(dir, makeNaxConfig());
+      await run("native:powerful", dir, h);
+      expect(h.models).toEqual([{ agent: "native", tier: "powerful" }]);
+    });
+  });
 });

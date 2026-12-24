@@ -53,7 +53,11 @@ export const _advisorServiceDeps = {
 /** The `isCooling` predicate both the single and the batch ladder use. */
 export function isCoolingFor(actx: AdvisorCallContext): (m: AdvisorConfig["model"]) => boolean {
   const agentManager = actx.callCtx.runtime?.agentManager;
-  return (m) => (typeof m === "string" ? false : (agentManager?.isUnavailable(m.agent, undefined, m.model) ?? false));
+  return (m) => {
+    if (typeof m === "string") return false;
+    if ("tier" in m) return agentManager?.isUnavailable(m.agent, m.tier, undefined) ?? false;
+    return agentManager?.isUnavailable(m.agent, undefined, m.model) ?? false;
+  };
 }
 
 export function configOf(actx: AdvisorCallContext): AdvisorConfig {
@@ -61,7 +65,8 @@ export function configOf(actx: AdvisorCallContext): AdvisorConfig {
 }
 
 export function describeModel(model: AdvisorConfig["model"]): string {
-  return typeof model === "string" ? model : `${model.agent}:${model.model}`;
+  if (typeof model === "string") return model;
+  return "tier" in model ? `${model.agent}:${model.tier}` : `${model.agent}:${model.model}`;
 }
 
 export function decisionDraftFor(

@@ -22,7 +22,7 @@
  */
 
 import { parseModelSpec } from "@nathapp/nax-agent";
-import { DEFAULT_AGENT_NAME, DEFAULT_CONFIG, type NaxConfig } from "@/config";
+import { DEFAULT_AGENT_NAME, DEFAULT_CONFIG, isConfiguredModelTierObject, type NaxConfig } from "@/config";
 import type { ConfiguredModel, ProviderCatalogOverride } from "@/config/schema-types";
 
 /** A literal `{agent, model}` pin found at a config site. */
@@ -125,6 +125,19 @@ function pinFromConfiguredModel(
       keyPath,
       agent: defaultAgent,
       model: selection,
+      tierReference: true,
+    };
+  }
+  if (isConfiguredModelTierObject(selection)) {
+    // Explicit `{ agent, tier }` selector: a tier reference for that agent,
+    // falling back to the default agent's entry exactly as dispatch does.
+    const resolved =
+      findTierEntryForAgent(tierEntries, selection.agent, selection.tier) ??
+      findTierEntryForAgent(tierEntries, defaultAgent, selection.tier);
+    return {
+      keyPath,
+      agent: selection.agent,
+      model: resolved !== undefined ? `${resolved.provider}/${resolved.model}` : selection.tier,
       tierReference: true,
     };
   }

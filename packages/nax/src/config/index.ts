@@ -7,6 +7,7 @@ export {
   NATIVE_AGENT_NAME,
 } from "./agent-defaults";
 export { configureNaxCredentials, readGlobalAuthConfig } from "./auth";
+export { defaultConfigWarn } from "./compat-shims";
 export { rejectGlobalOnlyKeys } from "./global-only-keys";
 export { BASH_DECLARING_STAGES, findInertBashStages } from "./inert-bash-stages";
 export {
@@ -15,12 +16,25 @@ export {
   loadConfigForWorkdir,
   loadPackageOverride,
   loadPackageOverrideWithConfig,
+  parseMergedConfig,
 } from "./loader";
 export type { ConfigLoader } from "./loader-runtime";
 export { createConfigLoader } from "./loader-runtime";
 export { mergePackageConfig } from "./merge";
 export { deepMergeConfig } from "./merger";
 export { expandConfigModelAliases, expandModelAliasRef, MODEL_ALIAS_PREFIX } from "./model-alias-expand";
+export {
+  applyModelSelectorReplacements,
+  classifySelectorSite,
+  convertConfigModelSelectors,
+  defaultAgentOf,
+  findModelSelectorSites,
+  MODEL_SELECTOR_SITES,
+  type ModelSelectorReplacement,
+  type ModelSelectorSite,
+  modelsOf,
+  toExplicitModelSelector,
+} from "./model-selector-convert";
 export { loadConfigForPackage } from "./package-config";
 export { packageConfigCache } from "./package-config-cache";
 export type { DeclaredStallDetection } from "./package-layer";
@@ -31,8 +45,10 @@ export {
   featureIdInvalidReason,
   featuresDir,
   findProjectDir,
+  GLOBAL_LOCAL_CONFIG_FILE,
   globalConfigDir,
   PROJECT_FEATURES_DIR,
+  PROJECT_LOCAL_CONFIG_FILE,
   PROJECT_NAX_DIR,
   projectConfigDir,
   RESERVED_PROJECT_NAMES,
@@ -91,6 +107,7 @@ export type {
   ComplexityRung,
   ConfiguredModel,
   ConfiguredModelObject,
+  ConfiguredModelTierObject,
   ExecutionConfig,
   McpConfig,
   McpServerConfig,
@@ -117,6 +134,7 @@ export {
   ContextV2ConfigSchema,
   classifyModelSelector,
   DEFAULT_CONFIG,
+  isConfiguredModelTierObject,
   isUnrecognizedLiteralModel,
   McpConfigSchema,
   modelEntryId,

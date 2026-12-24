@@ -125,6 +125,94 @@ describe("config/merger", () => {
     });
   });
 
+  describe("model selector layer replacement", () => {
+    const merge = (base: Record<string, unknown>, override: Record<string, unknown>) =>
+      deepMergeConfig<Record<string, unknown>>(base, override);
+
+    test("keeps unrelated aliases and custom tiers whose names resemble selector fields", () => {
+      const names = { agent: "x/a", model: "x/m", effort: "x/e", tier: "x/t" };
+      const override = { model: "x/new" };
+      const config = (map: Record<string, string>) => ({ agent: { modelAliases: map }, models: { native: map } });
+      expect(merge(config(names), config(override))).toEqual(config({ ...names, ...override }));
+    });
+
+    test("replaces lower selector choice when the overlay sets a selector choice", () => {
+      expect(
+        merge(
+          { plan: { model: { agent: "native", model: "x/y" } } },
+          {
+            plan: { model: { agent: "native", tier: "fast" } },
+          },
+        ),
+      ).toEqual({ plan: { model: { agent: "native", tier: "fast" } } });
+      expect(
+        merge(
+          { plan: { model: { agent: "native", tier: "fast", effort: "high" } } },
+          {
+            plan: { model: { agent: "native", model: "x/y" } },
+          },
+        ),
+      ).toEqual({ plan: { model: { agent: "native", model: "x/y" } } });
+      expect(
+        merge(
+          { plan: { model: { agent: "native", tier: "powerful", effort: "high" } } },
+          {
+            plan: { model: { tier: "fast" } },
+          },
+        ),
+      ).toEqual({ plan: { model: { agent: "native", tier: "fast" } } });
+    });
+
+    test("preserves un-replaced selector fields and non-selector objects", () => {
+      expect(
+        merge(
+          { plan: { model: { agent: "native", model: "x/y" } } },
+          {
+            plan: { model: { model: "x/z" } },
+          },
+        ),
+      ).toEqual({ plan: { model: { agent: "native", model: "x/z" } } });
+      expect(
+        merge(
+          { plan: { model: { agent: "native", model: "x/y" } } },
+          {
+            plan: { model: { agent: "pi" } },
+          },
+        ),
+      ).toEqual({ plan: { model: { agent: "pi", model: "x/y" } } });
+      expect(
+        merge(
+          { plan: { model: { agent: "native", tier: "powerful", effort: "high" } } },
+          {
+            plan: { model: { effort: "low" } },
+          },
+        ),
+      ).toEqual({ plan: { model: { agent: "native", tier: "powerful", effort: "low" } } });
+      expect(
+        merge(
+          { plan: { model: { agent: "native", model: "x/y" } } },
+          {
+            plan: { model: { tier: "fast", model: "x/z" } },
+          },
+        ),
+      ).toEqual({ plan: { model: { agent: "native", tier: "fast", model: "x/z" } } });
+      expect(
+        merge(
+          { plan: { model: { provider: "p", model: "m" } } },
+          {
+            plan: { model: { model: "n" } },
+          },
+        ),
+      ).toEqual({ plan: { model: { provider: "p", model: "n" } } });
+    });
+
+    test("does not mutate the lower selector when replacing its choice", () => {
+      const base = { plan: { model: { agent: "native", model: "x/y" } } };
+      deepMergeConfig(base, { plan: { model: { agent: "native", tier: "fast" } } });
+      expect(base.plan.model).toEqual({ agent: "native", model: "x/y" });
+    });
+  });
+
   describe("constitution concatenation", () => {
     test("concatenates constitution strings", () => {
       const base = {

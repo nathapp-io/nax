@@ -7,6 +7,7 @@ import {
   MODEL_ALIAS_PREFIX,
   type NaxConfig,
   resolveConfiguredModel,
+  toExplicitModelSelector,
 } from "../config";
 import { NaxError } from "../errors";
 
@@ -14,10 +15,20 @@ const OVERRIDE_PATH = "--model";
 
 /** An `{ agent, model: "@name[effort]" }` override with `model` expanded; every other value is returned as is. */
 function expandOverride(config: NaxConfig, override: ConfiguredModel | undefined): ConfiguredModel | undefined {
-  if (override === undefined || typeof override === "string" || !override.model.startsWith(MODEL_ALIAS_PREFIX)) {
-    return override;
-  }
+  if (override === undefined || typeof override === "string" || "tier" in override) return override;
+  if (!override.model.startsWith(MODEL_ALIAS_PREFIX)) return override;
   return { ...override, model: expandModelAliasRef(override.model, config.agent?.modelAliases ?? {}, OVERRIDE_PATH) };
+}
+
+/**
+ * The override as the explicit selector it names (US-003): `--model native:powerful`
+ * arrives as `{ agent, model }`, and a `model` that names a configured tier is that
+ * tier. Expanded first, so an `@alias` is read as the id it stands for.
+ */
+function explicitOverride(config: NaxConfig, override: ConfiguredModel | undefined): ConfiguredModel | undefined {
+  const expanded = expandOverride(config, override);
+  if (expanded === undefined) return undefined;
+  return toExplicitModelSelector(config.models ?? DEFAULT_CONFIG.models, resolveDefaultAgent(config), expanded);
 }
 
 /** Review/fix leave an unset model to the op; rulings default independently to fast. */
@@ -26,7 +37,7 @@ export function botModel(
   role: "review" | "fix" | "rulings",
   rawOverride?: ConfiguredModel,
 ): ConfiguredModel | undefined {
-  const override = expandOverride(config, rawOverride);
+  const override = explicitOverride(config, rawOverride);
   if (role === "rulings") return override ?? config.bot?.models.rulings ?? "fast";
   const workflowRole = role === "review" ? "branchReview" : "branchFix";
   const finishRole = role === "review" ? "quality" : "fix";
@@ -66,7 +77,8 @@ const ACCEPTED_MODEL_FORMS = "accepted forms: <tier> or <agent>:<model>";
 
 /** The override as the user wrote it: the tier string, or the `agent:model` pair it parses to. */
 function overrideText(model: ConfiguredModel): string {
-  return typeof model === "string" ? model : `${model.agent}:${model.model}`;
+  if (typeof model === "string") return model;
+  return "tier" in model ? `${model.agent}:${model.tier}` : `${model.agent}:${model.model}`;
 }
 
 /** The default agent's declared tiers, in config order; `none` when it has no entry at all. */
@@ -95,7 +107,7 @@ export function checkBotModelOverride(config: NaxConfig, model: ConfiguredModel 
   const defaultAgent = resolveDefaultAgent(config);
   try {
     // Throws MODEL_ALIAS_INVALID for an unknown or acp: alias; the literal then takes the normal check.
-    const expanded = expandOverride(config, model) as ConfiguredModel;
+    const expanded = explicitOverride(config, model) as ConfiguredModel;
     resolveConfiguredModel(config.models ?? DEFAULT_CONFIG.models, defaultAgent, expanded, defaultAgent);
     return undefined;
   } catch (error) {

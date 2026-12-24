@@ -144,7 +144,25 @@ export interface ConfiguredModelObject {
   model: string;
 }
 
-export type ConfiguredModel = ModelTier | ConfiguredModelObject;
+/**
+ * An explicit tier selector: that tier of that agent (US-001).
+ *
+ * `effort` replaces any effort the resolved tier entry carries. A tier name
+ * with an `[effort]` suffix is refused at config load — the suffix is not part
+ * of the tier name, and `effort` is how a selector overrides one.
+ */
+export interface ConfiguredModelTierObject {
+  agent: string;
+  tier: ModelTier;
+  effort?: string;
+}
+
+export type ConfiguredModel = ModelTier | ConfiguredModelTierObject | ConfiguredModelObject;
+
+/** True when `selection` is the `{ agent, tier, effort? }` explicit tier shape. */
+export function isConfiguredModelTierObject(selection: ConfiguredModel): selection is ConfiguredModelTierObject {
+  return typeof selection !== "string" && "tier" in selection;
+}
 
 export interface ResolvedConfiguredModel {
   agent: string;
@@ -283,16 +301,18 @@ function withEffort(modelDef: ModelDef, effort: string | undefined): ModelDef {
  * Resolve a config-level model selector into an effective agent + model definition.
  *
  * String selectors are always treated as tier labels and resolved through config.models.
- * Object selectors use the embedded agent and classify `model` with
- * `classifyModelSelector`:
- * - a tier for that agent (builtin or custom) -> resolved via config.models
- * - otherwise -> raw model id via resolveModel(), including the Claude
- *   shorthands haiku/sonnet/opus (nax#2571)
+ * An object selector names its shape outright (US-003):
+ * - `{ agent, tier, effort? }` -> that tier of that agent, resolved via config.models
+ * - `{ agent, model }` -> that model id via resolveModel(), including the Claude
+ *   shorthands haiku/sonnet/opus (nax#2571) and any `[effort]` suffix it carries
  *
- * A trailing `[effort]` suffix (`parseModelSpec`) is not part of a tier name:
- * the tier lookup runs on the base, and the suffix is carried onto the resolved
- * model id so the selected effort survives resolution (US-001). The suffix the
- * selector names replaces one the tier entry already carries.
+ * A config's own `{ agent, model }` selectors are converted to the explicit
+ * tier shape at load (`convertConfigModelSelectors`), so nothing here guesses:
+ * a tier name in `model` is a model id that config did not go through the
+ * converter, and is dispatched as the literal it says.
+ *
+ * `effort` on a tier selector replaces whatever suffix the tier entry carries
+ * (US-001).
  */
 export function resolveConfiguredModel(
   models: ModelsConfig,
@@ -308,26 +328,24 @@ export function resolveConfiguredModel(
     };
   }
 
-  const selected = classifyModelSelector(models, selection.agent, selection.model, defaultAgent);
-  if (selected.kind === "tier") {
-    const { tier, effort } = selected;
-    if (selected.viaDefaultAgentFallback && (selection.agent === "native") !== (defaultAgent === "native")) {
-      // warnOnce: resolution runs on every call, so the same boundary would warn per call (nax#2491 P7).
+  if (isConfiguredModelTierObject(selection)) {
+    const { agent, tier, effort } = selection;
+    const membership = resolveTierMembership(models, agent, tier, defaultAgent);
+    if (membership.viaDefaultAgentFallback) {
+      // warnOnce: resolution runs on every call, so the same borrow would warn per call (nax#2491 P7).
       // The first occurrence of each agent/tier pair warns; its repeats go to debug with their data.
+      // Every borrow warns, not only the one across the native/ACP boundary: the borrowed entry may
+      // name a provider the borrowing agent cannot serve wherever the two sit.
       getSafeLogger()?.warnOnce(
         "config",
-        "Configured tier resolves via the default agent across a protocol boundary",
-        {
-          agent: selection.agent,
-          tier,
-          defaultAgent,
-        },
-        `${selection.agent}|${tier}`,
+        "Configured tier resolves via the default agent",
+        { agent, tier, defaultAgent },
+        `${agent}|${tier}`,
       );
     }
     return {
-      agent: selection.agent,
-      modelDef: withEffort(resolveModelForAgent(models, selection.agent, tier, defaultAgent), effort),
+      agent,
+      modelDef: withEffort(resolveModelForAgent(models, agent, tier, defaultAgent), effort),
       modelTier: tier,
     };
   }

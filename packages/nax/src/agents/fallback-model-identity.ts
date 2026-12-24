@@ -36,7 +36,7 @@
  * "provider/model"). Keying on the pin string in that case broke that symmetry.
  */
 
-import { classifyModelSelector, isUnrecognizedLiteralModel, resolveModel, resolveModelForAgent } from "@/config";
+import { isUnrecognizedLiteralModel, resolveModel, resolveModelForAgent } from "@/config";
 import type { ModelsConfig } from "@/config/schema-types";
 import { getSafeLogger } from "@/logger";
 import type { FallbackTarget } from "./swap-decision";
@@ -115,55 +115,38 @@ export function sameFallbackHop(
 }
 
 /**
- * Convert a `{ agent, model }` fallback target into its dispatchable shape.
+ * Read a `{ agent, model }` fallback target as the model pin it is (US-003).
  *
- * `model` may name a tier (a key of `models.<agent>`) or a literal model id,
- * classified by `classifyModelSelector` exactly as dispatch classifies it
- * (nax#2571 — a Claude shorthand such as `opus` is a model, never a tier).
- * When it names a tier, this returns an equivalent `{ agent, tier }` target —
- * from here on indistinguishable from a target that was always spelled with
- * `tier`, so it dispatches and gets model-identity-keyed exclusion exactly like
- * one. The tier spelling carries no effort, so a suffixed tier (`powerful[high]`)
- * keeps its tier and drops the effort with a warning — the same policy as a
- * routing profile target (`agent-profile-resolver.ts`).
+ * A config's tier-naming `model` is rewritten to `{ agent, tier }` at load
+ * (`convertConfigModelSelectors`), so a `model` reaching dispatch is a model id
+ * — including a Claude shorthand such as `opus`, which is a model and never a
+ * tier (nax#2571). This used to guess between the two; it no longer does.
  *
  * A model id this agent cannot be expected to know (e.g. `opus` on `opencode`)
  * still dispatches as written, but warns once: before nax#2571 it silently
  * meant the agent's `powerful` tier.
  *
- * A literal (non-tier) `model` is returned unchanged, and stays a pin all the way
- * to dispatch: `HopKind` carries it, and both seams resolve it directly rather
- * than through the tier map (`hopModelId` in build-hop-callback.ts for the run
- * path, `resolveHopCompleteOptions` for the complete path). The ModelDef that
- * produces is identical to the one the same id yields as a `models.<agent>.<tier>`
- * entry — both resolve through `resolveModel` — so a pin and a tier naming the
- * same model dispatch the same way.
+ * A `model` is returned unchanged, and stays a pin all the way to dispatch:
+ * `HopKind` carries it, and both seams resolve it directly rather than through
+ * the tier map (`hopModelId` in build-hop-callback.ts for the run path,
+ * `resolveHopCompleteOptions` for the complete path). The ModelDef that produces
+ * is identical to the one the same id yields as a `models.<agent>.<tier>` entry
+ * — both resolve through `resolveModel` — so a pin and a tier naming the same
+ * model dispatch the same way.
  */
 export function resolveFallbackDispatchTarget(
   models: ModelsConfig | undefined,
-  defaultAgent: string,
+  _defaultAgent: string,
   target: FallbackTarget,
 ): FallbackTarget {
   if (target.model === undefined || !models) return target;
-  const selected = classifyModelSelector(models, target.agent, target.model, defaultAgent);
-  if (selected.kind === "model") {
-    if (isUnrecognizedLiteralModel(target.model, target.agent)) {
-      getSafeLogger()?.warnOnce(
-        "fallback",
-        "Fallback target model is neither a tier nor a recognizable model id — dispatching as a literal",
-        { agent: target.agent, model: target.model },
-        `fallback-literal|${target.agent}|${target.model}`,
-      );
-    }
-    return target;
-  }
-  if (selected.effort !== undefined) {
+  if (isUnrecognizedLiteralModel(target.model, target.agent)) {
     getSafeLogger()?.warnOnce(
       "fallback",
-      "Fallback target effort suffix is ignored: a fallback tier carries no effort",
-      { agent: target.agent, tier: selected.tier, effort: selected.effort },
-      `fallback-effort|${target.agent}|${target.model}`,
+      "Fallback target model is neither a tier nor a recognizable model id — dispatching as a literal",
+      { agent: target.agent, model: target.model },
+      `fallback-literal|${target.agent}|${target.model}`,
     );
   }
-  return { agent: target.agent, tier: selected.tier };
+  return target;
 }

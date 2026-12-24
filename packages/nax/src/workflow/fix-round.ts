@@ -21,5 +21,7 @@ export function fixModelFor(
     rung = next;
   }
   if (rung.tier === routing.modelTier && (rung.agent ?? routing.agent) === routing.agent) return undefined;
-  return rung.agent !== undefined ? { agent: rung.agent, model: rung.tier as ModelTier } : (rung.tier as ModelTier);
+  // An agent-qualified rung is the explicit tier selector (US-003): a `{ agent, model }`
+  // selector always names a model id, and a ladder rung names a tier.
+  return rung.agent !== undefined ? { agent: rung.agent, tier: rung.tier as ModelTier } : (rung.tier as ModelTier);
 }

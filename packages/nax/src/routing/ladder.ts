@@ -5,7 +5,7 @@
  */
 
 import { resolveDefaultAgent } from "@/agents";
-import type { ModelTier, NaxConfig } from "@/config";
+import type { AgentRoutingProfile, ModelTier, NaxConfig } from "@/config";
 
 export type Level = 1 | 2 | 3;
 
@@ -50,6 +50,36 @@ function seedsFromComplexity(config: NaxConfig): RungSeed[] {
   return seeds;
 }
 
+/** The tier a profile target names, or undefined for a model pin (US-003: `model` is always a model id). */
+function profileTargetTier(target: AgentRoutingProfile["target"]): string | undefined {
+  return "tier" in target ? target.tier : undefined;
+}
+
+/** Rung index -> owning profile index, for every profile that names a ladder rung. */
+function matchedProfileIndices(
+  profiles: readonly AgentRoutingProfile[],
+  seeds: readonly RungSeed[],
+  rungAgent: (s: RungSeed) => string,
+  warn: (msg: string) => void,
+): Map<number, number> {
+  const matched = new Map<number, number>();
+  for (const [index, p] of profiles.entries()) {
+    const tier = profileTargetTier(p.target);
+    const rungIndex =
+      tier === undefined
+        ? -1
+        : seeds.findIndex(
+            (s) => s.tier === tier && rungAgent(s) === p.target.agent && TIER_LEVEL[s.tier] !== undefined,
+          );
+    if (rungIndex < 0) {
+      warn(`routing profile ${p.id} matches no ladder rung`);
+      continue;
+    }
+    if (!matched.has(rungIndex)) matched.set(rungIndex, index);
+  }
+  return matched;
+}
+
 export function buildLadder(config: NaxConfig, warn: (msg: string) => void = () => {}): readonly Rung[] {
   const fromOrder = seedsFromTierOrder(config);
   const seeds = fromOrder.length > 0 ? fromOrder : seedsFromComplexity(config);
@@ -57,23 +87,13 @@ export function buildLadder(config: NaxConfig, warn: (msg: string) => void = () 
   const profiles = config.routing?.agents?.profiles ?? [];
 
   const rungAgent = (s: RungSeed) => s.agent ?? defaultAgent;
-  const matchedIndex = new Map<string, number>();
-  for (const p of profiles) {
-    const idx = seeds.findIndex(
-      (s) => s.tier === p.target.model && rungAgent(s) === p.target.agent && TIER_LEVEL[s.tier] !== undefined,
-    );
-    if (idx < 0) {
-      warn(`routing profile ${p.id} matches no ladder rung`);
-      continue;
-    }
-    if (!matchedIndex.has(String(idx))) matchedIndex.set(String(idx), profiles.indexOf(p));
-  }
+  const matchedIndex = matchedProfileIndices(profiles, seeds, rungAgent, warn);
 
   const rungs: Rung[] = [];
   for (const [order, seed] of seeds.entries()) {
     const level = TIER_LEVEL[seed.tier];
     if (level === undefined) continue;
-    const profile = profiles[matchedIndex.get(String(order)) ?? -1];
+    const profile = profiles[matchedIndex.get(order) ?? -1];
     const traits = profile
       ? [...new Set([...(profile.affinity?.taskTypes ?? []), ...(profile.affinity?.domains ?? [])])]
       : [];

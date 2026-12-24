@@ -13,16 +13,27 @@
  */
 
 import { DANGEROUS_MERGE_KEYS, isPlainObject, mergeConstitution } from "./merger-special-cases";
+import { MODEL_SELECTOR_SITES } from "./model-selector-sites";
 import type { NaxConfig } from "./schema";
 
 export { DANGEROUS_MERGE_KEYS };
+
+function isSelectorPath(path: readonly string[]): boolean {
+  // Global files merge before the compatibility shim lifts autoFlow reviewers.
+  // Normalize only for matching: legacy locations are not disk migration sites.
+  const canonical = path[0] === "finish" && path[1] === "autoFlow" ? ["finish", ...path.slice(2)] : path;
+  return MODEL_SELECTOR_SITES.some(
+    (site) => site.length === canonical.length && site.every((field, i) => field === canonical[i]),
+  );
+}
 
 /**
  * Apply one override key to the in-place result accumulator. Every branch of
  * the original loop settled the key (`continue`), so there is no fall-through:
  * the three guard arms skip/delete and the merge arms assign.
  */
-function applyOverrideKey(result: Record<string, unknown>, key: string, overrideValue: unknown): void {
+function applyOverrideKey(result: Record<string, unknown>, path: readonly string[], overrideValue: unknown): void {
+  const key = path[path.length - 1] as string;
   // SEC-07: never assign into __proto__/constructor/prototype — doing so
   // would tamper with `result`'s actual prototype chain or defeat
   // isPlainObject's constructor check on a later merge pass.
@@ -45,7 +56,7 @@ function applyOverrideKey(result: Record<string, unknown>, key: string, override
 
   // Special case: constitution content concatenation
   if (key === "constitution" && isPlainObject(baseValue) && isPlainObject(overrideValue)) {
-    result[key] = mergeConstitution(baseValue, overrideValue, deepMergeConfig);
+    result[key] = mergeConstitution(baseValue, overrideValue, (base, overlay) => mergeAt(base, overlay, path));
     return;
   }
 
@@ -55,9 +66,23 @@ function applyOverrideKey(result: Record<string, unknown>, key: string, override
     return;
   }
 
-  // Recursive merge for plain objects
+  // A model/tier override replaces the choice made by a lower selector.
+  // Effort belongs to that choice, so it is discarded with the old selector fields.
   if (isPlainObject(overrideValue) && isPlainObject(baseValue)) {
-    result[key] = deepMergeConfig(baseValue as Record<string, unknown>, overrideValue as Record<string, unknown>);
+    // Arrays replace wholesale, so only exact (non-wildcard) sites merge.
+    // An alias or tier dictionary can have all the same field names.
+    const lowerIsSelector =
+      typeof baseValue.agent === "string" &&
+      (typeof baseValue.model === "string" || typeof baseValue.tier === "string") &&
+      isSelectorPath(path);
+    const overlayChangesChoice = "model" in overrideValue || "tier" in overrideValue;
+    const mergeBase =
+      lowerIsSelector && overlayChangesChoice
+        ? Object.fromEntries(
+            Object.entries(baseValue).filter(([field]) => !["model", "tier", "effort"].includes(field)),
+          )
+        : baseValue;
+    result[key] = mergeAt(mergeBase, overrideValue, path);
     return;
   }
 
@@ -81,12 +106,20 @@ function applyOverrideKey(result: Record<string, unknown>, key: string, override
  * @returns New merged configuration (immutable - does not mutate inputs)
  */
 export function deepMergeConfig<T = NaxConfig>(base: Record<string, unknown>, override: Record<string, unknown>): T {
+  return mergeAt(base, override, []) as T;
+}
+
+function mergeAt(
+  base: Record<string, unknown>,
+  override: Record<string, unknown>,
+  path: readonly string[],
+): Record<string, unknown> {
   // Start with a clone of base to ensure immutability
   const result: Record<string, unknown> = { ...base };
 
   for (const key of Object.keys(override)) {
-    applyOverrideKey(result, key, override[key]);
+    applyOverrideKey(result, [...path, key], override[key]);
   }
 
-  return result as T;
+  return result;
 }

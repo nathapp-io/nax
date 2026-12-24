@@ -14,10 +14,19 @@ function profile(id: string, agent: string, model: string, traits: string[] = []
   };
 }
 
+function tierProfile(id: string, agent: string, tier: string, traits: string[] = []) {
+  return {
+    id,
+    target: { agent, tier },
+    strengths: ["x"],
+    affinity: { taskTypes: traits },
+  };
+}
+
 function cfg(opts: {
   tierOrder?: Rung[];
   complexityRouting?: Record<string, unknown>;
-  profiles?: ReturnType<typeof profile>[];
+  profiles?: (ReturnType<typeof profile> | ReturnType<typeof tierProfile>)[];
   defaultAgent?: string;
 }): NaxConfig {
   return makeNaxConfig({
@@ -39,11 +48,11 @@ const crossAgent = cfg({
     { tier: "powerful", agent: "claude", attempts: 1 },
   ],
   profiles: [
-    profile("p1", "claude", "fast", ["a"]),
-    profile("p2", "codex", "fast", ["convention-touch"]),
-    profile("p3", "claude", "balanced", ["b"]),
-    profile("p4", "codex", "balanced", ["c"]),
-    profile("p5", "claude", "powerful", ["d"]),
+    tierProfile("p1", "claude", "fast", ["a"]),
+    tierProfile("p2", "codex", "fast", ["convention-touch"]),
+    tierProfile("p3", "claude", "balanced", ["b"]),
+    tierProfile("p4", "codex", "balanced", ["c"]),
+    tierProfile("p5", "claude", "powerful", ["d"]),
   ],
 });
 
@@ -87,7 +96,7 @@ describe("buildLadder", () => {
           { tier: "fast", agent: "claude", attempts: 1 },
           { tier: "powerful", agent: "claude", attempts: 1 },
         ],
-        profiles: [profile("ghost", "codex", "fast")],
+        profiles: [tierProfile("ghost", "codex", "fast")],
       }),
       (m) => warnings.push(m),
     );
@@ -112,10 +121,38 @@ describe("buildLadder", () => {
 
   test("rung without agent matches a profile on the default agent", () => {
     const ladder = buildLadder(
-      cfg({ tierOrder: [{ tier: "fast", attempts: 1 }], profiles: [profile("d", "claude", "fast", ["t"])] }),
+      cfg({ tierOrder: [{ tier: "fast", attempts: 1 }], profiles: [tierProfile("d", "claude", "fast", ["t"])] }),
     );
     expect(ladder[0]?.profileId).toBe("d");
     expect(ladder[0]?.agent).toBeUndefined();
+  });
+
+  test("AC-16: a { agent, tier } profile target attaches to that agent's rung", () => {
+    const ladder = buildLadder(
+      cfg({
+        tierOrder: [
+          { tier: "fast", agent: "native", attempts: 1 },
+          { tier: "balanced", agent: "native", attempts: 1 },
+        ],
+        profiles: [tierProfile("native-fast", "native", "fast")],
+      }),
+    );
+    expect(ladder[0]?.agent).toBe("native");
+    expect(ladder[0]?.tier).toBe("fast");
+    expect(ladder[0]?.profileId).toBe("native-fast");
+  });
+
+  test("B2: a model pin whose model equals a ladder tier label does not attach to that rung", () => {
+    const warnings: string[] = [];
+    const ladder = buildLadder(
+      cfg({
+        tierOrder: [{ tier: "fast", agent: "claude", attempts: 1 }],
+        profiles: [profile("pin-fast", "claude", "fast")],
+      }),
+      (m) => warnings.push(m),
+    );
+    expect(ladder[0]?.profileId).toBeUndefined();
+    expect(warnings).toEqual(["routing profile pin-fast matches no ladder rung"]);
   });
 });
 

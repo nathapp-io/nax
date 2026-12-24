@@ -60,14 +60,14 @@ describe("fixModelFor", () => {
   test("a profile pin stays on the pinned model", () => {
     expect(fixModelFor(routed("fast", { agent: "native", profileModelPin: "x/y" }), tiers, 2)).toBeUndefined();
   });
-  test("agent-qualified ladders carry the agent", () => {
+  test("AC-23: agent-qualified ladders carry the agent, as the explicit tier selector", () => {
     const ladder: TierConfig[] = [
       { tier: "balanced", agent: "codex", attempts: 1 },
       { tier: "balanced", agent: "claude", attempts: 1 },
     ];
     expect(fixModelFor(routed("balanced", { agent: "codex" }), ladder, 1)).toEqual({
       agent: "claude",
-      model: "balanced",
+      tier: "balanced",
     });
   });
 });

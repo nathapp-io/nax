@@ -1,8 +1,6 @@
-import type { AgentRoutingConfig, AgentRoutingProfile, ModelsConfig, ModelTier } from "@/config";
-import { classifyModelSelector } from "@/config";
+import type { AgentRoutingConfig, AgentRoutingProfile, ModelSelectorClass, ModelsConfig, ModelTier } from "@/config";
+import { resolveTierMembership } from "@/config";
 import { getSafeLogger } from "@/logger";
-
-const NATIVE_AGENT = "native";
 
 export interface ResolvedAgentAssignment {
   agent: string;
@@ -44,28 +42,32 @@ export function resolveAgentAssignment(
 }
 
 function toAssignment(p: AgentRoutingProfile, models: ModelsConfig, defaultAgent: string): ResolvedAgentAssignment {
-  const selected = classifyModelSelector(models, p.target.agent, p.target.model, defaultAgent);
+  const target = p.target;
+  // `{ agent, tier }` and `{ agent, model }` name their shape outright (US-003): a
+  // config's old tier-naming `model` was rewritten to the tier shape at load, so
+  // `model` reaching here is a pin.
+  const selected: ModelSelectorClass =
+    "tier" in target
+      ? {
+          kind: "tier",
+          tier: target.tier,
+          viaDefaultAgentFallback: resolveTierMembership(models, target.agent, target.tier, defaultAgent)
+            .viaDefaultAgentFallback,
+        }
+      : { kind: "model", model: target.model };
   if (selected.kind === "model") {
-    return { agent: p.target.agent, agentProfileId: p.id, profileModelPin: p.target.model };
+    return { agent: target.agent, agentProfileId: p.id, profileModelPin: selected.model };
   }
   const targetModel = selected.tier;
-  if (selected.effort !== undefined) {
-    // A profile assigns a ladder rung, and a rung carries no effort (nax#2571).
-    getSafeLogger()?.warnOnce(
-      "routing",
-      "Profile target effort suffix is ignored: a profile assigns a tier rung, which carries no effort",
-      { profileId: p.id, agent: p.target.agent, tier: targetModel, effort: selected.effort },
-      `profile-effort|${p.id}`,
-    );
-  }
-  if (selected.viaDefaultAgentFallback && (p.target.agent === NATIVE_AGENT) !== (defaultAgent === NATIVE_AGENT)) {
-    // Spec §2 step 2: the fallback-resolved entry may name a provider this agent's protocol cannot serve.
-    getSafeLogger()?.warn("routing", "Profile tier resolves only via the default agent across a protocol boundary", {
+  if (selected.viaDefaultAgentFallback) {
+    // Spec §2 step 2: the fallback-resolved entry may name a provider this agent's protocol cannot serve,
+    // whichever side of the native/ACP line the two agents sit on.
+    getSafeLogger()?.warn("routing", "Profile tier resolves only via the default agent", {
       profileId: p.id,
-      agent: p.target.agent,
+      agent: target.agent,
       tier: targetModel,
       defaultAgent,
     });
   }
-  return { agent: p.target.agent, agentProfileId: p.id, profileModelTier: targetModel };
+  return { agent: target.agent, agentProfileId: p.id, profileModelTier: targetModel };
 }

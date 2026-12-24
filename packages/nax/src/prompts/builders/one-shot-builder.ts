@@ -137,7 +137,7 @@ export class OneShotPromptBuilder {
       const esc = OneShotPromptBuilder.escapeCell;
       const id = esc(p.id);
       const agent = esc(p.target.agent);
-      const model = esc(p.target.model);
+      const model = esc("tier" in p.target ? p.target.tier : p.target.model);
       const strengths = p.strengths.map(esc).join(", ");
       const weaknesses = p.weaknesses?.length ? p.weaknesses.map(esc).join("; ") : "—";
       const affinityParts = [...(p.affinity?.taskTypes ?? []), ...(p.affinity?.domains ?? [])];

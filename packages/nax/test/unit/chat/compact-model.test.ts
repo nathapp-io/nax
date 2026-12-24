@@ -36,7 +36,11 @@ describe("compactModelOf — the ACP spelling", () => {
   });
 
   test("AC-2: an agent with no model resolves that agent's balanced tier", () => {
-    expect(compactModelOf("acp:codex")).toEqual({ agent: "codex", model: "balanced" });
+    expect(compactModelOf("acp:codex")).toEqual({ agent: "codex", tier: "balanced" });
+  });
+
+  test("AC-22 (US-003): an acp brain with no model is the explicit balanced tier selector", () => {
+    expect(compactModelOf("acp:claude")).toEqual({ agent: "claude", tier: "balanced" });
   });
 
   test("AC-3: the effort suffix is dropped, and no effort key is left behind", () => {

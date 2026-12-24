@@ -140,6 +140,21 @@ describe("runBakeoff (AC-1: sequential execution)", () => {
 // ── AC-2: Validation failure aborts before any runContestant call ─────────────
 
 describe("runBakeoff (AC-2: validation failure)", () => {
+  it("rejects an invalid second contestant selector before the first contestant runs", async () => {
+    const run = mock(async () => makeResult());
+    const comparison = runBakeoff(baseOptions(), {
+      validateContestants: async () => ({
+        errors: [],
+        validAgents: ["claude", "codex"],
+        profileData: { claude: {}, codex: { plan: { model: { agent: "codex", tier: "undeclared" } } } },
+      }),
+      runContestant: run,
+      persistBakeoffResult: mock(async () => {}),
+    });
+    await expect(comparison).rejects.toThrow(/plan\.model.*undeclared/);
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it("AC2: does not invoke runContestant and resolves with a non-zero outcome when pre-flight fails", async () => {
     const runContestantSpy = mock(async (agent: string) => makeResult({ agent }));
 

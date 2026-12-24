@@ -229,7 +229,8 @@ function notAppliedLine(outcome: Exclude<MemoryCompactOutcome, { kind: "applied"
 
 /** A configured model as the card and the archive name it: a tier as written, an object as `<agent>/<model>`. */
 function modelString(model: ConfiguredModel): string {
-  return typeof model === "string" ? model : `${model.agent}/${model.model}`;
+  if (typeof model === "string") return model;
+  return `${model.agent}/${"tier" in model ? model.tier : model.model}`;
 }
 
 /**

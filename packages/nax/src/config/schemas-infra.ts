@@ -5,6 +5,7 @@
  */
 
 import { isAbsolute } from "node:path";
+import { parseModelSpec } from "@nathapp/nax-agent";
 import { DEFAULT_INSTRUCTION_FILE_NAME, isInstructionFileName } from "@nathapp/nax-agent/internal";
 import { z } from "zod";
 import { DEFAULT_AGENT_NAME, DEFAULT_AGENT_PROTOCOL } from "./agent-defaults";
@@ -15,7 +16,7 @@ import {
   DEFAULT_AGENT_GEMINI_ACP_CONFIG,
   DEFAULT_AGENT_OPENCODE_ACP_CONFIG,
 } from "./schemas-acp-agents";
-import { ConfiguredModelSchema, ModelTierSchema, ProviderCatalogOverrideSchema } from "./schemas-model";
+import { ConfiguredModelSchema, ModelTierSchema, ProviderCatalogOverrideSchema, selectorKeys } from "./schemas-model";
 import { AcpSubagentsConfigSchema, ModelAliasesSchema } from "./schemas-model-alias";
 import { StoryClassifierConfigSchema, StoryRouterConfigSchema } from "./schemas-router";
 
@@ -44,12 +45,52 @@ const LlmRoutingConfigSchema = z.object({
   retryDelayMs: z.number().int().min(0, { message: "llm.retryDelayMs must be >= 0" }).optional(),
 });
 
+/** The two shapes a routing profile target takes: a tier of an agent, or a model (id or legacy tier). */
+export type AgentRoutingTarget = { agent: string; tier: string } | { agent: string; model: string };
+
+/**
+ * A routing profile target: `{ agent, tier }` (US-001) or the older
+ * `{ agent, model }`. A profile assigns a ladder rung, so the target carries no
+ * effort — the `effort` key is refused, and so is a tier name with an
+ * `[effort]` suffix (there the remedy is to remove the suffix).
+ */
+const AgentRoutingTargetObjectSchema = z
+  .object({
+    agent: z.string().min(1),
+    tier: ModelTierSchema.optional(),
+    model: ModelTierSchema.optional(),
+  })
+  .superRefine((target, ctx) => {
+    const { tier, model } = target;
+    if (tier === undefined && model === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: [],
+        message: 'a profile target must name either "tier" or "model"',
+      });
+      return;
+    }
+    if (tier !== undefined) {
+      const suffix = parseModelSpec(tier).effort;
+      if (suffix !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["tier"],
+          message: `"tier" "${tier}" carries an [${suffix}] suffix — remove the suffix: a profile target carries no effort`,
+        });
+      }
+    }
+  })
+  .transform(
+    (target): AgentRoutingTarget =>
+      target.tier !== undefined
+        ? { agent: target.agent, tier: target.tier }
+        : { agent: target.agent, model: target.model ?? "" },
+  );
+
 export const AgentRoutingProfileSchema = z.object({
   id: z.string().min(1),
-  target: z.object({
-    agent: z.string().min(1),
-    model: ModelTierSchema,
-  }),
+  target: selectorKeys("routing profile target").pipe(AgentRoutingTargetObjectSchema),
   strengths: z.array(z.string().min(1)).min(1),
   weaknesses: z.array(z.string().min(1)).optional(),
   costTier: z.enum(["low", "medium", "high"]).optional(),
@@ -183,15 +224,35 @@ const TranscriptAuditConfigSchema = z.object({
   maxRetained: z.number().int().min(1).default(200),
 });
 
-// { agent, model } mirrors ConfiguredModelObjectSchema (schemas-model.ts): `model`
-// is a tier name or a literal "provider/model" id, discriminated at runtime by
-// resolveFallbackDispatchTarget (fallback-model-identity.ts) — the schema itself
-// stays agnostic, same as ConfiguredModelSchema does for routing.agents targets.
-const FallbackTargetSchema = z.union([
-  z.string().min(1),
-  z.object({ agent: z.string().min(1), tier: z.string().min(1) }),
-  z.object({ agent: z.string().min(1), model: z.string().min(1) }),
-]);
+// An `agent.fallback.map` rung: a bare agent name, `{ agent, tier }` or
+// `{ agent, model }`. A rung carries no effort, so `effort` is refused; the
+// rung stays exempt from the `[effort]`-suffix and declared-tier refusals
+// (`validateConfiguredModelTierDeclarations`), because `{ agent, tier }` rungs
+// are accepted today even when the tier is undeclared.
+const FallbackRungObjectSchema = z
+  .object({
+    agent: z.string().min(1),
+    tier: z.string().min(1).optional(),
+    model: z.string().min(1).optional(),
+  })
+  .superRefine((rung, ctx) => {
+    if (rung.tier === undefined && rung.model === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: [],
+        message: 'a fallback rung must name either "tier" or "model"',
+      });
+    }
+  });
+
+const FallbackTargetSchema = selectorKeys("fallback rung")
+  .pipe(z.union([z.string().min(1), FallbackRungObjectSchema]))
+  .transform((rung) => {
+    if (typeof rung === "string") return rung;
+    return rung.tier !== undefined
+      ? { agent: rung.agent, tier: rung.tier }
+      : { agent: rung.agent, model: rung.model ?? "" };
+  });
 
 const AgentFallbackConfigSchema = z.object({
   enabled: z.boolean().default(false),

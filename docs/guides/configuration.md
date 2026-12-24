@@ -494,26 +494,55 @@ from the model **string**, so the declared id is the whole address:
 "review": { "semantic": { "model": { "agent": "native", "model": "opencode-go/deepseek-flash" } } }
 ```
 
-**How `{ agent, model }` is read.** `model` names a tier when its base (the
-part before any `[effort]` suffix) is a key of `models.<agent>` (or of the
-default agent's map); otherwise it is a model id, dispatched as written.
-`haiku`, `sonnet` and `opus` are model ids, not tier aliases (nax#2571):
+**How a selector is read.** There are two object spellings, and each says
+which one it is:
+
+| Shape | Meaning |
+|:------|:--------|
+| `{ "agent": "claude", "tier": "powerful" }` | The `powerful` tier of `claude`. An optional `"effort"` (`{ "agent": "claude", "tier": "powerful", "effort": "high" }`) replaces any effort the tier entry carries. |
+| `{ "agent": "claude", "model": "openai-codex/gpt-6.1-sol" }` | The model id `openai-codex/gpt-6.1-sol` of `claude`, dispatched as written. |
+
+A `{ agent, tier }` selector's tier must be declared by that agent or by the
+default agent in `models` (an `agent.fallback.map` rung is exempt), and its
+`tier` may not carry an `[effort]` suffix — write `"effort"` instead, or on a
+routing profile target remove the suffix. A selector may not hold both `tier`
+and `model`, nor `effort` beside `model`; a routing profile target and a
+fallback rung accept no `effort` at all, because a ladder rung carries none.
+
+**A tier-naming `model` is still converted at load.** Older configs spell a
+tier in `model` — `{ "agent": "claude", "model": "powerful" }`. Loading one logs
+a warning and rewrites it to `{ "agent": "claude", "tier": "powerful" }`
+(`{ "agent": "claude", "model": "powerful[high]" }` gains `"effort": "high"`),
+so nothing downstream has to guess. A later release will refuse a tier-naming
+`model` instead of converting it, so write the tier in `tier` now. `haiku`,
+`sonnet` and `opus` are model ids, not tier aliases (nax#2571):
 `{ "agent": "claude", "model": "opus[medium]" }` runs opus at medium effort
 whatever `models.claude.powerful` holds. On any agent other than `claude` the
 three names are unrecognised ids and log a warning (for `plan.model`, an
-unrecognised id falls back to the default `balanced` model instead). To select
-a tier, name it:
-`{ "agent": "claude", "model": "powerful" }`.
+unrecognised id falls back to the default `balanced` model instead).
 
 A model id is a pin, and pins behave differently from tiers: a pinned routing
 profile does not escalate up the tier ladder, and an op pinned to a model swaps
 to its fallback agent at `balanced`. A config that relied on `opus` meaning
-`powerful` for escalation should name the tier. A suffixed tier name
-(`powerful[high]`) is that tier; in a routing profile or a fallback target the
-suffix is ignored with a warning, since a ladder rung carries no effort. Before
-nax#2571 a profile target such as `fast[high]` was a pin that dispatched with its
-effort; it now binds to the `(agent, fast)` rung, so config load fails when that
-rung is missing. Use a literal model id to keep the effort.
+`powerful` for escalation should name the tier. A suffixed `tier` name
+(`{ "agent": "claude", "tier": "powerful[high]" }`) is refused at config load:
+the suffix is not part of a tier name — put the effort in the `effort` key —
+and on a routing profile target the message says to remove the suffix, because
+a ladder rung carries no effort. The one exemption is an `agent.fallback.map`
+rung, which accepts a `{ agent, tier }` rung as written, undeclared or suffixed.
+The older `{ "agent": "claude", "model": "powerful[high]" }` spelling at a
+routing profile target or fallback rung is still converted at load with the
+suffix dropped and a warning. Before nax#2571 a profile target such as
+`fast[high]` was a pin that dispatched with its effort; it now binds to the
+`(agent, fast)` rung, so config load fails when that rung is missing. Use a
+literal model id to keep the effort.
+
+**A higher layer replaces the lower layer's choice.** When a higher config
+layer sets `tier` or `model` on a selector a lower layer wrote, the lower
+layer's `model`, `tier` and `effort` are dropped before the merge — its effort
+belonged to the choice it was written with — and the higher layer's choice
+stands. A higher layer that sets only `agent` leaves the lower layer's choice
+and effort intact.
 
 #### Model aliases
 
@@ -570,7 +599,7 @@ elsewhere in the config is untouched.
 | | Tier | Alias |
 |:---|:---|:---|
 | Where it lives | `models.<agent>.<tier>` — `fast` / `balanced` / `powerful` per agent | `agent.modelAliases.<name>` — one name to one literal id |
-| How a reference is written | the bare tier name: `"balanced"`, `{ "agent": "claude", "model": "powerful" }`, or `@sol` as a *value* inside a tier entry (that entry is still the tier, and its id is the expanded one) | `@name` or `@name[effort]`, only in the three positions above |
+| How a reference is written | the bare tier name: `"balanced"`, `{ "agent": "claude", "tier": "powerful" }`, or `@sol` as a *value* inside a tier entry (that entry is still the tier, and its id is the expanded one) | `@name` or `@name[effort]`, only in the three positions above |
 | Default-agent fallback | Yes — a tier the named agent does not define resolves from the default agent's map | No — an alias is looked up only in `agent.modelAliases`; an unknown name is an error, never a tier lookup |
 | Escalation | Yes — `autoMode.escalation` walks fast → balanced → powerful, and a routing profile follows the tier ladder | No — an expanded `{ agent, model }` reference is a pin, dispatched as written; an op pinned to a model swaps to its fallback agent at `balanced` |
 | What a value may hold | a model entry: a `provider/model[effort]` string, or a `ModelDef` object with `provider` and `model` (plus optional `pricing`, `contextWindow`, `env`) | one literal `provider/model[effort]` id, or an `acp:` target (agent files only). One level: an alias value is never another alias and never a tier name |
@@ -922,7 +951,7 @@ LLM-based adversarial code review that asks "Where does this break?" rather than
 
 | Key | Default | Description |
 |:----|:--------|:-----------|
-| `model` | `"balanced"` | Tier label (`"fast"`, `"balanced"`, `"powerful"`) or `{ agent, model }` pin. The old `modelTier` key is migrated to `model` with a deprecation warning (same for `review.semantic`) |
+| `model` | `"balanced"` | Tier label (`"fast"`, `"balanced"`, `"powerful"`), a `{ agent, tier, effort? }` tier selector, or a `{ agent, model }` pin. The old `modelTier` key is migrated to `model` with a deprecation warning (same for `review.semantic`) |
 | `diffMode` | `"ref"` | How the diff is provided: `"embedded"` (inlined, ~50KB cap) or `"ref"` (self-serve via git tools, no cap) |
 | `rules` | `[]` | Project-specific rules passed verbatim to the adversarial prompt |
 | `timeoutMs` | `600000` | Session timeout in milliseconds (600s matches semantic review timeout) |
@@ -1117,7 +1146,7 @@ draft PR -> acceptance -> review loop (spec || branch) -> acceptance re-check ->
 | `enabled` | `false` | Master gate. Finish never fires unless this is true. |
 | `prBody.template` | `"merge"` | How the repo's own PR/MR template is honoured: `merge` fills matching headings and drops the rest, `strict` keeps unfillable headings empty, `ignore` skips the template entirely. |
 | `prBody.sectionMap` | `{}` | Template heading → body-section key overrides, layered over the defaults in `src/forge/template-merge.ts`. Known keys: `narrative`, `stories`, `verification`, `rounds`, `outOfScope`, `unresolved`, `advisor`. |
-| `reviewers.spec` / `reviewers.quality` / `reviewers.fix` | `null` | `spec` drives the spec review, `quality` drives the branch review (which also supplies the PR title and summary). A model tier name (e.g. `"balanced"`) or `{ agent, model }` object, resolved the same way every other operation's model is. `null` falls through to the op's own default. |
+| `reviewers.spec` / `reviewers.quality` / `reviewers.fix` | `null` | `spec` drives the spec review, `quality` drives the branch review (which also supplies the PR title and summary). A model tier name (e.g. `"balanced"`), a `{ agent, tier, effort? }` tier selector, or a `{ agent, model }` pin, resolved the same way every other operation's model is. `null` falls through to the op's own default. |
 | `escalate.telegram` | `true` | Whether draft and failed results are sent to Telegram (subject to `notify.mode`). Telegram needs `interaction.plugin: "telegram"` or `NAX_TELEGRAM_TOKEN` + `NAX_TELEGRAM_CHAT_ID`; with no credentials, or with this set to `false`, nothing is sent and the PR itself (draft, with its Unresolved section) is the report. Clean outcomes reported by `notify.mode: "always"` are not affected. |
 | `notify.mode` | `"draft"` | `draft` notifies when the PR ends up draft or the phase fails; `always` also reports clean outcomes; `off` disables notifications. `escalation` is a deprecated alias for `draft`. |
 | `rerun` | `"on-change"` | Cross-run idempotency. `on-change` skips the whole phase when the finish ledger's branch/HEAD already match a terminal outcome (opened/promoted/already-ready/draft/local-only/nothing-to-finish) from a previous run — a re-run on an unchanged branch costs one `git rev-parse`, not a repeat of every review and gate. `always` bypasses the ledger and re-runs the phase every time, matching pre-ledger behaviour. |
@@ -1215,7 +1244,7 @@ flag are both on.
 | Key | Default | Description |
 |:----|:--------|:------------|
 | `enabled` | `false` | Master switch |
-| `model` | `"powerful"` | Tier name or `{ agent, model }` pin used for rulings |
+| `model` | `"powerful"` | Tier name, `{ agent, tier, effort? }` tier selector or `{ agent, model }` pin used for rulings |
 | `fallbackModels` | `[]` | Tried in order after `model` fails (quota, error, timeout, unparseable answer) |
 | `memory` | `"stateless"` | `stateless` or `warm` |
 | `callers.finishJudgment` / `fixCycleGiveUp` / `uncategorisedFailure` / `finishApproval` | all `false` | Which decision points consult the advisor |

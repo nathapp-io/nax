@@ -3,6 +3,7 @@ import { makeNaxConfig } from "@test/helpers";
 import { botModel, checkBotModelOverride, parseModelOption } from "@/bot";
 import { type NaxConfig, NaxConfigSchema } from "@/config";
 import { NaxError } from "@/errors";
+import { addSink, initLogger, resetLogger } from "@/logger";
 
 describe("botModel", () => {
   test("US-008 AC-1: rulings defaults to fast without workflow fallback", () => {
@@ -62,6 +63,34 @@ describe("botModel", () => {
     const config = makeNaxConfig({ bot: { models: { fix: model } } });
     expect(botModel(config, "fix")).toEqual(model);
     expect(botModel(config, "fix", model)).toBe(model);
+  });
+});
+
+describe("US-003 — an override that names a tier", () => {
+  test("AC-18: botModel converts an override naming a tier into the explicit tier selector", () => {
+    expect(botModel(makeNaxConfig(), "review", { agent: "native", model: "powerful" })).toEqual({
+      agent: "native",
+      tier: "powerful",
+    });
+  });
+
+  test("AC-19: checkBotModelOverride accepts it, with no unrecognised-model warning", () => {
+    const messages: string[] = [];
+    resetLogger();
+    initLogger({ level: "warn" });
+    const removeSink = addSink((entry) => {
+      if (entry.level === "warn") messages.push(entry.message);
+    });
+    try {
+      expect(checkBotModelOverride(makeNaxConfig(), { agent: "native", model: "powerful" })).toBeUndefined();
+    } finally {
+      removeSink();
+      resetLogger();
+    }
+
+    expect(messages).not.toContain(
+      "Configured model is neither a tier nor a recognizable model id — dispatching as a literal",
+    );
   });
 });
 
