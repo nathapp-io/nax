@@ -6,7 +6,11 @@ release may change the public API.
 
 ## [0.96.20] - 2026-12-24
 
-- No changes in this package. Released in lockstep with the other nax packages.
+### Fixed
+
+- The temp-only command check no longer passes a bare `$HOME`, or a command that may use the current
+  directory when that directory is unknown (#3231). For example, `cp -r $HOME /tmp/x` skipped the
+  safety check. Some harmless commands are now checked too, such as `ls > /tmp/x` after `cd $DIR`.
 
 ## [0.96.19] - 2026-12-24
 
