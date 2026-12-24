@@ -99,7 +99,7 @@ describe("collectConfiguredModelPins — explicit tier selector (US-001)", () =>
     expect(pin?.model).toBe("anthropic/claude-opus-5-5");
   });
 
-  test("AC-18: plan.model { agent: pi, tier: cheap } pins the default agent's id", () => {
+  test("plan.model { agent: pi, tier: cheap } never pins the default agent's id (#3228)", () => {
     const { pins } = collectConfiguredModelPins({
       agent: { default: "native" },
       models: { native: { cheap: "opencode-go/deepseek-v4-flash" } },
@@ -108,6 +108,6 @@ describe("collectConfiguredModelPins — explicit tier selector (US-001)", () =>
 
     const pin = pins.find((candidate) => candidate.keyPath === "plan.model");
     expect(pin?.tierReference).toBe(true);
-    expect(pin?.model).toBe("opencode-go/deepseek-v4-flash");
+    expect(pin?.model).toBe("cheap");
   });
 });

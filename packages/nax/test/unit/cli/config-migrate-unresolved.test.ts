@@ -55,13 +55,13 @@ describe("nax config migrate — old selectors it can only report", () => {
     },
   );
 
-  test("the spelling the report asks for loads as the same selector", async () => {
+  test("the spelling the report asks for loads where the old one is refused", async () => {
     writeTextFile(globalConfigPath(), planConfig({ agent: "native", model: "openai/gpt-5" }));
     writeTextFile(projectConfigPath(), planConfig({ model: "powerful[high]" }));
-    const before = (await loadConfig(root)).plan.model;
+    await expect(loadConfig(root)).rejects.toThrow("names a tier");
     writeTextFile(projectConfigPath(), planConfig({ tier: "powerful", effort: "high" }));
 
-    expect((await loadConfig(root)).plan.model).toEqual(before);
+    expect((await loadConfig(root)).plan.model).toEqual({ agent: "native", tier: "powerful", effort: "high" });
   });
 
   test("a model id without an agent is not reported", async () => {

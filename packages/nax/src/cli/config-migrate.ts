@@ -5,9 +5,10 @@
  * The command reads the same files the loader does — the global `config.json`,
  * `config.local.json` and `profiles/*.json`, the same three under the project's
  * `.nax/`, every `.nax/mono/<package>/config.json` and each such package's
- * `.nax/profiles/*.json` — and classifies the selectors through the converter's
- * module (`findModelSelectorSites`, `classifySelectorSite`), so a site the
- * load-time converter rewrites cannot be missed here.
+ * `.nax/profiles/*.json` — and finds the selectors through the site list the load-time
+ * refusal walks (`findModelSelectorSites`), so a selector the loader refuses cannot
+ * be missed here. It reads raw files, never a loaded config, so it works on files
+ * this version refuses to load.
  *
  * Tier names come from the file's own `models` merged over the lower layers' and
  * the built-in defaults, and a file's `config.local.json` contributes its

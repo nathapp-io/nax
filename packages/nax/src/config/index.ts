@@ -26,7 +26,6 @@ export { expandConfigModelAliases, expandModelAliasRef, MODEL_ALIAS_PREFIX } fro
 export {
   applyModelSelectorReplacements,
   classifySelectorSite,
-  convertConfigModelSelectors,
   defaultAgentOf,
   findModelSelectorSites,
   findUnresolvedSelectors,
@@ -36,7 +35,7 @@ export {
   modelsOf,
   toExplicitModelSelector,
   type UnresolvedSelector,
-} from "./model-selector-convert";
+} from "./model-selector-migration";
 export { loadConfigForPackage } from "./package-config";
 export { packageConfigCache } from "./package-config-cache";
 export type { DeclaredStallDetection } from "./package-layer";

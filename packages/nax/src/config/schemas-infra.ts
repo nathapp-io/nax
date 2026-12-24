@@ -225,10 +225,9 @@ const TranscriptAuditConfigSchema = z.object({
 });
 
 // An `agent.fallback.map` rung: a bare agent name, `{ agent, tier }` or
-// `{ agent, model }`. A rung carries no effort, so `effort` is refused; the
-// rung stays exempt from the `[effort]`-suffix and declared-tier refusals
-// (`validateConfiguredModelTierDeclarations`), because `{ agent, tier }` rungs
-// are accepted today even when the tier is undeclared.
+// `{ agent, model }`. A rung carries no effort, so `effort` is refused. Whether
+// its agent declares the tier is checked on the whole config
+// (`validateConfiguredModelTierDeclarations`).
 const FallbackRungObjectSchema = z
   .object({
     agent: z.string().min(1),

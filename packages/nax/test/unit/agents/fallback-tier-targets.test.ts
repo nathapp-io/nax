@@ -20,6 +20,9 @@ import type { AdapterFailure } from "@/context/engine";
 
 const none = () => false;
 
+/** The tiers the rungs below name: config load refuses a rung whose agent does not declare its tier. */
+const RUNG_MODELS = { native: { cheap: "opencode-go/deepseek-v4-flash", glm: "openrouter/z-ai/glm-5.3-flash" } };
+
 describe("fallback map schema", () => {
   test("accepts plain strings, as today", () => {
     const config = NaxConfigSchema.parse({
@@ -30,6 +33,7 @@ describe("fallback map schema", () => {
 
   test("accepts a { agent, tier } target", () => {
     const config = NaxConfigSchema.parse({
+      models: RUNG_MODELS,
       agent: { protocol: "hybrid", fallback: { enabled: true, map: { native: [{ agent: "native", tier: "cheap" }] } } },
     });
     expect(config.agent?.fallback?.map.native).toEqual([{ agent: "native", tier: "cheap" }]);
@@ -37,6 +41,7 @@ describe("fallback map schema", () => {
 
   test("accepts both forms mixed in one entry", () => {
     const config = NaxConfigSchema.parse({
+      models: RUNG_MODELS,
       agent: {
         protocol: "hybrid",
         fallback: { enabled: true, map: { claude: ["codex", { agent: "native", tier: "cheap" }] } },
@@ -53,17 +58,17 @@ describe("fallback map schema", () => {
     ).toThrow();
   });
 
-  test("accepts a { agent, model } target — the ConfiguredModel spelling", () => {
-    const config = NaxConfigSchema.parse({
+  test("refuses a { agent, model } target whose model names a tier (#3228)", () => {
+    const result = NaxConfigSchema.safeParse({
       agent: {
         protocol: "hybrid",
         fallback: { enabled: true, map: { native: [{ agent: "native", model: "balanced" }] } },
       },
     });
-    expect(config.agent?.fallback?.map.native).toEqual([{ agent: "native", model: "balanced" }]);
+    expect(result.error?.issues.map((issue) => issue.path.join("."))).toEqual(["agent.fallback.map.native.0"]);
   });
 
-  test("{ agent, model } also accepts a literal provider/model id", () => {
+  test("{ agent, model } accepts a literal provider/model id", () => {
     const config = NaxConfigSchema.parse({
       agent: {
         protocol: "hybrid",
@@ -123,6 +128,7 @@ describe("credentialCandidates", () => {
 describe("nextCandidate", () => {
   function manager(map: Record<string, unknown[]>, protocol?: "hybrid") {
     const config = NaxConfigSchema.parse({
+      models: RUNG_MODELS,
       agent: { protocol, default: "claude", fallback: { enabled: true, map } },
     });
     return new AgentManager(config);
@@ -196,6 +202,7 @@ describe("dead-primary start preserves a named tier on the run path", () => {
     // effective tier. The manager seeds currentHopKind from the start target,
     // and hopTier reads the tier off the primary kind.
     const config = NaxConfigSchema.parse({
+      models: RUNG_MODELS,
       agent: {
         protocol: "hybrid",
         default: "claude",
@@ -274,6 +281,7 @@ describe("tiered fallback retries", () => {
 
   test("a same-agent timeout retry preserves the fallback target's tier", async () => {
     const config = NaxConfigSchema.parse({
+      models: RUNG_MODELS,
       agent: {
         protocol: "hybrid",
         default: "claude",
@@ -349,6 +357,7 @@ describe("a same-agent, different-tier fallback target (native -> {agent: native
 
   test("nextCandidate(current, hops, current) still returns the different-tier target", () => {
     const config = NaxConfigSchema.parse({
+      models: RUNG_MODELS,
       agent: {
         protocol: "hybrid",
         default: "native",
@@ -362,6 +371,7 @@ describe("a same-agent, different-tier fallback target (native -> {agent: native
 
   test("markUnavailable(agent) does not cool down a different tier of the same agent", () => {
     const config = NaxConfigSchema.parse({
+      models: RUNG_MODELS,
       agent: {
         protocol: "hybrid",
         default: "native",
@@ -377,6 +387,7 @@ describe("a same-agent, different-tier fallback target (native -> {agent: native
 
   test("the swap actually dispatches to native at tier glm on the second hop", async () => {
     const config = NaxConfigSchema.parse({
+      models: RUNG_MODELS,
       agent: {
         protocol: "hybrid",
         default: "native",
@@ -677,7 +688,7 @@ describe("literal-pin fallback targets (nax#1966)", () => {
   test("a literal-pin rung survives the primary agent's cooldown", () => {
     const m = managerWithModels({
       native: [
-        { agent: "native", model: "powerful" },
+        { agent: "native", tier: "powerful" },
         { agent: "native", model: "openrouter/z-ai/glm-5.3-flash[high]" },
         "claude",
       ],

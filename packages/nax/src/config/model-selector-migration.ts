@@ -1,42 +1,23 @@
 /**
- * The `{ agent, model }` selector spelling is converted at config load (US-003).
+ * Finding and rewriting the retired `{ agent, model: "<tier>" }` selector spelling.
  *
- * Before US-003 a `{ agent, model }` selector's `model` could name either a tier
- * or a model id, so every reader had to guess with `classifyModelSelector`. After
- * it, `{ agent, model }` always names a model id and `{ agent, tier, effort? }`
- * names a tier. Old configs keep working: this module owns the list of selector
- * sites and rewrites every tier-naming selector into the explicit tier shape as
- * the config is loaded, warning once per site.
+ * `{ agent, model }` always names a model id and `{ agent, tier, effort? }` names a
+ * tier. Config load refuses a `model` that names a tier
+ * (`validateConfiguredModelTierDeclarations`, nax#3228); nothing converts it there.
+ * What is left here is what `nax config migrate` rewrites such a file with, and
+ * `toExplicitModelSelector`, the one entry point for a selector that does not come
+ * from a config file (a CLI flag, a chat session model), where a name may still be
+ * either.
  *
- * The converter never mutates its input: it returns a copy carrying only the
- * rewritten selectors, so a caller that discards the result (a config the schema
- * refuses, say) leaves every other reader of the raw config untouched.
- *
- * `classifyModelSelector` is called inside this module and nowhere else in `src/`
- * afterwards; `toExplicitModelSelector` is the one entry point for a selector
- * that does not come from a config file (a CLI flag, a chat session model).
+ * `classifyModelSelector` is called inside this module and nowhere else in `src/`.
  */
-import { parseModelSpec } from "@nathapp/nax-agent";
 import { DEFAULT_AGENT_NAME } from "./agent-defaults";
-import { MODEL_SELECTOR_SITES, type SiteHit, valuesAtSite, WILDCARD } from "./model-selector-sites";
+import { effortlessSiteName, MODEL_SELECTOR_SITES, type SiteHit, valuesAtSite } from "./model-selector-sites";
 import type { ConfiguredModel, ConfiguredModelTierObject, ModelSelectorClass, ModelsConfig } from "./schema-types";
 import { classifyModelSelector, isConfiguredModelTierObject } from "./schema-types";
 import { ModelMapSchema } from "./schemas-model";
 
 export { MODEL_SELECTOR_SITES };
-
-/** A routing profile target: it assigns a ladder rung, which carries no effort. */
-const PROFILE_TARGET_SITE = ["routing", "agents", "profiles", WILDCARD, "target"].join(".");
-
-/** A fallback rung: it too assigns a ladder rung, which carries no effort. */
-const FALLBACK_RUNG_SITE = ["agent", "fallback", "map", WILDCARD, WILDCARD].join(".");
-
-/** How a no-effort site is named in the warning that drops an effort suffix. */
-function noEffortSiteName(siteKey: string): string | undefined {
-  if (siteKey === PROFILE_TARGET_SITE) return "a routing profile target";
-  if (siteKey === FALLBACK_RUNG_SITE) return "a fallback rung";
-  return undefined;
-}
 
 /** A `{ agent, model }` selector object, before it is classified. */
 interface ModelNamingSelector {
@@ -45,10 +26,9 @@ interface ModelNamingSelector {
 }
 
 /**
- * One `{ agent, model }` selector found at a config site, as both the load-time
- * converter and `nax config migrate` (US-004) read it. The paths, the site key
- * and the no-effort site name all come from {@link MODEL_SELECTOR_SITES}, so
- * the two cannot disagree about where a selector lives.
+ * One `{ agent, model }` selector found at a config site, as `nax config migrate`
+ * reads it. The paths, the site key and the no-effort site name all come from
+ * {@link MODEL_SELECTOR_SITES}, the list the load-time refusal walks too.
  */
 export interface ModelSelectorSite extends SelectorAtSite {
   /** The path to this selector, e.g. `["plan", "model"]`. */
@@ -70,12 +50,6 @@ interface SelectorAtSite extends ModelNamingSelector {
 export interface ModelSelectorReplacement {
   readonly path: readonly (string | number)[];
   readonly value: unknown;
-}
-
-interface ConvertContext {
-  readonly models: ModelsConfig;
-  readonly defaultAgent: string;
-  readonly warn: (msg: string) => void;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -105,9 +79,8 @@ export function defaultAgentOf(config: Record<string, unknown>): string {
 
 /**
  * The `{ agent, model }` shape the value has, when it has one — including the
- * `tier`/`effort` keys the schema refuses beside it, so a caller that only
- * reports (`nax config migrate`) can say so while the converter leaves the
- * object for the schema to refuse.
+ * `tier`/`effort` keys the schema refuses beside it, so `nax config migrate`
+ * can report such a selector instead of rewriting it.
  */
 function selectorAtSite(value: unknown): SelectorAtSite | undefined {
   if (!isPlainObject(value)) return undefined;
@@ -123,11 +96,6 @@ function pathText(path: readonly (string | number)[]): string {
     .join("");
 }
 
-/** An object literal as a warning spells it: `{ "agent": "native", "tier": "powerful" }`. */
-function spell(entries: readonly (readonly [string, unknown])[]): string {
-  return `{ ${entries.map(([key, value]) => `"${key}": ${JSON.stringify(value)}`).join(", ")} }`;
-}
-
 /** Retain the fallback and suffix metadata needed to decide whether a disk rewrite is safe. */
 export function classifySelectorSite(
   selector: ModelNamingSelector,
@@ -138,8 +106,7 @@ export function classifySelectorSite(
 
 /**
  * The explicit `{ agent, tier, effort? }` a tier-naming `{ agent, model }`
- * selector stands for, or undefined when its `model` is a model id. The one
- * place both the converter and `toExplicitModelSelector` classify against.
+ * selector stands for, or undefined when its `model` is a model id.
  */
 function explicitTierSelector(
   models: ModelsConfig,
@@ -158,18 +125,14 @@ function explicitTierSelector(
 /**
  * Every `{ agent, model }` selector in a raw config, in site order.
  *
- * The one walk over {@link MODEL_SELECTOR_SITES}: the load-time converter and
- * `nax config migrate` (US-004) both read the selectors it returns, so a site
- * added to the list is seen by both. Selectors the schema refuses for holding
- * `tier` or `effort` beside `model` are included with `conflicting` set — the
- * converter leaves them for the schema, the migration reports them.
+ * Selectors the schema refuses for holding `tier` or `effort` beside `model` are
+ * included with `conflicting` set, so the migration can report them.
  *
  * @param config - A raw config document, as JSON parsed it
  */
 export function findModelSelectorSites(config: Record<string, unknown>): ModelSelectorSite[] {
   const sites: ModelSelectorSite[] = [];
   for (const segments of MODEL_SELECTOR_SITES) {
-    const siteKey = segments.join(".");
     for (const hit of valuesAtSite(config, segments)) {
       const selector = selectorAtSite(hit.value);
       if (selector === undefined) continue;
@@ -177,7 +140,7 @@ export function findModelSelectorSites(config: Record<string, unknown>): ModelSe
         path: hit.path,
         pathText: pathText(hit.path),
         ...selector,
-        noEffortSite: noEffortSiteName(siteKey),
+        noEffortSite: effortlessSiteName(segments),
       });
     }
   }
@@ -195,7 +158,7 @@ export interface UnresolvedSelector {
 }
 
 /**
- * The selectors a load converts but {@link findModelSelectorSites} cannot see in one raw file: an
+ * The selectors a load may refuse but {@link findModelSelectorSites} cannot see in one raw file: an
  * overlay naming only `model`, which inherits its agent, and one under `finish.autoFlow`, which
  * the loader lifts to `finish`. `nax config migrate` reports them, so it never calls such a file clean.
  */
@@ -222,76 +185,6 @@ function unresolvedAt({ path, value }: SiteHit, moveTo: string | undefined): Unr
       ...(moveTo === undefined ? {} : { moveTo }),
     },
   ];
-}
-
-/**
- * Convert every tier-naming `{ agent, model }` selector in a merged raw config
- * to the explicit `{ agent, tier, effort? }` shape, warning once per site.
- *
- * A selector whose `model` is a model id is left alone, as is a config whose
- * `models` does not parse (`ModelMapSchema` then reports the error). The input
- * is never mutated: a config with nothing to convert is returned as given.
- *
- * @param config - The merged raw config, after model alias expansion
- * @param warn - Where each conversion is reported
- * @returns The config with every tier-naming selector rewritten, typed as it came
- */
-export function convertConfigModelSelectors<T>(config: T, warn: (msg: string) => void, defaults?: ModelsConfig): T {
-  // Only a plain object can hold a selector; anything else is handed straight back.
-  if (!isPlainObject(config)) return config;
-  const models = modelsOf(config, defaults);
-  if (models === undefined) return config;
-  const context: ConvertContext = { models, defaultAgent: defaultAgentOf(config), warn };
-  const replacements: ModelSelectorReplacement[] = [];
-  for (const site of findModelSelectorSites(config)) {
-    // A selector holding `tier` or `effort` too is the schema's own refusal to report.
-    if (site.conflicting) continue;
-    const converted = convertAt(site, context);
-    if (converted !== undefined) replacements.push({ path: site.path, value: converted });
-  }
-  if (replacements.length === 0) return config;
-  return applyModelSelectorReplacements(config, replacements) as unknown as T;
-}
-
-/** Rewrite one selector, warn about it, and hand back the new value. */
-function convertAt(site: ModelSelectorSite, context: ConvertContext): ConfiguredModelTierObject | undefined {
-  const selector: ModelNamingSelector = { agent: site.agent, model: site.model };
-  const explicit = explicitTierSelector(context.models, context.defaultAgent, selector);
-  if (explicit === undefined) return undefined;
-  const effort = site.noEffortSite === undefined ? explicit.effort : undefined;
-  const rewritten: ConfiguredModelTierObject = {
-    agent: explicit.agent,
-    tier: explicit.tier,
-    ...(effort === undefined ? {} : { effort }),
-  };
-  context.warn(conversionMessage(selector, rewritten, site.path, site.noEffortSite));
-  return rewritten;
-}
-
-/** The one warning a converted selector produces. */
-function conversionMessage(
-  before: ModelNamingSelector,
-  after: ConfiguredModelTierObject,
-  path: readonly (string | number)[],
-  noEffortSite: string | undefined,
-): string {
-  const old = spell([
-    ["agent", before.agent],
-    ["model", before.model],
-  ]);
-  const entries: (readonly [string, unknown])[] = [
-    ["agent", after.agent],
-    ["tier", after.tier],
-    ...(after.effort === undefined ? [] : ([["effort", after.effort]] as (readonly [string, unknown])[])),
-  ];
-  const head = `${pathText(path)}: ${old} names the tier "${after.tier}" — rewritten to ${spell(entries)}`;
-  if (noEffortSite === undefined) {
-    return `${head} (a "model" selector now always names a model id)`;
-  }
-  // The suffix is the one thing the explicit shape cannot carry at this site.
-  const { effort } = parseModelSpec(before.model);
-  if (effort === undefined) return `${head} (${noEffortSite} carries no effort)`;
-  return `${head}; its [${effort}] effort suffix is dropped, because ${noEffortSite} carries no effort`;
 }
 
 /**
@@ -331,7 +224,8 @@ function replaceAt(node: unknown, path: readonly (string | number)[], index: num
  *
  * A tier-naming `{ agent, model }` becomes `{ agent, tier, effort? }`; anything
  * else is returned as the same object, so a caller that has nothing to convert
- * keeps its own value.
+ * keeps its own value. A tier only the default agent declares becomes the tier
+ * shape too, which the resolver then refuses: an agent never borrows a tier.
  *
  * @param models - The loaded config's model maps
  * @param defaultAgent - The config's default agent, for the tier fallback lookup

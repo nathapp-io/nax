@@ -56,3 +56,14 @@ export const MODEL_SELECTOR_SITES: readonly (readonly string[])[] = [
   ["routing", "agents", "profiles", WILDCARD, "target"],
   ["agent", "fallback", "map", WILDCARD, WILDCARD],
 ];
+
+/** The sites that assign a ladder rung, which carries no effort, and how a message names them. */
+const EFFORTLESS_SITES: ReadonlyMap<string, string> = new Map([
+  ["routing.agents.profiles.*.target", "a routing profile target"],
+  ["agent.fallback.map.*.*", "a fallback rung"],
+]);
+
+/** What a site that carries no effort is called, or undefined for one that does. */
+export function effortlessSiteName(segments: readonly string[]): string | undefined {
+  return EFFORTLESS_SITES.get(segments.join("."));
+}

@@ -32,19 +32,18 @@ describe("NaxConfigSchema — explicit tier selector refusals", () => {
     expect(issue?.message).toContain("missing");
   });
 
-  test("AC-7: accepts advisor.model naming a tier only the default agent declares", () => {
-    const result = NaxConfigSchema.safeParse({
-      models: { native: { cheap: "anthropic/claude-haiku-4-5" } },
+  test("refuses advisor.model naming a tier only the default agent declares", () => {
+    const input = {
+      models: { native: { cheap: "anthropic/claude-haiku-4-5" }, pi: { fast: "pi/fast-1" } },
       advisor: { model: { agent: "pi", tier: "cheap" } },
-    });
-    expect(result.success).toBe(true);
+    };
+    expect(pathsOf(input)).toEqual(["advisor.model"]);
+    expect(messagesOf(input)[0]).toContain('tier "cheap" is not declared for agent "pi"');
   });
 
-  test("AC-8: accepts an agent.fallback.map rung whose tier is undeclared", () => {
-    const result = NaxConfigSchema.safeParse({
-      agent: { fallback: { map: { claude: [{ agent: "native", tier: "missing" }] } } },
-    });
-    expect(result.success).toBe(true);
+  test("refuses an agent.fallback.map rung whose tier its agent does not declare", () => {
+    const input = { agent: { fallback: { map: { claude: [{ agent: "native", tier: "missing" }] } } } };
+    expect(pathsOf(input)).toEqual(["agent.fallback.map.claude.0"]);
   });
 
   test("AC-9: refuses an agent.fallback.map rung carrying effort, naming effort", () => {
@@ -89,9 +88,8 @@ describe("NaxConfigSchema — explicit tier selector refusals", () => {
     expect(messagesOf(routing({ agent: "native", tier: "fast[low]" })).join("\n")).toContain("remove the suffix");
   });
 
-  test("a fallback tier keeps its suffix exemption", () => {
-    const rung = { agent: "native", tier: "fast[low]" };
-    expect(NaxConfigSchema.parse(fallback(rung)).agent.fallback.map.claude).toEqual([rung]);
+  test("a suffixed fallback tier is refused: no agent declares a tier with that name", () => {
+    expect(pathsOf(fallback({ agent: "native", tier: "fast[low]" }))).toEqual(["agent.fallback.map.claude.0"]);
   });
 
   test("AC-11: accepts plan.model { agent, model } with an unknown key and drops it", () => {
@@ -117,5 +115,82 @@ describe("NaxConfigSchema — explicit tier selector refusals", () => {
     });
     const paths = pathsOf(config);
     expect(paths).toContain("routing.agents.profiles.0.target");
+  });
+});
+
+describe("NaxConfigSchema — a model that names a tier (#3228)", () => {
+  const models = {
+    native: { fast: "anthropic/claude-haiku-4-5", cheap: "anthropic/claude-haiku-4-5" },
+    claude: { fast: "haiku", opus: "sonnet" },
+    pi: { fast: "pi/fast-1" },
+  };
+  const plan = (model: string, agent = "native") => ({
+    agent: { default: "native" },
+    models,
+    plan: { model: { agent, model } },
+  });
+
+  test("is refused at its path, with the tier spelling and the migrate command", () => {
+    expect(pathsOf(plan("fast"))).toEqual(["plan.model"]);
+    const [message] = messagesOf(plan("fast"));
+    expect(message).toContain('{ "agent": "native", "tier": "fast" }');
+    expect(message).toContain("nax config migrate");
+  });
+
+  test("moves an [effort] suffix to the effort key in the suggested spelling", () => {
+    expect(messagesOf(plan("fast[high]"))[0]).toContain('{ "agent": "native", "tier": "fast", "effort": "high" }');
+  });
+
+  test("is refused even when the name is also a model id, because the two would dispatch differently", () => {
+    expect(pathsOf(plan("opus", "claude"))).toEqual(["plan.model"]);
+  });
+
+  test("is refused when only the default agent declares the tier, without pointing at migrate", () => {
+    const [message] = messagesOf(plan("cheap", "pi"));
+    expect(message).toContain('only the default agent "native" declares');
+    expect(message).toContain("models.pi.cheap");
+    expect(message).not.toContain("nax config migrate");
+  });
+
+  test("a model id the agent knows is accepted when only the default agent has a tier of that name", () => {
+    const input = {
+      agent: { default: "native" },
+      models: { native: { opus: "anthropic/claude-opus-5-5" }, claude: { fast: "haiku" } },
+      plan: { model: { agent: "claude", model: "opus" } },
+    };
+    expect(messagesOf(input)).toEqual([]);
+  });
+
+  test.each(["openai/gpt-5.4-mini", "anthropic/fast", "nax-unknown-model-id", "constructor"])(
+    "a model that names no tier is accepted: %s",
+    (model) => {
+      expect(messagesOf(plan(model))).toEqual([]);
+    },
+  );
+
+  test.each([
+    [
+      "agent.fallback.map.claude.0",
+      { agent: { fallback: { map: { claude: [{ agent: "native", model: "fast[low]" }] } } } },
+    ],
+    ["advisor.fallbackModels.1", { advisor: { fallbackModels: ["fast", { agent: "native", model: "fast" }] } }],
+  ] as const)("is refused at %s", (path, input) => {
+    expect(pathsOf(input)).toEqual([path]);
+  });
+
+  test("a rung's suggested spelling carries no effort, because the rung accepts none", () => {
+    const input = { agent: { fallback: { map: { claude: [{ agent: "native", model: "fast[low]" }] } } } };
+    const [message] = messagesOf(input);
+    expect(message).toContain('{ "agent": "native", "tier": "fast" }');
+    expect(message).not.toContain('"effort"');
+  });
+
+  test("a tier declared through a legacy flat models map is recognised", () => {
+    const input = {
+      agent: { default: "claude" },
+      models: { fast: "haiku", balanced: "sonnet", powerful: "opus", cheap: "claude-cheap-1" },
+      plan: { model: { agent: "claude", model: "cheap" } },
+    };
+    expect(pathsOf(input)).toEqual(["plan.model"]);
   });
 });

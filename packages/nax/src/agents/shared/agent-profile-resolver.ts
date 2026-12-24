@@ -1,5 +1,4 @@
-import type { AgentRoutingConfig, AgentRoutingProfile, ModelSelectorClass, ModelsConfig, ModelTier } from "@/config";
-import { resolveTierMembership } from "@/config";
+import type { AgentRoutingConfig, AgentRoutingProfile, ModelTier } from "@/config";
 import { getSafeLogger } from "@/logger";
 
 export interface ResolvedAgentAssignment {
@@ -15,8 +14,6 @@ export function resolveAgentAssignment(
   selectedProfileId: string | undefined,
   agentRouting: AgentRoutingConfig | undefined,
   storyId: string,
-  models: ModelsConfig,
-  defaultAgent: string,
 ): ResolvedAgentAssignment | null {
   if (agentRouting?.enabled !== true) return null;
 
@@ -27,7 +24,7 @@ export function resolveAgentAssignment(
 
   if (selectedProfileId) {
     const profile = profiles.find((p) => p.id === selectedProfileId);
-    if (profile) return toAssignment(profile, models, defaultAgent);
+    if (profile) return toAssignment(profile);
 
     getSafeLogger()?.warn(
       "routing",
@@ -38,36 +35,12 @@ export function resolveAgentAssignment(
     );
   }
 
-  return defaultProfile ? toAssignment(defaultProfile, models, defaultAgent) : null;
+  return defaultProfile ? toAssignment(defaultProfile) : null;
 }
 
-function toAssignment(p: AgentRoutingProfile, models: ModelsConfig, defaultAgent: string): ResolvedAgentAssignment {
-  const target = p.target;
-  // `{ agent, tier }` and `{ agent, model }` name their shape outright (US-003): a
-  // config's old tier-naming `model` was rewritten to the tier shape at load, so
-  // `model` reaching here is a pin.
-  const selected: ModelSelectorClass =
-    "tier" in target
-      ? {
-          kind: "tier",
-          tier: target.tier,
-          viaDefaultAgentFallback: resolveTierMembership(models, target.agent, target.tier, defaultAgent)
-            .viaDefaultAgentFallback,
-        }
-      : { kind: "model", model: target.model };
-  if (selected.kind === "model") {
-    return { agent: target.agent, agentProfileId: p.id, profileModelPin: selected.model };
-  }
-  const targetModel = selected.tier;
-  if (selected.viaDefaultAgentFallback) {
-    // Spec §2 step 2: the fallback-resolved entry may name a provider this agent's protocol cannot serve,
-    // whichever side of the native/ACP line the two agents sit on.
-    getSafeLogger()?.warn("routing", "Profile tier resolves only via the default agent", {
-      profileId: p.id,
-      agent: target.agent,
-      tier: targetModel,
-      defaultAgent,
-    });
-  }
-  return { agent: target.agent, agentProfileId: p.id, profileModelTier: targetModel };
+function toAssignment({ id, target }: AgentRoutingProfile): ResolvedAgentAssignment {
+  // The shape says which one it is; config load refused a tier the agent does not declare.
+  return "tier" in target
+    ? { agent: target.agent, agentProfileId: id, profileModelTier: target.tier }
+    : { agent: target.agent, agentProfileId: id, profileModelPin: target.model };
 }

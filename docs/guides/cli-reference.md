@@ -1216,8 +1216,11 @@ The command is a **dry run by default**: it writes nothing and prints the
 each rewritten file is saved atomically and keeps its key order, final newline
 (or lack of one) and permission mode.
 
-**Upgrade every nax that shares `~/.nax` before using `--write`:** older
-versions cannot read the `{ "agent": …, "tier": … }` spelling.
+Config load refuses the old spelling, so run this first when a config stops loading
+after an upgrade: it reads the raw files and works on a config that does not load.
+
+**Upgrade every nax that shares `~/.nax` before using `--write`:** versions before
+v0.96.19 cannot read the `{ "agent": …, "tier": … }` spelling.
 
 Exit codes: `0` when every file was handled, `1` when any file could not be
 read, parsed or written (the error is printed on stderr and the other files are

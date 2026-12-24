@@ -117,8 +117,7 @@ export function sameFallbackHop(
 /**
  * Read a `{ agent, model }` fallback target as the model pin it is (US-003).
  *
- * A config's tier-naming `model` is rewritten to `{ agent, tier }` at load
- * (`convertConfigModelSelectors`), so a `model` reaching dispatch is a model id
+ * Config load refuses a `model` that names a tier, so one reaching dispatch is a model id
  * — including a Claude shorthand such as `opus`, which is a model and never a
  * tier (nax#2571). This used to guess between the two; it no longer does.
  *

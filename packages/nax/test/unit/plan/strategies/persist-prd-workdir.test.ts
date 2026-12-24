@@ -6,8 +6,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { makeNaxConfig, makePRD, makeStory } from "@test/helpers";
-import type { AgentRoutingConfig, ModelsConfig } from "@/config";
+import { makePRD, makeStory } from "@test/helpers";
+import type { AgentRoutingConfig } from "@/config";
 import { getLogger } from "@/logger";
 import { _persistPrdDeps, finalizeAndWritePrd } from "@/plan/strategies";
 import type { PRD } from "@/prd/types";
@@ -36,8 +36,6 @@ function makePrd(): PRD {
  * banned repo-wide by biome-plugins/no-as-never.grit, registered at biome.json's
  * ROOT `plugins` key so it covers test/ too. There are zero occurrences in the repo.
  */
-const MODELS: ModelsConfig = makeNaxConfig().models;
-
 /**
  * A spec that declares the story's package-relative context file verbatim —
  * the shape `warnOnDroppedContextFiles` compares against the story.
@@ -80,8 +78,6 @@ describe("finalizeAndWritePrd — workdir canonicalization (nax#2067)", () => {
       projectName: "p",
       agentRouting: undefined,
       profileName: undefined,
-      models: MODELS,
-      defaultAgent: "claude",
       outputPath: "/repo/.nax/features/f/prd.json",
       repoRoot: "/repo",
       writeFile: async (_path, content) => {
@@ -107,8 +103,6 @@ describe("finalizeAndWritePrd — workdir canonicalization (nax#2067)", () => {
       projectName: "p",
       agentRouting: undefined,
       profileName: undefined,
-      models: MODELS,
-      defaultAgent: "claude",
       outputPath: "/repo/.nax/features/f/prd.json",
       repoRoot: "/repo",
       writeFile: async (_path, content) => {
@@ -137,8 +131,6 @@ describe("finalizeAndWritePrd — workdir canonicalization (nax#2067)", () => {
         projectName: "p",
         agentRouting: undefined,
         profileName: undefined,
-        models: MODELS,
-        defaultAgent: "claude",
         outputPath: "/repo/.nax/features/f/prd.json",
         repoRoot: "/repo",
         writeFile: async (_path, content) => {
@@ -165,8 +157,6 @@ describe("finalizeAndWritePrd — workdir canonicalization (nax#2067)", () => {
         projectName: "p",
         agentRouting: undefined,
         profileName: undefined,
-        models: MODELS,
-        defaultAgent: "claude",
         outputPath: "/repo/.nax/features/f/prd.json",
         repoRoot: "/repo",
         writeFile: async (_path, content) => {
@@ -196,8 +186,6 @@ describe("finalizeAndWritePrd — defaulted-workdir warning (nax#2067)", () => {
       projectName: "p",
       agentRouting: undefined,
       profileName: undefined,
-      models: MODELS,
-      defaultAgent: "claude",
       outputPath: "/repo/.nax/features/f/prd.json",
       repoRoot: "/repo",
       writeFile: async () => {},
@@ -305,8 +293,6 @@ describe("finalizeAndWritePrd — scoped write (nax#2080)", () => {
       projectName: "p",
       agentRouting: ROUTING,
       profileName: undefined,
-      models: MODELS,
-      defaultAgent: "claude",
       outputPath: "/repo/.nax/features/f/prd.json",
       repoRoot: "/repo",
       scope,
@@ -373,8 +359,6 @@ describe("finalizeAndWritePrd — scoped write (nax#2080)", () => {
         projectName: "p",
         agentRouting: undefined,
         profileName: undefined,
-        models: MODELS,
-        defaultAgent: "claude",
         outputPath: "/repo/.nax/features/f/prd.json",
         repoRoot: "/repo",
         scope: new Set(["US-001-A"]),
@@ -403,8 +387,6 @@ describe("finalizeAndWritePrd — scoped write (nax#2080)", () => {
       projectName: "decompose-project",
       agentRouting: undefined,
       profileName: "cross-agent",
-      models: MODELS,
-      defaultAgent: "claude",
       outputPath: "/repo/.nax/features/f/prd.json",
       repoRoot: "/repo",
       scope: new Set(["US-001-A"]),
@@ -472,8 +454,6 @@ describe("finalizeAndWritePrd — non-canonical declared-path warning (single-fr
       projectName: "p",
       agentRouting: undefined,
       profileName: undefined,
-      models: MODELS,
-      defaultAgent: "claude",
       outputPath: "/repo/.nax/features/f/prd.json",
       repoRoot: "/repo",
       writeFile: async (_path, content) => {
@@ -534,8 +514,6 @@ describe("finalizeAndWritePrd — re-spell report (US-001)", () => {
       projectName: "p",
       agentRouting: undefined,
       profileName: undefined,
-      models: MODELS,
-      defaultAgent: "claude",
       outputPath: "/repo/.nax/features/f/prd.json",
       repoRoot: "/repo",
       writeFile: async (_path, content) => {

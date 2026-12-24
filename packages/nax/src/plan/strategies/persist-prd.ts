@@ -24,7 +24,7 @@
 import { existsSync as defaultExistsSync, renameSync as defaultRenameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { errorMessage } from "@nathapp/nax-agent/internal";
-import { type AgentRoutingConfig, DEFAULT_AGENT_NAME, type ModelsConfig } from "@/config";
+import type { AgentRoutingConfig } from "@/config";
 import { discoverWorkspacePackages as defaultDiscoverWorkspacePackages } from "@/context/generator";
 import { NaxError } from "@/errors";
 import { getLogger } from "@/logger";
@@ -65,8 +65,6 @@ export interface PersistPrdArgs {
   readonly projectName: string;
   readonly agentRouting: AgentRoutingConfig | undefined;
   readonly profileName: string | undefined;
-  readonly models: ModelsConfig;
-  readonly defaultAgent: string;
   readonly outputPath: string;
   /** Repo root, for the plan-time workdir probes (nax#2067). */
   readonly repoRoot: string;
@@ -370,8 +368,6 @@ export async function finalizeAndWritePrd(args: PersistPrdArgs): Promise<string>
     { ...canonical, project: args.projectName },
     args.agentRouting,
     args.profileName,
-    args.models,
-    args.defaultAgent,
     args.scope,
     args.preserveScopedAgents,
   );
@@ -395,8 +391,6 @@ export async function persistPrd(ctx: PlanModeContext, prd: PRD): Promise<string
     projectName: ctx.projectName,
     agentRouting: ctx.config.routing?.agents,
     profileName: ctx.profileName,
-    models: ctx.config.models,
-    defaultAgent: ctx.config.agent?.default ?? DEFAULT_AGENT_NAME,
     outputPath: ctx.outputPath,
     repoRoot: ctx.workdir,
     writeFile: ctx.deps.writeFile,
