@@ -77,15 +77,10 @@ function isPathLike(token: string): boolean {
 /** Commands that print their arguments: a bare word there is text, not a file. */
 const TEXT_COMMANDS = new Set(["echo", "printf"]);
 
-/** An opaque word whose only `$` starts `$?` or `$#`. Both always print a digit, so the word can
- * never shrink to `..`. Any other `$` is judged, even one bash keeps or drops: the lexer has
- * removed the quotes, so `..$""` (which is `..`) reads `..$`, and `$"$HOME"` reads `$$HOME`. */
+/** A word whose only `$` starts `$?` or `$#`, as in `echo "exit=$?"`. Trusted only where the word is
+ * printed: the lexer has removed the quotes, so for a command that opens files the same text can
+ * hide a path (`.$""?` is the glob `.?`, which matches `..`). */
 const NUMERIC_WORD = /^[^$`]*\$[?#][^$`]*$/;
-
-/** True when `token` holds an expansion that could name a file. */
-function mayExpandToPath(token: PathToken): boolean {
-  return token.opaque && !NUMERIC_WORD.test(token.text);
-}
 
 /** A glob: even `echo *` reads the directory it runs in. */
 const GLOB = /[*?[]/;
@@ -101,7 +96,7 @@ function printsText(segment: BashSegment): boolean {
 function mustJudge(token: PathToken, index: number, segment: BashSegment, frame: string | undefined): boolean {
   if (isPathLike(token.text)) return true;
   if (index > 0 && segment.tokens[0]?.text === "cd") return false;
-  if (mayExpandToPath(token)) return true;
+  if (token.opaque && !(printsText(segment) && NUMERIC_WORD.test(token.text))) return true;
   if (index === 0 || frame !== undefined) return false;
   if (printsText(segment)) return GLOB.test(token.text);
   return !isOptionFlag(token.text);

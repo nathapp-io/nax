@@ -389,6 +389,11 @@ describe("isTempOnly — words that are not spelled like a path", () => {
     // `$""` is an empty translated string, so this is `..` too.
     'cp -r ..$"" /tmp/x',
     "cp -r ..$'' /tmp/x",
+    // The glob `.?`, and an escape that spells `#/../../secret`.
+    'cp -r .$""? /tmp/x',
+    "cp -r $'#\\x2f..\\x2f..\\x2fsecret' /tmp/x",
+    "cp $? /tmp/x",
+    'echo "exit=$?" | cpio -o > /tmp/x',
     "cd && echo * > /tmp/x",
   ])("cannot judge %j", (command) => {
     expect(isTempOnly(command, CWD)).toBe(false);
