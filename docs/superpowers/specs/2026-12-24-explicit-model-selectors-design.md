@@ -1,6 +1,6 @@
 # Explicit model selectors: `{ agent, tier }` and `{ agent, model }`
 
-Status: DRAFT, awaiting approval. Issue: #2572 (follow-up to #2571).
+Status: APPROVED 2026-12-24. Issue: #2572 (follow-up to #2571).
 
 ## Intent
 
@@ -28,8 +28,8 @@ shape of the selector says which one it is.
 - Retired config keys (`debate`, `acceptance`): ignored today, left alone.
 
 Anti-goal: a config that loads today must not fail to load in release N, or dispatch
-a different model, unless it contains a selector with both `tier` and `model`, or a
-selector layered as described under "Layer merging".
+a different model, unless it contains a selector with both `tier` and `model`, a stray `effort` key
+(ignored today), or a selector layered as described under "Layer merging".
 
 ## Approaches
 
@@ -56,7 +56,8 @@ at load instead of only warning, and the layer-merging fix is part of this featu
 ### Load-time conversion
 
 One converter runs on the merged config, after alias expansion and before schema
-validation, on the root path and on the shared per-package path. For each known
+validation, on the root path and on the shared per-package path. Bake-off merges raw
+profiles itself, so it runs the converter too. For each known
 selector site holding `{ agent, model }`:
 
 - `model` names a tier under today's rules: rewrite to `{ agent, tier, effort? }`
@@ -84,9 +85,9 @@ warns for every cross-agent borrow, not only across the native/ACP boundary.
 ### Layer merging
 
 Verified on main: base `{ agent, model }` plus overlay `{ agent, tier }` merges to an
-object with both keys. When an overlay sets `tier` on a selector, the lower layer's
-`model` is dropped. When it sets `model`, the lower layer's `tier` and `effort` are
-dropped. An overlay that sets only `agent` or only `model` still inherits the rest.
+object with both keys. When an overlay sets `tier` or `model` on a selector, the
+lower layer's `model`, `tier` and `effort` are all dropped: effort belongs to the choice
+it was written with. An overlay that sets only `agent` or only `model` still inherits the rest.
 This applies to every layer, including package overlays, which merge onto a root
 config that has already been converted.
 

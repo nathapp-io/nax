@@ -88,9 +88,17 @@ Sites: `plan.model`, `routing.llm.model`, `routing.agents.profiles[].target`, `a
 `workflow.models.{storyReview,branchReview,branchFix}`, `bot.models.{review,fix,checks,rulings}`, `advisor.model`,
 `advisor.fallbackModels[]`, `memory.compact.model`.
 
-The converter takes the merged raw config, never mutates it, and runs on the output of `expandConfigModelAliases`, before
-`NaxConfigSchema.safeParse`, at both call sites: `finalizeAndValidateRootConfig` in `loader.ts` and `validatePackageConfig` in
-`package-layer.ts`. For each site holding `{ agent, model }` with no `tier`:
+The converter takes the merged raw config and a `warn: (msg: string) => void` sink, and never mutates its input. It runs at
+three places:
+
+- `finalizeAndValidateRootConfig` in `src/config/loader.ts`, on the output of `expandConfigModelAliases` and before
+  `NaxConfigSchema.safeParse`, warning through `defaultConfigWarn`. Config loads before the logger is initialised, so a direct
+  logger call would lose the warning.
+- `validatePackageConfig` in `src/config/package-layer.ts`, at the same point, warning through `warnDedupe.warn`.
+- `buildContestantConfig` in `src/bakeoff/preflight.ts`, on its merged result, warning through `defaultConfigWarn`. Bake-off
+  merges a raw profile onto a loaded config and never parses the result.
+
+For each site holding `{ agent, model }` with neither a `tier` nor an `effort` key (the schema refuses those two):
 
 1. Classify with `classifyModelSelector` against the `models` map as `ModelMapSchema` parses it (it also accepts a legacy flat
    map) and the config's default agent. If `models` does not parse, convert nothing; the schema reports the error.
@@ -98,15 +106,18 @@ The converter takes the merged raw config, never mutates it, and runs on the out
 3. On a profile target or fallback rung an effort suffix is dropped, and the warning says so.
 4. A model id is left alone.
 
-After this story `classifyModelSelector` is called only by the converter and by one helper for selectors that do not come from
-config: it takes the models map, the default agent and a `ConfiguredModel`, returns the explicit shape, and returns the same
+After this story `classifyModelSelector` is called only inside the converter's module, which also exports one helper for
+selectors that do not come from config. The helper takes the models map, the default agent and a `ConfiguredModel`, returns the explicit shape, and returns the same
 object when nothing changes. Its callers:
 
-- `--model <agent>:<name>` in `src/bot/models.ts` and `src/cli/advisor-replay.ts`, after alias expansion
+- `botModel` and `checkBotModelOverride` in `src/bot/models.ts`, after alias expansion, so the early check and the dispatch agree
+- `--model <agent>:<name>` in `src/cli/advisor-replay.ts`, after alias expansion
 - the `model` override of `compactProjectMemory`, which is where `acp:<agent>/<name>` arrives from the CLI and chat
 
 `compactModelOf("acp:<agent>")` with no model returns `{ agent, tier: "balanced" }`. `fixModelFor` in `src/workflow/fix-round.ts`
 returns `{ agent, tier }` for an agent-qualified rung. Neither is a type error today, so neither shows up in a typecheck.
+
+`resolveFallbackDispatchTarget` keeps its warning for a `model` that is not a recognisable id.
 
 Borrowed tiers: a tier the named agent lacks still resolves from the default agent's map. `resolveConfiguredModel` and
 `resolveAgentAssignment` now warn on every such borrow by an object selector, not only across the native/ACP boundary. Each keeps
@@ -123,15 +134,16 @@ Files, each only when it exists:
 
 - `config.json`, `config.local.json` and `profiles/*.json` in the global config dir
 - the same three under the project's `.nax/`
-- `.nax/mono/**/config.json`, and `<package>/.nax/profiles/*.json` for each package that has one
+- `.nax/mono/<package>/config.json` at any depth, and `<package>/.nax/profiles/*.json` for each package that has such a config
 
 With no project at `<dir>`, only the global files are read.
 
 Tier names for a file come from its own `models` merged over the project's (project and package files only), the global config's
-and the built-in defaults. A selector is rewritten only when `model` names a tier of that same agent.
+and the built-in defaults. The default agent for a file is `agent.default` from the same merge. A selector is rewritten only
+when `model` names a tier of that same agent. The command classifies through the converter's module.
 
 Reported, never rewritten: a tier borrowed from the default agent; a suffixed tier on a profile target or fallback rung; a value
-containing `$`; a selector that already holds both keys.
+containing `$`; a selector that holds `model` together with `tier` or `effort`.
 
 Output goes to stdout, errors to stderr:
 
@@ -167,6 +179,7 @@ Applies to: US-003, US-004.
 - The retired `debate` and `acceptance` config keys: neither the converter nor `nax config migrate` touches them.
 - Editing this repository's own `.nax/config.json`: a maintainer runs `nax config migrate` after the release.
 - `nax setup` output: `src/operations/setup-generate.ts` keeps validating generated config with the schema alone, without the converter.
+- US-004 only: selectors under legacy key locations that a load-time shim still lifts, such as `finish.autoFlow.reviewers`; they are converted at load but not rewritten on disk.
 - US-004 only: another process editing a config file between the command's read and its write is not detected.
 - US-004 only: preserving hand formatting such as one-line arrays in a rewritten file.
 
@@ -219,7 +232,7 @@ Workdir: `.`. Depends on US-003, US-004.
 - `packages/nax/src/config/package-layer.ts`
 - `packages/nax/src/config/model-alias-expand.ts` — a non-mutating walk over the same raw config
 - `packages/nax/src/agents/fallback-model-identity.ts`
-- `packages/nax/src/agents/shared/agent-profile-resolver.ts`
+- `packages/nax/src/bakeoff/preflight.ts` — `buildContestantConfig`
 
 **US-004**
 
@@ -281,7 +294,7 @@ tier changes, unless the reason says otherwise.
 1. `[unit]` `ConfiguredModelSchema` accepts `{ agent: "native", tier: "powerful" }` and returns it with both keys.
 2. `[unit]` `ConfiguredModelSchema` accepts `{ agent: "native", tier: "powerful", effort: "high" }` and keeps `effort`.
 3. `[integration]` `loadConfig` on a project whose `plan.model` holds both `tier` and `model` throws `CONFIG_SCHEMA_INVALID` with a message containing `plan.model`, `tier` and `model`.
-4. `[integration]` `loadConfig` on a project whose `plan.model` is `{ agent, model, effort }` throws `CONFIG_SCHEMA_INVALID` with a message containing `plan.model` and `effort`.
+4. `[integration]` `loadConfig` on a project whose `plan.model` is `{ agent: "native", model: "powerful", effort: "high" }` throws `CONFIG_SCHEMA_INVALID` with a message containing `plan.model` and `effort`.
 5. `[unit]` `NaxConfigSchema` refuses `plan.model` `{ agent: "native", tier: "powerful[high]" }` with a message containing `effort`.
 6. `[unit]` `NaxConfigSchema` refuses `advisor.model` `{ agent: "native", tier: "missing" }`, when no agent declares `missing`, with an issue whose path is `advisor.model`.
 7. `[unit]` `NaxConfigSchema` accepts `advisor.model` `{ agent: "pi", tier: "cheap" }` when only the default agent declares `cheap`.
@@ -300,7 +313,6 @@ tier changes, unless the reason says otherwise.
 20. `[unit]` The predicate from `isCoolingFor` calls `agentManager.isUnavailable` with `("native", "powerful", undefined)` for the model `{ agent: "native", tier: "powerful" }`.
 21. `[unit]` `describeModel({ agent: "native", tier: "powerful" })` returns `native:powerful`.
 22. `[unit]` `compactProjectMemory` with `memory.compact.model` `{ agent: "native", tier: "balanced" }` passes `model: "native/balanced"` to the host's `applyCompaction`.
-23. `[unit]` The chat compaction approval question for the model `{ agent: "native", tier: "balanced" }` contains `native/balanced`.
 
 ### US-002
 
@@ -328,24 +340,25 @@ tier changes, unless the reason says otherwise.
 9. `[unit]` The converter returns every selector unchanged when `models` is not a valid map.
 10. `[integration]` `loadConfigForWorkdir` for a package whose `review.semantic.model` is `{ agent: "native", model: "fast" }` returns `{ agent: "native", tier: "fast" }` there.
 11. `[integration]` `loadConfig` where a profile declares the custom tier `cheap` for `native` and the project's `plan.model` is `{ agent: "native", model: "cheap" }` returns `{ agent: "native", tier: "cheap" }`.
-12. `[unit]` The converter's site list contains every path at which `NaxConfigSchema` uses `ConfiguredModelSchema`, found by walking the schema.
+12. `[unit]` The converter's site list contains every path at which `NaxConfigSchema` uses `ConfiguredModelSchema`, found by walking the schema, plus `routing.agents.profiles[].target` and `agent.fallback.map.*[]`.
 13. `[unit]` `resolveConfiguredModel` with `{ agent: "native", model: "powerful" }` returns no `modelTier` and a `modelDef.model` of `powerful`, although `models.native.powerful` exists.
 14. `[unit]` `resolveFallbackDispatchTarget` returns `{ agent: "native", model: "powerful" }` unchanged although `models.native.powerful` exists.
 15. `[unit]` `resolveAgentAssignment` for a target `{ agent: "native", model: "powerful" }` returns `profileModelPin` `powerful` and no `profileModelTier`.
 16. `[unit]` `resolveConfiguredModel` with `{ agent: "pi", tier: "cheap" }`, declared only by the ACP default agent `opencode`, warns once with `pi`, `cheap` and `opencode` in its data.
 17. `[unit]` `resolveAgentAssignment` for a target `{ agent: "pi", tier: "cheap" }`, declared only by the default agent `opencode`, warns with the profile id in its data.
 18. `[unit]` `botModel` with the override `{ agent: "native", model: "powerful" }` returns `{ agent: "native", tier: "powerful" }`.
-19. `[unit]` `botModel` returns the same override object when its `model` is not a tier.
+19. `[unit]` `checkBotModelOverride` for `{ agent: "native", model: "powerful" }` returns `undefined` and logs no unrecognised-model warning.
 20. `[integration]` `nax advisor replay --model native:powerful`, run through its command function with the advisor call stubbed, asks the advisor with the model `{ agent: "native", tier: "powerful" }`.
 21. `[unit]` `compactProjectMemory` with the override `{ agent: "claude", model: "powerful" }` passes `callOp` an input whose `model` is `{ agent: "claude", tier: "powerful" }`.
 22. `[unit]` `compactModelOf("acp:claude")` returns `{ agent: "claude", tier: "balanced" }`.
 23. `[unit]` `fixModelFor` on an agent-qualified ladder that steps to the `claude`/`balanced` rung returns `{ agent: "claude", tier: "balanced" }`.
+24. `[unit]` `buildContestantConfig` with profile data whose `plan.model` is `{ agent: "native", model: "powerful" }` returns `plan.model` equal to `{ agent: "native", tier: "powerful" }`.
 
 ### US-004
 
-1. `[cli]` `nax config migrate -d <project>` with a tier-naming `plan.model` in the project's `config.json` prints a `rewrite` line containing `plan.model`.
+1. `[cli]` `nax config migrate -d <project>` with a tier-naming `plan.model` in the project's `config.json` exits 0 and prints a `rewrite` line containing `plan.model`.
 2. `[cli]` The same dry run leaves the file's bytes unchanged.
-3. `[cli]` The same dry run exits 0.
+3. `[unit]` A selector holding both `model` and `effort` is printed as `skip` and not rewritten.
 4. `[cli]` With `--write`, the project's `plan.model` on disk becomes `{ agent: "native", tier: "powerful" }`.
 5. `[unit]` A rewrite keeps the order of the file's top-level keys.
 6. `[unit]` A rewritten file ends with a newline exactly when the original did.
