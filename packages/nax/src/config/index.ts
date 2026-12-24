@@ -29,11 +29,13 @@ export {
   convertConfigModelSelectors,
   defaultAgentOf,
   findModelSelectorSites,
+  findUnresolvedSelectors,
   MODEL_SELECTOR_SITES,
   type ModelSelectorReplacement,
   type ModelSelectorSite,
   modelsOf,
   toExplicitModelSelector,
+  type UnresolvedSelector,
 } from "./model-selector-convert";
 export { loadConfigForPackage } from "./package-config";
 export { packageConfigCache } from "./package-config-cache";
@@ -133,6 +135,7 @@ export {
   ContextConfigSchema,
   ContextV2ConfigSchema,
   classifyModelSelector,
+  configuredModelName,
   DEFAULT_CONFIG,
   isConfiguredModelTierObject,
   isUnrecognizedLiteralModel,

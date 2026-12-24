@@ -79,9 +79,8 @@ export function decideSwap(
 /**
  * A fallback target, after all config spellings are reduced to one shape.
  * `tier` and `model` are mutually exclusive — at most one is ever set, mirroring
- * `ConfiguredModel`'s `{ agent, model }` (`model` is a tier name or a literal id;
- * see `resolveFallbackDispatchTarget` in fallback-model-identity.ts for how a
- * `.model` target that names a tier is later folded into `.tier`).
+ * `ConfiguredModel`'s two object shapes: `model` is always a literal id, because a
+ * tier-naming `model` was rewritten to `tier` when the config was loaded.
  */
 export interface FallbackTarget {
   readonly agent: string;
@@ -122,11 +121,8 @@ export function normaliseFallbackTarget(value: FallbackMapValue): FallbackTarget
  * original agent-only behaviour — TypeScript's function-parameter contravariance
  * makes a narrower `(candidate: string) => boolean` assignable here.
  *
- * `resolve` runs BEFORE the filter, not after: a `{ agent, model }` target naming a
- * tier does not carry `.tier` until it is folded in, so filtering first judged it
- * tier-less and excluded it — while the identical target spelled `{ agent, tier }`
- * survived. Two spellings of one target must be indistinguishable here, which is
- * the whole point of accepting the ConfiguredModel spelling. The default is
+ * `resolve` runs BEFORE the filter, not after, so the filter judges the target that
+ * would be dispatched rather than the one the map spells. The default is
  * identity, so a caller that cannot resolve (no `models`) keeps the raw shapes.
  */
 export function availableCandidates(

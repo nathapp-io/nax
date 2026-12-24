@@ -88,3 +88,36 @@ describe("toolReadPaths — heredocs", () => {
     expect(paths(command)).toEqual(expected);
   });
 });
+
+describe("toolReadPaths — a git diff that may not have run", () => {
+  test.each([
+    "test -f x && git diff -- a.ts; echo done",
+    "test -f x && git diff -- a.ts\necho done",
+    "test -f x && git diff -- a.ts || true",
+    "test -f x && git diff -- a.ts & wait",
+    "test -f x && git diff -- a.ts | head; echo done",
+    "test -f x && { ls; git diff -- a.ts; }; echo done",
+    "if test -f x\nthen\ngit diff -- a.ts\nfi",
+    "while read f\ndo\ngit diff -- a.ts\ndone",
+    "show() {\ngit diff -- a.ts\n}",
+    "show () {\ngit diff -- a.ts\n}",
+    "function show {\ngit diff -- a.ts\n}",
+  ])("credits nothing for %j", (command) => {
+    expect(paths(command)).toEqual([]);
+  });
+
+  // A skipped diff in the last list fails the whole command, which then earns no credit at all.
+  test.each([
+    ["test -f x && git diff -- a.ts", ["a.ts"]],
+    ["test -f x && git diff -- a.ts | head", ["a.ts"]],
+    ["test -f x && git diff -- a.ts;\n", ["a.ts"]],
+    ["echo start && git diff -- a.ts; git diff -- b.ts", ["a.ts", "b.ts"]],
+    ["git diff -- a.ts && git diff -- b.ts; echo done", ["a.ts", "b.ts"]],
+    ["ls; git diff -- a.ts; echo done", ["a.ts"]],
+    ["test -f x && ls; git diff -- a.ts; echo done", ["a.ts"]],
+    ["{ ls; git diff -- a.ts; }", ["a.ts"]],
+    ["grep 'foo(' x; git diff -- a.ts", ["a.ts"]],
+  ])("still credits %j", (command, expected) => {
+    expect(paths(command)).toEqual(expected);
+  });
+});

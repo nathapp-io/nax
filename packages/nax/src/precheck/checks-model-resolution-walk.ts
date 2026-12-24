@@ -141,9 +141,7 @@ function pinFromConfiguredModel(
       tierReference: true,
     };
   }
-  // Literal `{agent, model}` pin. `model` may be either a tier name (in which case the
-  // tier entry's overrides are the ones the literal route silently discards) or a
-  // provider-qualified id.
+  // Literal `{agent, model}` pin: `model` is always a model id, never a tier name.
   return {
     keyPath,
     agent: selection.agent,

@@ -429,6 +429,53 @@ function trackSegment(track: DirectoryTrack, segment: ShellSegment): void {
   track.uncertain = false;
 }
 
+/** Commands that do not fail in practice, so the `&&` after one still runs. */
+const RELIABLE_COMMANDS = ["cd", "echo", "printf", "true"] as const;
+
+/** Words that may stand in front of a compound command. */
+const GROUP_WORDS = ["{", "(", "!"] as const;
+
+/** The credit of the diffs seen so far, by whether each one surely ran. */
+interface CreditTrack {
+  readonly paths: string[];
+  /** Diffs behind a command that can fail, in a list whose exit status can still tell. */
+  pending: string[];
+  /** A command that can fail ran earlier in this `&&` list. */
+  conditional: boolean;
+  /** The list ended: one more command would hide its exit status. */
+  ended: boolean;
+  /** A compound command or a function was opened, so nothing later surely runs. */
+  compound: boolean;
+}
+
+/** Whether a segment opens a body that runs only sometimes: `if`, a loop, `case` or a function. */
+function opensUncertainBody(parts: readonly string[]): boolean {
+  const words = parts.filter((word) => !GROUP_WORDS.some((group) => group === word));
+  return COMPOUND_WORDS.some((word) => word === words[0]) || /^[^()]+\(\)/.test(words.slice(0, 2).join(""));
+}
+
+/**
+ * Credit one segment's diff. A diff that surely ran counts at once. One behind `&&` counts only
+ * while its list is the command's last: had it been skipped, the whole command would have failed,
+ * and a failed call earns nothing. A later command, `||` or `&` hides that failure.
+ */
+function creditSegment(credit: CreditTrack, segment: ShellSegment, shown: readonly string[]): void {
+  const { scan, separator } = segment;
+  const parts = scan.out;
+  if (parts.length > 0) {
+    if (credit.ended) credit.pending = [];
+    credit.ended = false;
+    credit.compound ||= opensUncertainBody(parts) || (credit.conditional && opensGroup(parts));
+    if (!credit.compound) (credit.conditional ? credit.pending : credit.paths).push(...shown);
+    credit.conditional ||= !isDiffCommand(parts) && !RELIABLE_COMMANDS.some((word) => word === parts[0]);
+  }
+  if (separator === "||" || separator === "&") credit.pending = [];
+  if (separator === ";" || separator === "\n" || separator === "&") {
+    credit.conditional = false;
+    credit.ended = true;
+  }
+}
+
 /**
  * The paths a shell command's `git diff` segments showed. Segments are split on `;`, `&&` and
  * newlines and cut at their first `|`, so a pipe to `head` narrows the printed output without
@@ -436,14 +483,13 @@ function trackSegment(track: DirectoryTrack, segment: ShellSegment): void {
  */
 export function shellDiffPaths(command: unknown): string[] {
   if (typeof command !== "string") return [];
-  const out: string[] = [];
+  const credit: CreditTrack = { paths: [], pending: [], conditional: false, ended: false, compound: false };
   const track: DirectoryTrack = { dir: "", listStart: "", conditional: false, uncertain: false, grouped: false };
   for (const segment of segments(command)) {
     const { scan, allowed, piped } = segment;
-    if (allowed && !piped && !scan.stdoutRedirected && isDiffCommand(scan.out)) {
-      out.push(...diffPaths(scan.out, track.dir));
-    }
+    const showed = allowed && !piped && !scan.stdoutRedirected && isDiffCommand(scan.out);
+    creditSegment(credit, segment, showed ? diffPaths(scan.out, track.dir) : []);
     trackSegment(track, segment);
   }
-  return out;
+  return [...credit.paths, ...credit.pending];
 }

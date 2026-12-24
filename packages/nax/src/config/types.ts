@@ -77,6 +77,7 @@ export type {
 export {
   CLAUDE_MODEL_SHORTHANDS,
   classifyModelSelector,
+  configuredModelName,
   isBuiltinModelTier,
   isConfiguredModelTierObject,
   isUnrecognizedLiteralModel,

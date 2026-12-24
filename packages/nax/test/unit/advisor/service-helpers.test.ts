@@ -66,4 +66,8 @@ describe("isCoolingFor and describeModel — explicit tier selector (US-001)", (
   test("AC-21: describeModel names a { agent, tier } model as agent:tier", () => {
     expect(describeModel({ agent: "native", tier: "powerful" })).toBe("native:powerful");
   });
+
+  test("describeModel keeps the effort, so two efforts of one tier stay apart", () => {
+    expect(describeModel({ agent: "native", tier: "powerful", effort: "high" })).toBe("native:powerful[high]");
+  });
 });

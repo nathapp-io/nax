@@ -357,3 +357,30 @@ describe("isTempOnly after a cd that may not have run", () => {
     expect(isTempOnly(command, CWD)).toBe(true);
   });
 });
+
+describe("isTempOnly — words that are not spelled like a path", () => {
+  // `$HOME` or a bare name can stand for a private folder just as `~/x` does.
+  test.each([
+    "cp -r $HOME /tmp/x",
+    'cp -r "$HOME" /tmp/x',
+    "cp --from=$HOME /tmp/x",
+    "cd $HOME && cp -r Documents /tmp/x",
+    "cd && tar cf /tmp/x.tar Documents",
+    "cd - && cp -r Documents /tmp/x",
+    "cd && cp --from=Documents /tmp/x",
+    "cd /tmp/gone && true; cp secret /tmp/x",
+  ])("cannot judge %j", (command) => {
+    expect(isTempOnly(command, CWD)).toBe(false);
+  });
+
+  test.each([
+    "cp a.ts /tmp/x",
+    "cp $TMPDIR /tmp/x",
+    "cd sub && cp a.ts /tmp/x",
+    "cd /tmp/work && tar cf out.tar src",
+    "cd && cat -n /tmp/a",
+    "echo '$HOME' > /tmp/x",
+  ])("still judges %j", (command) => {
+    expect(isTempOnly(command, CWD)).toBe(true);
+  });
+});

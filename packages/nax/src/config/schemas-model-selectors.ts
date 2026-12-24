@@ -16,15 +16,12 @@
  */
 import type { z } from "zod";
 import { DEFAULT_AGENT_NAME } from "./agent-defaults";
-import { MODEL_SELECTOR_SITES } from "./model-selector-convert";
+import { MODEL_SELECTOR_SITES, valuesAtSite, WILDCARD } from "./model-selector-sites";
 import type { ModelsConfig } from "./schema-types";
 import { resolveTierMembership } from "./schema-types";
 
-/** A path segment matching every index of an array. */
-const ARRAY_WILDCARD = "*";
-
 /** The one selector site this rule leaves alone: a fallback rung is exempt. */
-const FALLBACK_RUNG_SITE = ["agent", "fallback", "map", ARRAY_WILDCARD, ARRAY_WILDCARD].join(".");
+const FALLBACK_RUNG_SITE = ["agent", "fallback", "map", WILDCARD, WILDCARD].join(".");
 
 /**
  * Every config path that holds a `ConfiguredModel` selector this rule checks.
@@ -40,47 +37,12 @@ interface TierSelector {
   readonly tier: string;
 }
 
-interface Site {
-  readonly path: (string | number)[];
-  readonly value: unknown;
-}
-
 /** The selector when `value` is the explicit `{ agent, tier }` shape, else undefined. */
 function tierSelectorOf(value: unknown): TierSelector | undefined {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
   const record = value as { agent?: unknown; tier?: unknown };
   if (typeof record.agent !== "string" || typeof record.tier !== "string") return undefined;
   return { agent: record.agent, tier: record.tier };
-}
-
-/** Walk one path template, pushing every value it reaches (wildcards fan out over arrays). */
-function collectPath(
-  node: unknown,
-  segments: readonly string[],
-  index: number,
-  path: (string | number)[],
-  sites: Site[],
-): void {
-  if (index === segments.length) {
-    sites.push({ path, value: node });
-    return;
-  }
-  const segment = segments[index] as string;
-  if (segment === ARRAY_WILDCARD) {
-    if (!Array.isArray(node)) return;
-    for (const [i, item] of node.entries()) collectPath(item, segments, index + 1, [...path, i], sites);
-    return;
-  }
-  if (node === null || typeof node !== "object" || Array.isArray(node)) return;
-  if (!Object.hasOwn(node, segment)) return;
-  collectPath((node as Record<string, unknown>)[segment], segments, index + 1, [...path, segment], sites);
-}
-
-/** Every selector site present in the parsed config. */
-function collectSelectorSites(config: unknown): Site[] {
-  const sites: Site[] = [];
-  for (const segments of SELECTOR_SITE_PATHS) collectPath(config, segments, 0, [], sites);
-  return sites;
 }
 
 /** Own-property read of one key off an unknown (parsed) config object. */
@@ -111,7 +73,7 @@ function readDefaultAgent(config: unknown): string {
 export function validateConfiguredModelTierDeclarations(config: unknown, ctx: z.RefinementCtx): void {
   const models = readModels(config);
   const defaultAgent = readDefaultAgent(config);
-  for (const site of collectSelectorSites(config)) {
+  for (const site of SELECTOR_SITE_PATHS.flatMap((segments) => valuesAtSite(config, segments))) {
     const selector = tierSelectorOf(site.value);
     if (selector === undefined) continue;
     const membership = resolveTierMembership(models, selector.agent, selector.tier, defaultAgent);

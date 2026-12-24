@@ -278,6 +278,50 @@ describe("buildContestantConfig", () => {
   });
 });
 
+describe("a contestant profile is prepared as `nax run --profile` prepares it", () => {
+  let root: string;
+  let originalGlobalDir: string | undefined;
+
+  beforeEach(() => {
+    root = makeTempDir("nax-bakeoff-profile-");
+    originalGlobalDir = process.env.NAX_GLOBAL_CONFIG_DIR;
+    process.env.NAX_GLOBAL_CONFIG_DIR = join(root, ".global-nax");
+    mkdirSync(join(root, ".nax", "profiles"), { recursive: true });
+  });
+
+  afterEach(() => {
+    if (originalGlobalDir === undefined) delete process.env.NAX_GLOBAL_CONFIG_DIR;
+    else process.env.NAX_GLOBAL_CONFIG_DIR = originalGlobalDir;
+    cleanupTempDir(root);
+  });
+
+  /** The contestant's config, through the real profile loader. */
+  async function contestantConfig(profile: Record<string, unknown>, env?: string) {
+    const dir = join(root, ".nax", "profiles");
+    writeFileSync(join(dir, "p.json"), JSON.stringify({ agent: { default: "claude" }, ...profile }));
+    if (env !== undefined) writeFileSync(join(dir, "p.env"), env);
+    const result = await validateContestants(["p"], root, { isInstalled: async () => true });
+    expect(result.validAgents).toEqual(["p"]);
+    return buildContestantConfig(makeNaxConfig(), result.profileData.p ?? {});
+  }
+
+  it("maps a removed routing strategy instead of rejecting it", async () => {
+    expect((await contestantConfig({ routing: { strategy: "manual" } })).routing.strategy).toBe("keyword");
+  });
+
+  it("resolves $VAR references from the profile's own .env", async () => {
+    const config = await contestantConfig({ name: "$BAKEOFF_NAME" }, "BAKEOFF_NAME=from-env\n");
+    expect(config.name).toBe("from-env");
+  });
+
+  it("names the profile when a $VAR is not defined", async () => {
+    const err = await contestantConfig({ name: "$BAKEOFF_MISSING" }, "OTHER=1\n").catch((e: unknown) => e);
+    assertNaxError(err, "unresolved profile reference");
+    expect(err.code).toBe("PROFILE_ENV_VAR_UNRESOLVED");
+    expect(err.message).toContain('Profile "p"');
+  });
+});
+
 describe("assertCompareAgentExclusive", () => {
   // AC-7: --compare + --agent → NaxError with code identifying the conflict
   it("throws NaxError identifying the --compare and --agent conflict", () => {

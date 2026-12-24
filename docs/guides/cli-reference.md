@@ -1207,7 +1207,9 @@ naming a model id is left alone and not reported. Other selectors are reported
 as `skip` and left unchanged: a tier borrowed from the default agent, a tier
 declared only by a `config.local.json`, a value holding `$`, a suffixed tier on
 a profile target or fallback rung, or one holding `model` together with `tier`
-or `effort`.
+or `effort`. So are two the command cannot settle from one file: a selector that
+sets only `model` and inherits its agent from another file (write `tier` there
+instead), and one under the retired `finish.autoFlow` (move it to `finish` first).
 
 The command is a **dry run by default**: it writes nothing and prints the
 `rewrite` and `skip` lines plus a summary. Pass `--write` to apply the rewrites;

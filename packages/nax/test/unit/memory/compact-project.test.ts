@@ -426,6 +426,17 @@ describe("compactProjectMemory — the model override (US-002)", () => {
 describe("compactProjectMemory — explicit tier selector (US-001)", () => {
   withDepsRestore(_compactProjectDeps);
 
+  test("records the effort of a tier override in the archive", async () => {
+    const h = makeCompactProjectHarness({
+      config: makeNaxConfig(),
+      model: { agent: "claude", model: "powerful[high]" },
+    });
+
+    await compactProjectMemory(h.input);
+
+    expect(h.calls.apply).toMatchObject([{ model: "claude/powerful[high]" }]);
+  });
+
   test("AC-22: records memory.compact.model { agent, tier } as <agent>/<tier>", async () => {
     const config = makeNaxConfig({
       memory: { indexBytes: 1000, compact: { threshold: 0.65, model: { agent: "native", tier: "balanced" } } },

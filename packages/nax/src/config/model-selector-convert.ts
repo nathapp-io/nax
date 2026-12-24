@@ -18,7 +18,7 @@
  */
 import { parseModelSpec } from "@nathapp/nax-agent";
 import { DEFAULT_AGENT_NAME } from "./agent-defaults";
-import { MODEL_SELECTOR_SITES, WILDCARD } from "./model-selector-sites";
+import { MODEL_SELECTOR_SITES, type SiteHit, valuesAtSite, WILDCARD } from "./model-selector-sites";
 import type { ConfiguredModel, ConfiguredModelTierObject, ModelSelectorClass, ModelsConfig } from "./schema-types";
 import { classifyModelSelector, isConfiguredModelTierObject } from "./schema-types";
 import { ModelMapSchema } from "./schemas-model";
@@ -64,11 +64,6 @@ interface SelectorAtSite extends ModelNamingSelector {
   /** Preserve all keys and their order for disk rewrites, never for display. */
   readonly original: Readonly<Record<string, unknown>>;
   readonly conflicting: boolean;
-}
-
-interface SiteHit {
-  readonly path: readonly (string | number)[];
-  readonly value: unknown;
 }
 
 /** One value to put at a config path. */
@@ -119,32 +114,6 @@ function selectorAtSite(value: unknown): SelectorAtSite | undefined {
   const { agent, model } = value as { agent?: unknown; model?: unknown };
   if (typeof agent !== "string" || typeof model !== "string") return undefined;
   return { original: value, agent, model, conflicting: Object.hasOwn(value, "tier") || Object.hasOwn(value, "effort") };
-}
-
-/** Walk one path template, pushing every value it reaches (wildcards fan out). */
-function collectPath(
-  node: unknown,
-  segments: readonly string[],
-  index: number,
-  path: (string | number)[],
-  out: SiteHit[],
-): void {
-  if (index === segments.length) {
-    out.push({ path, value: node });
-    return;
-  }
-  const segment = segments[index] as string;
-  if (segment === WILDCARD) {
-    if (Array.isArray(node)) {
-      for (const [i, item] of node.entries()) collectPath(item, segments, index + 1, [...path, i], out);
-      return;
-    }
-    if (!isPlainObject(node)) return;
-    for (const key of Object.keys(node)) collectPath(node[key], segments, index + 1, [...path, key], out);
-    return;
-  }
-  if (!isPlainObject(node) || !Object.hasOwn(node, segment)) return;
-  collectPath(node[segment], segments, index + 1, [...path, segment], out);
 }
 
 /** A config path as the operator writes it: `advisor.fallbackModels[1]`. */
@@ -200,10 +169,8 @@ function explicitTierSelector(
 export function findModelSelectorSites(config: Record<string, unknown>): ModelSelectorSite[] {
   const sites: ModelSelectorSite[] = [];
   for (const segments of MODEL_SELECTOR_SITES) {
-    const hits: SiteHit[] = [];
-    collectPath(config, segments, 0, [], hits);
     const siteKey = segments.join(".");
-    for (const hit of hits) {
+    for (const hit of valuesAtSite(config, segments)) {
       const selector = selectorAtSite(hit.value);
       if (selector === undefined) continue;
       sites.push({
@@ -215,6 +182,46 @@ export function findModelSelectorSites(config: Record<string, unknown>): ModelSe
     }
   }
   return sites;
+}
+
+/** An old-style selector one file cannot be migrated from on its own. */
+export interface UnresolvedSelector {
+  readonly pathText: string;
+  /** Absent when the file leaves the agent to a lower layer. */
+  readonly agent?: string;
+  readonly model: string;
+  /** Where the selector must move first, when it sits in the retired `finish.autoFlow` block. */
+  readonly moveTo?: string;
+}
+
+/**
+ * The selectors a load converts but {@link findModelSelectorSites} cannot see in one raw file: an
+ * overlay naming only `model`, which inherits its agent, and one under `finish.autoFlow`, which
+ * the loader lifts to `finish`. `nax config migrate` reports them, so it never calls such a file clean.
+ */
+export function findUnresolvedSelectors(config: Record<string, unknown>): UnresolvedSelector[] {
+  return MODEL_SELECTOR_SITES.flatMap((segments) => {
+    const [section, ...rest] = segments;
+    const legacy = section === "finish" ? valuesAtSite(config, [section, "autoFlow", ...rest]) : [];
+    return [
+      ...valuesAtSite(config, segments).flatMap((hit) => unresolvedAt(hit, undefined)),
+      ...legacy.flatMap((hit) => unresolvedAt(hit, segments.join("."))),
+    ];
+  });
+}
+
+function unresolvedAt({ path, value }: SiteHit, moveTo: string | undefined): UnresolvedSelector[] {
+  if (!isPlainObject(value) || typeof value.model !== "string") return [];
+  const agent = typeof value.agent === "string" ? value.agent : undefined;
+  if (agent !== undefined && moveTo === undefined) return [];
+  return [
+    {
+      pathText: pathText(path),
+      model: value.model,
+      ...(agent === undefined ? {} : { agent }),
+      ...(moveTo === undefined ? {} : { moveTo }),
+    },
+  ];
 }
 
 /**

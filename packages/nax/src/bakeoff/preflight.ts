@@ -9,7 +9,9 @@ import { errorMessage } from "@nathapp/nax-agent/internal";
 import { acpAdapterFor } from "../agents";
 import { ACP_AGENT_NAMES } from "../agents/acp";
 import { deepMergeConfig, type NaxConfig, parseMergedConfig } from "../config";
-import { loadProfile } from "../config/profile";
+import { applyConfigCompatShims, createConfigWarnDedupe } from "../config/compat-shims";
+import { loadProfile, resolveProfileEnvVars } from "../config/profile";
+import { stripRemovedConfig } from "../config/removed-stage-names";
 import { NaxError } from "../errors";
 import { getSafeLogger } from "../logger";
 import { gitWithTimeout } from "../utils/git";
@@ -36,7 +38,7 @@ export interface PreflightDeps {
   /** Takes the agent *name*; asks its registry adapter. */
   isInstalled: (agentName: string) => boolean | Promise<boolean>;
   hasAcpAdapterEntry: (name: string) => boolean;
-  /** Resolves a `--compare` entry (a profile name) to its raw overlay data. */
+  /** Resolves a `--compare` entry (a profile name) to its overlay data, ready to merge. */
   loadProfile: (profileName: string, projectRoot: string) => Promise<Record<string, unknown>>;
 }
 
@@ -52,6 +54,18 @@ export interface PreflightCallableDeps {
 }
 
 /**
+ * Load a contestant's profile with the same preparation `loadConfig` gives a profile layer.
+ * The merged contestant config is validated, so a `$VAR` reference or a retired key that
+ * `nax run --profile` accepts must not reach it raw and stop the whole bake-off.
+ */
+async function loadContestantProfile(name: string, projectRoot: string): Promise<Record<string, unknown>> {
+  const raw = await loadProfile(name, projectRoot);
+  const resolved = await resolveProfileEnvVars(name, projectRoot, raw, `Profile "${name}"`);
+  const dedupe = createConfigWarnDedupe();
+  return stripRemovedConfig(applyConfigCompatShims(resolved, getSafeLogger(), dedupe), dedupe.warn);
+}
+
+/**
  * Injectable dependencies. Tests override individual entries.
  *
  * `isInstalled` asks the registry's adapter (see
@@ -61,7 +75,7 @@ export interface PreflightCallableDeps {
 export const _preflightDeps: PreflightDeps = {
   isInstalled: (agentName: string) => acpAdapterFor(agentName).isInstalled(),
   hasAcpAdapterEntry: (name: string) => ACP_AGENT_NAMES.has(name),
-  loadProfile: (profileName: string, projectRoot: string) => loadProfile(profileName, projectRoot),
+  loadProfile: loadContestantProfile,
 };
 
 /**

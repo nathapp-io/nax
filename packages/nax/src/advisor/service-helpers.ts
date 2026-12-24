@@ -6,7 +6,7 @@
 import { join } from "node:path";
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import type { AdvisorConfig } from "../config";
-import { featureDir, resolveAdvisorConfig } from "../config";
+import { configuredModelName, featureDir, resolveAdvisorConfig } from "../config";
 import { getSafeLogger } from "../logger";
 import type { CallContext } from "../operations";
 import { callOp } from "../operations";
@@ -65,8 +65,8 @@ export function configOf(actx: AdvisorCallContext): AdvisorConfig {
 }
 
 export function describeModel(model: AdvisorConfig["model"]): string {
-  if (typeof model === "string") return model;
-  return "tier" in model ? `${model.agent}:${model.tier}` : `${model.agent}:${model.model}`;
+  const name = configuredModelName(model);
+  return typeof model === "string" ? name : `${model.agent}:${name}`;
 }
 
 export function decisionDraftFor(
