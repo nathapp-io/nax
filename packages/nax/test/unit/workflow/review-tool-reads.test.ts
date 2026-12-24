@@ -362,7 +362,7 @@ describe("toolReadPaths — shell separators and cd (US-004)", () => {
     ["cd - && git diff -- /repo/a.ts", ["a.ts"]],
     ["cd pkg || exit 1; git diff -- src/a.ts", ["pkg/src/a.ts"]],
     ["git diff -- a.ts || git diff -- b.ts", ["a.ts"]],
-    ["true || cd x; git diff -- a.ts", ["a.ts"]],
+    ["true || cd x; git diff -- a.ts", []],
     ["cd / && git diff -- a.ts", []],
   ])("credits expected paths for %s", (command, expected) => {
     expect(paths(command)).toEqual(expected);
