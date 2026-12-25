@@ -84,6 +84,11 @@ export const _argvExecDeps = {
   spawn: runtimeSpawn,
   killProcessGroup,
   /**
+   * US-004: the host platform, read only to decide how a stripped environment
+   * name is matched — case-insensitively on Windows, exactly everywhere else.
+   */
+  platform: (): NodeJS.Platform => process.platform,
+  /**
    * The post-exit drain grace (US-001). A real test can shrink it to keep the
    * "background process holding the pipe" case under a second; production
    * stays at the DRAIN_GRACE_MS constant.
@@ -103,6 +108,24 @@ export const _argvExecDeps = {
 };
 
 /**
+ * Remove every entry of `env` that names `name`.
+ *
+ * Windows environment names are case-insensitive, so `Api_Key` is the same
+ * variable as `API_KEY` there and an exact-key delete would leave it behind.
+ * Every other platform matches the name exactly.
+ */
+function stripEnvName(env: Record<string, string | undefined>, name: string): void {
+  if (_argvExecDeps.platform() !== "win32") {
+    delete env[name];
+    return;
+  }
+  const wanted = name.toLowerCase();
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === wanted) delete env[key];
+  }
+}
+
+/**
  * Build the child's env only when the caller actually asked for stripping or
  * an overlay. Leaving it `undefined` otherwise means `Bun.spawn` inherits
  * `process.env` on its own, which is both the cheaper path and what every
@@ -114,7 +137,7 @@ function buildEnv(options: RunArgvOptions): Record<string, string | undefined> |
   if (!hasStrip && !hasOverlay) return undefined;
 
   const env: Record<string, string | undefined> = { ...process.env };
-  for (const name of options.stripEnvVars ?? []) delete env[name];
+  for (const name of options.stripEnvVars ?? []) stripEnvName(env, name);
   Object.assign(env, options.env ?? {});
   return env;
 }

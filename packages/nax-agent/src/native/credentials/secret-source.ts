@@ -89,18 +89,16 @@ export function createExecSecretSource(options: ExecSecretSourceOptions): Secret
 
   /** Values already read, by name. A decline or failure is never stored. */
   const values = new Map<string, CachedValue>();
+  /** The helper call already running per name — single-flight, as exec-source.ts does. */
+  const inFlight = new Map<string, Promise<SecretRead>>();
 
   /** A value at or beyond the freshness horizon is reused; anything nearer asks again. */
   function isFresh(cached: CachedValue, at: number): boolean {
     return cached.expiresAt === undefined || cached.expiresAt - at >= LEASE_FRESHNESS_MS;
   }
 
-  async function read(name: string): Promise<SecretRead> {
-    const cached = values.get(name);
-    if (cached !== undefined && isFresh(cached, now())) {
-      return { kind: "value", value: cached.value };
-    }
-
+  /** Ask the helper once for `name` and cache a value reply. */
+  async function fetchValue(name: string): Promise<SecretRead> {
     let evaluated: EvaluatedRead;
     try {
       evaluated = evaluate(await runHelper(options.command, { kind: "secret", name }, timeoutMs));
@@ -117,6 +115,29 @@ export function createExecSecretSource(options: ExecSecretSourceOptions): Secret
       });
     }
     return evaluated.read;
+  }
+
+  async function read(name: string): Promise<SecretRead> {
+    const cached = values.get(name);
+    if (cached !== undefined && isFresh(cached, now())) {
+      return { kind: "value", value: cached.value };
+    }
+
+    // Single-flight: a second read for the same name joins the helper call
+    // already running rather than spawning a second one. Two spawns would race
+    // to replace the cache, so a slower earlier reply could overwrite a newer
+    // lease and two commands could hold different values for one name.
+    const running = inFlight.get(name);
+    if (running !== undefined) return running;
+
+    // Set before the first await, so no concurrent read can miss it.
+    const pending = fetchValue(name);
+    inFlight.set(name, pending);
+    try {
+      return await pending;
+    } finally {
+      if (inFlight.get(name) === pending) inFlight.delete(name);
+    }
   }
 
   return { read };

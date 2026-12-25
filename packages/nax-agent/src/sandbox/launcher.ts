@@ -68,6 +68,12 @@ export const _launcherDeps = {
   runArgv,
   newCommandId: (): string => randomUUID(),
   mkdir: (path: string): Promise<void> => mkdir(path, { recursive: true }).then(() => undefined),
+  /**
+   * US-004: the host platform, read for the one place it decides a masking
+   * outcome — Windows environment names are case-insensitive, so a masked name
+   * must be matched without case there and with it everywhere else.
+   */
+  platform: (): NodeJS.Platform => process.platform,
 };
 
 export interface CommandLauncherOptions {
@@ -164,23 +170,61 @@ function escapeRegExp(value: string): string {
 }
 
 /**
- * US-004: whether one returned wrapper argv carries srt's own dummy assignment
- * for `name` — the name, then one or more `=`, whitespace or quote characters,
- * then `fake_value_`. The command's own text may mention the variable name, so
- * the name alone proves nothing.
+ * US-004: the pattern a wrapper's own dummy assignment for `name` must match.
+ *
+ * The name must begin at a boundary — start of the element, or a character that
+ * cannot continue an environment-variable name — so a configured `KEY` is never
+ * satisfied by another variable's `API_KEY=…`.
  */
-function hasDummyAssignment(argv: readonly string[], name: string): boolean {
-  const assignment = new RegExp(`${escapeRegExp(name)}[=\\s'"]+${MASK_DUMMY_PREFIX}`);
-  return argv.some((element) => assignment.test(element));
+function dummyAssignmentPattern(name: string): RegExp {
+  return new RegExp(`(?:^|[^A-Za-z0-9_])${escapeRegExp(name)}[=\\s'"]+${MASK_DUMMY_PREFIX}`);
+}
+
+/** srt quotes the command with its own shell-quote, which differs from shellSingleQuote. */
+function srtQuotedCommand(command: string): string {
+  return `'${command.replaceAll("'", `'"'"'`)}'`;
+}
+
+/**
+ * US-004: one wrapper argv element with the embedded command text removed.
+ *
+ * The runtime writes its own dummy assignment ahead of the shell that runs the
+ * user's command, and the whole wrapper — assignment and command — is a single
+ * argv element. A command whose own text happens to read `NAME=fake_value_…`
+ * proves nothing about the runtime, so the command is cut out in each form the
+ * runtime may render it in before the scan.
+ */
+function withoutEmbeddedCommand(element: string, command: string): string {
+  if (command === "") return element;
+  let text = element;
+  for (const rendered of [command, srtQuotedCommand(command), shellSingleQuote(command)]) {
+    if (text.includes(rendered)) text = text.split(rendered).join(" ");
+  }
+  return text;
+}
+
+/**
+ * US-004: whether one returned wrapper argv carries srt's own dummy assignment
+ * for `name` — the name at a boundary, then one or more `=`, whitespace or quote
+ * characters, then `fake_value_`. The command's own text may mention the
+ * variable name, so the name alone proves nothing.
+ */
+function hasDummyAssignment(argv: readonly string[], name: string, command: string): boolean {
+  const assignment = dummyAssignmentPattern(name);
+  return argv.some((element) => assignment.test(withoutEmbeddedCommand(element, command)));
 }
 
 /** US-004: what became of each plan entry once the backend returned the wrapped argv. */
-function outcomesFor(resolutions: readonly PlanResolution[], argv: readonly string[]): MaskedEnvOutcome[] {
+function outcomesFor(
+  resolutions: readonly PlanResolution[],
+  argv: readonly string[],
+  command: string,
+): MaskedEnvOutcome[] {
   return resolutions.map((resolution): MaskedEnvOutcome => {
     if (resolution.kind === "withheld") {
       return { name: resolution.name, status: "withheld", reason: resolution.reason };
     }
-    if (hasDummyAssignment(argv, resolution.name)) return { name: resolution.name, status: "masked" };
+    if (hasDummyAssignment(argv, resolution.name, command)) return { name: resolution.name, status: "masked" };
     return { name: resolution.name, status: "withheld", reason: "not-applied" };
   });
 }
@@ -196,16 +240,25 @@ function mergeStripEnvVars(stripEnvVars: readonly string[], plan: MaskedEnvPlan 
   return [...new Set([...stripEnvVars, ...names])];
 }
 
+/**
+ * US-004: one environment name as it is COMPARED for masking. Windows names are
+ * case-insensitive, so `Api_Key` is the same variable as `API_KEY` there; every
+ * other platform keeps the exact spelling.
+ */
+function maskingKey(name: string): string {
+  return _launcherDeps.platform() === "win32" ? name.toLowerCase() : name;
+}
+
 /** US-004: the caller's env overlay with every masked name removed. */
 function withoutPlanNames(
   env: Readonly<Record<string, string>> | undefined,
   plan: MaskedEnvPlan | undefined,
 ): Readonly<Record<string, string>> | undefined {
   if (env === undefined || plan === undefined || plan.entries.length === 0) return env;
-  const maskedNames = new Set(plan.entries.map((entry) => entry.name));
+  const maskedNames = new Set(plan.entries.map((entry) => maskingKey(entry.name)));
   const kept: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) {
-    if (!maskedNames.has(key)) kept[key] = value;
+    if (!maskedNames.has(maskingKey(key))) kept[key] = value;
   }
   return kept;
 }
@@ -340,7 +393,7 @@ async function runWrapped(
   }
   // US-004: whether the runtime really applied its dummy is visible only in the
   // argv it returned; a value whose dummy assignment is absent stays withheld.
-  const outcomes = plan === undefined ? undefined : outcomesFor(resolutions, argv);
+  const outcomes = plan === undefined ? undefined : outcomesFor(resolutions, argv, command);
   const overlay = withoutPlanNames(req.env, plan);
   try {
     const result = await _launcherDeps.runArgv({

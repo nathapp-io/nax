@@ -168,6 +168,9 @@ async function openNative(resolved: ResolvedNativeOptions, ctx: BackendOpenConte
     protectedPaths,
     bashApproval,
     launcher,
+    // US-005 (B2): the session's config, so its masked names stay stripped even
+    // when no launcher carries the masking plan.
+    sandboxConfig: posture.sandbox,
     askResolver: createSessionAskResolver(createSessionAskLink({ port: ctx.asks, currentCallId: () => callId })),
     interceptor: raw.hostPorts?.commandInterceptor,
     askRules: posture.askRules,

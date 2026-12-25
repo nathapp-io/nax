@@ -8,6 +8,7 @@
  * object of the test's own, so the window is observable with no child process.
  */
 import { describe, expect, test } from "bun:test";
+import { SentinelRegistry } from "@anthropic-ai/sandbox-runtime/dist/sandbox/credential-sentinel.js";
 import type { SandboxConfig } from "#src/config/schemas-sandbox";
 import { _sandboxRegistryDeps } from "#src/sandbox/registry";
 import { _srtBackendDeps, createSrtBackend } from "#src/sandbox/srt-backend";
@@ -39,8 +40,18 @@ interface SrtDouble {
   readonly perCommand: (PerCommandConfig | undefined)[];
   /** `_srtBackendDeps.env()` snapshotted at the moment each wrap call was entered. */
   readonly envAtCall: Record<string, string | undefined>[];
+  /** The sentinel registrations the runtime really made, when a registry is supplied. */
+  readonly registered: MaskRegistration[];
   /** Resolves once the nth (1-based) wrap call has been entered. */
   reached(callNumber: number): Promise<void>;
+}
+
+/** One registration the pinned runtime's `SentinelRegistry` was asked for. */
+interface MaskRegistration {
+  readonly name: string;
+  readonly sentinel: string;
+  readonly real: string;
+  readonly injectHosts: readonly string[];
 }
 
 interface DoubleOptions {
@@ -48,6 +59,12 @@ interface DoubleOptions {
   readonly env?: Record<string, string | undefined>;
   /** What the nth wrap call does. Defaults to resolving a bare argv. */
   readonly onWrap?: (callIndex: number) => Promise<WrapResult>;
+  /**
+   * B3: when given, the double mirrors the pinned runtime's own credential
+   * registration — the real `SentinelRegistry` from the installed package, so
+   * a colliding registration is observable as the runtime really behaves.
+   */
+  readonly registry?: SentinelRegistry;
 }
 
 /** The runtime double. `_srtBackendDeps.platform` is pinned to darwin: no Linux ledger. */
@@ -56,11 +73,24 @@ function installSrtDouble(options: DoubleOptions = {}): SrtDouble {
   const updates: InitConfig[] = [];
   const perCommand: (PerCommandConfig | undefined)[] = [];
   const envAtCall: Record<string, string | undefined>[] = [];
+  const registered: MaskRegistration[] = [];
   const waiting: { callNumber: number; release: () => void }[] = [];
   let calls = 0;
 
   function releaseReached(): void {
     for (const waiter of waiting) if (waiter.callNumber <= calls) waiter.release();
+  }
+
+  /** srt's `buildMaskedEnvVars`: read the real value off the host env, register it by name. */
+  function registerMasks(config: PerCommandConfig | undefined): void {
+    const registry = options.registry;
+    if (registry === undefined) return;
+    for (const entry of config?.credentials?.envVars ?? []) {
+      const real = _srtBackendDeps.env()[entry.name] ?? "";
+      const injectHosts = [...(entry.injectHosts ?? [])];
+      const sentinel = registry.register(entry.name, real, injectHosts);
+      registered.push({ name: entry.name, sentinel, real, injectHosts });
+    }
   }
 
   _srtBackendDeps.platform = () => "darwin";
@@ -82,6 +112,7 @@ function installSrtDouble(options: DoubleOptions = {}): SrtDouble {
         calls += 1;
         perCommand.push(args[2]);
         envAtCall.push({ ..._srtBackendDeps.env() });
+        registerMasks(args[2]);
         releaseReached();
         return options.onWrap === undefined ? Promise.resolve({ argv: ["wrapped"], env: {} }) : options.onWrap(calls);
       },
@@ -96,6 +127,7 @@ function installSrtDouble(options: DoubleOptions = {}): SrtDouble {
     updates,
     perCommand,
     envAtCall,
+    registered,
     reached(callNumber: number): Promise<void> {
       if (calls >= callNumber) return Promise.resolve();
       return new Promise<void>((resolve) => {
@@ -384,5 +416,102 @@ describe("US-003 the synchronous env window", () => {
 
     expect(srt.envAtCall).toEqual([{ [KEY]: "outer" }]);
     expect(env).toEqual({ [KEY]: "outer" });
+  });
+});
+
+/** Host matcher for the registry's own diagnostics: exact host equality. */
+function exactHost(host: string, pattern: string): boolean {
+  return host === pattern;
+}
+
+/**
+ * US-003 (B3) — the runtime's sentinel registry is one process-wide map keyed by
+ * variable NAME, and re-registering a name rewrites the existing sentinel's real
+ * value and host list in place. A later wrap or session could therefore change
+ * what an earlier command's dummy authorises. The backend pins one credential
+ * policy per name and hands the runtime only what matches it; the registry here
+ * is the pinned package's own, so the collision is the runtime's real one.
+ */
+describe("US-003 (B3): one credential policy per masked name", () => {
+  withDepsRestore(_srtBackendDeps);
+
+  const OTHER_HOST = "evil.example.com";
+  const OTHER: ResolvedMaskedEnv = { name: KEY, value: "other-secret", injectHosts: [OTHER_HOST] };
+
+  test("a wrap with a different host list never re-registers the sentinel", async () => {
+    const registry = new SentinelRegistry();
+    const srt = installSrtDouble({ registry });
+    const backend = createSrtBackend(ALLOWED, CREDENTIALS);
+
+    await backend.wrap(request({ commandId: "first", maskedEnv: [RESOLVED] }));
+    const registration = srt.registered[0];
+    assertDefined(registration, "the runtime's first registration");
+
+    await backend.wrap(request({ commandId: "second", maskedEnv: [OTHER] }));
+
+    // The registry still holds the first credential at the first hosts, and
+    // nothing is injectable at the host the second wrap asked for.
+    expect(srt.registered).toHaveLength(1);
+    expect(registry.lookupReal(registration.sentinel)).toBe("s3cret");
+    expect(registry.namesInjectableAt(OTHER_HOST, exactHost)).toEqual([]);
+    expect(registry.namesInjectableAt(API_HOST, exactHost)).toEqual([KEY]);
+    expect(registry.size).toBe(1);
+  });
+
+  test("the refused entry reaches neither the per-command config nor the env window", async () => {
+    const env: Record<string, string | undefined> = {};
+    const registry = new SentinelRegistry();
+    const srt = installSrtDouble({ registry, env });
+    const backend = createSrtBackend(ALLOWED, CREDENTIALS);
+
+    await backend.wrap(request({ commandId: "first", maskedEnv: [RESOLVED] }));
+    await backend.wrap(request({ commandId: "second", maskedEnv: [OTHER] }));
+
+    const second = srt.perCommand[1];
+    assertDefined(second, "the second per-command config");
+    expect("credentials" in second).toBe(false);
+    expect(KEY in (srt.envAtCall[1] ?? {})).toBe(false);
+    expect(env).toEqual({});
+  });
+
+  test("a variable the backend was never configured to mask is refused", async () => {
+    const registry = new SentinelRegistry();
+    const srt = installSrtDouble({ registry });
+    const backend = createSrtBackend(ALLOWED, CREDENTIALS);
+    const unconfigured: ResolvedMaskedEnv = { name: "OTHER_API_KEY", value: "s3cret", injectHosts: [API_HOST] };
+
+    await backend.wrap(request({ maskedEnv: [unconfigured] }));
+
+    expect(srt.registered).toEqual([]);
+    expect(registry.size).toBe(0);
+    const config = srt.perCommand[0];
+    assertDefined(config, "the per-command config");
+    expect("credentials" in config).toBe(false);
+  });
+
+  test("a backend created without a credentials block refuses every mask", async () => {
+    const registry = new SentinelRegistry();
+    const srt = installSrtDouble({ registry });
+    const backend = createSrtBackend(ALLOWED);
+
+    await backend.wrap(request({ maskedEnv: [RESOLVED] }));
+
+    expect(srt.registered).toEqual([]);
+    expect(registry.size).toBe(0);
+  });
+
+  test("the same policy with a new value still registers — that is the runtime's own idempotency", async () => {
+    const registry = new SentinelRegistry();
+    const srt = installSrtDouble({ registry });
+    const backend = createSrtBackend(ALLOWED, CREDENTIALS);
+
+    await backend.wrap(request({ commandId: "first", maskedEnv: [RESOLVED] }));
+    await backend.wrap(request({ commandId: "second", maskedEnv: [{ ...RESOLVED, value: "rotated" }] }));
+
+    const registration = srt.registered[0];
+    assertDefined(registration, "the runtime's first registration");
+    expect(srt.registered).toHaveLength(2);
+    expect(srt.registered[1]?.sentinel).toBe(registration.sentinel);
+    expect(registry.lookupReal(registration.sentinel)).toBe("rotated");
   });
 });

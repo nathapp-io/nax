@@ -155,6 +155,21 @@ function srtMaskCredentials(maskedEnv: readonly ResolvedMaskedEnv[]): Partial<Sr
   };
 }
 
+/**
+ * US-003 (B3): the credential-policy identity of one masked variable — its host
+ * list, order-independent.
+ *
+ * The runtime's sentinel registry is process-wide and keyed by variable NAME: a
+ * second registration of the same name REPLACES the first one's real value and
+ * its `injectHosts`, so an overlapping command or a later session would change
+ * which credential, and which hosts, an earlier command's dummy authorises. nax
+ * therefore pins one policy per name, taken from this backend's configured
+ * credentials, and hands the runtime only the entries that match it.
+ */
+function maskPolicyKey(injectHosts: readonly string[]): string {
+  return [...injectHosts].sort().join("\n");
+}
+
 function customConfig(
   policy: SandboxPolicy,
   root: string | undefined,
@@ -363,6 +378,32 @@ export function createSrtBackend(
    */
   let wrapsInFlight = 0;
   let runtimeConfig = srtRuntimeConfig(network, credentials);
+  /**
+   * US-003 (B3): the credential policy this backend was configured with, per
+   * masked variable name. The runtime's sentinel registry is one map for the
+   * whole process and re-registering a name mutates the sentinel already in it,
+   * so this backend only ever registers the names and host lists it was built
+   * for. `sandboxBackendFor` builds one backend per process and `reset()` clears
+   * both this pin and the runtime's registry, which is what makes the pin the
+   * ownership boundary.
+   */
+  const pinnedMaskPolicy = new Map<string, string>(
+    (credentials?.maskedEnv ?? []).map((entry) => [entry.name, maskPolicyKey(entry.injectHosts)]),
+  );
+
+  /**
+   * US-003 (B3): the entries one wrap may hand the runtime. A variable this
+   * backend was not configured for, or one whose host list differs from the
+   * pinned policy, would re-register an existing sentinel with another
+   * credential or another destination policy — so it is dropped rather than
+   * passed on. No registration follows, the returned argv carries no dummy
+   * assignment, and the launcher records the variable withheld (`not-applied`)
+   * with the name stripped from the command's environment: fail closed.
+   */
+  function maskableEntries(maskedEnv: readonly ResolvedMaskedEnv[] | undefined): readonly ResolvedMaskedEnv[] {
+    if (maskedEnv === undefined) return [];
+    return maskedEnv.filter((entry) => pinnedMaskPolicy.get(entry.name) === maskPolicyKey(entry.injectHosts));
+  }
 
   /** One wrap stopped being in flight; never below zero, whatever srt's own count does. */
   function wrapFinished(): void {
@@ -436,12 +477,15 @@ export function createSrtBackend(
       // F1). Otherwise one failed wrap would keep every later wrap's pending
       // entries alive forever, and its own would be adopted by the next observe.
       try {
-        const perCommand = customConfig(req.policy, req.root, req.maskedEnv);
+        // US-003 (B3): only the variables whose credential policy this backend
+        // owns reach the runtime — in the per-command config and in the window.
+        const masked = maskableEntries(req.maskedEnv);
+        const perCommand = customConfig(req.policy, req.root, masked);
         const wrapCall = () =>
           mod.SandboxManager.wrapWithSandboxArgv(req.command, req.shell, perCommand, undefined, req.cwd, {
             commandId: req.commandId,
           });
-        const { argv } = await inMaskedEnvWindow(req.maskedEnv, wrapCall);
+        const { argv } = await inMaskedEnvWindow(masked, wrapCall);
         return argv;
       } catch (error) {
         wrapFinished();

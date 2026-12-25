@@ -393,3 +393,153 @@ describe("US-004 masked variables in the command launcher", () => {
     expect(JSON.stringify(result.sandbox)).not.toContain(SECRET);
   });
 });
+
+/** srt's own single-quoting of the command (`'"'"'` for an embedded quote). */
+function srtQuoted(value: string): string {
+  return `'${value.replaceAll("'", `'"'"'`)}'`;
+}
+
+/** The wrapped argv the runtime builds on macOS, with `prefix` ahead of the shell. */
+function wrappedArgvFor(req: { readonly command: string }, prefix: string): readonly string[] {
+  return ["sh", "-c", `${prefix}/usr/bin/sandbox-exec -p profile /bin/sh -c ${srtQuoted(req.command)}`];
+}
+
+describe("US-004 (B5): the dummy assignment is matched at a name boundary, never in the command", () => {
+  withDepsRestore(_launcherDeps);
+
+  beforeEach(() => {
+    _launcherDeps.runArgv = async () => ({ exitCode: 0, stdout: "", stderr: "", timedOut: false });
+  });
+
+  test("a suffix name is not satisfied by another variable's dummy assignment", async () => {
+    const backend = backendReturning([
+      "/bin/sh",
+      "-c",
+      "env API_KEY=fake_value_1 /usr/bin/sandbox-exec -p profile true",
+    ]);
+    const result = await launcher({
+      backend,
+      maskedEnv: {
+        entries: [
+          { name: "API_KEY", injectHosts: [HOST] },
+          { name: "KEY", injectHosts: [HOST] },
+        ],
+        source: valueSource(),
+      },
+    }).run(request());
+
+    expect(result.sandbox.maskedEnv).toEqual([
+      { name: "API_KEY", status: "masked" },
+      { name: "KEY", status: "withheld", reason: "not-applied" },
+    ]);
+  });
+
+  test("the withheld suffix name still logs its warning and strips the variable", async () => {
+    const logger = makeLogger();
+    const previous = getSafeLogger();
+    setAgentLogger(logger);
+    const runCalls = stubRunArgv();
+    try {
+      const result = await launcher({
+        backend: backendReturning(["/bin/sh", "-c", "env API_KEY=fake_value_1 /usr/bin/sandbox-exec -p profile true"]),
+        maskedEnv: {
+          entries: [
+            { name: "API_KEY", injectHosts: [HOST] },
+            { name: "KEY", injectHosts: [HOST] },
+          ],
+          source: valueSource(),
+        },
+      }).run(request());
+
+      expect(result.sandbox.maskedEnv).toContainEqual({ name: "KEY", status: "withheld", reason: "not-applied" });
+      const warnings = logger.calls.filter((call) => call.level === "warn");
+      expect(warnings.map((call) => JSON.stringify(call.data))).toEqual([expect.stringContaining("KEY")]);
+      expect(runCalls[0]?.stripEnvVars).toEqual(expect.arrayContaining(["API_KEY", "KEY"]));
+    } finally {
+      setAgentLogger(previous);
+    }
+  });
+
+  test("a command whose own text reads KEY=fake_value_1 is not evidence the runtime applied a dummy", async () => {
+    const backend = makeFakeSandboxBackend("enforce", {
+      argv: (req) => wrappedArgvFor(req, "env "),
+    });
+    const result = await launcher({
+      backend,
+      maskedEnv: planWith({ source: valueSource() }),
+    }).run(request({ spec: { kind: "shell", shell: "/bin/sh", command: "echo EXAMPLE_API_KEY=fake_value_1" } }));
+
+    expect(result.sandbox.maskedEnv).toEqual([{ name: KEY, status: "withheld", reason: "not-applied" }]);
+  });
+
+  test("the same command is masked when the runtime really wrote the assignment", async () => {
+    const backend = makeFakeSandboxBackend("enforce", {
+      argv: (req) => wrappedArgvFor(req, "env EXAMPLE_API_KEY=fake_value_2 "),
+    });
+    const result = await launcher({
+      backend,
+      maskedEnv: planWith({ source: valueSource() }),
+    }).run(request({ spec: { kind: "shell", shell: "/bin/sh", command: "echo EXAMPLE_API_KEY=fake_value_1" } }));
+
+    expect(result.sandbox.maskedEnv).toEqual([{ name: KEY, status: "masked" }]);
+  });
+
+  test("a quoted command carrying the assignment is stripped from the scan too", async () => {
+    const backend = makeFakeSandboxBackend("enforce", {
+      argv: (req) => wrappedArgvFor(req, "env "),
+    });
+    const result = await launcher({
+      backend,
+      maskedEnv: planWith({ source: valueSource() }),
+    }).run(
+      request({
+        spec: { kind: "shell", shell: "/bin/sh", command: "echo 'EXAMPLE_API_KEY=fake_value_1'" },
+      }),
+    );
+
+    expect(result.sandbox.maskedEnv).toEqual([{ name: KEY, status: "withheld", reason: "not-applied" }]);
+  });
+});
+
+describe("US-004 (B4): masking matches environment names by platform", () => {
+  withDepsRestore(_launcherDeps);
+
+  const UPPER = "API_KEY";
+  const MIXED = "Api_Key";
+  const upperPlan = (): MaskedEnvPlan => ({
+    entries: [{ name: UPPER, injectHosts: [HOST] }],
+    source: valueSource(),
+  });
+
+  beforeEach(() => {
+    _launcherDeps.runArgv = async () => ({ exitCode: 0, stdout: "", stderr: "", timedOut: false });
+  });
+
+  test("on win32 a differently cased overlay key is the same variable and is removed", async () => {
+    _launcherDeps.platform = () => "win32";
+    const runCalls = stubRunArgv();
+    const result = await launcher({
+      state: DISABLED_SANDBOX_STATE,
+      maskedEnv: upperPlan(),
+    }).run(request({ env: { [MIXED]: "leak", KEEP: "1" } }));
+
+    const call = runCalls[0];
+    assertDefined(call, "the runArgv call");
+    expect(call.env).toEqual({ KEEP: "1" });
+    expect(call.stripEnvVars).toContain(UPPER);
+    expect(result.sandbox.maskedEnv).toEqual([{ name: UPPER, status: "withheld", reason: "not-sandboxed" }]);
+  });
+
+  test("on POSIX the same overlay key is a different variable and survives", async () => {
+    _launcherDeps.platform = () => "darwin";
+    const runCalls = stubRunArgv();
+    await launcher({
+      state: DISABLED_SANDBOX_STATE,
+      maskedEnv: upperPlan(),
+    }).run(request({ env: { [MIXED]: "own", KEEP: "1" } }));
+
+    const call = runCalls[0];
+    assertDefined(call, "the runArgv call");
+    expect(call.env).toEqual({ [MIXED]: "own", KEEP: "1" });
+  });
+});

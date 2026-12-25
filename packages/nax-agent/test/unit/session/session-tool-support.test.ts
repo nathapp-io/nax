@@ -11,6 +11,7 @@ import { _sessionSandboxDeps } from "#src/coding-tools/coding-tool-sandbox";
 import * as codingSupport from "#src/coding-tools/coding-tool-support";
 import { DEFAULT_SANDBOX_CONFIG, type SandboxConfig } from "#src/config/schemas-sandbox";
 import { _resetCredentialsConfig, configureCredentials, credentialsConfig } from "#src/infra/credentials-config";
+import { _argvExecDeps } from "#src/internal/argv-exec";
 import { chainAskLinks } from "#src/permissions/index";
 import {
   askRulesFor,
@@ -24,8 +25,10 @@ import {
 import type { ProtectedPathsPolicy } from "#src/tools/protected-paths";
 import type { CodingToolName } from "#src/tools/types";
 import {
+  assertDefined,
   assertNaxError,
   cleanupTempDir,
+  makeSpawn,
   makeTempDir,
   stubSessionSandboxDeps,
   withDepsRestore,
@@ -468,5 +471,109 @@ describe("buildSessionToolSupport discovered asks", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe("US-005 (B2): masked names stay stripped when the floor drops the launcher", () => {
+  withDepsRestore(_sessionSandboxDeps);
+  withDepsRestore(_argvExecDeps);
+  withSessionSandboxSeam(_sessionSandboxDeps);
+
+  const KEY = "EXAMPLE_API_KEY";
+  const MASKED_CONFIG: SandboxConfig = {
+    ...DEFAULT_SANDBOX_CONFIG,
+    enabled: true,
+    network: { allowedDomains: ["api.example.com"] },
+    credentials: { maskedEnv: [{ name: KEY, injectHosts: ["api.example.com"] }] },
+  };
+
+  /** The child's effective environment for one Bash call on the session's tools. */
+  async function bashSpawnEnv(
+    sandboxConfig: SandboxConfig,
+    probe: { available: boolean },
+  ): Promise<{
+    readonly launcher: unknown;
+    /** The env record the spawn was given; empty when it inherited process.env untouched. */
+    readonly env: Record<string, string | undefined>;
+    /** Whether the spawn was handed an explicit env at all. */
+    readonly envOptionPassed: boolean;
+    /** What `process.env[KEY]` held at the moment of the spawn. */
+    readonly keyAtSpawn: string | undefined;
+  }> {
+    stubSessionSandboxDeps(_sessionSandboxDeps);
+    _sessionSandboxDeps.probe = async () =>
+      probe.available ? { available: true } : { available: false, reason: "no srt" };
+    _sessionSandboxDeps.secretSource = async () => undefined;
+    const { launcher } = await resolveSessionLauncher({
+      profile: "full",
+      root: makeTestDir("nax-session-masked-"),
+      protectedPaths: EMPTY,
+      bashApproval: "raw",
+      allowUnsandboxed: true,
+      config: sandboxConfig,
+    });
+    let keyAtSpawn: string | undefined;
+    const stub = makeSpawn(() => {
+      keyAtSpawn = process.env[KEY];
+      return "";
+    });
+    _argvExecDeps.spawn = stub.spawn;
+    process.env[KEY] = "leaked";
+    try {
+      const { support } = buildSessionToolSupport(
+        await args({
+          profile: "full",
+          bashApproval: "raw",
+          launcher,
+          sandboxConfig,
+        }),
+      );
+      const outcome = await support.runtime.callTool("Bash", { command: "echo hi" });
+      expect(outcome.kind).toBe("ok");
+      const spawn = stub.calls[0];
+      assertDefined(spawn, "the spawn call");
+      return {
+        launcher,
+        env: stub.lastEnv(),
+        envOptionPassed: spawn.opts.env !== undefined,
+        keyAtSpawn,
+      };
+    } finally {
+      process.env[KEY] = undefined;
+    }
+  }
+
+  test("a disabled sandbox with allowUnsandboxed leaves the masked name out of the child's environment", async () => {
+    const { launcher, env, envOptionPassed } = await bashSpawnEnv(
+      { ...MASKED_CONFIG, enabled: false },
+      {
+        available: true,
+      },
+    );
+
+    expect(launcher).toBeUndefined();
+    expect(envOptionPassed).toBe(true);
+    expect(env[KEY]).toBeUndefined();
+    // The env really was built from process.env, so the absence above is the strip.
+    expect(env.PATH).toBeDefined();
+  });
+
+  test("an unavailable sandbox with allowUnsandboxed leaves the masked name out of the child's environment", async () => {
+    const { launcher, env, envOptionPassed } = await bashSpawnEnv(MASKED_CONFIG, { available: false });
+
+    expect(launcher).toBeUndefined();
+    expect(envOptionPassed).toBe(true);
+    expect(env[KEY]).toBeUndefined();
+    expect(env.PATH).toBeDefined();
+  });
+
+  test("a config with no masked credentials leaves an exported variable alone", async () => {
+    const plain: SandboxConfig = { ...DEFAULT_SANDBOX_CONFIG, enabled: false };
+    const { envOptionPassed, keyAtSpawn } = await bashSpawnEnv(plain, { available: true });
+
+    // Nothing to strip: the child inherits process.env, so the exported value
+    // reaches it as it did before the feature.
+    expect(envOptionPassed).toBe(false);
+    expect(keyAtSpawn).toBe("leaked");
   });
 });

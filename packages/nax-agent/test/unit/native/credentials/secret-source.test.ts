@@ -320,6 +320,114 @@ describe("createExecSecretSource", () => {
 
     expect(failureDetail(await source.read("EXAMPLE_API_KEY"))).toContain("could not be started");
   });
+
+  /**
+   * B6: concurrent reads of one name share one helper call. Both a first read
+   * and a refresh of a stale value would otherwise spawn twice and race to
+   * replace the cache — a slower earlier reply overwriting a newer lease, and
+   * two commands holding different values for one name.
+   */
+  describe("concurrent reads coalesce", () => {
+    /** A helper process whose answer the test releases. */
+    function deferredHelper(stdout: string): { proc: DoubleProc; answer: () => void } {
+      let resolveExited: (code: number) => void = () => {};
+      const exited = new Promise<number>((resolve) => {
+        resolveExited = resolve;
+      });
+      return {
+        proc: {
+          stdout: streamOf(stdout),
+          stderr: streamOf(""),
+          exited,
+          stdin: { write: () => 0, end: () => {}, flush: () => {} },
+          exitCode: 0,
+          kill: () => {},
+        },
+        answer: () => resolveExited(0),
+      };
+    }
+
+    test("two concurrent first reads of one name spawn the helper once", async () => {
+      const replies = [deferredHelper(credentialReply("s3cret"))];
+      let spawned = 0;
+      spyOn(_execSourceDeps, "spawn").mockImplementation(() => {
+        const next = replies[spawned] ?? deferredHelper(credentialReply("unexpected"));
+        spawned += 1;
+        return next.proc;
+      });
+      const source = createExecSecretSource({ command: ["helper"] });
+
+      const first = source.read("EXAMPLE_API_KEY");
+      const second = source.read("EXAMPLE_API_KEY");
+      const head = replies[0];
+      assertDefined(head, "the helper process double");
+      head.answer();
+
+      expect(await Promise.all([first, second])).toEqual([
+        { kind: "value", value: "s3cret" },
+        { kind: "value", value: "s3cret" },
+      ]);
+      expect(spawned).toBe(1);
+    });
+
+    test("two concurrent refreshes of a stale value spawn the helper once", async () => {
+      const now = Date.now() + 5_000;
+      const replies = [
+        deferredHelper(credentialReply("stale", now + 30_000)),
+        deferredHelper(credentialReply("fresh", now + 600_000)),
+      ];
+      let spawned = 0;
+      spyOn(_execSourceDeps, "spawn").mockImplementation(() => {
+        const next = replies[spawned] ?? deferredHelper(credentialReply("unexpected"));
+        spawned += 1;
+        return next.proc;
+      });
+      const source = createExecSecretSource({ command: ["helper"], now: () => now });
+
+      const first = source.read("EXAMPLE_API_KEY");
+      const seed = replies[0];
+      assertDefined(seed, "the first helper process double");
+      seed.answer();
+      expect(await first).toEqual({ kind: "value", value: "stale" });
+
+      const refreshed = source.read("EXAMPLE_API_KEY");
+      const concurrent = source.read("EXAMPLE_API_KEY");
+      const refresh = replies[1];
+      assertDefined(refresh, "the refresh helper process double");
+      refresh.answer();
+
+      expect(await Promise.all([refreshed, concurrent])).toEqual([
+        { kind: "value", value: "fresh" },
+        { kind: "value", value: "fresh" },
+      ]);
+      expect(spawned).toBe(2);
+    });
+
+    test("a decline is still not cached, and the join leaves no pending entry behind", async () => {
+      const replies = [deferredHelper(DECLINE_REPLY), deferredHelper(credentialReply("s3cret"))];
+      let spawned = 0;
+      spyOn(_execSourceDeps, "spawn").mockImplementation(() => {
+        const next = replies[spawned] ?? deferredHelper(credentialReply("unexpected"));
+        spawned += 1;
+        return next.proc;
+      });
+      const source = createExecSecretSource({ command: ["helper"] });
+
+      const first = source.read("EXAMPLE_API_KEY");
+      const joined = source.read("EXAMPLE_API_KEY");
+      const decline = replies[0];
+      assertDefined(decline, "the decline helper process double");
+      decline.answer();
+      expect(await Promise.all([first, joined])).toEqual([{ kind: "declined" }, { kind: "declined" }]);
+
+      const second = source.read("EXAMPLE_API_KEY");
+      const retry = replies[1];
+      assertDefined(retry, "the retry helper process double");
+      retry.answer();
+      expect(await second).toEqual({ kind: "value", value: "s3cret" });
+      expect(spawned).toBe(2);
+    });
+  });
 });
 
 describe("defaultSecretSource", () => {
