@@ -450,3 +450,19 @@ describe("runArgv environment stripping by platform (US-004 B4)", () => {
     expect(env.Api_Key).toBe("leaked");
   });
 });
+
+describe("runArgv env overlay with a __proto__ variable name", () => {
+  withDepsRestore(_argvExecDeps);
+
+  test("a __proto__ overlay entry is defined as an own env property", async () => {
+    const stub = makeSpawn();
+    _argvExecDeps.spawn = stub.spawn;
+    const overlay: Record<string, string> = { ["__proto__"]: "proto-value", EXAMPLE_REGION: "eu-west-1" };
+    await runArgv({ argv: ["echo", "hi"], cwd: process.cwd(), timeoutMs: 5000, env: overlay });
+    const env = stub.lastEnv();
+    expect(Object.getOwnPropertyDescriptor(env, "__proto__")?.value).toBe("proto-value");
+    expect(Object.keys(env)).toContain("__proto__");
+    expect(env.EXAMPLE_REGION).toBe("eu-west-1");
+    expect(Object.getPrototypeOf(env)).toBe(Object.prototype);
+  });
+});

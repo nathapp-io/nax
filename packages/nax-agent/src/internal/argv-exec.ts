@@ -138,8 +138,23 @@ function buildEnv(options: RunArgvOptions): Record<string, string | undefined> |
 
   const env: Record<string, string | undefined> = { ...process.env };
   for (const name of options.stripEnvVars ?? []) stripEnvName(env, name);
-  Object.assign(env, options.env ?? {});
+  for (const [key, value] of Object.entries(options.env ?? {})) defineEnvEntry(env, key, value);
   return env;
+}
+
+/**
+ * Set one child environment entry as an OWN data property. `Object.assign`
+ * would invoke the inherited `Object.prototype.__proto__` setter for a
+ * variable actually named `__proto__`, dropping the entry instead of handing
+ * the value to the child.
+ */
+function defineEnvEntry(env: Record<string, string | undefined>, key: string, value: string | undefined): void {
+  Object.defineProperty(env, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
 }
 
 interface StreamDrain {

@@ -246,3 +246,22 @@ describe("US-001 — commandEnv through buildCodingToolSupport", () => {
     }
   });
 });
+
+describe("US-001 F1 — a commandEnv entry named __proto__ reaches the child", () => {
+  withDepsRestore(_bashToolDeps, ["runArgv"]);
+  withDepsRestore(_argvExecDeps, ["spawn"]);
+  withDepsRestore(_agentOutputEnvDeps, ["processEnv"]);
+
+  test("the __proto__ entry is an own env property handed to the spawn", async () => {
+    _agentOutputEnvDeps.processEnv = () => ({ PATH: "/usr/bin" });
+    const stub = makeSpawn(() => "");
+    _argvExecDeps.spawn = stub.spawn;
+    const commandEnv: Readonly<Record<string, string>> = { ["__proto__"]: "proto-value" };
+    const result = await createBashTool({ commandEnv }).run({ command: "true" }, ctx());
+    expect(result.isError).toBe(false);
+    assertDefined(stub.calls[0], "the spawn call");
+    const env = stub.lastEnv();
+    expect(Object.getOwnPropertyDescriptor(env, "__proto__")?.value).toBe("proto-value");
+    expect(Object.getPrototypeOf(env)).toBe(Object.prototype);
+  });
+});
