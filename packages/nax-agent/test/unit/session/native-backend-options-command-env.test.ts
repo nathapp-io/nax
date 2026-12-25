@@ -41,7 +41,7 @@ describe("native backend command environment options", () => {
     ).toContain("commandEnv");
     const error = errorOf(() => parseNativeBackendOptions({ model: "openai/x", stripEnvVars: ["BAD NAME"] }));
     expect(error.message).toContain("BAD NAME");
-    expect(String(error.context.path).startsWith("backend.stripEnvVars")).toBe(true);
+    expect(String(error.context?.path).startsWith("backend.stripEnvVars")).toBe(true);
   });
   test("rejects command/strip conflicts and masked environment collisions", () => {
     expect(
@@ -77,10 +77,10 @@ describe("native backend command environment options", () => {
     const commandEnvs: Readonly<Record<string, string>>[] = [{ EXAMPLE_REGION: "eu-west-1" }, {}];
     for (const commandEnv of commandEnvs) {
       const error = errorOf(() => nativeProfileRules("read", { model: "openai/x", commandEnv }));
-      expect(error.context.path).toBe("backend.commandEnv");
+      expect(error.context?.path).toBe("backend.commandEnv");
     }
     const error = errorOf(() => nativeProfileRules("none", { model: "openai/x", stripEnvVars: ["HOST_ONLY_TOKEN"] }));
-    expect(error.context.path).toBe("backend.stripEnvVars");
+    expect(error.context?.path).toBe("backend.stripEnvVars");
     expect(() => nativeProfileRules("review", { model: "openai/x", commandEnv: {}, stripEnvVars: [] })).not.toThrow();
   });
 });
