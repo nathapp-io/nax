@@ -1,8 +1,9 @@
 /**
  * A turn's usage (S4 spec §6.7 usage, S4-5 D5-a, D5-b, D5-h). Tokens come from
  * PromptResponse.usage and are per turn as reported: Claude's adapter resets them
- * when a turn starts (D5-a). Output tokens include thought tokens; cache fields stay
- * absent when not reported. Cost comes from usage_update.cost, a cumulative USD
+ * when a turn starts (D5-a). Thought tokens are added to output unless totalTokens
+ * matches input, output and cache counts, indicating they are already included. Cache
+ * fields stay absent when not reported. Cost comes from usage_update.cost, a cumulative USD
  * reading: the session's meter remembers the reading at the end of the last priced
  * turn, and a turn's cost is its latest reading minus that. A new session starts at
  * 0; a resumed or reconnected one starts at the stored baseline, because the agent's
@@ -48,11 +49,16 @@ function usdAmount(cost: unknown): number | undefined {
 
 export function tokenUsageOf(usage: unknown): TokenUsage {
   if (!isRecord(usage)) return { inputTokens: 0, outputTokens: 0 };
+  const total = count(usage.totalTokens);
+  const input = count(usage.inputTokens) ?? 0;
+  const output = count(usage.outputTokens) ?? 0;
+  const thought = count(usage.thoughtTokens) ?? 0;
   const cacheRead = count(usage.cachedReadTokens);
   const cacheWrite = count(usage.cachedWriteTokens);
+  const base = input + output + (cacheRead ?? 0) + (cacheWrite ?? 0);
   return {
-    inputTokens: count(usage.inputTokens) ?? 0,
-    outputTokens: (count(usage.outputTokens) ?? 0) + (count(usage.thoughtTokens) ?? 0),
+    inputTokens: input,
+    outputTokens: total !== undefined && total === base ? output : output + thought,
     ...(cacheRead === undefined ? {} : { cacheReadTokens: cacheRead }),
     ...(cacheWrite === undefined ? {} : { cacheWriteTokens: cacheWrite }),
   };

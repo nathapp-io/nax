@@ -152,6 +152,18 @@ describe("tool calls and usage end to end (spec §6.7; D5-a to D5-f, D5-h)", () 
     });
   });
 
+  test("AC-12/13: usage event and turn_end preserve Codex thought-inclusive totals", async () => {
+    const o = await open([
+      {
+        steps: [],
+        usage: { totalTokens: 170, inputTokens: 100, outputTokens: 20, thoughtTokens: 5, cachedReadTokens: 50 },
+      },
+    ]);
+    const events = await driveTurn(o.session, "go");
+    expect(find(events, "usage")).toMatchObject({ inputTokens: 100, outputTokens: 20, cacheRead: 50 });
+    expect(endOf(events).usage).toEqual({ inputTokens: 100, outputTokens: 20, cacheReadTokens: 50 });
+  });
+
   test("turn 2 reports its own tokens and the cost difference (Review Focus 4)", async () => {
     const o = await open([
       { steps: [usd(0.01)], usage: { totalTokens: 30, inputTokens: 10, outputTokens: 20 } },

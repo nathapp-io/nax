@@ -17,6 +17,79 @@ describe("tokenUsageOf (S4-5 D5-a: per turn, as reported)", () => {
     ).toEqual({ inputTokens: 100, outputTokens: 25, cacheReadTokens: 50, cacheWriteTokens: 0 });
   });
 
+  test("AC-1: omits thought tokens when total includes input, output and cache", () => {
+    expect(
+      tokenUsageOf({ totalTokens: 170, inputTokens: 100, outputTokens: 20, thoughtTokens: 5, cachedReadTokens: 50 }),
+    ).toEqual({
+      inputTokens: 100,
+      outputTokens: 20,
+      cacheReadTokens: 50,
+    });
+  });
+
+  test("AC-2: includes cache-write tokens in the total comparison", () => {
+    expect(
+      tokenUsageOf({
+        totalTokens: 180,
+        inputTokens: 100,
+        outputTokens: 20,
+        thoughtTokens: 5,
+        cachedReadTokens: 50,
+        cachedWriteTokens: 10,
+      }).outputTokens,
+    ).toBe(20);
+  });
+
+  test("AC-3: omits thoughts when total matches counts without cache", () => {
+    expect(tokenUsageOf({ totalTokens: 120, inputTokens: 100, outputTokens: 20, thoughtTokens: 5 })).toEqual({
+      inputTokens: 100,
+      outputTokens: 20,
+    });
+  });
+
+  test("AC-5: adds thoughts when total is missing", () => {
+    expect(tokenUsageOf({ inputTokens: 100, outputTokens: 20, thoughtTokens: 5 }).outputTokens).toBe(25);
+  });
+
+  test("AC-6/7/8: adds thoughts for unusable or mismatched total", () => {
+    for (const totalTokens of [999, "120", -1]) {
+      expect(tokenUsageOf({ totalTokens, inputTokens: 100, outputTokens: 20, thoughtTokens: 5 }).outputTokens).toBe(25);
+    }
+  });
+
+  test("AC-9: zero thoughts are omitted when total matches", () => {
+    expect(
+      tokenUsageOf({ totalTokens: 170, inputTokens: 100, outputTokens: 20, thoughtTokens: 0, cachedReadTokens: 50 })
+        .outputTokens,
+    ).toBe(20);
+  });
+
+  test("AC-10: handles summed usage from two prompts", () => {
+    const one = { totalTokens: 170, inputTokens: 100, outputTokens: 20, thoughtTokens: 5, cachedReadTokens: 50 };
+    expect(tokenUsageOf(sumUsage(one, one))).toMatchObject({ inputTokens: 200, outputTokens: 40 });
+  });
+
+  test("AC-11: missing input counts as zero in the comparison", () => {
+    expect(tokenUsageOf({ totalTokens: 20, outputTokens: 20, thoughtTokens: 5 })).toEqual({
+      inputTokens: 0,
+      outputTokens: 20,
+    });
+  });
+
+  test("AC-14: adds thoughts when total differs from cached base", () => {
+    expect(
+      tokenUsageOf({ totalTokens: 120, inputTokens: 100, outputTokens: 20, thoughtTokens: 5, cachedReadTokens: 50 })
+        .outputTokens,
+    ).toBe(25);
+  });
+
+  test("AC-15: missing output counts as zero in the comparison", () => {
+    expect(tokenUsageOf({ totalTokens: 100, inputTokens: 100, thoughtTokens: 5 })).toEqual({
+      inputTokens: 100,
+      outputTokens: 0,
+    });
+  });
+
   test("absent or null cache fields stay absent, never 0", () => {
     expect(tokenUsageOf({ totalTokens: 3, inputTokens: 1, outputTokens: 2, cachedReadTokens: null })).toEqual({
       inputTokens: 1,
