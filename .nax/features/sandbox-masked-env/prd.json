@@ -3,7 +3,7 @@
   "feature": "sandbox-masked-env",
   "branchName": "feat/sandbox-masked-env",
   "createdAt": "2026-12-25T08:43:00.749Z",
-  "updatedAt": "2026-12-25T09:20:26.119Z",
+  "updatedAt": "2026-12-25T09:45:05.309Z",
   "userStories": [
     {
       "id": "US-001",
@@ -246,14 +246,20 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 17 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 17 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "balanced",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "packages/nax-agent/src/sandbox/srt-backend.ts",
@@ -310,7 +316,8 @@
         },
         "costUsd": 0.000049854,
         "decidedAt": "2026-12-25T08:52:55.639Z"
-      }
+      },
+      "storyGitRef": "b901adde644d9b21914daef0536245df6e0dc1c9"
     },
     {
       "id": "US-004",
