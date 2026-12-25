@@ -1,0 +1,10 @@
+{
+  "kind": "captured",
+  "source": "preflight",
+  "capturedAt": "2026-12-25T04:38:36.145Z",
+  "baseRef": "8ecadb6569c6be5c253faa5d9a934cba11e2cf41",
+  "packageDirs": [
+    "packages/nax-agent-acp"
+  ],
+  "entries": []
+}
