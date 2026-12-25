@@ -46,6 +46,12 @@ function applyOverrideKey(result: Record<string, unknown>, path: readonly string
     return;
   }
 
+  // This one list is additive across layers; null means inherit rather than delete.
+  const isExtraStripEnvVarsPath = path.length === 2 && path[0] === "quality" && key === "extraStripEnvVars";
+  if (isExtraStripEnvVarsPath && overrideValue === null) {
+    return;
+  }
+
   // Handle null values - remove key from result
   if (overrideValue === null) {
     delete result[key];
@@ -53,6 +59,12 @@ function applyOverrideKey(result: Record<string, unknown>, path: readonly string
   }
 
   const baseValue = result[key];
+
+  if (isExtraStripEnvVarsPath && Array.isArray(overrideValue)) {
+    const baseNames = Array.isArray(baseValue) ? baseValue : [];
+    result[key] = [...new Set([...baseNames, ...overrideValue])];
+    return;
+  }
 
   // Special case: constitution content concatenation
   if (key === "constitution" && isPlainObject(baseValue) && isPlainObject(overrideValue)) {
