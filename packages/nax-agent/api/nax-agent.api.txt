@@ -744,6 +744,8 @@ MODEL_MAX_BYTES
 MODEL_MAX_LINES
 MODEL_MAX_LINE_CHARS
 type MaskResult
+type MaskedEnvEntry
+MaskedEnvEntrySchema
 type MemoryCompactionApplyInput
 type MemoryCompactionMerge
 type MemoryCompactionPlan
