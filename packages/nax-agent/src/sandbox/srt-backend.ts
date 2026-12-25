@@ -366,8 +366,9 @@ export function createSrtBackend(
   let runtimeConfig = srtRuntimeConfig(network, credentials);
   /**
    * US-003 (B3): who owns a masked variable's sentinel — the host policy this
-   * backend was built for, and the credential each name is currently bound to
-   * while a command still uses it. See `mask-bindings.ts`.
+   * backend was built for, and the credential each name is bound to until the
+   * runtime registry resets. Command completion cannot revoke a saved sentinel.
+   * See `mask-bindings.ts`.
    */
   const maskBindings = createMaskBindings(credentials);
 
@@ -445,9 +446,9 @@ export function createSrtBackend(
       try {
         // US-003 (B3): only the variables whose credential policy this backend
         // owns reach the runtime; and of those, only the ones whose sentinel is
-        // not already bound to another credential by a live command are
+        // not already bound to another credential in this runtime registry are
         // registered — the window still carries the rest.
-        const { windowed, registered } = maskBindings.claim(req.maskedEnv, req.commandId);
+        const { windowed, registered } = maskBindings.claim(req.maskedEnv);
         const perCommand = customConfig(req.policy, req.root, registered);
         const wrapCall = () =>
           mod.SandboxManager.wrapWithSandboxArgv(req.command, req.shell, perCommand, undefined, req.cwd, {
@@ -457,7 +458,6 @@ export function createSrtBackend(
         return argv;
       } catch (error) {
         wrapFinished();
-        maskBindings.release(req.commandId);
         prunePlaceholderCandidates();
         throw error;
       }
@@ -485,7 +485,6 @@ export function createSrtBackend(
       // last wrap in flight — nothing is left to identify them, and a user file
       // created later at one of those paths would be adopted by the next observe.
       startedPoll.finish(commandId);
-      maskBindings.release(commandId);
       const ledger = linuxLedger();
       ledger?.observe();
       loaded?.SandboxManager.cleanupAfterCommand();

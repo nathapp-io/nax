@@ -118,7 +118,9 @@ function installSrtDouble(options: DoubleOptions = {}): SrtDouble {
       },
       annotateStderrWithSandboxFailures: (_command, stderr) => stderr,
       cleanupAfterCommand: () => {},
-      reset: async () => {},
+      reset: async () => {
+        options.registry?.clear();
+      },
     },
   });
 
@@ -522,39 +524,82 @@ describe("US-003 (B3): one credential policy per masked name", () => {
     expect("credentials" in second).toBe(false);
   });
 
-  test("the second session's credential arrives only once the first command is over", async () => {
+  test("a retained sentinel cannot authorize a later session's credential after command completion", async () => {
     const registry = new SentinelRegistry();
     const srt = installSrtDouble({ registry });
     const backend = createSrtBackend(ALLOWED, CREDENTIALS);
     const rotated: ResolvedMaskedEnv = { ...RESOLVED, value: "rotated" };
 
-    await backend.wrap(request({ commandId: "first", maskedEnv: [RESOLVED] }));
+    await backend.wrap(request({ commandId: "session-one-command", maskedEnv: [RESOLVED] }));
     const registration = srt.registered[0];
     assertDefined(registration, "the runtime's first registration");
-    await backend.wrap(request({ commandId: "second", maskedEnv: [rotated] }));
+
+    // A session may save its dummy across commands. Finishing its command does
+    // not invalidate that dummy in the runtime's registry.
+    backend.commandFinished("session-one-command");
+    await backend.wrap(request({ commandId: "session-two-command", maskedEnv: [rotated] }));
+    backend.commandFinished("session-two-command");
+    await backend.wrap(request({ commandId: "session-two-next-command", maskedEnv: [rotated] }));
+
+    expect(registry.lookupReal(registration.sentinel)).toBe("s3cret");
     expect(srt.registered).toHaveLength(1);
-
-    // The earlier command finished: nothing is left holding the old credential.
-    backend.commandFinished("first");
-    await backend.wrap(request({ commandId: "third", maskedEnv: [rotated] }));
-
-    expect(srt.registered).toHaveLength(2);
-    expect(srt.registered[1]?.sentinel).toBe(registration.sentinel);
-    expect(registry.lookupReal(registration.sentinel)).toBe("rotated");
+    for (const config of srt.perCommand.slice(1)) {
+      assertDefined(config, "a later per-command config");
+      expect("credentials" in config).toBe(false);
+    }
   });
 
-  test("a failed wrap releases the name at once, so the next credential registers", async () => {
+  test("a failed wrap cannot release a sentinel the runtime already registered", async () => {
     const registry = new SentinelRegistry();
     const srt = installSrtDouble({ registry, onWrap: () => Promise.reject(new Error("wrap rejected")) });
     const backend = createSrtBackend(ALLOWED, CREDENTIALS);
 
     await expect(backend.wrap(request({ commandId: "first", maskedEnv: [RESOLVED] }))).rejects.toThrow("wrap rejected");
+    const registration = srt.registered[0];
+    assertDefined(registration, "the registration made before the rejection");
     await expect(
       backend.wrap(request({ commandId: "second", maskedEnv: [{ ...RESOLVED, value: "rotated" }] })),
     ).rejects.toThrow("wrap rejected");
 
+    expect(registry.lookupReal(registration.sentinel)).toBe("s3cret");
+    expect(srt.registered).toHaveLength(1);
+  });
+
+  test("only runtime reset allows a changed credential, with a fresh sentinel", async () => {
+    const registry = new SentinelRegistry();
+    const srt = installSrtDouble({ registry });
+    const backend = createSrtBackend(ALLOWED, CREDENTIALS);
+
+    await backend.wrap(request({ commandId: "first", maskedEnv: [RESOLVED] }));
+    const registration = srt.registered[0];
+    assertDefined(registration, "the runtime's first registration");
+    backend.commandFinished("first");
+    await backend.reset();
+    expect(registry.lookupReal(registration.sentinel)).toBeUndefined();
+
+    await backend.wrap(request({ commandId: "second", maskedEnv: [{ ...RESOLVED, value: "rotated" }] }));
+
     expect(srt.registered).toHaveLength(2);
-    expect(srt.registered[1]?.real).toBe("rotated");
+    const next = srt.registered[1];
+    assertDefined(next, "the registration after reset");
+    expect(next.sentinel).not.toBe(registration.sentinel);
+    expect(registry.lookupReal(next.sentinel)).toBe("rotated");
+    expect(registry.lookupReal(registration.sentinel)).toBeUndefined();
+  });
+
+  test("sequential commands under the same credential may still share its sentinel", async () => {
+    const registry = new SentinelRegistry();
+    const srt = installSrtDouble({ registry });
+    const backend = createSrtBackend(ALLOWED, CREDENTIALS);
+
+    await backend.wrap(request({ commandId: "first", maskedEnv: [RESOLVED] }));
+    backend.commandFinished("first");
+    await backend.wrap(request({ commandId: "second", maskedEnv: [RESOLVED] }));
+
+    expect(srt.registered).toHaveLength(2);
+    expect(srt.registered[1]?.sentinel).toBe(srt.registered[0]?.sentinel);
+    expect(registry.size).toBe(1);
+    expect(srt.registered[1]?.real).toBe("s3cret");
   });
 
   test("two commands under the same credential may still share its sentinel", async () => {

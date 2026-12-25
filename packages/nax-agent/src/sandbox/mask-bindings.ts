@@ -3,12 +3,10 @@
  *
  * The runtime's sentinel registry is ONE map for the whole process, keyed by
  * variable name, and re-registering a name rewrites the real value the existing
- * sentinel resolves to. So a backend may not hand the runtime a variable merely
- * because the name is configured: a second session with the same name and the
- * same hosts but another credential would silently change what an earlier,
- * still-running command's dummy authorises. This module is that decision — a
- * small process-wide lease table the backend consults per wrap and releases when
- * the command ends.
+ * sentinel resolves to. A session can retain its dummy after a command ends, so
+ * each name must stay bound to its original credential until the runtime resets
+ * its registry. A changed credential is withheld, never rebound onto an issued
+ * sentinel.
  */
 import { createHmac, randomBytes } from "node:crypto";
 import type { SandboxConfig } from "../config/schemas-sandbox.ts";
@@ -23,12 +21,6 @@ function maskPolicyKey(injectHosts: readonly string[]): string {
   return [...injectHosts].sort().join("\n");
 }
 
-/** One masked name's live binding: a digest of its credential and the commands using it. */
-interface MaskBinding {
-  readonly digest: string;
-  readonly commands: Set<string>;
-}
-
 /** What one wrap may hand the runtime. */
 export interface MaskClaims {
   /**
@@ -39,16 +31,14 @@ export interface MaskClaims {
   readonly windowed: readonly ResolvedMaskedEnv[];
   /**
    * The variables the runtime is asked to register: the windowed ones whose
-   * name is not currently bound to another credential by a live command.
+   * name has never been bound to a different credential in this runtime registry.
    */
   readonly registered: readonly ResolvedMaskedEnv[];
 }
 
 export interface MaskBindings {
-  /** Decide one wrap and take its leases, for as long as its command id is live. */
-  claim(maskedEnv: readonly ResolvedMaskedEnv[] | undefined, commandId: string): MaskClaims;
-  /** One command is over; the last command of a binding releases it. */
-  release(commandId: string | undefined): void;
+  /** Decide one wrap and pin new bindings for the lifetime of the runtime registry. */
+  claim(maskedEnv: readonly ResolvedMaskedEnv[] | undefined): MaskClaims;
   /** The runtime's registry is gone, so the bindings that named its sentinels go too. */
   clear(): void;
 }
@@ -63,16 +53,11 @@ export function createMaskBindings(credentials?: SandboxConfig["credentials"]): 
     (credentials?.maskedEnv ?? []).map((entry) => [entry.name, maskPolicyKey(entry.injectHosts)]),
   );
   /**
-   * Which credential each masked name's sentinel currently carries, and the
-   * commands that may still be running under it. A name is bound to one
-   * credential at a time (by digest, never by value) while any command that used
-   * it is alive: until then a different credential is not registered, so the
-   * earlier command's dummy can only ever resolve to the credential it was
-   * registered with. Once the last such command finishes the binding is dropped,
-   * and the runtime's own idempotency is free to rebind the name to a rotated
-   * credential.
+   * Each name's first credential digest. Neither command completion nor a wrap
+   * failure revokes a sentinel already registered by the runtime. Keep the digest
+   * until reset has cleared that registry, even if no command is still running.
    */
-  const bindings = new Map<string, MaskBinding>();
+  const bindings = new Map<string, string>();
   /**
    * Per-instance random key for the digests. The binding remembers WHICH
    * credential a sentinel carries without holding it — the value lives only in
@@ -84,7 +69,7 @@ export function createMaskBindings(credentials?: SandboxConfig["credentials"]): 
   const credentialDigest = (value: string): string => createHmac("sha256", digestKey).update(value).digest("hex");
 
   return {
-    claim(maskedEnv, commandId) {
+    claim(maskedEnv) {
       if (maskedEnv === undefined) return { windowed: [], registered: [] };
       const windowed: ResolvedMaskedEnv[] = [];
       const registered: ResolvedMaskedEnv[] = [];
@@ -97,24 +82,14 @@ export function createMaskBindings(credentials?: SandboxConfig["credentials"]): 
         const digest = credentialDigest(entry.value);
         const binding = bindings.get(entry.name);
         if (binding === undefined) {
-          bindings.set(entry.name, { digest, commands: new Set([commandId]) });
+          bindings.set(entry.name, digest);
           registered.push(entry);
-        } else if (binding.digest === digest) {
-          // The same credential: a second command sharing its sentinel leaks nothing.
-          binding.commands.add(commandId);
+        } else if (binding === digest) {
+          // The same credential: another command sharing its sentinel leaks nothing.
           registered.push(entry);
         }
       }
       return { windowed, registered };
-    },
-    release(commandId) {
-      // An undefined command id names no command: the binding is kept, which
-      // withholds rather than rebinds.
-      if (commandId === undefined) return;
-      for (const [name, binding] of bindings) {
-        binding.commands.delete(commandId);
-        if (binding.commands.size === 0) bindings.delete(name);
-      }
     },
     clear() {
       bindings.clear();
