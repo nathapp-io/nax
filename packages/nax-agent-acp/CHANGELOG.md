@@ -5,7 +5,9 @@ step with `@nathapp/nax-agent`.
 
 ## [0.96.21] - 2026-12-25
 
-- No changes in this package. Released in lockstep with the other nax packages.
+### Fixed
+
+- A turn's output tokens no longer count thought tokens twice when the reported total already includes them (#3234).
 
 ## [0.96.20] - 2026-12-24
 
