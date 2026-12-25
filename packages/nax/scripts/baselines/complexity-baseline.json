@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-24T05:35:40.039Z",
+  "updatedAt": "2026-12-24T16:32:40.390Z",
   "limit": 20,
   "byFile": {
     "scripts/analyze-adversarial-convergence.ts": { "collectStats": 27 },
@@ -25,7 +25,7 @@
     "src/cli/context.ts": { "formatContextInspect": 35 },
     "src/cli/init-context.ts": { "generateContextTemplate": 25 },
     "src/cli/init.ts": { "initProject": 23 },
-    "src/cli/plan-decompose.ts": { "planDecomposeCommand": 26 },
+    "src/cli/plan-decompose.ts": { "planDecomposeCommand": 25 },
     "src/cli/status-features.ts": { "displayAllFeatures": 37 },
     "src/commands/common.ts": { "resolveProject": 22 },
     "src/commands/detect.ts": { "detectCommand": 36 },

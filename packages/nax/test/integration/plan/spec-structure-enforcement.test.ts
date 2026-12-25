@@ -12,7 +12,6 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { makeLogger, makeMockAgentManager, makeMockRuntime, makeNaxConfig, makePRD, makeStory } from "@test/helpers";
-import type { ModelsConfig } from "@/config";
 import { NaxError } from "@/errors";
 import { getLogger } from "@/logger";
 import { _refinePlanDeps, _singlePlanDeps, RefinePlanStrategy, SinglePlanStrategy } from "@/plan";
@@ -22,9 +21,6 @@ import type { PRD } from "@/prd/types";
 
 const OUTPUT_PATH = "/tmp/workdir/.nax/features/feat-x/prd.json";
 const REJECTED_PATH = "/tmp/workdir/.nax/features/feat-x/prd.rejected.json";
-
-/** A real ModelsConfig — never a bottom-type cast, which is plugin-banned repo-wide. */
-const MODELS: ModelsConfig = makeNaxConfig().models;
 
 /** US-001 to US-004; the planner folds US-004 into US-003, which is the divergence. */
 const SPEC_FOUR_STORIES = `# SPEC: fixture
@@ -153,8 +149,6 @@ async function persist(prd: PRD, specContent: string, opts: PersistOptions): Pro
     projectName: "fixture",
     agentRouting: undefined,
     profileName: undefined,
-    models: MODELS,
-    defaultAgent: "claude",
     outputPath: OUTPUT_PATH,
     repoRoot: "/tmp/workdir",
     ...(opts.scope ? { scope: opts.scope } : {}),

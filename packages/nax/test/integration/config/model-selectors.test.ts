@@ -54,11 +54,10 @@ describe("loadConfig — explicit tier selector refusals", () => {
     expect(parseModelSpec(modelDef.model)).toEqual({ model: "opus", effort: "low" });
   });
 
-  test("a null models reset restores built-in tiers before legacy conversion", async () => {
-    const plan = { model: { agent: "claude", model: "powerful" } };
+  test("a null models reset restores the built-in tiers", async () => {
+    const plan = { model: { agent: "claude", tier: "powerful" } };
     await Bun.write(join(root, ".nax", "config.json"), JSON.stringify({ plan, models: null }));
     const config = await loadConfig(root);
-    expect(config.plan.model).toEqual({ agent: "claude", tier: "powerful" });
     const resolved = resolveConfiguredModel(config.models, "claude", config.plan.model, "claude");
     expect(resolved.modelDef.model).toBe("opus");
   });
@@ -91,7 +90,7 @@ describe("loadConfig — explicit tier selector refusals", () => {
   });
 });
 
-describe("loadConfig — the old spelling is converted at load (US-003)", () => {
+describe("loadConfig — a tier named in model, and migrating it (#3228)", () => {
   let root: string;
   let originalGlobalDir: string | undefined;
 
@@ -116,6 +115,14 @@ describe("loadConfig — the old spelling is converted at load (US-003)", () => 
     return await Bun.file(join(root, path)).json();
   }
 
+  async function expectRefused(load: Promise<unknown>, path: string) {
+    const err = await load.catch((e: unknown) => e);
+    assertNaxError(err, `refused selector at ${path}`);
+    expect(err.message).toContain(`${path}: `);
+    expect(err.message).toContain("names a tier");
+    return err;
+  }
+
   async function migrate() {
     const code = await configMigrateCommand({ dir: root, write: true }, { ..._configMigrateDeps, writeOut: () => {} });
     expect(code).toBe(0);
@@ -136,7 +143,7 @@ describe("loadConfig — the old spelling is converted at load (US-003)", () => 
     // rather than being consumed by loadProfile's project-over-global merge.
     await write(".global-nax/profiles/reset.json", {
       models: null,
-      review: { semantic: { model: { agent: "claude", model: "powerful" } } },
+      review: { semantic: { model: { agent: "claude", tier: "powerful" } } },
     });
     const workdir = await loadConfigForWorkdir(join(root, ".nax/config.json"), "api");
     const registry = await loadPackageOverrideWithConfig({
@@ -224,7 +231,7 @@ describe("loadConfig — the old spelling is converted at load (US-003)", () => 
     await write(".global-nax/profiles/work.json", { models: { claude: { cheap: "sonnet" } } });
     await write(".nax/profiles/work.json", { plan: { model: { agent: "claude", model: "cheap" } } });
     const tier = { agent: "claude", tier: "cheap" };
-    expect((await loadConfig(root, { profile: "work" })).plan.model).toEqual(tier);
+    await expectRefused(loadConfig(root, { profile: "work" }), "plan.model");
     await migrate();
     expect((await read(".nax/profiles/work.json")).plan).toEqual({ model: tier });
     expect((await loadConfig(root, { profile: "work" })).plan.model).toEqual(tier);
@@ -388,41 +395,30 @@ describe("loadConfig — the old spelling is converted at load (US-003)", () => 
     expect(registry.review.commands).toEqual(workdir.review.commands);
   });
 
-  test("AC-1: plan.model written with a tier name loads as the explicit tier selector", async () => {
-    await Bun.write(
-      join(root, ".nax", "config.json"),
-      JSON.stringify({ plan: { model: { agent: "native", model: "powerful" } } }),
-    );
+  test("plan.model naming a tier is refused, and loads once migrated", async () => {
+    await write(".nax/config.json", { plan: { model: { agent: "native", model: "powerful" } } });
+    const err = await expectRefused(loadConfig(root), "plan.model");
+    expect(err.code).toBe("CONFIG_SCHEMA_INVALID");
+    expect(err.message).toContain("nax config migrate");
 
-    const config = await loadConfig(root);
-
-    expect(config.plan.model).toEqual({ agent: "native", tier: "powerful" });
+    await migrate();
+    expect((await loadConfig(root)).plan.model).toEqual({ agent: "native", tier: "powerful" });
   });
 
-  test("AC-10: a package's review.semantic.model written with a tier name loads as the explicit tier", async () => {
-    await Bun.write(join(root, ".nax", "config.json"), JSON.stringify({}));
-    await Bun.write(
-      join(root, ".nax", "mono", "packages", "api", "config.json"),
-      JSON.stringify({ review: { semantic: { model: { agent: "native", model: "fast" } } } }),
+  test("a package selector naming a tier is refused by both package loaders", async () => {
+    await write(".nax/config.json", {});
+    await write(".nax/mono/api/config.json", { review: { semantic: { model: { agent: "native", model: "fast" } } } });
+    await expectRefused(loadConfigForWorkdir(join(root, ".nax/config.json"), "api"), "review.semantic.model");
+    const rootConfig = await loadConfig(root);
+    await expectRefused(
+      loadPackageOverrideWithConfig({ repoRoot: root, packageDir: "api", rootConfig }),
+      "review.semantic.model",
     );
-
-    const config = await loadConfigForWorkdir(join(root, ".nax", "config.json"), "packages/api");
-
-    expect(config.review.semantic?.model).toEqual({ agent: "native", tier: "fast" });
   });
 
-  test("AC-11: a tier a profile declares is recognised in the project's plan.model", async () => {
-    await Bun.write(
-      join(root, ".nax", "config.json"),
-      JSON.stringify({ plan: { model: { agent: "native", model: "cheap" } } }),
-    );
-    await Bun.write(
-      join(root, ".nax", "profiles", "cheap.json"),
-      JSON.stringify({ models: { native: { cheap: "anthropic/claude-sonnet-5" } } }),
-    );
-
-    const config = await loadConfig(root, { profile: "cheap" });
-
-    expect(config.plan.model).toEqual({ agent: "native", tier: "cheap" });
+  test("a tier only a profile declares is refused in the project's plan.model", async () => {
+    await write(".nax/config.json", { plan: { model: { agent: "native", model: "cheap" } } });
+    await write(".nax/profiles/cheap.json", { models: { native: { cheap: "anthropic/claude-sonnet-5" } } });
+    await expectRefused(loadConfig(root, { profile: "cheap" }), "plan.model");
   });
 });

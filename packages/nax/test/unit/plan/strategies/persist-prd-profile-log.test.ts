@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, type Mock, spyOn, test } from "bun:test";
-import { makeNaxConfig, makePRD, makeStory } from "@test/helpers";
+import { makePRD, makeStory } from "@test/helpers";
 import type { AgentRoutingConfig, AgentRoutingProfile } from "@/config";
 import { getLogger } from "@/logger";
 import { _persistPrdDeps, finalizeAndWritePrd } from "@/plan/strategies";
@@ -58,8 +58,6 @@ async function persist(
     featureName: "f",
     projectName: "p",
     profileName: undefined,
-    models: makeNaxConfig().models,
-    defaultAgent: "claude",
     outputPath: "/repo/prd.json",
     repoRoot: "/repo",
     writeFile: async (_path, content) => {
@@ -203,8 +201,6 @@ describe("finalizeAndWritePrd profile distribution", () => {
         featureName: "f",
         projectName: "p",
         profileName: undefined,
-        models: makeNaxConfig().models,
-        defaultAgent: "claude",
         outputPath: "/repo/prd.json",
         repoRoot: "/repo",
         writeFile: async (_path, content) => {

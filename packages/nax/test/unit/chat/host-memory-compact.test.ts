@@ -279,6 +279,16 @@ describe("createHostMemoryCompact", () => {
     expect(f.compacted[0]?.model).toEqual({ agent: "claude", tier: "balanced" });
   });
 
+  test("a model-less ACP session whose agent has no balanced tier is refused before the card (#3228)", async () => {
+    const f = fixture({ model: "acp:codex" });
+
+    const report = await f.factory.compactMemory({ approval: "card" });
+
+    expect(report.kind).toBe("not-applied");
+    expect(report.line).toContain('Agent "codex" declares no tier "balanced"');
+    expect(f.order).toEqual([]);
+  });
+
   // AC-2's neighbour: a session model that names a tier stays the string it was written as, in
   // the model the compaction runs with and in the card that asks about it.
   test("a tier-named session model compacts on that tier and the card names it", async () => {

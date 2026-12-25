@@ -28,7 +28,6 @@ import { mergePackageConfig } from "./merge";
 import { rejectInvalidMergedConfig } from "./merged-config-guards";
 import { deepMergeConfig } from "./merger";
 import { expandConfigModelAliases } from "./model-alias-expand";
-import { convertConfigModelSelectors } from "./model-selector-convert";
 import { packageConfigCache } from "./package-config-cache";
 import { preparePackageLayer, resolveEnvVarsWarnOnFailure, validatePackageConfig } from "./package-layer";
 import { loadPackageProfileLayers } from "./package-profile";
@@ -247,17 +246,14 @@ function finalizeAndValidateRootConfig(rawConfig: Record<string, unknown>): NaxC
   warnScopedTestCommand(stripped, defaultConfigWarn);
 
   // Expand `@alias` model references on the final merged config so a profile or
-  // CLI override that repoints an alias reaches every reference. US-003: then
-  // rewrite any old `{ agent, model: "<tier>" }` selector as `{ agent, tier }`,
-  // warning through `defaultConfigWarn` — config loads before the logger is up.
+  // CLI override that repoints an alias reaches every reference.
   return applyWorkflowMode(parseMergedConfig(stripped));
 }
 
-/** Expand aliases, convert selectors and validate merged root and contestant configs before dispatch. */
+/** Expand aliases and validate merged root and contestant configs before dispatch. */
 export function parseMergedConfig(merged: Record<string, unknown>): NaxConfig {
   const expanded = expandConfigModelAliases(merged);
-  const converted = convertConfigModelSelectors(expanded, defaultConfigWarn, DEFAULT_CONFIG.models);
-  const result = NaxConfigSchema.safeParse(converted);
+  const result = NaxConfigSchema.safeParse(expanded);
   if (!result.success) {
     const errors = result.error.issues.map((err) => {
       const path = String(err.path.join("."));

@@ -182,7 +182,7 @@ describe("agent.protocol gate — fallback ladder rungs", () => {
         agent: {
           protocol: "hybrid",
           default: "native",
-          fallback: { enabled: true, map: { native: [{ agent: "native", model: "powerful" }, "claude"] } },
+          fallback: { enabled: true, map: { native: [{ agent: "native", tier: "powerful" }, "claude"] } },
         },
         models: { native: { fast: "openai/gpt-5.4-mini", powerful: "openai/gpt-5.4" }, claude: { fast: "haiku" } },
       }),

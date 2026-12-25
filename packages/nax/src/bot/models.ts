@@ -82,9 +82,9 @@ function overrideText(model: ConfiguredModel): string {
   return typeof model === "string" ? name : `${model.agent}:${name}`;
 }
 
-/** The default agent's declared tiers, in config order; `none` when it has no entry at all. */
-function configuredTierList(config: NaxConfig, defaultAgent: string): string {
-  const tiers = Object.keys((config.models ?? DEFAULT_CONFIG.models)[defaultAgent] ?? {});
+/** One agent's declared tiers, in config order; `none` when it has no entry at all. */
+function configuredTierList(config: NaxConfig, agent: string): string {
+  const tiers = Object.keys((config.models ?? DEFAULT_CONFIG.models)[agent] ?? {});
   return tiers.length === 0 ? "none" : tiers.join(", ");
 }
 
@@ -115,7 +115,7 @@ export function checkBotModelOverride(config: NaxConfig, model: ConfiguredModel 
     const parts = [
       `invalid --model "${overrideText(model)}": ${errorMessage(error)}`,
       ACCEPTED_MODEL_FORMS,
-      `configured tiers: ${configuredTierList(config, defaultAgent)}`,
+      `configured tiers: ${configuredTierList(config, typeof model === "string" ? defaultAgent : model.agent)}`,
     ];
     const hint = agentPrefixHint(defaultAgent, model);
     if (hint !== undefined) parts.push(hint);

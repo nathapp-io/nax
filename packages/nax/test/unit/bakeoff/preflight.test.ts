@@ -272,10 +272,9 @@ describe("buildContestantConfig", () => {
   });
 
   // US-003 AC-24: bake-off merges a raw profile onto a loaded config.
-  it("AC-24: converts the profile's old plan.model spelling to the explicit tier", () => {
-    const base = makeNaxConfig();
-    const merged = buildContestantConfig(base, { plan: { model: { agent: "native", model: "powerful" } } });
-    expect(merged.plan.model).toEqual({ agent: "native", tier: "powerful" });
+  it("refuses a profile whose plan.model names a tier (#3228)", () => {
+    const overlay = { plan: { model: { agent: "native", model: "powerful" } } };
+    expect(() => buildContestantConfig(makeNaxConfig(), overlay)).toThrow(/plan\.model: .*names a tier/);
   });
 });
 

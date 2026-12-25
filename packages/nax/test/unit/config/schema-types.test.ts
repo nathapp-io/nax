@@ -275,43 +275,15 @@ describe("resolveTierMembership (spec §3)", () => {
     expect(obj).toEqual(str);
   });
 
-  test("fallback-tier membership keeps the target agent", () => {
-    const r = resolveConfiguredModel(models, "claude", { agent: "native", tier: "balanced" }, "claude");
-    expect(r.agent).toBe("native");
-    expect(r.modelTier).toBe("balanced");
+  test("a { agent, tier } selector never borrows the default agent's tier (#3228)", () => {
+    expect(() => resolveConfiguredModel(models, "claude", { agent: "native", tier: "balanced" }, "claude")).toThrow(
+      'Agent "native" declares no tier "balanced"',
+    );
+  });
+
+  test("a bare tier string still falls back to the default agent's tier", () => {
+    const r = resolveConfiguredModel(models, "native", "balanced", "claude");
     expect(r.modelDef.model).toBe("claude-sonnet-5");
-  });
-
-  test("fallback-tier membership warns across a native/ACP boundary", () => {
-    const messages: string[] = [];
-    resetLogger();
-    initLogger({ level: "warn" });
-    const removeSink = addSink((entry) => messages.push(entry.message));
-    try {
-      resolveConfiguredModel(models, "claude", { agent: "native", tier: "balanced" }, "claude");
-      expect(messages).toContain("Configured tier resolves via the default agent");
-    } finally {
-      removeSink();
-      resetLogger();
-    }
-  });
-
-  test("each distinct agent/tier pair across the boundary warns once, a repeat does not", () => {
-    const levels: string[] = [];
-    resetLogger();
-    initLogger({ level: "debug" });
-    const removeSink = addSink((entry) => {
-      if (entry.message.startsWith("Configured tier resolves")) levels.push(entry.level);
-    });
-    try {
-      resolveConfiguredModel(models, "claude", { agent: "native", tier: "balanced" }, "claude");
-      resolveConfiguredModel(models, "claude", { agent: "native", tier: "balanced" }, "claude");
-      resolveConfiguredModel(models, "claude", { agent: "native", tier: "fast" }, "claude");
-      expect(levels).toEqual(["warn", "debug", "warn"]);
-    } finally {
-      removeSink();
-      resetLogger();
-    }
   });
 
   test("provider-qualified literal stays a pin (modelTier absent)", () => {
@@ -615,23 +587,5 @@ describe("resolveConfiguredModel — explicit tier selector", () => {
       "claude",
     );
     expect(r.modelDef.model).toBe("x/y[low]");
-  });
-
-  test("AC-16: a tier borrowed from the default agent warns for agents inside one transport too", () => {
-    const borrowed: ModelsConfig = { opencode: { cheap: "oc-cheap" } };
-    const entries: { message: string; data?: Record<string, unknown> }[] = [];
-    resetLogger();
-    initLogger({ level: "warn" });
-    const removeSink = addSink((entry) => entries.push(entry));
-    try {
-      resolveConfiguredModel(borrowed, "opencode", { agent: "pi", tier: "cheap" }, "opencode");
-    } finally {
-      removeSink();
-      resetLogger();
-    }
-
-    const warnings = entries.filter((entry) => entry.message.startsWith("Configured tier resolves"));
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]?.data).toMatchObject({ agent: "pi", tier: "cheap", defaultAgent: "opencode" });
   });
 });

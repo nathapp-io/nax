@@ -5,9 +5,10 @@
  * The command reads the same files the loader does — the global `config.json`,
  * `config.local.json` and `profiles/*.json`, the same three under the project's
  * `.nax/`, every `.nax/mono/<package>/config.json` and each such package's
- * `.nax/profiles/*.json` — and classifies the selectors through the converter's
- * module (`findModelSelectorSites`, `classifySelectorSite`), so a site the
- * load-time converter rewrites cannot be missed here.
+ * `.nax/profiles/*.json` — and finds the selectors through the site list the load-time
+ * refusal walks (`findModelSelectorSites`), so a selector the loader refuses cannot
+ * be missed here. It reads raw files, never a loaded config, so it works on files
+ * this version refuses to load.
  *
  * Tier names come from the file's own `models` merged over the lower layers' and
  * the built-in defaults, and a file's `config.local.json` contributes its
@@ -25,6 +26,7 @@
  */
 import { homedir } from "node:os";
 import { dirname, isAbsolute, relative, sep } from "node:path";
+import { parseModelSpec } from "@nathapp/nax-agent";
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import type { Command } from "commander";
 import {
@@ -189,12 +191,19 @@ function noEffortSkip(site: ModelSelectorSite, effort: string): SiteDecision {
   };
 }
 
+/** The tiers one profile declares itself, which any config file meets when that profile is selected. */
+interface ProfileModels {
+  readonly display: string;
+  readonly models: ModelsConfig;
+}
+
 /** What a file's selector is classified against. */
 interface FileModels {
   /** The file's own `models` over its layers' and the defaults. */
   readonly models: ModelsConfig;
   readonly defaultAgent: string;
   readonly loaded: ReturnType<typeof loadedContexts>;
+  readonly profiles: readonly ProfileModels[];
   /** Set when a layer could not be read, so no selector of this file may be rewritten. */
   readonly blockedReason: string | undefined;
 }
@@ -226,7 +235,16 @@ function decideSite(site: ModelSelectorSite, declared: FileModels): SiteDecision
       if (choice.selected.kind !== "tier") continue;
       return { kind: "skip", reason: `tier "${choice.selected.tier}" is declared only by ${choice.source}` };
     }
-    return { kind: "none" };
+    const profile = declared.profiles.find(({ models }) => {
+      const named = classifySelectorSite(site, { models, defaultAgent: declared.defaultAgent });
+      return named.kind === "tier" && !named.viaDefaultAgentFallback;
+    });
+    if (profile === undefined) return { kind: "none" };
+    // Loading with that profile refuses the selector; loading without it would refuse the tier spelling.
+    return {
+      kind: "skip",
+      reason: `tier "${parseModelSpec(site.model).model}" is declared only by the profile ${profile.display}: declare it in this config too, then write "tier"`,
+    };
   }
   if (selected.viaDefaultAgentFallback) {
     return { kind: "skip", reason: `tier "${selected.tier}" is declared only by the default agent` };
@@ -316,6 +334,16 @@ function blockedLayerOf(target: ConfigTarget, run: Migration): string | undefine
   }
 }
 
+/** Every profile that declares models of its own, whatever config it is selected over. */
+function profileModels(targets: readonly SurveyedTarget[], run: Migration): ProfileModels[] {
+  return targets.flatMap(({ target }) => {
+    const doc = run.docs.get(target.path);
+    if (doc === undefined || target.layers.at(-1)?.kind !== "profile") return [];
+    const models = modelsOf(doc);
+    return models === undefined ? [] : [{ display: displayPath(target.path, run.projectRoot), models }];
+  });
+}
+
 type SurveyedTarget = { target: ConfigTarget; file: ConfigDocument | "symlink" };
 
 /** Read all layers before classifying, including each shared file's local sibling. */
@@ -339,7 +367,11 @@ async function readTargets(naxDir: string | null, run: Migration): Promise<Surve
   return targets;
 }
 
-async function handleTarget({ target, file }: SurveyedTarget, run: Migration): Promise<void> {
+async function handleTarget(
+  { target, file }: SurveyedTarget,
+  profiles: readonly ProfileModels[],
+  run: Migration,
+): Promise<void> {
   const display = displayPath(target.path, run.projectRoot);
   if (file === "symlink") {
     run.deps.writeOut(`${display}\n  ${"skip".padEnd(LABEL_WIDTH)}  (file)  it is a symlink, never written through\n`);
@@ -351,6 +383,7 @@ async function handleTarget({ target, file }: SurveyedTarget, run: Migration): P
   const declared: FileModels = {
     ...shared,
     loaded: loadedContexts(target, run.docs, file.doc),
+    profiles,
     blockedReason:
       blocked === undefined
         ? undefined
@@ -419,7 +452,8 @@ export async function configMigrateCommand(
     failed: false,
   };
   const targets = await readTargets(naxDir, run);
-  for (const target of targets) await handleTarget(target, run);
+  const profiles = profileModels(targets, run);
+  for (const target of targets) await handleTarget(target, profiles, run);
   printSummary(run);
   return run.failed ? 1 : 0;
 }

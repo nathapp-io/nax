@@ -178,7 +178,7 @@ function modelString(model: ConfiguredModel): string {
  *
  * The override does not come from a config file, so its `{ agent, model }` is read here
  * (`toExplicitModelSelector`): a `model` naming a tier is that tier (US-003), as it is in
- * every other selector a surface names. `memory.compact.model` was converted at load.
+ * every other selector a surface names. `memory.compact.model` names its shape outright.
  */
 function compactionModelOf(input: CompactProjectMemoryInput, memory: MemoryConfig): ConfiguredModel {
   if (input.model === undefined) return memory.compact.model;

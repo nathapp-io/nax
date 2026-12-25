@@ -15,10 +15,8 @@ import { NaxConfigSchema } from "@/config/schemas";
 import type { AdapterFailure } from "@/context/engine";
 
 describe("a literal model pin as a fallback target (claude -> {agent: native, model: openrouter/...})", () => {
-  // `{ agent, model }` follows ConfiguredModel: `model` may name a tier OR a literal
-  // model id. A tier-naming target is converted to `{ agent, tier }` before dispatch;
-  // a LITERAL id has no tier to convert to, and the dispatch seam understood only
-  // tiers — so the pin was accepted and selected, then dispatched at the caller's own
+  // `{ agent, model }` always names a literal model id, and the dispatch seam once
+  // understood only tiers — so the pin was accepted and selected, then dispatched at the caller's own
   // effective tier. The operator asks for one provider and silently gets another.
   const PIN = "openrouter/z-ai/glm-5.3-flash[high]";
   const RATE_LIMIT_FAILURE: AdapterFailure = {
@@ -112,17 +110,7 @@ describe("review follow-ups: spelling parity and agent-wide cooldown scope", () 
     return new AgentManager(config, undefined, { models: config.models });
   }
 
-  // After US-003 there is no guessing left at selection time: `{ agent, model }` is a
-  // model pin, whether or not the agent declares a tier of that name. A config's
-  // tier-naming selector was rewritten to `{ agent, tier }` at load, so what reaches
-  // the ladder under `model` is an id and is selected as one.
-  test("a `.model` target is selected as a pin, even when it names a configured tier", () => {
-    const asModel = manager({ native: [{ agent: "native", model: "powerful" }] }).nextCandidate("native", 0, "native");
-
-    expect(asModel).toEqual({ agent: "native", model: "powerful" });
-  });
-
-  test("a `.tier` target is still selected as that tier", () => {
+  test("a `.tier` target is selected as that tier", () => {
     const asTier = manager({ native: [{ agent: "native", tier: "powerful" }] }).nextCandidate("native", 0, "native");
 
     expect(asTier).toEqual({ agent: "native", tier: "powerful" });

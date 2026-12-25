@@ -1,10 +1,8 @@
 /**
  * A fallback target `{ agent, model }` is a model pin (US-003).
  *
- * A config's tier-naming `model` is rewritten to `{ agent, tier }` at load
- * (`convertConfigModelSelectors`) and a routing profile target against a suffix
- * the same way, so what reaches `resolveFallbackDispatchTarget` under `model` is
- * a model id — including a Claude shorthand (`opus`), which is a model, never an
+ * Config load refuses a `model` that names a tier (nax#3228), so what reaches
+ * `resolveFallbackDispatchTarget` under `model` is a model id — including a Claude shorthand (`opus`), which is a model, never an
  * agent's tier (nax#2571). A model id this agent cannot be expected to know
  * still dispatches as written, but warns once: before nax#2571 it silently meant
  * the agent's `powerful` tier.

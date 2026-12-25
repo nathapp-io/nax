@@ -1,4 +1,4 @@
-import { resolveAgentAssignment, resolveDefaultAgent } from "@/agents";
+import { resolveAgentAssignment } from "@/agents";
 import type { NaxConfig } from "@/config";
 import type { Logger } from "@/logger";
 import type { StoryRouterDecision, StoryRouting, UserStory } from "@/prd";
@@ -43,13 +43,7 @@ export function applyStoryRouterPick(
   if (mode !== "apply" || outcome?.kind !== "picked") return false;
   if ((ctx.config.routing.router?.precedence ?? "router") === "plan" && plannedProfileId !== undefined) return false;
   const { config, story } = ctx;
-  const assignment = resolveAgentAssignment(
-    outcome.profileId,
-    config.routing.agents,
-    story.id,
-    config.models,
-    resolveDefaultAgent(config),
-  );
+  const assignment = resolveAgentAssignment(outcome.profileId, config.routing.agents, story.id);
   if (!assignment) return false;
   const routing: StoryRouting = { ...classification, ...story.routing };
   delete routing.modelTier;

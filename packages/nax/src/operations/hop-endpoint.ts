@@ -27,9 +27,8 @@ export function hopTier(hopKind: HopKind, effectiveTier: string): string {
 /**
  * The literal model id a hop was pinned to, if any.
  *
- * Set only by a fallback target spelled `{ agent, model }` whose model names no
- * tier (ConfiguredModel semantics — a tier-naming one is converted to a tier
- * before it reaches here). The tier map cannot serve such a pin: there is no
+ * Set only by a fallback target spelled `{ agent, model }`, whose model is always
+ * an id. The tier map cannot serve such a pin: there is no
  * tier key to look up. Without this the pin was accepted, selected, and then
  * dispatched at the caller's own effective tier — the operator asks for one
  * provider and silently gets another.

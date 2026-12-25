@@ -10,14 +10,11 @@
  * names neither the divergence nor the story that was folded away.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { assertNaxError, makeNaxConfig, makePRD, makeStory } from "@test/helpers";
-import type { ModelsConfig } from "@/config";
+import { assertNaxError, makePRD, makeStory } from "@test/helpers";
 import { _persistPrdDeps, finalizeAndWritePrd } from "@/plan/strategies";
 
 const OUTPUT_PATH = "/tmp/workdir/.nax/features/feat-x/prd.json";
 const REJECTED_PATH = "/tmp/workdir/.nax/features/feat-x/prd.rejected.json";
-
-const MODELS: ModelsConfig = makeNaxConfig().models;
 
 /** US-001 to US-004; the planner folds US-004 into US-003, which is the divergence. */
 const SPEC_FOUR_STORIES = `# SPEC: fixture
@@ -78,8 +75,6 @@ function persist(writes: string[]): Promise<string> {
     projectName: "fixture",
     agentRouting: undefined,
     profileName: undefined,
-    models: MODELS,
-    defaultAgent: "claude",
     outputPath: OUTPUT_PATH,
     repoRoot: "/tmp/workdir",
     writeFile: async (path: string) => {

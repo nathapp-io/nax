@@ -129,11 +129,9 @@ function pinFromConfiguredModel(
     };
   }
   if (isConfiguredModelTierObject(selection)) {
-    // Explicit `{ agent, tier }` selector: a tier reference for that agent,
-    // falling back to the default agent's entry exactly as dispatch does.
-    const resolved =
-      findTierEntryForAgent(tierEntries, selection.agent, selection.tier) ??
-      findTierEntryForAgent(tierEntries, defaultAgent, selection.tier);
+    // Explicit `{ agent, tier }` selector: a tier reference for that agent, never
+    // the default agent's entry, exactly as dispatch reads it.
+    const resolved = findTierEntryForAgent(tierEntries, selection.agent, selection.tier);
     return {
       keyPath,
       agent: selection.agent,

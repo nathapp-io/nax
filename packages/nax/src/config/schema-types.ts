@@ -270,11 +270,12 @@ export type ModelSelectorClass =
 
 /**
  * Classify the `model` of a `{ agent, model }` selector: the one place that
- * answers "tier or model?" (nax#2571). Every site that reads the object form
- * calls it, so they cannot drift apart.
+ * answers "tier or model?" (nax#2571). Config load, `nax config migrate` and the
+ * `--model` flags all ask it, so they cannot drift apart.
  *
  * A trailing `[effort]` suffix is split off first. The base is a tier when it
- * names one for `agent` (fallback-inclusive, `resolveTierMembership`);
+ * names one for `agent` (fallback-inclusive, `resolveTierMembership`), except that a
+ * model id the agent knows is never the default agent's tier of that name;
  * otherwise the whole string, suffix included, is a model id. No name is
  * aliased to a tier: `opus` is a model, never `powerful`.
  */
@@ -287,6 +288,8 @@ export function classifyModelSelector(
   const { model: base, effort } = parseModelSpec(model);
   const membership = resolveTierMembership(models, agent, base, defaultAgent);
   if (!membership.isTier) return { kind: "model", model };
+  // The default agent's tier says nothing about this agent, so a model id it knows is that model.
+  if (membership.viaDefaultAgentFallback && !isUnrecognizedLiteralModel(model, agent)) return { kind: "model", model };
   return {
     kind: "tier",
     tier: base,
@@ -317,10 +320,11 @@ function withEffort(modelDef: ModelDef, effort: string | undefined): ModelDef {
  * - `{ agent, model }` -> that model id via resolveModel(), including the Claude
  *   shorthands haiku/sonnet/opus (nax#2571) and any `[effort]` suffix it carries
  *
- * A config's own `{ agent, model }` selectors are converted to the explicit
- * tier shape at load (`convertConfigModelSelectors`), so nothing here guesses:
- * a tier name in `model` is a model id that config did not go through the
- * converter, and is dispatched as the literal it says.
+ * Nothing here guesses, and an agent never borrows the default agent's tier: a
+ * `{ agent, tier }` its own agent does not declare throws `MODEL_NOT_FOUND`
+ * (nax#3228). Config load refuses both that and a `model` naming a tier, so only a
+ * selector from outside a config file can still fail here. A bare tier string keeps
+ * its default-agent fallback.
  *
  * `effort` on a tier selector replaces whatever suffix the tier entry carries
  * (US-001).
@@ -341,22 +345,19 @@ export function resolveConfiguredModel(
 
   if (isConfiguredModelTierObject(selection)) {
     const { agent, tier, effort } = selection;
-    const membership = resolveTierMembership(models, agent, tier, defaultAgent);
-    if (membership.viaDefaultAgentFallback) {
-      // warnOnce: resolution runs on every call, so the same borrow would warn per call (nax#2491 P7).
-      // The first occurrence of each agent/tier pair warns; its repeats go to debug with their data.
-      // Every borrow warns, not only the one across the native/ACP boundary: the borrowed entry may
-      // name a provider the borrowing agent cannot serve wherever the two sit.
-      getSafeLogger()?.warnOnce(
-        "config",
-        "Configured tier resolves via the default agent",
-        { agent, tier, defaultAgent },
-        `${agent}|${tier}`,
+    const entry = declaredTier(models, agent, tier);
+    if (entry === undefined) {
+      // Import inline to avoid circular deps, as `resolveModelForAgent` does.
+      const { NaxError } = require("../errors") as { NaxError: typeof import("../errors").NaxError };
+      throw new NaxError(
+        `Agent "${agent}" declares no tier "${tier}" in config.models — declare models.${agent}.${tier} or name a declared tier`,
+        "MODEL_NOT_FOUND",
+        { stage: "config", agent, tier },
       );
     }
     return {
       agent,
-      modelDef: withEffort(resolveModelForAgent(models, agent, tier, defaultAgent), effort),
+      modelDef: withEffort(resolveModel(entry), effort),
       modelTier: tier,
     };
   }

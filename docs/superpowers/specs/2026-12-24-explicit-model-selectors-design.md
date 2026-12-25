@@ -105,12 +105,17 @@ config that has already been converted.
 - Warns that older nax versions cannot read the new spelling. Upgrade every nax that
   shares `~/.nax` (runners included) before using `--write`.
 
-## Release N+1 (follow-up issue)
+## Release N+1 (#3228)
 
-- Remove the converter. `model` is always an id.
-- A `model` that names a tier and is not a recognisable model id is a load error. A
-  bare id that matches a tier name then needs its provider prefix.
-- Remove the default-agent fallback for `{ agent, tier }`.
+- The converter is removed. `model` is always an id.
+- A `model` that names a tier its agent declares is a load error, even when the name is
+  also a model id such as `opus`: release N ran the tier, so reading it as the model would
+  change what the config runs without a word. A provider-prefixed id never collides.
+- A `model` that names a tier only the default agent declares is a load error unless the
+  agent knows it as a model id.
+- `{ agent, tier }` no longer borrows the default agent's tier. This covers
+  `agent.fallback.map` rungs, which release N left unchecked, and `--model agent:tier`.
+  A bare tier string still falls back.
 
 ## Left to the spec
 

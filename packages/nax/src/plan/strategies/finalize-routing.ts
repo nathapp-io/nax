@@ -1,5 +1,5 @@
 import { resolveAgentAssignment } from "@/agents";
-import type { AgentRoutingConfig, ModelsConfig } from "@/config";
+import type { AgentRoutingConfig } from "@/config";
 import type { PRD, StoryRouting } from "@/prd/types";
 
 /**
@@ -21,8 +21,6 @@ export function finalizePrdRouting(
   prd: PRD,
   agentRouting: AgentRoutingConfig | undefined,
   profileName: string | undefined,
-  models: ModelsConfig,
-  defaultAgent: string,
   only?: ReadonlySet<string>,
   preserveExistingAgent = false,
 ): PRD {
@@ -33,13 +31,7 @@ export function finalizePrdRouting(
     // its profile default -- `initialAgent` is sticky, but `agent` is not.
     if (only && !only.has(story.id)) return story;
 
-    const assignment = resolveAgentAssignment(
-      story.routing?.agentProfileId,
-      agentRouting,
-      story.id,
-      models,
-      defaultAgent,
-    );
+    const assignment = resolveAgentAssignment(story.routing?.agentProfileId, agentRouting, story.id);
     if (!assignment) return story;
     const agent = preserveExistingAgent && story.routing?.agent !== undefined ? story.routing.agent : assignment.agent;
     // story.routing is guaranteed to be defined if assignment resolved (routing

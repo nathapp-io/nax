@@ -1,48 +1,24 @@
 /**
- * The declared-tier rule for the explicit `{ agent, tier }` selector (US-001).
+ * What a selector object may name, checked at config load.
  *
- * A `{ agent, tier }` object names a tier, so at config load that tier must be
- * declared by the selector's agent or by the default agent (`resolveTierMembership`,
- * the same fallback-inclusive lookup dispatch makes). The `{ agent, model }`
- * spelling is not checked here: after US-003 its `model` is always a model id,
- * and its tier-naming forebears were rewritten by `convertConfigModelSelectors`.
+ * - `{ agent, tier }`: the tier must be declared by that agent itself. The default
+ *   agent's tier of the same name is not borrowed (nax#3228).
+ * - `{ agent, model }`: `model` is always a model id, so one that names a tier is
+ *   refused with the spelling to write instead. Before nax#3228 it was converted.
  *
- * `agent.fallback.map` rungs are the one exemption, for the same reason they are
- * exempt from the `[effort]`-suffix refusal: `{ agent, tier }` rungs are
- * accepted there today. A routing profile target is a selector and is checked.
- *
- * The refusal carries the config path (`plan.model`, `advisor.model`, …) and
- * the tier name, so the operator knows which selector to fix.
+ * Every refusal carries the config path (`plan.model`, `advisor.model`, …), so the
+ * operator knows which selector to fix.
  */
 import type { z } from "zod";
 import { DEFAULT_AGENT_NAME } from "./agent-defaults";
-import { MODEL_SELECTOR_SITES, valuesAtSite, WILDCARD } from "./model-selector-sites";
+import { effortlessSiteName, MODEL_SELECTOR_SITES, valuesAtSite } from "./model-selector-sites";
 import type { ModelsConfig } from "./schema-types";
-import { resolveTierMembership } from "./schema-types";
+import { classifyModelSelector, resolveTierMembership } from "./schema-types";
 
-/** The one selector site this rule leaves alone: a fallback rung is exempt. */
-const FALLBACK_RUNG_SITE = ["agent", "fallback", "map", WILDCARD, WILDCARD].join(".");
-
-/**
- * Every config path that holds a `ConfiguredModel` selector this rule checks.
- * The site list itself is `MODEL_SELECTOR_SITES`, owned by the converter.
- */
-const SELECTOR_SITE_PATHS: readonly (readonly string[])[] = MODEL_SELECTOR_SITES.filter(
-  (segments) => segments.join(".") !== FALLBACK_RUNG_SITE,
-);
-
-/** One `{ agent, tier }` selector found at its config path. */
-interface TierSelector {
-  readonly agent: string;
-  readonly tier: string;
-}
-
-/** The selector when `value` is the explicit `{ agent, tier }` shape, else undefined. */
-function tierSelectorOf(value: unknown): TierSelector | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const record = value as { agent?: unknown; tier?: unknown };
-  if (typeof record.agent !== "string" || typeof record.tier !== "string") return undefined;
-  return { agent: record.agent, tier: record.tier };
+/** The string at `key` of a selector object, or undefined when it holds none. */
+function stringAt(value: unknown, key: string): string | undefined {
+  const found = readOwn(value, key);
+  return typeof found === "string" ? found : undefined;
 }
 
 /** Own-property read of one key off an unknown (parsed) config object. */
@@ -65,23 +41,68 @@ function readDefaultAgent(config: unknown): string {
   return typeof declared === "string" ? declared : DEFAULT_AGENT_NAME;
 }
 
+interface DeclaredModels {
+  readonly models: ModelsConfig;
+  readonly defaultAgent: string;
+}
+
+/** Why `{ agent, tier }` cannot be read, or undefined when its own agent declares the tier. */
+function undeclaredTier(agent: string, tier: string, { models, defaultAgent }: DeclaredModels): string | undefined {
+  const membership = resolveTierMembership(models, agent, tier, defaultAgent);
+  if (membership.isTier && !membership.viaDefaultAgentFallback) return undefined;
+  const borrowed = membership.isTier
+    ? ` (the default agent "${defaultAgent}" declares it, but a tier is not borrowed)`
+    : "";
+  return `tier "${tier}" is not declared for agent "${agent}" in config.models${borrowed} — declare models.${agent}.${tier} or name a declared tier`;
+}
+
 /**
- * Refuse every `{ agent, tier }` selector naming a tier neither the selector's
- * agent nor the default agent declares in `config.models`. Adds one issue per
- * offending site, at that site's config path.
+ * Why a `{ agent, model }` whose `model` names a tier cannot be read, or undefined
+ * when it names none.
+ *
+ * A tier of the agent itself is refused even when the name is also a model id
+ * (`opus`): older releases dispatched the tier, so accepting it would change what
+ * the config runs without a word. A tier of the default agent alone says nothing
+ * about this agent, so there a model id the agent knows is taken as one.
  */
+function tierNamingModel(
+  agent: string,
+  model: string,
+  effortlessSite: string | undefined,
+  { models, defaultAgent }: DeclaredModels,
+): string | undefined {
+  const named = classifyModelSelector(models, agent, model, defaultAgent);
+  if (named.kind === "model") return undefined;
+  const { tier, effort } = named;
+  const lost = effort !== undefined && effortlessSite !== undefined;
+  const withEffort = effort === undefined || lost ? "" : `, "effort": ${JSON.stringify(effort)}`;
+  const spelling = `{ "agent": ${JSON.stringify(agent)}, "tier": ${JSON.stringify(tier)}${withEffort} }`;
+  const head = `"model" always names a model id, but "${model}" names a tier`;
+  const note = lost ? ` (${effortlessSite} carries no effort, so [${effort}] is lost)` : "";
+  if (named.viaDefaultAgentFallback) {
+    return `${head} that only the default agent "${defaultAgent}" declares — declare models.${agent}.${tier} and write ${spelling}${note}, or name a model id`;
+  }
+  // The migration leaves a selector whose effort it would lose to the operator.
+  const migrate = lost ? "" : ", or run `nax config migrate`";
+  return `${head} of agent "${agent}" — write ${spelling}${note}${migrate}`;
+}
+
+/** Refuse every selector object naming a tier it cannot name. Adds one issue per site, at its config path. */
 export function validateConfiguredModelTierDeclarations(config: unknown, ctx: z.RefinementCtx): void {
-  const models = readModels(config);
-  const defaultAgent = readDefaultAgent(config);
-  for (const site of SELECTOR_SITE_PATHS.flatMap((segments) => valuesAtSite(config, segments))) {
-    const selector = tierSelectorOf(site.value);
-    if (selector === undefined) continue;
-    const membership = resolveTierMembership(models, selector.agent, selector.tier, defaultAgent);
-    if (membership.isTier) continue;
-    ctx.addIssue({
-      code: "custom",
-      path: [...site.path],
-      message: `tier "${selector.tier}" is not declared for agent "${selector.agent}" nor the default agent "${defaultAgent}" in config.models — declare models.${selector.agent}.${selector.tier} or name a declared tier`,
-    });
+  const declared: DeclaredModels = { models: readModels(config), defaultAgent: readDefaultAgent(config) };
+  for (const segments of MODEL_SELECTOR_SITES) {
+    for (const { path, value } of valuesAtSite(config, segments)) {
+      const agent = stringAt(value, "agent");
+      if (agent === undefined) continue;
+      const tier = stringAt(value, "tier");
+      const model = stringAt(value, "model");
+      const message =
+        tier !== undefined
+          ? undeclaredTier(agent, tier, declared)
+          : model !== undefined
+            ? tierNamingModel(agent, model, effortlessSiteName(segments), declared)
+            : undefined;
+      if (message !== undefined) ctx.addIssue({ code: "custom", path: [...path], message });
+    }
   }
 }
