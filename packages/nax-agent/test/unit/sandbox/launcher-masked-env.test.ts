@@ -8,6 +8,7 @@
  * backend masked it. A value never reaches a log line or a `SandboxRecord`.
  */
 import { beforeEach, describe, expect, test } from "bun:test";
+import { quote as runtimeQuote } from "@anthropic-ai/sandbox-runtime/dist/utils/shell-quote.js";
 import { getSafeLogger, setAgentLogger } from "#src/infra/index";
 import type { SecretRead, SecretSource } from "#src/native/credentials/secret-source";
 import {
@@ -499,7 +500,108 @@ describe("US-004 (B5): the dummy assignment is matched at a name boundary, never
 
     expect(result.sandbox.maskedEnv).toEqual([{ name: KEY, status: "withheld", reason: "not-applied" }]);
   });
+
+  test("B5: the Linux proxy startup script's nesting cannot hide a missing dummy", async () => {
+    const logger = makeLogger();
+    const previous = getSafeLogger();
+    setAgentLogger(logger);
+    try {
+      const backend = makeFakeSandboxBackend("enforce", {
+        argv: (req) => linuxWrappedArgv(req.command),
+      });
+      const result = await launcher({
+        backend,
+        maskedEnv: planWith({ source: valueSource() }),
+      }).run(
+        request({
+          spec: { kind: "shell", shell: "/bin/sh", command: "echo 'EXAMPLE_API_KEY=fake_value_1'" },
+        }),
+      );
+
+      // No `--setenv` was installed: the command's own reading of the dummy is
+      // not evidence, and the withheld warning is not suppressed.
+      expect(result.sandbox.maskedEnv).toEqual([{ name: KEY, status: "withheld", reason: "not-applied" }]);
+      const warnings = logger.calls.filter((call) => call.level === "warn");
+      expect(warnings).toHaveLength(1);
+      expect(JSON.stringify(warnings[0]?.data)).toContain("not-applied");
+    } finally {
+      setAgentLogger(previous);
+    }
+  });
+
+  test("B5: the --setenv the runtime wrote is still recognized in the same Linux rendering", async () => {
+    const backend = makeFakeSandboxBackend("enforce", {
+      argv: (req) => linuxWrappedArgv(req.command, [[KEY, "fake_value_2"]]),
+    });
+    const result = await launcher({
+      backend,
+      maskedEnv: planWith({ source: valueSource() }),
+    }).run(
+      request({
+        spec: { kind: "shell", shell: "/bin/sh", command: "echo 'EXAMPLE_API_KEY=fake_value_1'" },
+      }),
+    );
+
+    expect(result.sandbox.maskedEnv).toEqual([{ name: KEY, status: "masked" }]);
+  });
+
+  test("B5: the macOS wrapper the runtime builds with its own quote is recognized", async () => {
+    const backend = makeFakeSandboxBackend("enforce", {
+      argv: (req) => [
+        "/bin/zsh",
+        "-c",
+        runtimeQuote([
+          "env",
+          `${KEY}=fake_value_2`,
+          "HTTP_PROXY=http://localhost:8080",
+          "/usr/bin/sandbox-exec",
+          "-p",
+          "(version 1)",
+          "/bin/zsh",
+          "-c",
+          req.command,
+        ]),
+      ],
+    });
+    const result = await launcher({
+      backend,
+      maskedEnv: planWith({ source: valueSource() }),
+    }).run(
+      request({
+        spec: { kind: "shell", shell: "/bin/sh", command: "echo 'EXAMPLE_API_KEY=fake_value_1'" },
+      }),
+    );
+
+    expect(result.sandbox.maskedEnv).toEqual([{ name: KEY, status: "masked" }]);
+  });
 });
+
+/**
+ * The wrapped argv the pinned runtime builds on Linux, from its own `quote`: the
+ * command goes into the proxy startup script, that script is quoted into the
+ * bwrap argument, and the arguments are quoted into one shell word again.
+ */
+function linuxWrappedArgv(command: string, setEnv: readonly (readonly [string, string])[] = []): readonly string[] {
+  const shell = "/bin/bash";
+  const innerScript = [
+    "socat TCP-LISTEN:3128,fork,reuseaddr UNIX-CONNECT:/tmp/http.sock >/dev/null 2>&1 &",
+    "socat TCP-LISTEN:1080,fork,reuseaddr UNIX-CONNECT:/tmp/socks.sock >/dev/null 2>&1 &",
+    'trap "kill %1 %2 2>/dev/null; exit" EXIT',
+    `eval ${runtimeQuote([command])}`,
+  ].join("\n");
+  const bwrapArgs = [
+    "--new-session",
+    "--die-with-parent",
+    ...setEnv.flatMap(([name, value]) => ["--setenv", name, value]),
+    "--dev",
+    "/dev",
+    "--",
+    shell,
+    "-c",
+    `${shell} -c ${runtimeQuote([innerScript])}`,
+  ];
+  return [shell, "-c", runtimeQuote(["bwrap", ...bwrapArgs])];
+}
 
 describe("US-004 (B4): masking matches environment names by platform", () => {
   withDepsRestore(_launcherDeps);

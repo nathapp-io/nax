@@ -164,54 +164,100 @@ function resolvedMaskedEnv(resolutions: readonly PlanResolution[]): ResolvedMask
   return resolved;
 }
 
-/** Regex metacharacters in a variable name are literal text here, never syntax. */
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 /**
- * US-004: the pattern a wrapper's own dummy assignment for `name` must match.
+ * US-004 (B5): one wrapper argv element split into the words a POSIX shell would
+ * hand the program, with the wrapper's quoting removed.
  *
- * The name must begin at a boundary — start of the element, or a character that
- * cannot continue an environment-variable name — so a configured `KEY` is never
- * satisfied by another variable's `API_KEY=…`.
+ * The runtime writes its own dummy assignment as a WORD of the wrapper's command
+ * line — `NAME=fake_value_…` on macOS, the `--setenv NAME fake_value_…` triple on
+ * Linux — and appends the command to run after it. Reading the line as words,
+ * rather than searching its raw text for renderings of the command, is what
+ * keeps the command's own text out of the scan at every quoting depth: on Linux
+ * the command sits inside a proxy startup script that is quoted, quoted again
+ * into the bwrap argument and quoted a third time with them, so no single
+ * textual rendering of it can be cut out of the line.
  */
-function dummyAssignmentPattern(name: string): RegExp {
-  return new RegExp(`(?:^|[^A-Za-z0-9_])${escapeRegExp(name)}[=\\s'"]+${MASK_DUMMY_PREFIX}`);
-}
-
-/** srt quotes the command with its own shell-quote, which differs from shellSingleQuote. */
-function srtQuotedCommand(command: string): string {
-  return `'${command.replaceAll("'", `'"'"'`)}'`;
-}
-
-/**
- * US-004: one wrapper argv element with the embedded command text removed.
- *
- * The runtime writes its own dummy assignment ahead of the shell that runs the
- * user's command, and the whole wrapper — assignment and command — is a single
- * argv element. A command whose own text happens to read `NAME=fake_value_…`
- * proves nothing about the runtime, so the command is cut out in each form the
- * runtime may render it in before the scan.
- */
-function withoutEmbeddedCommand(element: string, command: string): string {
-  if (command === "") return element;
-  let text = element;
-  for (const rendered of [command, srtQuotedCommand(command), shellSingleQuote(command)]) {
-    if (text.includes(rendered)) text = text.split(rendered).join(" ");
+function shellWords(element: string): string[] {
+  const words: string[] = [];
+  let word = "";
+  let inWord = false;
+  let index = 0;
+  while (index < element.length) {
+    const char = element.charAt(index);
+    if (char === "'") {
+      // Single quotes: every byte up to the next `'` is literal, with no escapes.
+      const close = element.indexOf("'", index + 1);
+      const stop = close === -1 ? element.length : close;
+      word += element.slice(index + 1, stop);
+      index = stop + 1;
+      inWord = true;
+      continue;
+    }
+    if (char === '"') {
+      const quoted = readDoubleQuoted(element, index);
+      word += quoted.text;
+      index = quoted.next;
+      inWord = true;
+      continue;
+    }
+    if (char === "\\") {
+      word += element.charAt(index + 1);
+      inWord = true;
+    } else if (/\s/.test(char)) {
+      if (inWord) words.push(word);
+      word = "";
+      inWord = false;
+    } else {
+      word += char;
+      inWord = true;
+    }
+    index += 1;
   }
-  return text;
+  if (inWord) words.push(word);
+  return words;
+}
+
+/** The text of the double-quoted section opened at `open`, and the index just past it. */
+function readDoubleQuoted(element: string, open: number): { text: string; next: number } {
+  let text = "";
+  let index = open + 1;
+  while (index < element.length) {
+    const char = element.charAt(index);
+    if (char === '"') return { text, next: index + 1 };
+    if (char === "\\" && index + 1 < element.length) {
+      text += element.charAt(index + 1);
+      index += 2;
+      continue;
+    }
+    text += char;
+    index += 1;
+  }
+  return { text, next: element.length };
 }
 
 /**
- * US-004: whether one returned wrapper argv carries srt's own dummy assignment
- * for `name` — the name at a boundary, then one or more `=`, whitespace or quote
- * characters, then `fake_value_`. The command's own text may mention the
- * variable name, so the name alone proves nothing.
+ * US-004: whether one returned wrapper argv carries the runtime's own dummy
+ * assignment for `name` — the word `NAME=fake_value_…` (macOS, `env NAME=…`) or
+ * the word triple `--setenv NAME fake_value_…` (Linux, bwrap). Both are words of
+ * the wrapper's own command line, so neither is satisfied by the command's text:
+ * that follows them as separate words, and on Linux it is nested inside the one
+ * quoted startup-script word. A word that IS the command is skipped for the same
+ * reason, and matching a whole word is why a configured `KEY` is never satisfied
+ * by another variable's `API_KEY=…`.
  */
 function hasDummyAssignment(argv: readonly string[], name: string, command: string): boolean {
-  const assignment = dummyAssignmentPattern(name);
-  return argv.some((element) => assignment.test(withoutEmbeddedCommand(element, command)));
+  const assignment = `${name}=${MASK_DUMMY_PREFIX}`;
+  for (const element of argv) {
+    const words = shellWords(element);
+    for (let index = 0; index < words.length; index += 1) {
+      const word = words[index] ?? "";
+      if (word === command) continue;
+      if (word.startsWith(assignment)) return true;
+      if (word !== "--setenv" || words[index + 1] !== name) continue;
+      if ((words[index + 2] ?? "").startsWith(MASK_DUMMY_PREFIX)) return true;
+    }
+  }
+  return false;
 }
 
 /** US-004: what became of each plan entry once the backend returned the wrapped argv. */

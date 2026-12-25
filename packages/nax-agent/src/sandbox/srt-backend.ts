@@ -15,6 +15,7 @@ import { realOrRaw } from "#src/internal/realpath";
 import type { SandboxConfig } from "../config/schemas-sandbox.ts";
 import { SRT_MACOS_TMPDIR } from "./defaults.ts";
 import { rootMandatoryDenyGlobs } from "./mandatory-deny-globs.ts";
+import { createMaskBindings } from "./mask-bindings.ts";
 import { ensurePlaceholderExcludes } from "./placeholder-excludes.ts";
 import { type PlaceholderLedger, placeholderLedger } from "./placeholder-ledger.ts";
 import { candidatePaths } from "./placeholder-paths.ts";
@@ -153,21 +154,6 @@ function srtMaskCredentials(maskedEnv: readonly ResolvedMaskedEnv[]): Partial<Sr
       injectHosts: [...entry.injectHosts],
     })),
   };
-}
-
-/**
- * US-003 (B3): the credential-policy identity of one masked variable — its host
- * list, order-independent.
- *
- * The runtime's sentinel registry is process-wide and keyed by variable NAME: a
- * second registration of the same name REPLACES the first one's real value and
- * its `injectHosts`, so an overlapping command or a later session would change
- * which credential, and which hosts, an earlier command's dummy authorises. nax
- * therefore pins one policy per name, taken from this backend's configured
- * credentials, and hands the runtime only the entries that match it.
- */
-function maskPolicyKey(injectHosts: readonly string[]): string {
-  return [...injectHosts].sort().join("\n");
 }
 
 function customConfig(
@@ -379,31 +365,11 @@ export function createSrtBackend(
   let wrapsInFlight = 0;
   let runtimeConfig = srtRuntimeConfig(network, credentials);
   /**
-   * US-003 (B3): the credential policy this backend was configured with, per
-   * masked variable name. The runtime's sentinel registry is one map for the
-   * whole process and re-registering a name mutates the sentinel already in it,
-   * so this backend only ever registers the names and host lists it was built
-   * for. `sandboxBackendFor` builds one backend per process and `reset()` clears
-   * both this pin and the runtime's registry, which is what makes the pin the
-   * ownership boundary.
+   * US-003 (B3): who owns a masked variable's sentinel — the host policy this
+   * backend was built for, and the credential each name is currently bound to
+   * while a command still uses it. See `mask-bindings.ts`.
    */
-  const pinnedMaskPolicy = new Map<string, string>(
-    (credentials?.maskedEnv ?? []).map((entry) => [entry.name, maskPolicyKey(entry.injectHosts)]),
-  );
-
-  /**
-   * US-003 (B3): the entries one wrap may hand the runtime. A variable this
-   * backend was not configured for, or one whose host list differs from the
-   * pinned policy, would re-register an existing sentinel with another
-   * credential or another destination policy — so it is dropped rather than
-   * passed on. No registration follows, the returned argv carries no dummy
-   * assignment, and the launcher records the variable withheld (`not-applied`)
-   * with the name stripped from the command's environment: fail closed.
-   */
-  function maskableEntries(maskedEnv: readonly ResolvedMaskedEnv[] | undefined): readonly ResolvedMaskedEnv[] {
-    if (maskedEnv === undefined) return [];
-    return maskedEnv.filter((entry) => pinnedMaskPolicy.get(entry.name) === maskPolicyKey(entry.injectHosts));
-  }
+  const maskBindings = createMaskBindings(credentials);
 
   /** One wrap stopped being in flight; never below zero, whatever srt's own count does. */
   function wrapFinished(): void {
@@ -478,17 +444,20 @@ export function createSrtBackend(
       // entries alive forever, and its own would be adopted by the next observe.
       try {
         // US-003 (B3): only the variables whose credential policy this backend
-        // owns reach the runtime — in the per-command config and in the window.
-        const masked = maskableEntries(req.maskedEnv);
-        const perCommand = customConfig(req.policy, req.root, masked);
+        // owns reach the runtime; and of those, only the ones whose sentinel is
+        // not already bound to another credential by a live command are
+        // registered — the window still carries the rest.
+        const { windowed, registered } = maskBindings.claim(req.maskedEnv, req.commandId);
+        const perCommand = customConfig(req.policy, req.root, registered);
         const wrapCall = () =>
           mod.SandboxManager.wrapWithSandboxArgv(req.command, req.shell, perCommand, undefined, req.cwd, {
             commandId: req.commandId,
           });
-        const { argv } = await inMaskedEnvWindow(masked, wrapCall);
+        const { argv } = await inMaskedEnvWindow(windowed, wrapCall);
         return argv;
       } catch (error) {
         wrapFinished();
+        maskBindings.release(req.commandId);
         prunePlaceholderCandidates();
         throw error;
       }
@@ -516,6 +485,7 @@ export function createSrtBackend(
       // last wrap in flight — nothing is left to identify them, and a user file
       // created later at one of those paths would be adopted by the next observe.
       startedPoll.finish(commandId);
+      maskBindings.release(commandId);
       const ledger = linuxLedger();
       ledger?.observe();
       loaded?.SandboxManager.cleanupAfterCommand();
@@ -529,6 +499,9 @@ export function createSrtBackend(
       // flight after a reset, so the pending entries go too — a wrap that never
       // finishes leaves its candidates here and nowhere else.
       wrapsInFlight = 0;
+      // US-003 (B3): the runtime's registry is gone now, so the credential
+      // bindings that named its sentinels go with it.
+      maskBindings.clear();
       linuxLedger()?.prune({ abandonPending: true });
       rootExcludes.forget();
       initialized = undefined;

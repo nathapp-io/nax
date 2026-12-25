@@ -500,18 +500,74 @@ describe("US-003 (B3): one credential policy per masked name", () => {
     expect(registry.size).toBe(0);
   });
 
-  test("the same policy with a new value still registers — that is the runtime's own idempotency", async () => {
+  test("an earlier sentinel can never authorize a later session's credential", async () => {
+    const registry = new SentinelRegistry();
+    const srt = installSrtDouble({ registry });
+    const backend = createSrtBackend(ALLOWED, CREDENTIALS);
+
+    // Session one's command is running under the sentinel of its own credential.
+    await backend.wrap(request({ commandId: "first", maskedEnv: [RESOLVED] }));
+    const registration = srt.registered[0];
+    assertDefined(registration, "the runtime's first registration");
+
+    // A second session with the same name and hosts but another credential asks
+    // for the same name: the runtime is asked for nothing, so the earlier
+    // command's dummy keeps resolving to its own credential.
+    await backend.wrap(request({ commandId: "second", maskedEnv: [{ ...RESOLVED, value: "later-session" }] }));
+
+    expect(srt.registered).toHaveLength(1);
+    expect(registry.lookupReal(registration.sentinel)).toBe("s3cret");
+    const second = srt.perCommand[1];
+    assertDefined(second, "the second per-command config");
+    expect("credentials" in second).toBe(false);
+  });
+
+  test("the second session's credential arrives only once the first command is over", async () => {
+    const registry = new SentinelRegistry();
+    const srt = installSrtDouble({ registry });
+    const backend = createSrtBackend(ALLOWED, CREDENTIALS);
+    const rotated: ResolvedMaskedEnv = { ...RESOLVED, value: "rotated" };
+
+    await backend.wrap(request({ commandId: "first", maskedEnv: [RESOLVED] }));
+    const registration = srt.registered[0];
+    assertDefined(registration, "the runtime's first registration");
+    await backend.wrap(request({ commandId: "second", maskedEnv: [rotated] }));
+    expect(srt.registered).toHaveLength(1);
+
+    // The earlier command finished: nothing is left holding the old credential.
+    backend.commandFinished("first");
+    await backend.wrap(request({ commandId: "third", maskedEnv: [rotated] }));
+
+    expect(srt.registered).toHaveLength(2);
+    expect(srt.registered[1]?.sentinel).toBe(registration.sentinel);
+    expect(registry.lookupReal(registration.sentinel)).toBe("rotated");
+  });
+
+  test("a failed wrap releases the name at once, so the next credential registers", async () => {
+    const registry = new SentinelRegistry();
+    const srt = installSrtDouble({ registry, onWrap: () => Promise.reject(new Error("wrap rejected")) });
+    const backend = createSrtBackend(ALLOWED, CREDENTIALS);
+
+    await expect(backend.wrap(request({ commandId: "first", maskedEnv: [RESOLVED] }))).rejects.toThrow("wrap rejected");
+    await expect(
+      backend.wrap(request({ commandId: "second", maskedEnv: [{ ...RESOLVED, value: "rotated" }] })),
+    ).rejects.toThrow("wrap rejected");
+
+    expect(srt.registered).toHaveLength(2);
+    expect(srt.registered[1]?.real).toBe("rotated");
+  });
+
+  test("two commands under the same credential may still share its sentinel", async () => {
     const registry = new SentinelRegistry();
     const srt = installSrtDouble({ registry });
     const backend = createSrtBackend(ALLOWED, CREDENTIALS);
 
     await backend.wrap(request({ commandId: "first", maskedEnv: [RESOLVED] }));
-    await backend.wrap(request({ commandId: "second", maskedEnv: [{ ...RESOLVED, value: "rotated" }] }));
+    await backend.wrap(request({ commandId: "second", maskedEnv: [RESOLVED] }));
 
-    const registration = srt.registered[0];
-    assertDefined(registration, "the runtime's first registration");
     expect(srt.registered).toHaveLength(2);
-    expect(srt.registered[1]?.sentinel).toBe(registration.sentinel);
-    expect(registry.lookupReal(registration.sentinel)).toBe("rotated");
+    expect(srt.registered[1]?.sentinel).toBe(srt.registered[0]?.sentinel);
+    expect(registry.size).toBe(1);
+    expect(srt.registered[1]?.real).toBe("s3cret");
   });
 });
