@@ -15,13 +15,15 @@ import { getSafeLogger, setAgentLogger } from "#src/infra/index";
 import { _agentOutputEnvDeps } from "#src/internal/agent-output-env";
 import type { RunArgvOptions } from "#src/internal/argv-exec";
 import { _argvExecDeps } from "#src/internal/argv-exec";
-import type { CommandLauncher, LaunchRequest } from "#src/sandbox/index";
-import { DISABLED_SANDBOX_STATE } from "#src/sandbox/index";
+import type { CommandLauncher, LaunchRequest, SandboxPolicy } from "#src/sandbox/index";
+import { _launcherDeps, createCommandLauncher, DISABLED_SANDBOX_STATE } from "#src/sandbox/index";
+import type { MaskedEnvPlan } from "#src/sandbox/launcher";
 import type { BackgroundCommandPort } from "#src/tools/bash-background";
 import { _bashToolDeps, createBashTool } from "#src/tools/index";
 import {
   assertDefined,
   cleanupTempDir,
+  makeFakeSandboxBackend,
   makeLogger,
   makeSpawn,
   makeTempDir,
@@ -263,5 +265,84 @@ describe("US-001 F1 — a commandEnv entry named __proto__ reaches the child", (
     const env = stub.lastEnv();
     expect(Object.getOwnPropertyDescriptor(env, "__proto__")?.value).toBe("proto-value");
     expect(Object.getPrototypeOf(env)).toBe(Object.prototype);
+  });
+});
+
+describe("US-001 B1 — a __proto__ commandEnv entry survives a masking launcher", () => {
+  withDepsRestore(_bashToolDeps, ["runArgv"]);
+  withDepsRestore(_launcherDeps, ["runArgv"]);
+  withDepsRestore(_agentOutputEnvDeps, ["processEnv"]);
+
+  const MASKED = "EXAMPLE_API_KEY";
+  const HOST = "api.example.com";
+  const POLICY: SandboxPolicy = {
+    writeRoots: [],
+    denyWrite: [],
+    denyRead: [],
+    network: { allowedDomains: [HOST] },
+  };
+  const MASKING_PLAN: MaskedEnvPlan = {
+    entries: [{ name: MASKED, injectHosts: [HOST] }],
+    source: { read: async () => ({ kind: "value", value: "s3cret" }) },
+  };
+
+  const commandEnvWithProto = (): Readonly<Record<string, string>> => ({
+    ["__proto__"]: "proto-value",
+    EXAMPLE_REGION: "eu-west-1",
+  });
+
+  function stubLauncherRunArgv(calls: RunArgvOptions[]): void {
+    _launcherDeps.runArgv = async (options) => {
+      calls.push(options);
+      return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+    };
+  }
+
+  test("wrapped: the __proto__ entry stays an own property of the env handed to runArgv", async () => {
+    _agentOutputEnvDeps.processEnv = () => ({ PATH: "/usr/bin" });
+    const runCalls: RunArgvOptions[] = [];
+    stubLauncherRunArgv(runCalls);
+    const launcher = createCommandLauncher({
+      state: { kind: "available", backend: "srt", network: [HOST] },
+      backend: makeFakeSandboxBackend("enforce", {
+        argv: () => ["sh", "-c", "env EXAMPLE_API_KEY=fake_value_1 true"],
+      }),
+      policyFor: async () => POLICY,
+      maskedEnv: MASKING_PLAN,
+    });
+
+    const result = await createBashTool({ commandEnv: commandEnvWithProto(), launcher }).run(
+      { command: "true" },
+      ctx(),
+    );
+
+    expect(result.isError).toBe(false);
+    assertDefined(runCalls[0], "the wrapped runArgv call");
+    const env = runCalls[0].env;
+    assertDefined(env, "the wrapped env overlay");
+    expect(Object.getOwnPropertyDescriptor(env, "__proto__")?.value).toBe("proto-value");
+    expect(env.EXAMPLE_REGION).toBe("eu-west-1");
+  });
+
+  test("unwrapped: the __proto__ entry stays an own property of the env handed to runArgv", async () => {
+    _agentOutputEnvDeps.processEnv = () => ({ PATH: "/usr/bin" });
+    const runCalls: RunArgvOptions[] = [];
+    stubLauncherRunArgv(runCalls);
+    const launcher = createCommandLauncher({
+      state: DISABLED_SANDBOX_STATE,
+      maskedEnv: MASKING_PLAN,
+    });
+
+    const result = await createBashTool({ commandEnv: commandEnvWithProto(), launcher }).run(
+      { command: "true" },
+      ctx(),
+    );
+
+    expect(result.isError).toBe(false);
+    assertDefined(runCalls[0], "the unwrapped runArgv call");
+    const env = runCalls[0].env;
+    assertDefined(env, "the unwrapped env overlay");
+    expect(Object.getOwnPropertyDescriptor(env, "__proto__")?.value).toBe("proto-value");
+    expect(env.EXAMPLE_REGION).toBe("eu-west-1");
   });
 });
