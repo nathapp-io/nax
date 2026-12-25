@@ -41,6 +41,11 @@ export function requestLine(providerId: string): string {
   return `${JSON.stringify({ version: REQUEST_VERSION, providerId })}\n`;
 }
 
+/** The one JSON line asking the helper for a named secret (masked env variable). */
+export function secretRequestLine(name: string): string {
+  return `${JSON.stringify({ version: REQUEST_VERSION, secret: name })}\n`;
+}
+
 /** Validate one credential or decline reply, fail-closed. */
 export function parseReply(stdout: string): ParsedReply {
   const invalid = (detail: string): ParsedReply => ({ kind: "invalid", detail });

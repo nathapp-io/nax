@@ -237,7 +237,8 @@ export function createExecCredentialSource(options: ExecCredentialSourceOptions)
   }
 
   async function callHelper(providerId: ProviderId): Promise<StoredCredential | undefined> {
-    return applyOutcome(providerId, outcomeOf(await runHelper(options.command, providerId, timeoutMs)));
+    const result = await runHelper(options.command, { kind: "provider", providerId }, timeoutMs);
+    return applyOutcome(providerId, outcomeOf(result));
   }
 
   async function read(providerId: ProviderId): Promise<StoredCredential | undefined> {

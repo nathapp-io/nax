@@ -27,6 +27,12 @@ import { createExecCredentialSource } from "./exec-source.ts";
 import { _resetFingerprintSalt } from "./fingerprint.ts";
 
 export type { GuardedCredentialStore } from "./change-guard.ts";
+export {
+  createExecSecretSource,
+  defaultSecretSource,
+  type SecretRead,
+  type SecretSource,
+} from "./secret-source.ts";
 
 /** One credential's public facts. Deliberately carries no key. */
 export interface StoredEntry {
