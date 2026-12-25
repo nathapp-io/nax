@@ -122,9 +122,10 @@ export function createExecSecretSource(options: ExecSecretSourceOptions): Secret
   return { read };
 }
 
-export interface AuthConfigReader {
-  (): Promise<{ source: "file" | "exec"; exec?: { command: string[]; timeoutMs: number } }>;
-}
+export type AuthConfigReader = () => Promise<{
+  source: "file" | "exec";
+  exec?: { command: string[]; timeoutMs: number };
+}>;
 
 /**
  * The default reader: the host's parsed auth config. The host's `command` is

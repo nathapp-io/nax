@@ -19,11 +19,13 @@ import { ensurePlaceholderExcludes } from "./placeholder-excludes.ts";
 import { type PlaceholderLedger, placeholderLedger } from "./placeholder-ledger.ts";
 import { candidatePaths } from "./placeholder-paths.ts";
 import { sweepStalePlaceholders } from "./placeholder-sweep.ts";
-import type { SandboxBackend, SandboxPolicy, SandboxWrapRequest } from "./types.ts";
+import type { ResolvedMaskedEnv, SandboxBackend, SandboxPolicy, SandboxWrapRequest } from "./types.ts";
 
 type SrtModule = typeof import("@anthropic-ai/sandbox-runtime");
 type SrtRuntimeConfig = Parameters<SrtModule["SandboxManager"]["initialize"]>[0];
 type SrtNetwork = SrtRuntimeConfig["network"];
+/** US-003: what `wrapWithSandboxArgv` resolves with — the argv and the discarded env. */
+type SrtWrapResult = Awaited<ReturnType<SrtModule["SandboxManager"]["wrapWithSandboxArgv"]>>;
 
 /**
  * The slice of the srt module this backend calls. Narrowed on purpose: this seam
@@ -55,6 +57,13 @@ export const _srtBackendDeps = {
    * suite by `test/preload.ts`, so no test writes its checkout's exclude file.
    */
   ensureExcludes: ensurePlaceholderExcludes,
+  /**
+   * US-003: the environment object the masking window writes to and restores.
+   * It must be `process.env` itself — that is the object the runtime reads the
+   * real value from, so a copy would mask nothing. Tests override it with a
+   * plain object of their own.
+   */
+  env: (): Record<string, string | undefined> => process.env,
   /**
    * US-003: the directory srt resolves its mandatory write-deny names against,
    * and therefore the directory bwrap creates placeholders in. Process cwd, NOT
@@ -131,7 +140,26 @@ function nestedRootDenies(root: string | undefined): string[] {
   return rootMandatoryDenyGlobs(realOrRaw(root));
 }
 
-function customConfig(policy: SandboxPolicy, root: string | undefined): Partial<SrtRuntimeConfig> {
+/**
+ * US-003: the credential masking a command carries. srt replaces the real value
+ * with a per-command dummy inside the sandbox and substitutes it back only for a
+ * listed host.
+ */
+function srtMaskCredentials(maskedEnv: readonly ResolvedMaskedEnv[]): Partial<SrtRuntimeConfig>["credentials"] {
+  return {
+    envVars: maskedEnv.map((entry) => ({
+      name: entry.name,
+      mode: "mask" as const,
+      injectHosts: [...entry.injectHosts],
+    })),
+  };
+}
+
+function customConfig(
+  policy: SandboxPolicy,
+  root: string | undefined,
+  maskedEnv: readonly ResolvedMaskedEnv[] = [],
+): Partial<SrtRuntimeConfig> {
   return {
     filesystem: {
       denyRead: [...policy.denyRead],
@@ -142,7 +170,71 @@ function customConfig(policy: SandboxPolicy, root: string | undefined): Partial<
     // process-wide, from the `initialize` config, so a copy on the per-command
     // config would promise a per-command effect it does not have.
     ...(policy.network.allowedDomains !== undefined ? { network: srtNetwork(policy.network.allowedDomains) } : {}),
+    // US-003: an empty list is no masking at all, so the key stays out entirely.
+    ...(maskedEnv.length > 0 ? { credentials: srtMaskCredentials(maskedEnv) } : {}),
   };
+}
+
+/**
+ * US-003: the process-wide config the runtime starts from. Credential masking is
+ * only possible on a restricted network — the runtime's substitution targets a
+ * listed host — so the TLS-terminating proxy and an empty credential list are
+ * configured only when both a credentials section and an allow-list are present.
+ * `credentials: { envVars: [] }` is the empty declaration; each wrap adds the
+ * variables it masks for that command alone.
+ */
+function srtRuntimeConfig(
+  network: SandboxConfig["network"],
+  credentials: SandboxConfig["credentials"],
+): SrtRuntimeConfig {
+  const masking = credentials !== undefined && network.allowedDomains !== undefined;
+  const srtNet = srtNetwork(network.allowedDomains, network.allowLocalBinding);
+  return {
+    network: masking ? { ...srtNet, tlsTerminate: {} } : srtNet,
+    filesystem: { denyRead: [], allowWrite: [], denyWrite: [] },
+    ...(masking ? { credentials: { envVars: [] } } : {}),
+  } as SrtRuntimeConfig;
+}
+
+/**
+ * US-003: the synchronous window around `wrapWithSandboxArgv`.
+ *
+ * The runtime can only be given a real value through the hosting process's
+ * environment, and it reads that value while it builds the wrapper argv. So the
+ * backend sets each name, calls the wrap WITHOUT awaiting it, restores every name
+ * to what it was, and only then hands the promise back to be awaited. No
+ * suspension falls between the set and the restore, so no other child process
+ * nax starts can inherit a value, and two wraps can never overlap. A synchronous
+ * throw restores first and propagates second. With no variable to mask there is
+ * no window at all — the call is simply made.
+ */
+function inMaskedEnvWindow(
+  maskedEnv: readonly ResolvedMaskedEnv[] | undefined,
+  wrapCall: () => Promise<SrtWrapResult>,
+): Promise<SrtWrapResult> {
+  if (maskedEnv === undefined || maskedEnv.length === 0) return wrapCall();
+  const env = _srtBackendDeps.env();
+  const saved = maskedEnv.map((entry) => ({
+    name: entry.name,
+    present: Object.hasOwn(env, entry.name),
+    value: env[entry.name],
+  }));
+  for (const entry of maskedEnv) env[entry.name] = entry.value;
+  const restore = (): void => {
+    for (const entry of saved) {
+      if (entry.present) env[entry.name] = entry.value;
+      else delete env[entry.name];
+    }
+  };
+  let pending: Promise<SrtWrapResult>;
+  try {
+    pending = wrapCall();
+  } catch (error) {
+    restore();
+    throw error;
+  }
+  restore();
+  return pending;
 }
 
 /**
@@ -255,7 +347,10 @@ function createStartedPoll(): { start(commandId?: string): void; finish(commandI
   };
 }
 
-export function createSrtBackend(network: SandboxConfig["network"]): SandboxBackend {
+export function createSrtBackend(
+  network: SandboxConfig["network"],
+  credentials?: SandboxConfig["credentials"],
+): SandboxBackend {
   let initialized: Promise<SrtModuleSlice> | undefined;
   let loaded: SrtModuleSlice | undefined;
   const startedPoll = createStartedPoll();
@@ -267,10 +362,7 @@ export function createSrtBackend(network: SandboxConfig["network"]): SandboxBack
    * at zero nothing will ever identify them and they are abandoned.
    */
   let wrapsInFlight = 0;
-  let runtimeConfig = {
-    network: srtNetwork(network.allowedDomains, network.allowLocalBinding),
-    filesystem: { denyRead: [], allowWrite: [], denyWrite: [] },
-  } as SrtRuntimeConfig;
+  let runtimeConfig = srtRuntimeConfig(network, credentials);
 
   /** One wrap stopped being in flight; never below zero, whatever srt's own count does. */
   function wrapFinished(): void {
@@ -344,14 +436,12 @@ export function createSrtBackend(network: SandboxConfig["network"]): SandboxBack
       // F1). Otherwise one failed wrap would keep every later wrap's pending
       // entries alive forever, and its own would be adopted by the next observe.
       try {
-        const { argv } = await mod.SandboxManager.wrapWithSandboxArgv(
-          req.command,
-          req.shell,
-          customConfig(req.policy, req.root),
-          undefined,
-          req.cwd,
-          { commandId: req.commandId },
-        );
+        const perCommand = customConfig(req.policy, req.root, req.maskedEnv);
+        const wrapCall = () =>
+          mod.SandboxManager.wrapWithSandboxArgv(req.command, req.shell, perCommand, undefined, req.cwd, {
+            commandId: req.commandId,
+          });
+        const { argv } = await inMaskedEnvWindow(req.maskedEnv, wrapCall);
         return argv;
       } catch (error) {
         wrapFinished();
