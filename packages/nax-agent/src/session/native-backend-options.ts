@@ -30,6 +30,10 @@ export interface NativeBackendOptions {
   readonly loopHandlerRole?: string;
   readonly hostPorts?: AgentSessionHostPorts;
   readonly bashApproval?: BashApprovalMode;
+  /** Additional variables supplied to Bash commands in this session. */
+  readonly commandEnv?: Readonly<Record<string, string>>;
+  /** Host environment names removed from Bash commands in this session. */
+  readonly stripEnvVars?: readonly string[];
   /** Ask before a per-call sandbox escape, including under raw; requires allowUnsandboxedCommands. */
   readonly askOnUnsandboxed?: boolean;
   /** Gate Bash when the sandbox is disabled or unavailable at session open. */
@@ -142,6 +146,13 @@ const OptionsSchema = z.strictObject({
     })
     .optional(),
   bashApproval: z.enum(["raw", "gated", "escalate"]).optional(),
+  commandEnv: z
+    .custom(
+      (value) => isRecord(value) && Object.values(value).every((item) => typeof item === "string"),
+      "must be a record of string values",
+    )
+    .optional(),
+  stripEnvVars: z.custom(isStringArray, "must be an array of environment variable names").optional(),
   askOnUnsandboxed: z.boolean().optional(),
   askWhenSandboxDown: z.boolean().optional(),
   askDiscoveredTools: z.boolean().optional(),
@@ -181,8 +192,36 @@ function providerOf(model: string): string {
   }
 }
 
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const RESERVED_COMMAND_ENV = new Set(["PATH", "HOME", "TMPDIR", "TMP", "TEMP", "NODE_OPTIONS"]);
+
 export function parseNativeBackendOptions(input: unknown): ResolvedNativeOptions {
   const options = checkShape(input);
+  for (const name of Object.keys(options.commandEnv ?? {})) {
+    if (!ENV_NAME.test(name))
+      throw invalid(`commandEnv has invalid environment variable name ${name}`, { path: "backend.commandEnv", name });
+    if (RESERVED_COMMAND_ENV.has(name) || name.startsWith("NAX_")) {
+      throw invalid(`commandEnv cannot set reserved environment variable ${name}`, {
+        path: "backend.commandEnv",
+        name,
+      });
+    }
+    if (options.stripEnvVars?.includes(name))
+      throw invalid(`commandEnv variable ${name} also appears in stripEnvVars`, { path: "backend.commandEnv", name });
+    if (options.sandbox?.credentials?.maskedEnv?.some((entry) => entry.name === name)) {
+      throw invalid(`commandEnv variable ${name} conflicts with sandbox.credentials.maskedEnv`, {
+        path: "backend.commandEnv",
+        name,
+      });
+    }
+  }
+  for (const name of options.stripEnvVars ?? []) {
+    if (!ENV_NAME.test(name))
+      throw invalid(`stripEnvVars has invalid environment variable name ${name}`, {
+        path: `backend.stripEnvVars.${name}`,
+        name,
+      });
+  }
   return { raw: options, provider: providerOf(options.model) };
 }
 
@@ -202,6 +241,12 @@ export function nativeProfileRules(profile: AgentSessionProfile, raw: NativeBack
     throw invalid('allowUnsandboxed applies to profiles "ask", "full" and "review" only', {
       path: "backend.allowUnsandboxed",
     });
+  }
+  if (!tools && raw.commandEnv !== undefined) {
+    throw invalid('commandEnv applies to profiles "ask", "full" and "review" only', { path: "backend.commandEnv" });
+  }
+  if (!tools && raw.stripEnvVars !== undefined) {
+    throw invalid('stripEnvVars applies to profiles "ask", "full" and "review" only', { path: "backend.stripEnvVars" });
   }
   if (!tools && raw.allowUnsandboxedCommands !== undefined) {
     throw invalid('allowUnsandboxedCommands applies to profiles "ask", "full" and "review" only', {
