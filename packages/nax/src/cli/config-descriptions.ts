@@ -200,6 +200,10 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
   "execution.sandbox.network.allowedDomains": "Domains sandboxed commands may reach; absent means open",
   "execution.sandbox.network.allowLocalBinding":
     "Allow sandboxed commands to reach loopback ports. Defaults on when allowedDomains is set; set false to keep loopback closed",
+  "execution.sandbox.credentials":
+    "Environment variables the sandbox masks: a sandboxed command sees a per-command dummy, and the sandbox proxy swaps in the real value only for the hosts listed for that variable",
+  "execution.sandbox.credentials.maskedEnv":
+    "Masked variables: each name plus the hosts its real value may be sent to. The real value comes from the configured exec credential helper, never from config",
   "execution.commandSafety": "Command classifier: shadow rows, plus the optional flag-for-review guard",
   "execution.commandSafety.shadow": "Classifier endpoint settings; absent means off",
   "execution.commandSafety.shadow.url": "Classifier URL (loopback unless allowRemote)",

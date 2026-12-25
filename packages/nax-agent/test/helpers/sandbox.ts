@@ -14,8 +14,17 @@ import type { SandboxBackend, SandboxWrapRequest } from "#src/sandbox/index";
 
 export type FakeSandboxMode = "enforce" | "leak" | "cannot-run" | "throw" | "unsupported";
 
+export interface FakeSandboxOptions {
+  /**
+   * US-004: the argv `wrap` resolves with, replacing the mode's own rewrite.
+   * The call is still recorded in `calls`, and `throw` still rejects first.
+   */
+  readonly argv?: (req: SandboxWrapRequest) => readonly string[];
+}
+
 export function makeFakeSandboxBackend(
   mode: FakeSandboxMode = "enforce",
+  options: FakeSandboxOptions = {},
 ): SandboxBackend & { readonly calls: SandboxWrapRequest[]; finished: number; readonly started: string[] } {
   const calls: SandboxWrapRequest[] = [];
   const fake = {
@@ -29,6 +38,7 @@ export function makeFakeSandboxBackend(
     async wrap(req: SandboxWrapRequest): Promise<readonly string[]> {
       calls.push(req);
       if (mode === "throw") throw new Error("fake wrap failure");
+      if (options.argv !== undefined) return options.argv(req);
       if (mode === "cannot-run") {
         return ["/bin/sh", "-c", 'echo "bwrap: Can\'t mount proc on /proc: Operation not permitted" >&2; exit 1'];
       }

@@ -416,3 +416,37 @@ describe("US-001 runArgv abort & drain", () => {
     expect(result.stdout.trim()).toBe("hi");
   });
 });
+
+describe("runArgv environment stripping by platform (US-004 B4)", () => {
+  withDepsRestore(_argvExecDeps);
+
+  /** The child's effective environment for one `runArgv` call, off a stubbed spawn. */
+  async function childEnv(stripEnvVars: readonly string[]): Promise<Record<string, string | undefined>> {
+    const stub = makeSpawn();
+    _argvExecDeps.spawn = stub.spawn;
+    process.env.Api_Key = "leaked";
+    try {
+      await runArgv({ argv: ["echo", "hi"], cwd: process.cwd(), timeoutMs: 5000, stripEnvVars });
+      return stub.lastEnv();
+    } finally {
+      process.env.Api_Key = undefined;
+    }
+  }
+
+  test("on win32 a differently cased variable is stripped from the child's environment", async () => {
+    _argvExecDeps.platform = () => "win32";
+
+    const env = await childEnv(["API_KEY"]);
+
+    expect("Api_Key" in env).toBe(false);
+    expect(env.PATH).toBeDefined();
+  });
+
+  test("on POSIX the same variable survives an exact-name strip", async () => {
+    _argvExecDeps.platform = () => "darwin";
+
+    const env = await childEnv(["API_KEY"]);
+
+    expect(env.Api_Key).toBe("leaked");
+  });
+});

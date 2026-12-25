@@ -7,9 +7,10 @@
  */
 import { mkdir } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import type { SandboxConfig } from "#src/config/schemas-sandbox";
+import type { MaskedEnvEntry, SandboxConfig } from "#src/config/schemas-sandbox";
 import { errorMessage } from "#src/infra/errors";
 import { getSafeLogger, NaxError } from "#src/infra/index";
+import { defaultSecretSource, type SecretSource } from "#src/native/credentials/secret-source";
 import { approvalsPath } from "#src/permissions/index";
 import {
   buildSandboxPolicy,
@@ -29,6 +30,7 @@ import {
   strayCommonDirTripwire,
   warnSandboxUnavailableOnce,
 } from "#src/sandbox/index";
+import type { MaskedEnvPlan } from "#src/sandbox/launcher";
 import { listNestedMandatoryDenies } from "#src/sandbox/nested-mandatory-denies";
 import { placeholderLedgerDirForPolicy } from "#src/sandbox/placeholder-ledger";
 import type { WebExposurePort } from "#src/session/agent-session-types";
@@ -54,7 +56,34 @@ export const _sessionSandboxDeps = {
   tmpdir: (): string => tmpdir(),
   /** US-002 — the temp roots of one confined run, given its own root. */
   runTempRoots,
+  /** US-005 — the secret source a session uses when its caller injects none. */
+  secretSource: defaultSecretSource,
 };
+
+/**
+ * US-005: the masked-variable launcher option for one session — empty when the
+ * config carries no `credentials` block.
+ *
+ * The source is the caller's when given, otherwise the host's configured
+ * helper. On win32 every entry is withheld without asking the source: the
+ * runtime suspends before it reads the environment there, so no dummy would
+ * ever be applied.
+ */
+async function maskedEnvLaunchOption(
+  config: SandboxConfig | undefined,
+  secretSource: SecretSource | undefined,
+): Promise<{ readonly maskedEnv?: MaskedEnvPlan }> {
+  const entries: readonly MaskedEnvEntry[] | undefined = config?.credentials?.maskedEnv;
+  if (entries === undefined) return {};
+  const source = secretSource ?? (await _sessionSandboxDeps.secretSource());
+  return {
+    maskedEnv: {
+      entries,
+      ...(source !== undefined ? { source } : {}),
+      ...(_sessionSandboxDeps.platform() === "win32" ? { forcedReason: "unsupported-platform" as const } : {}),
+    },
+  };
+}
 
 /** The temp roots a session's policy grants, and whether they are run-confined. */
 interface SessionTempRoots {
@@ -115,12 +144,16 @@ export async function resolveSessionSandbox(args: {
   readonly protectedPaths: ProtectedPathsPolicy;
   /** S3-2: host-owned path rules; nax passes naxOwnedPathsPolicy, an embedder EMPTY_OWNED_PATHS_POLICY. */
   readonly ownedPaths: OwnedPathsPolicy;
+  /** US-005 — the named-secret source this session masks through; absent uses the host's configured helper. */
+  readonly secretSource?: SecretSource;
 }): Promise<CommandLauncher> {
   const config = args.config;
+  const maskedEnvOption = await maskedEnvLaunchOption(config, args.secretSource);
   if (config === undefined || !config.enabled || !args.needsLauncher) {
     return createCommandLauncher({
       state: DISABLED_SANDBOX_STATE,
       ...(args.tmpDir !== undefined ? { tmpDir: args.tmpDir } : {}),
+      ...maskedEnvOption,
     });
   }
   const backend = _sessionSandboxDeps.backendFor(config);
@@ -130,6 +163,7 @@ export async function resolveSessionSandbox(args: {
     return createCommandLauncher({
       state: { kind: "unavailable", backend: backend.name, reason: probe.reason },
       ...(args.tmpDir !== undefined ? { tmpDir: args.tmpDir } : {}),
+      ...maskedEnvOption,
     });
   }
   const git = await _sessionSandboxDeps.gitLayout(args.root);
@@ -210,6 +244,7 @@ export async function resolveSessionSandbox(args: {
     warnSandboxUnavailableOnce(policyError, args.storyId);
     return createCommandLauncher({
       state: { kind: "unavailable", backend: backend.name, reason: policyError, failClosed: true },
+      ...maskedEnvOption,
     });
   }
   const afterWrapped = await _sessionSandboxDeps.commonDirTripwire(git, args.storyId);
@@ -223,6 +258,7 @@ export async function resolveSessionSandbox(args: {
     policyFor,
     ...(afterWrapped !== undefined ? { afterWrapped } : {}),
     ...(args.tmpDir !== undefined ? { tmpDir: args.tmpDir } : {}),
+    ...maskedEnvOption,
   });
 }
 

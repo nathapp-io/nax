@@ -744,6 +744,8 @@ MODEL_MAX_BYTES
 MODEL_MAX_LINES
 MODEL_MAX_LINE_CHARS
 type MaskResult
+type MaskedEnvEntry
+MaskedEnvEntrySchema
 type MemoryCompactionApplyInput
 type MemoryCompactionMerge
 type MemoryCompactionPlan
@@ -828,6 +830,8 @@ type SandboxState
 type SandboxStatus
 type SandboxWrapRequest
 type SearchBackend
+type SecretRead
+type SecretSource
 type SecretSpan
 type SecretValuePattern
 type SelectChoice
@@ -1012,6 +1016,7 @@ createChangeGuard
 createCodingToolRuntime
 createCommandLauncher
 createExecCredentialSource
+createExecSecretSource
 createFileTranscriptStore
 createLoopEventRegistry
 createMemoryTranscriptStore
@@ -1034,6 +1039,7 @@ credentialPathTest
 credentialReadRefusal
 credentialsConfig
 cutBufferToByteCap
+defaultSecretSource
 defaultTempRoots
 deleteTool
 deleteTranscript

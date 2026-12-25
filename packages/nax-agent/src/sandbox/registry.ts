@@ -12,7 +12,8 @@ import { createSrtBackend } from "./srt-backend.ts";
 import type { ProbeResult, SandboxBackend } from "./types.ts";
 
 export const _sandboxRegistryDeps = {
-  createBackend: (network: SandboxConfig["network"]): SandboxBackend => createSrtBackend(network),
+  createBackend: (network: SandboxConfig["network"], credentials?: SandboxConfig["credentials"]): SandboxBackend =>
+    createSrtBackend(network, credentials),
   probe: (backend: SandboxBackend): Promise<ProbeResult> => probeSandbox(backend),
 };
 
@@ -23,10 +24,13 @@ let finalProbeResult: ProbeResult | undefined;
 let warnedUnavailable = false;
 
 export function sandboxBackendFor(config: SandboxConfig): SandboxBackend {
-  backend ??= _sandboxRegistryDeps.createBackend({
-    ...config.network,
-    allowLocalBinding: effectiveAllowLocalBinding(config.network),
-  });
+  backend ??= _sandboxRegistryDeps.createBackend(
+    {
+      ...config.network,
+      allowLocalBinding: effectiveAllowLocalBinding(config.network),
+    },
+    config.credentials,
+  );
   return backend;
 }
 

@@ -13,7 +13,7 @@ import { errorMessage } from "#src/infra/errors";
 import { getSafeLogger, NaxError } from "#src/infra/index";
 import { redactDiagnosticText } from "#src/internal/redact";
 import { type AgentSpawnResult, type AgentSpawnStdin, runtimeSpawn } from "#src/runtime/index";
-import { HELPER_SUBCOMMAND, requestLine } from "./helper-protocol.ts";
+import { HELPER_SUBCOMMAND, requestLine, secretRequestLine } from "./helper-protocol.ts";
 
 /**
  * Hard cap on the helper's stdout. Over it the reply is malformed and the
@@ -167,16 +167,24 @@ async function readCapped(
   return { text, exceeded };
 }
 
+/** What one helper invocation is asked for: a provider's credential, or a named secret. */
+export type HelperRequest = { kind: "provider"; providerId: string } | { kind: "secret"; name: string };
+
+/** The one-line request this invocation writes to the helper's stdin. */
+function requestLineFor(request: HelperRequest): string {
+  return request.kind === "provider" ? requestLine(request.providerId) : secretRequestLine(request.name);
+}
+
 /** Write the one-line request, then close stdin so the helper sees EOF. */
-function writeRequest(proc: HelperProcess, providerId: string): void {
+function writeRequest(proc: HelperProcess, request: HelperRequest): void {
   try {
-    proc.stdin.write(requestLine(providerId));
+    proc.stdin.write(requestLineFor(request));
     proc.stdin.end();
   } catch (cause) {
     // A helper that exits without draining stdin surfaces EPIPE here. Its exit
     // code is the verdict, so this is a diagnostic, not a failure of its own.
     getSafeLogger()?.debug("credentials", "credential.helper_stdin_failed", {
-      providerId,
+      ...(request.kind === "provider" ? { providerId: request.providerId } : { secretName: request.name }),
       error: errorMessage(cause),
     });
   }
@@ -242,7 +250,7 @@ function killHelper(proc: HelperProcess): void {
 }
 
 /** Run one helper process to its end, killing it if either kill switch trips first. */
-async function runHelperProcess(proc: HelperProcess, providerId: string, timeoutMs: number): Promise<ProcessRun> {
+async function runHelperProcess(proc: HelperProcess, request: HelperRequest, timeoutMs: number): Promise<ProcessRun> {
   // Whichever trips first decides the outcome; both kill the process.
   let trip: "timeout" | "cap" | undefined;
   const timer = _execSourceDeps.setTimeout(() => {
@@ -254,7 +262,7 @@ async function runHelperProcess(proc: HelperProcess, providerId: string, timeout
   const stderrController = new AbortController();
 
   try {
-    writeRequest(proc, providerId);
+    writeRequest(proc, request);
     // Reading starts here, concurrently with the exit wait below.
     const streams: HelperStreams = {
       stdout: readCapped(proc.stdout, AUTH_HELPER_STDOUT_MAX_BYTES, {
@@ -278,10 +286,10 @@ async function runHelperProcess(proc: HelperProcess, providerId: string, timeout
   }
 }
 
-/** Spawn the helper for `providerId` and report what it produced. Never throws for a helper failure. */
+/** Spawn the helper for `request` and report what it produced. Never throws for a helper failure. */
 export async function runHelper(
   command: readonly string[],
-  providerId: string,
+  request: HelperRequest,
   timeoutMs: number,
 ): Promise<HelperProcessResult> {
   let proc: HelperProcess;
@@ -295,10 +303,10 @@ export async function runHelper(
 
   let run: ProcessRun;
   try {
-    run = await runHelperProcess(proc, providerId, timeoutMs);
+    run = await runHelperProcess(proc, request, timeoutMs);
   } catch (cause) {
     // The streams or the exit wait failed under us, so nothing was learned about
-    // the provider. The child is NOT necessarily dead, though: the `finally` in
+    // the request. The child is NOT necessarily dead, though: the `finally` in
     // runHelperProcess has already cleared the deadline timer that would have
     // killed it, and that call's abort controllers died with the throw. Left
     // alone it runs until it chooses to stop, holding two open pipes. Kill it

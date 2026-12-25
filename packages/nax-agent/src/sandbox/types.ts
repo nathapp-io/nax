@@ -58,6 +58,43 @@ export interface SandboxWrapRequest {
    */
   readonly root?: string;
   readonly commandId: string;
+  /**
+   * US-003: the variables this command may use a mask for. The backend hands the
+   * values to the runtime, which substitutes them at the listed hosts only. Never
+   * logged and never recorded: `SandboxRecord.maskedEnv` carries the outcome alone.
+   */
+  readonly maskedEnv?: readonly ResolvedMaskedEnv[];
+}
+
+/**
+ * US-003: one masked variable resolved for one command — the name, the real value
+ * the runtime masks, and the hosts the runtime may substitute it for.
+ */
+export interface ResolvedMaskedEnv {
+  readonly name: string;
+  readonly value: string;
+  readonly injectHosts: readonly string[];
+}
+
+/**
+ * US-003: why a configured masked variable did not reach the command. Each value
+ * names the condition that withheld it, so the launcher can log one warning and
+ * record it without the value.
+ */
+export type MaskedEnvWithheldReason =
+  | "open-network"
+  | "no-helper"
+  | "declined"
+  | "helper-failed"
+  | "not-sandboxed"
+  | "not-applied"
+  | "unsupported-platform";
+
+/** US-003: what became of one masked variable on one command. Never carries a value. */
+export interface MaskedEnvOutcome {
+  readonly name: string;
+  readonly status: "masked" | "withheld";
+  readonly reason?: MaskedEnvWithheldReason;
 }
 
 export interface SandboxBackend {
@@ -121,6 +158,11 @@ export interface SandboxRecord {
    * what ran. Never a substitute for `executed`, which stays the logical argv.
    */
   readonly argv?: readonly string[];
+  /**
+   * US-003: what became of each configured masked variable on this launch. Carries
+   * the outcome only — never a value.
+   */
+  readonly maskedEnv?: readonly MaskedEnvOutcome[];
 }
 
 export type LaunchSpec =

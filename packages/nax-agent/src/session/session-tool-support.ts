@@ -133,6 +133,20 @@ export async function resolveSessionLauncher(args: SessionLauncherArgs): Promise
   );
 }
 
+/**
+ * US-005 (B2): the environment names the session's sandbox config masks.
+ *
+ * The launcher strips them from every command it runs, but a session that runs
+ * without one — a disabled sandbox, or an unavailable one the session allows
+ * running outside of — reaches the tools' own `runArgv` fallback, which knows
+ * nothing of the launcher's plan. The names are handed to the coding tool
+ * support as `stripEnvVars` so both paths remove them from the child's
+ * environment.
+ */
+function maskedEnvNameList(config: SandboxConfig | undefined): readonly string[] {
+  return config?.credentials?.maskedEnv.map((entry) => entry.name) ?? [];
+}
+
 export interface SessionToolSupportArgs {
   readonly profile: AgentSessionProfile;
   readonly root: string;
@@ -140,6 +154,12 @@ export interface SessionToolSupportArgs {
   readonly protectedPaths: ProtectedPathsPolicy;
   readonly bashApproval: BashApprovalMode;
   readonly launcher: CommandLauncher | undefined;
+  /**
+   * US-005 (B2): the session's resolved sandbox config. Its masked credential
+   * names are stripped from every agent command, whether or not a launcher
+   * exists to do it.
+   */
+  readonly sandboxConfig?: SandboxConfig;
   readonly askResolver: AskResolver;
   readonly interceptor: CommandInterceptor | undefined;
   readonly askRules?: readonly ToolGrant[];
@@ -225,6 +245,7 @@ export function buildSessionToolSupport(args: SessionToolSupportArgs): SessionTo
     ...(args.askRules ?? []),
   ];
   const providerInstructions = renderProviderInstructions(args.providerTools?.instructions ?? []);
+  const maskedNames = maskedEnvNameList(args.sandboxConfig);
   const support = buildCodingToolSupport({
     root: args.root,
     commandCwd: args.root,
@@ -240,6 +261,9 @@ export function buildSessionToolSupport(args: SessionToolSupportArgs): SessionTo
       : {}),
     ...(providerInstructions !== undefined ? { providerInstructions } : {}),
     bashApproval: args.bashApproval,
+    // US-005 (B2): every masked name stays out of the command's environment
+    // even when no launcher carries the plan.
+    ...(maskedNames.length > 0 ? { stripEnvVars: maskedNames } : {}),
     protectedPaths: args.protectedPaths,
     ownedPaths: EMPTY_OWNED_PATHS_POLICY,
     askResolver: args.askResolver,

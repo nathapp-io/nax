@@ -39,6 +39,27 @@ describe("sandbox registry", () => {
     expect(seen).toEqual([expected]);
   });
 
+  test("AC-1: the credentials section reaches createBackend as its second argument", () => {
+    const credentials = { maskedEnv: [{ name: "EXAMPLE_API_KEY", injectHosts: ["api.example.com"] }] };
+    const seen: { network: SandboxConfig["network"]; credentials: SandboxConfig["credentials"] }[] = [];
+    _sandboxRegistryDeps.createBackend = (network, passed) => {
+      seen.push({ network, credentials: passed });
+      return makeFakeSandboxBackend();
+    };
+    sandboxBackendFor({ ...DEFAULT_SANDBOX_CONFIG, network: { allowedDomains: ["api.example.com"] }, credentials });
+    expect(seen).toEqual([{ network: { allowedDomains: ["api.example.com"], allowLocalBinding: true }, credentials }]);
+  });
+
+  test("AC-1 boundary: a config with no credentials section passes undefined", () => {
+    const seen: SandboxConfig["credentials"][] = [];
+    _sandboxRegistryDeps.createBackend = (_network, credentials) => {
+      seen.push(credentials);
+      return makeFakeSandboxBackend();
+    };
+    sandboxBackendFor(DEFAULT_SANDBOX_CONFIG);
+    expect(seen).toEqual([undefined]);
+  });
+
   test("one backend per process", () => {
     let created = 0;
     _sandboxRegistryDeps.createBackend = () => {
