@@ -9,6 +9,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { SandboxConfig } from "#src/config/schemas-sandbox";
+import { _sandboxRegistryDeps } from "#src/sandbox/registry";
 import { _srtBackendDeps, createSrtBackend } from "#src/sandbox/srt-backend";
 import type { ResolvedMaskedEnv, SandboxWrapRequest } from "#src/sandbox/types";
 import { assertDefined, withDepsRestore } from "#test/helpers/index";
@@ -197,6 +198,34 @@ describe("US-003 masked env start-up config", () => {
     expect(config.network.tlsTerminate).toEqual({});
     expect(config.credentials).toEqual({ envVars: [] });
     expect(config.network.allowedDomains).toEqual([API_HOST, "b.example.com"]);
+  });
+});
+
+describe("US-003 AC-2: the registry's default backend factory", () => {
+  withDepsRestore(_srtBackendDeps);
+
+  test("AC-2: the default createBackend initializes credentials and tlsTerminate", async () => {
+    const srt = installSrtDouble();
+    const backend = _sandboxRegistryDeps.createBackend(ALLOWED, CREDENTIALS);
+
+    await backend.wrap(request());
+
+    const config = srt.initialize[0];
+    assertDefined(config, "the initialize config");
+    expect(config.credentials).toEqual({ envVars: [] });
+    expect(config.network.tlsTerminate).toEqual({});
+  });
+
+  test("AC-2 boundary: the same factory without credentials initializes neither key", async () => {
+    const srt = installSrtDouble();
+    const backend = _sandboxRegistryDeps.createBackend(ALLOWED);
+
+    await backend.wrap(request());
+
+    const config = srt.initialize[0];
+    assertDefined(config, "the initialize config");
+    expect("credentials" in config).toBe(false);
+    expect("tlsTerminate" in config.network).toBe(false);
   });
 });
 
