@@ -3,7 +3,7 @@
   "feature": "sandbox-masked-env",
   "branchName": "feat/sandbox-masked-env",
   "createdAt": "2026-12-25T08:43:00.749Z",
-  "updatedAt": "2026-12-25T09:02:49.813Z",
+  "updatedAt": "2026-12-25T09:20:26.119Z",
   "userStories": [
     {
       "id": "US-001",
@@ -136,14 +136,20 @@
       ],
       "tags": [],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 18 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 18 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "balanced",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "packages/nax-agent/src/native/credentials/helper-protocol.ts",
@@ -208,6 +214,7 @@
         "costUsd": 0.000044772000000000004,
         "decidedAt": "2026-12-25T08:52:55.639Z"
       },
+      "storyGitRef": "66c3e2cf38763ab6eefd91d3eb6a338adfe1b168",
       "outOfScope": [
         "Replay protection, rate limiting and authentication of the helper are the helper's own concern; nax starts the configured command and trusts its reply, as it does for provider credentials today."
       ]
