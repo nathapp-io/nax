@@ -127,6 +127,8 @@ export function buildCodingToolSupport(args: {
   /** Port 6: host-owned paths, placed on every tool context. */
   protectedPaths?: ProtectedPathsPolicy;
   stripEnvVars?: readonly string[];
+  /** US-001: extra command environment entries, forwarded to the Bash tool. */
+  commandEnv?: Readonly<Record<string, string>>;
   /** `quality.shell` — the shell the Bash tool spawns. Defaults to /bin/sh. */
   shell?: string;
   auditDir?: string;
@@ -311,6 +313,7 @@ export function buildCodingToolSupport(args: {
         ...(args.packageName !== undefined ? { packageName: args.packageName } : {}),
         ...(args.stripEnvVars !== undefined ? { stripEnvVars: args.stripEnvVars } : {}),
         ...(args.shell !== undefined ? { shell: args.shell } : {}),
+        commandEnv: args.commandEnv,
         ...(args.launcher !== undefined ? { launcher: args.launcher } : {}),
         ...unsandboxedToolOptions(args),
         ...backgroundToolOptions(args),

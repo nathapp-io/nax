@@ -36,6 +36,8 @@ export interface DeclaredCommandToolsArgs {
   readonly allowScripts?: boolean;
   readonly packageName?: string;
   readonly stripEnvVars?: readonly string[];
+  /** US-001: extra command environment entries, set last by the Bash tool. */
+  readonly commandEnv?: Readonly<Record<string, string>>;
   readonly shell?: string;
   /** Port 7: runs declared commands; nax supplies `runQualityCommand`. */
   readonly runDeclaredCommand?: DeclaredCommandRunner;
@@ -149,6 +151,7 @@ export function buildDeclaredCommandTools(args: DeclaredCommandToolsArgs): Codin
           createBashTool({
             ...(args.shell !== undefined ? { shell: args.shell } : {}),
             ...(args.stripEnvVars !== undefined ? { stripEnvVars: args.stripEnvVars } : {}),
+            commandEnv: args.commandEnv,
             // The EFFECTIVE grant, so the description names what THIS
             // stage may actually run, incl. the synthetic grant under
             // `raw` (ADR-030 / F3) -- ignored under `raw` regardless.
