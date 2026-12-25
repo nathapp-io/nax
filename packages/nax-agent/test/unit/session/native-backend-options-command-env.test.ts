@@ -36,9 +36,19 @@ describe("native backend command environment options", () => {
     }
   });
   test("rejects non-string values and invalid strip names with option path", () => {
-    expect(
-      errorOf(() => parseNativeBackendOptions({ model: "openai/x", commandEnv: { EXAMPLE_REGION: 5 } })).message,
-    ).toContain("commandEnv");
+    for (const value of [5, null, false, undefined, ["secret-value"], { token: "secret-value" }]) {
+      const error = errorOf(() =>
+        parseNativeBackendOptions({ model: "openai/x", commandEnv: { EXAMPLE_REGION: value } }),
+      );
+      expect(error.code).toBe("AGENT_SESSION_INVALID_OPTIONS");
+      expect(error.message).toContain("commandEnv");
+      expect(error.message).toContain("EXAMPLE_REGION");
+      expect(error.context?.path).toBe("backend.commandEnv.EXAMPLE_REGION");
+      expect(error.message).not.toContain("secret-value");
+      expect(JSON.stringify(error.context)).not.toContain("secret-value");
+      expect(error.message).not.toContain("5");
+      expect(JSON.stringify(error.context)).not.toContain("5");
+    }
     const error = errorOf(() => parseNativeBackendOptions({ model: "openai/x", stripEnvVars: ["BAD NAME"] }));
     expect(error.message).toContain("BAD NAME");
     expect(String(error.context?.path).startsWith("backend.stripEnvVars")).toBe(true);

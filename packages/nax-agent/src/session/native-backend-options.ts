@@ -147,10 +147,14 @@ const OptionsSchema = z.strictObject({
     .optional(),
   bashApproval: z.enum(["raw", "gated", "escalate"]).optional(),
   commandEnv: z
-    .custom(
-      (value) => isRecord(value) && Object.values(value).every((item) => typeof item === "string"),
-      "must be a record of string values",
-    )
+    .custom<Record<string, unknown>>(isRecord, "must be a record of string values")
+    .superRefine((value, ctx) => {
+      for (const [name, item] of Object.entries(value)) {
+        if (typeof item !== "string") {
+          ctx.addIssue({ code: "custom", path: [name], message: "must be a string" });
+        }
+      }
+    })
     .optional(),
   stripEnvVars: z.custom(isStringArray, "must be an array of environment variable names").optional(),
   askOnUnsandboxed: z.boolean().optional(),
