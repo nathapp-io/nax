@@ -36,6 +36,7 @@ import { loadProfile, parseProfileList, resolveProfileEnvVars, resolveProfileNam
 import { stripRemovedConfig } from "./removed-stage-names";
 import { pinRootOnlyKeysRaw } from "./root-only-keys";
 import { DEFAULT_CONFIG, type NaxConfig, NaxConfigSchema } from "./schema";
+import { foldExtraStripEnvVars } from "./strip-env-fold";
 import { applyWorkflowMode } from "./workflow-mode";
 
 /** Global config path */
@@ -265,7 +266,7 @@ export function parseMergedConfig(merged: Record<string, unknown>): NaxConfig {
     });
   }
 
-  return result.data as NaxConfig;
+  return foldExtraStripEnvVars(result.data as NaxConfig);
 }
 
 /**

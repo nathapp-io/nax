@@ -45,6 +45,7 @@ import { sensitiveFilteredProcessEnv } from "./profile";
 import { stripRemovedConfig } from "./removed-stage-names";
 import { type NaxConfig, NaxConfigSchema } from "./schema";
 import { SparseStallDetectionConfigSchema } from "./schemas-execution";
+import { foldExtraStripEnvVars } from "./strip-env-fold";
 
 /** The policy fields a package may declare, with no defaults applied. */
 export type DeclaredStallDetection = Partial<{
@@ -278,5 +279,5 @@ export function validatePackageConfig(
   // a config carrying any other version never reaches this line, because
   // safeParse failed. The allow-list entry for this file in
   // `scripts/check-no-silent-naxconfig-cast.sh` records why the cast is safe.
-  return result.data as NaxConfig;
+  return foldExtraStripEnvVars(result.data as NaxConfig);
 }
