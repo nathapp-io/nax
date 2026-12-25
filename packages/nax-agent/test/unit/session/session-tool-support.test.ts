@@ -569,11 +569,13 @@ describe("US-005 (B2): masked names stay stripped when the floor drops the launc
 
   test("a config with no masked credentials leaves an exported variable alone", async () => {
     const plain: SandboxConfig = { ...DEFAULT_SANDBOX_CONFIG, enabled: false };
-    const { envOptionPassed, keyAtSpawn } = await bashSpawnEnv(plain, { available: true });
+    const { env, envOptionPassed, keyAtSpawn } = await bashSpawnEnv(plain, { available: true });
 
-    // Nothing to strip: the child inherits process.env, so the exported value
-    // reaches it as it did before the feature.
-    expect(envOptionPassed).toBe(false);
-    expect(keyAtSpawn).toBe("leaked");
+    // Nothing to strip: the exported value reaches the child. The child either
+    // inherits process.env untouched (no `env` option, which depends on whether
+    // the Bash tool added its `AGENT=1` overlay for this process) or receives
+    // the copy built from it, and both carry the exported value.
+    const childSaw = envOptionPassed ? env[KEY] : keyAtSpawn;
+    expect(childSaw).toBe("leaked");
   });
 });
