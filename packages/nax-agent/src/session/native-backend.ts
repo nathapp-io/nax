@@ -94,6 +94,22 @@ function checkResumeModel(doc: TranscriptDoc, sessionId: string, model: string):
   }
 }
 
+/**
+ * US-003: the caller's validated command environment options, in the shape
+ * `buildSessionToolSupport` takes — no key at all for an option the caller
+ * left out. A helper rather than two spreads inline because `openNative` sits
+ * at its complexity limit.
+ */
+function commandEnvOptions(raw: NativeBackendOptions): {
+  readonly commandEnv?: Readonly<Record<string, string>>;
+  readonly stripEnvVars?: readonly string[];
+} {
+  return {
+    ...(raw.commandEnv !== undefined ? { commandEnv: raw.commandEnv } : {}),
+    ...(raw.stripEnvVars !== undefined ? { stripEnvVars: raw.stripEnvVars } : {}),
+  };
+}
+
 async function resolveSessionProviders(
   raw: NativeBackendOptions,
   ctx: BackendOpenContext,
@@ -171,6 +187,9 @@ async function openNative(resolved: ResolvedNativeOptions, ctx: BackendOpenConte
     // US-005 (B2): the session's config, so its masked names stay stripped even
     // when no launcher carries the masking plan.
     sandboxConfig: posture.sandbox,
+    // US-003: the caller's validated command environment and strip list reach
+    // the session's Bash tool — the only tool through which it runs a command.
+    ...commandEnvOptions(raw),
     askResolver: createSessionAskResolver(createSessionAskLink({ port: ctx.asks, currentCallId: () => callId })),
     interceptor: raw.hostPorts?.commandInterceptor,
     askRules: posture.askRules,
