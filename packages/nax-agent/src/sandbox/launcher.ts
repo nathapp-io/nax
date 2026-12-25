@@ -14,6 +14,8 @@ import { mkdir } from "node:fs/promises";
 import { errorMessage } from "#src/infra/errors";
 import { getSafeLogger, NaxError } from "#src/infra/index";
 import { runArgv } from "#src/internal/argv-exec";
+import type { SecretSource } from "#src/native/credentials/secret-source";
+import type { MaskedEnvEntry } from "../config/schemas-sandbox.ts";
 import { quoteArgvForShell } from "./argv-quote.ts";
 import {
   denialHintLine,
@@ -30,6 +32,9 @@ import type {
   CommandLauncher,
   LaunchRequest,
   LaunchResult,
+  MaskedEnvOutcome,
+  MaskedEnvWithheldReason,
+  ResolvedMaskedEnv,
   SandboxBackend,
   SandboxPolicy,
   SandboxRecord,
@@ -38,6 +43,26 @@ import type {
 
 export const SANDBOXED_ENV = "NAX_SANDBOXED";
 export const DISABLED_SANDBOX_STATE: SandboxState = { kind: "disabled" };
+
+/**
+ * US-004: the prefix srt writes for a masked variable's per-command dummy
+ * (`NAME=fake_value_…` on macOS, `--setenv NAME fake_value_…` on Linux).
+ */
+export const MASK_DUMMY_PREFIX = "fake_value_";
+
+/**
+ * US-004: the masked variables a launcher resolves for each wrapped command.
+ *
+ * `entries` comes from the session's sandbox credentials config; values are
+ * read from `source` per launch, so the plan itself never holds a secret.
+ * `forcedReason` withholds every entry without asking the source — US-005 sets
+ * it on a platform the runtime does not mask on.
+ */
+export interface MaskedEnvPlan {
+  readonly entries: readonly MaskedEnvEntry[];
+  readonly source?: SecretSource;
+  readonly forcedReason?: MaskedEnvWithheldReason;
+}
 
 export const _launcherDeps = {
   runArgv,
@@ -72,6 +97,117 @@ export interface CommandLauncherOptions {
    * root instead of the shared `/tmp`.
    */
   readonly tmpDir?: string;
+  /**
+   * US-004 — the masked variables this launcher resolves per command. Without a
+   * plan no launch records `sandbox.maskedEnv` and no environment is altered.
+   */
+  readonly maskedEnv?: MaskedEnvPlan;
+}
+
+/** One plan entry's resolution before the backend has wrapped the command. */
+type PlanResolution =
+  | { readonly kind: "withheld"; readonly name: string; readonly reason: MaskedEnvWithheldReason }
+  | {
+      readonly kind: "value";
+      readonly name: string;
+      readonly value: string;
+      readonly injectHosts: readonly string[];
+    };
+
+/**
+ * US-004: decide each plan entry before the backend wraps, in configured order.
+ * The first matching condition of the outcome table wins; the source is asked
+ * only when none of the first three rows applies.
+ */
+async function resolvePlan(plan: MaskedEnvPlan, env: LaunchEnv): Promise<PlanResolution[]> {
+  const resolutions: PlanResolution[] = [];
+  const source = plan.source;
+  for (const entry of plan.entries) {
+    if (plan.forcedReason !== undefined) {
+      resolutions.push({ kind: "withheld", name: entry.name, reason: plan.forcedReason });
+      continue;
+    }
+    if (env.network === "open") {
+      resolutions.push({ kind: "withheld", name: entry.name, reason: "open-network" });
+      continue;
+    }
+    if (source === undefined) {
+      resolutions.push({ kind: "withheld", name: entry.name, reason: "no-helper" });
+      continue;
+    }
+    const read = await source.read(entry.name);
+    if (read.kind === "declined") {
+      resolutions.push({ kind: "withheld", name: entry.name, reason: "declined" });
+    } else if (read.kind === "failed") {
+      resolutions.push({ kind: "withheld", name: entry.name, reason: "helper-failed" });
+    } else {
+      resolutions.push({ kind: "value", name: entry.name, value: read.value, injectHosts: entry.injectHosts });
+    }
+  }
+  return resolutions;
+}
+
+/** US-004: the resolved variables handed to the backend — never logged or recorded. */
+function resolvedMaskedEnv(resolutions: readonly PlanResolution[]): ResolvedMaskedEnv[] {
+  const resolved: ResolvedMaskedEnv[] = [];
+  for (const resolution of resolutions) {
+    if (resolution.kind === "value") {
+      resolved.push({ name: resolution.name, value: resolution.value, injectHosts: resolution.injectHosts });
+    }
+  }
+  return resolved;
+}
+
+/** Regex metacharacters in a variable name are literal text here, never syntax. */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * US-004: whether one returned wrapper argv carries srt's own dummy assignment
+ * for `name` — the name, then one or more `=`, whitespace or quote characters,
+ * then `fake_value_`. The command's own text may mention the variable name, so
+ * the name alone proves nothing.
+ */
+function hasDummyAssignment(argv: readonly string[], name: string): boolean {
+  const assignment = new RegExp(`${escapeRegExp(name)}[=\\s'"]+${MASK_DUMMY_PREFIX}`);
+  return argv.some((element) => assignment.test(element));
+}
+
+/** US-004: what became of each plan entry once the backend returned the wrapped argv. */
+function outcomesFor(resolutions: readonly PlanResolution[], argv: readonly string[]): MaskedEnvOutcome[] {
+  return resolutions.map((resolution): MaskedEnvOutcome => {
+    if (resolution.kind === "withheld") {
+      return { name: resolution.name, status: "withheld", reason: resolution.reason };
+    }
+    if (hasDummyAssignment(argv, resolution.name)) return { name: resolution.name, status: "masked" };
+    return { name: resolution.name, status: "withheld", reason: "not-applied" };
+  });
+}
+
+/** US-004: every entry of a launch that never reached the sandbox wrapper. */
+function unsandboxedOutcomes(plan: MaskedEnvPlan): MaskedEnvOutcome[] {
+  return plan.entries.map((entry) => ({ name: entry.name, status: "withheld", reason: "not-sandboxed" }));
+}
+
+/** US-004: every masked name stays stripped from the launched process's environment. */
+function mergeStripEnvVars(stripEnvVars: readonly string[], plan: MaskedEnvPlan | undefined): string[] {
+  const names = plan?.entries.map((entry) => entry.name) ?? [];
+  return [...new Set([...stripEnvVars, ...names])];
+}
+
+/** US-004: the caller's env overlay with every masked name removed. */
+function withoutPlanNames(
+  env: Readonly<Record<string, string>> | undefined,
+  plan: MaskedEnvPlan | undefined,
+): Readonly<Record<string, string>> | undefined {
+  if (env === undefined || plan === undefined || plan.entries.length === 0) return env;
+  const maskedNames = new Set(plan.entries.map((entry) => entry.name));
+  const kept: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (!maskedNames.has(key)) kept[key] = value;
+  }
+  return kept;
 }
 
 function logicalArgv(req: LaunchRequest): readonly string[] {
@@ -119,20 +255,30 @@ interface LaunchEnv {
   readonly network: "open" | readonly string[];
 }
 
-async function runUnwrapped(req: LaunchRequest, sandbox: SandboxRecord, env: LaunchEnv): Promise<LaunchResult> {
+async function runUnwrapped(
+  req: LaunchRequest,
+  sandbox: SandboxRecord,
+  env: LaunchEnv,
+  plan: MaskedEnvPlan | undefined,
+): Promise<LaunchResult> {
   const argv = logicalArgv(req);
-  const overlay = env.tmpDir !== undefined ? withTmpEnv(req, env.tmpDir) : req.env;
+  const baseOverlay = env.tmpDir !== undefined ? withTmpEnv(req, env.tmpDir) : req.env;
+  const overlay = withoutPlanNames(baseOverlay, plan);
   const result = await _launcherDeps.runArgv({
     argv,
     cwd: req.cwd,
     timeoutMs: req.timeoutMs,
-    stripEnvVars: [...req.stripEnvVars],
+    stripEnvVars: mergeStripEnvVars(req.stripEnvVars, plan),
     ...(overlay !== undefined ? { env: overlay } : {}),
     ...(req.signal !== undefined ? { signal: req.signal } : {}),
     ...(req.releaseDeadline !== undefined ? { releaseDeadline: req.releaseDeadline } : {}),
     ...(req.onOutput !== undefined ? { onOutput: req.onOutput } : {}),
   });
-  return { ...result, executed: argv, sandbox };
+  return {
+    ...result,
+    executed: argv,
+    sandbox: plan === undefined ? sandbox : { ...sandbox, maskedEnv: unsandboxedOutcomes(plan) },
+  };
 }
 
 /**
@@ -155,6 +301,7 @@ async function runWrapped(
   backend: SandboxBackend,
   policy: SandboxPolicy,
   env: LaunchEnv,
+  plan: MaskedEnvPlan | undefined,
 ): Promise<LaunchResult> {
   const rawCommand = req.spec.kind === "shell" ? req.spec.command : quoteArgvForShell(req.spec.argv);
   // srt replaces the child environment wholesale, so a TMPDIR override cannot
@@ -168,9 +315,21 @@ async function runWrapped(
   const command = `${tmpEnvPrefix(env.tmpDir)}${rawCommand}`;
   const shell = req.spec.kind === "shell" ? req.spec.shell : "/bin/sh";
   const commandId = _launcherDeps.newCommandId();
+  // US-004: the source is read BEFORE the wrap, because the runtime can only
+  // receive the real values through `backend.wrap`'s request.
+  const resolutions = plan === undefined ? [] : await resolvePlan(plan, env);
+  const maskedEnv = resolvedMaskedEnv(resolutions);
   let argv: readonly string[];
   try {
-    argv = await backend.wrap({ command, shell, policy, cwd: req.cwd, root: req.root, commandId });
+    argv = await backend.wrap({
+      command,
+      shell,
+      policy,
+      cwd: req.cwd,
+      root: req.root,
+      commandId,
+      ...(maskedEnv.length > 0 ? { maskedEnv } : {}),
+    });
   } catch (err) {
     throw new NaxError(`[sandbox] could not wrap the command: ${errorMessage(err)}`, "SANDBOX_WRAP_FAILED", {
       stage: "sandbox",
@@ -179,13 +338,17 @@ async function runWrapped(
       cause: err,
     });
   }
+  // US-004: whether the runtime really applied its dummy is visible only in the
+  // argv it returned; a value whose dummy assignment is absent stays withheld.
+  const outcomes = plan === undefined ? undefined : outcomesFor(resolutions, argv);
+  const overlay = withoutPlanNames(req.env, plan);
   try {
     const result = await _launcherDeps.runArgv({
       argv,
       cwd: req.cwd,
       timeoutMs: req.timeoutMs,
-      stripEnvVars: [...req.stripEnvVars],
-      ...(req.env !== undefined ? { env: req.env } : {}),
+      stripEnvVars: mergeStripEnvVars(req.stripEnvVars, plan),
+      ...(overlay !== undefined ? { env: overlay } : {}),
       ...(req.signal !== undefined ? { signal: req.signal } : {}),
       ...(req.releaseDeadline !== undefined ? { releaseDeadline: req.releaseDeadline } : {}),
       ...(req.onOutput !== undefined ? { onOutput: req.onOutput } : {}),
@@ -213,6 +376,7 @@ async function runWrapped(
         wrapped: true,
         argv,
         ...(denied ? { denialHint: true as const } : {}),
+        ...(outcomes !== undefined ? { maskedEnv: outcomes } : {}),
       },
     };
   } finally {
@@ -222,6 +386,7 @@ async function runWrapped(
 
 export function createCommandLauncher(opts: CommandLauncherOptions): CommandLauncher {
   const { state } = opts;
+  const plan = opts.maskedEnv;
   const env: LaunchEnv = {
     tmpDir: opts.tmpDir,
     // A confined session's denial hint points at $TMPDIR instead of /tmp; a
@@ -229,40 +394,75 @@ export function createCommandLauncher(opts: CommandLauncherOptions): CommandLaun
     sharedTmp: state.kind !== "available" || state.sharedTmp !== false,
     network: state.kind === "available" ? state.network : "open",
   };
+  /** US-004: names already warned about on this launcher. */
+  const warnedMaskedNames = new Set<string>();
+
+  /**
+   * US-004: the first withheld outcome for a name on this launcher logs one
+   * warning naming the variable and why, never its value; later ones are silent.
+   */
+  function warnWithheld(maskedEnv: readonly MaskedEnvOutcome[] | undefined): void {
+    if (maskedEnv === undefined) return;
+    for (const outcome of maskedEnv) {
+      if (outcome.status !== "withheld" || warnedMaskedNames.has(outcome.name)) continue;
+      warnedMaskedNames.add(outcome.name);
+      getSafeLogger()?.warn("sandbox", "masked environment variable withheld from the command", {
+        name: outcome.name,
+        reason: outcome.reason,
+      });
+    }
+  }
+
+  async function launch(req: LaunchRequest): Promise<LaunchResult> {
+    const tmpDir = env.tmpDir !== undefined && (await ensureTmpDir(env.tmpDir)) ? env.tmpDir : undefined;
+    if (req.unwrapped === true) {
+      return runUnwrapped(req, { backend: "none", wrapped: false, reason: "requested" }, { ...env, tmpDir }, plan);
+    }
+    if (state.kind === "disabled") {
+      return runUnwrapped(req, { backend: "none", wrapped: false }, { ...env, tmpDir }, plan);
+    }
+    if (state.kind === "unavailable") {
+      if (state.failClosed === true) {
+        throw new NaxError(
+          `[sandbox] refusing to run the command outside the sandbox: ${state.reason}`,
+          "SANDBOX_POLICY_NOT_LITERAL",
+          { stage: "sandbox", backend: state.backend },
+        );
+      }
+      return runUnwrapped(
+        req,
+        { backend: state.backend, wrapped: false, reason: state.reason },
+        { ...env, tmpDir },
+        plan,
+      );
+    }
+    if (opts.backend === undefined || opts.policyFor === undefined) {
+      throw new NaxError("[sandbox] an available launcher needs a backend and a policy", "SANDBOX_NOT_CONFIGURED", {
+        stage: "sandbox",
+      });
+    }
+    try {
+      // `runWrapped` is handed this same `tmpDir` and applies the
+      // `export TMPDIR=…` prefix only when it is defined, so `tmpDir !== undefined`
+      // is exactly the "the override is in force for this command" fact.
+      return await runWrapped(
+        req,
+        opts.backend,
+        await opts.policyFor(req.root, tmpDir !== undefined),
+        { ...env, tmpDir },
+        plan,
+      );
+    } finally {
+      await opts.afterWrapped?.();
+    }
+  }
+
   return {
     state,
     async run(req) {
-      const tmpDir = env.tmpDir !== undefined && (await ensureTmpDir(env.tmpDir)) ? env.tmpDir : undefined;
-      if (req.unwrapped === true) {
-        return runUnwrapped(req, { backend: "none", wrapped: false, reason: "requested" }, { ...env, tmpDir });
-      }
-      if (state.kind === "disabled") return runUnwrapped(req, { backend: "none", wrapped: false }, { ...env, tmpDir });
-      if (state.kind === "unavailable") {
-        if (state.failClosed === true) {
-          throw new NaxError(
-            `[sandbox] refusing to run the command outside the sandbox: ${state.reason}`,
-            "SANDBOX_POLICY_NOT_LITERAL",
-            { stage: "sandbox", backend: state.backend },
-          );
-        }
-        return runUnwrapped(req, { backend: state.backend, wrapped: false, reason: state.reason }, { ...env, tmpDir });
-      }
-      if (opts.backend === undefined || opts.policyFor === undefined) {
-        throw new NaxError("[sandbox] an available launcher needs a backend and a policy", "SANDBOX_NOT_CONFIGURED", {
-          stage: "sandbox",
-        });
-      }
-      try {
-        // `runWrapped` is handed this same `tmpDir` and applies the
-        // `export TMPDIR=…` prefix only when it is defined, so `tmpDir !== undefined`
-        // is exactly the "the override is in force for this command" fact.
-        return await runWrapped(req, opts.backend, await opts.policyFor(req.root, tmpDir !== undefined), {
-          ...env,
-          tmpDir,
-        });
-      } finally {
-        await opts.afterWrapped?.();
-      }
+      const result = await launch(req);
+      warnWithheld(result.sandbox.maskedEnv);
+      return result;
     },
     // nax#2500: `false` keeps /tmp/claude writable; Claude's own srt forces that TMPDIR.
     ...(opts.policyFor !== undefined
