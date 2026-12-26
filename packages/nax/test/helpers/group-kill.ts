@@ -39,6 +39,8 @@ export function makeGroupKillRecorder(): GroupKillRecorder {
   const calls: GroupKillCall[] = [];
   return {
     killProcessGroup: (pid, signal, opts) => {
+      // Signal 0 only probes for survivors: report an empty group and record real kills alone.
+      if (signal === 0) return false;
       calls.push({ pid, signal, singleProcessFallback: opts?.singleProcessFallback });
       return true;
     },

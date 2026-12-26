@@ -34,10 +34,11 @@ describe("gitWithTimeout: process-group kill", () => {
     return { proc, stub };
   }
 
-  /** Replace the group-kill seam and record every call, so no real signal is sent. */
+  /** Replace the group-kill seam and record every kill, so no real signal is sent. The probe finds an empty group. */
   function recordGroupKills(behaviour: () => boolean = () => true): GroupKillCall[] {
     const calls: GroupKillCall[] = [];
     _gitDeps.killProcessGroup = (pid, signal, opts) => {
+      if (signal === 0) return false;
       calls.push({ pid, signal, opts });
       return behaviour();
     };
@@ -92,6 +93,22 @@ describe("gitWithTimeout: process-group kill", () => {
 
     expect(calls).toEqual([expectedGroupKill(proc.pid)]);
     expect(result).toEqual({ stdout: "", stderr: "", exitCode: 1, timedOut: true });
+  });
+
+  test.each(["abort", "timeout"])("#3250: a helper the first group kill missed is killed again (%s)", async (cause) => {
+    const { proc } = hangingGit();
+    const kills: GroupKillCall[] = [];
+    _gitDeps.killProcessGroup = (pid, signal, opts) => {
+      if (signal === 0) return kills.length < 2;
+      kills.push({ pid, signal, opts });
+      return true;
+    };
+    const controller = new AbortController();
+    const timeoutMs = cause === "timeout" ? 20 : 5_000;
+    const pending = gitWithTimeout(["push"], DIR, timeoutMs, undefined, undefined, undefined, controller.signal);
+    if (cause === "abort") controller.abort();
+    await pending;
+    expect(kills).toEqual([expectedGroupKill(proc.pid), expectedGroupKill(proc.pid)]);
   });
 
   test("AC-5: a throwing group kill does not prevent the direct kill or the aborted result", async () => {

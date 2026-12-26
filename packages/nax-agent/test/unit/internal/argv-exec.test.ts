@@ -152,8 +152,9 @@ describe("runArgv deadline release and output tee", () => {
     await clock.advance(999);
     expect(kill).not.toHaveBeenCalled();
     await clock.advance(1);
-    expect(kill).toHaveBeenCalledTimes(1);
     expect((await result).timedOut).toBe(true);
+    // Signal 0 only probes the group for survivors.
+    expect(kill.mock.calls.map((call) => call[1]).filter((signal) => signal !== 0)).toEqual(["SIGKILL"]);
     expect(clock.pending()).toBe(0);
   });
 });
@@ -213,6 +214,24 @@ describe("US-001 runArgv abort & drain", () => {
     root = makeTempDir("argv-exec-");
   });
   afterEach(() => cleanupTempDir(root));
+
+  let markers = 0;
+  /** A `sleep` no other run on this machine uses: survivors() searches every process. */
+  function uniqueSleep(): string {
+    markers += 1;
+    return `sleep ${4_000_000 + process.pid * 10 + markers}`;
+  }
+
+  /** The first SIGKILL reaches only the leader, as when a child is forked while the group is being killed. */
+  function missFirstGroupKill(): void {
+    const real = _argvExecDeps.killProcessGroup;
+    let missed = false;
+    _argvExecDeps.killProcessGroup = (pid, signal, opts) => {
+      if (missed || signal !== "SIGKILL") return real(pid, signal, opts);
+      missed = true;
+      return process.kill(pid, signal);
+    };
+  }
 
   function survivors(marker: string): string {
     const r = Bun.spawnSync(["/bin/sh", "-c", `ps -e -o args | grep '${marker}' | grep -v grep || true`]);
@@ -290,8 +309,9 @@ describe("US-001 runArgv abort & drain", () => {
 
   test("US-001 AC1-AC4: a background process holding stdout is drained — orphansKilled, not timedOut, started, under 5 s, no survivor", async () => {
     const started = Date.now();
+    const sleeper = uniqueSleep();
     const result = await withTimeout(
-      runArgv({ argv: ["sh", "-c", "sleep 4712 & echo started"], cwd: root, timeoutMs: 1500 }),
+      runArgv({ argv: ["sh", "-c", `${sleeper} & echo started`], cwd: root, timeoutMs: 1500 }),
       5_000,
       "US-001 drain settle",
     );
@@ -299,14 +319,15 @@ describe("US-001 runArgv abort & drain", () => {
     expect(result.orphansKilled).toBe(true);
     expect(result.timedOut).toBe(false);
     expect(Date.now() - started).toBeLessThan(5_000);
-    await waitForCondition(() => survivors("sleep 4712") === "", 3_000, 50);
+    await waitForCondition(() => survivors(sleeper) === "", 3_000, 50);
   }, 20_000);
 
   test("US-001 AC5-AC6: aborting during a long command SIGKILLs the group and resolves aborted with no survivor", async () => {
     const controller = new AbortController();
+    const sleeper = uniqueSleep();
     const pidFile = join(root, "pid");
     const runPromise = runArgv({
-      argv: ["sh", "-c", `echo $$ > ${pidFile}; sleep 4713`],
+      argv: ["sh", "-c", `echo $$ > ${pidFile}; ${sleeper}`],
       cwd: root,
       timeoutMs: 60_000,
       signal: controller.signal,
@@ -315,8 +336,35 @@ describe("US-001 runArgv abort & drain", () => {
     controller.abort();
     const result = await withTimeout(runPromise, 5_000, "US-001 abort settle");
     expect(result.aborted).toBe(true);
-    await waitForCondition(() => survivors("sleep 4713") === "", 3_000, 50);
+    await waitForCondition(() => survivors(sleeper) === "", 3_000, 50);
   }, 20_000);
+
+  test.each(["abort", "timeout"])(
+    "#3250: a child the first group kill missed does not survive (%s)",
+    async (cause) => {
+      missFirstGroupKill();
+      const controller = new AbortController();
+      const sleeper = uniqueSleep();
+      const ready = join(root, "ready");
+      const pending = runArgv({
+        argv: ["sh", "-c", `${sleeper} & touch ${ready}; wait`],
+        cwd: root,
+        timeoutMs: cause === "timeout" ? 500 : 60_000,
+        signal: controller.signal,
+      });
+      await waitForFile(ready, 5_000);
+      if (cause === "abort") controller.abort();
+      const result = await withTimeout(pending, 5_000, "#3250 settle");
+      expect(result.aborted).toBe(cause === "abort");
+      expect(result.timedOut).toBe(cause === "timeout");
+      try {
+        await waitForCondition(() => survivors(sleeper) === "", 2_000, 50);
+      } finally {
+        Bun.spawnSync(["pkill", "-KILL", "-f", `^${sleeper}$`]);
+      }
+    },
+    20_000,
+  );
 
   test("US-001 AC7: an already-aborted signal never spawns and resolves aborted with exitCode -1", async () => {
     const stub = makeSpawn();
@@ -376,14 +424,15 @@ describe("US-001 runArgv abort & drain", () => {
   });
 
   test("a deadline that expires while background output is draining reports a timeout", async () => {
+    const sleeper = uniqueSleep();
     const result = await runArgv({
-      argv: ["sh", "-c", "sleep 4715 & echo started"],
+      argv: ["sh", "-c", `${sleeper} & echo started`],
       cwd: root,
       timeoutMs: 250,
     });
     expect(result.stdout).toContain("started");
     expect(result.timedOut).toBe(true);
-    await waitForCondition(() => survivors("sleep 4715") === "", 3_000, 50);
+    await waitForCondition(() => survivors(sleeper) === "", 3_000, 50);
   });
 
   test("US-001 AC10: runArgv removes its abort listener when it settles on a never-aborted signal", async () => {
