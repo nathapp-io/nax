@@ -124,6 +124,7 @@ type CredentialAuthConfig
 type CredentialSource
 type CredentialsConfig
 DEFAULT_BASH_SHELL
+DEFAULT_GATEWAY_KEY_ENV
 DEFAULT_LOG_FORMAT
 DEFAULT_LOG_MAX_COUNT
 DEFAULT_PI_AUTH_PATH
@@ -144,6 +145,7 @@ type ExternalHandlerOf
 type FailedTurnSpend
 type FinalOutcome
 type ForegroundCommand
+GATEWAY_CREDENTIAL_ID
 GIT_ESCAPE_FLAGS
 GIT_READ_VERBS
 type GitLayout
@@ -246,6 +248,8 @@ type NativeCatalogOverrides
 type NativeCompleteContext
 type NativeCompleteOptions
 type NativeCompleteResult
+type NativeGatewayOptions
+NativeGatewaySchema
 NativeSessionAdapter
 type NativeSessionAdapterOptions
 NativeSessionUnsupportedError
@@ -676,6 +680,7 @@ type CredentialsConfig
 DEFAULT_BASH_APPROVAL_MODE
 DEFAULT_BASH_SHELL
 DEFAULT_COMPACTION
+DEFAULT_GATEWAY_KEY_ENV
 DEFAULT_INSTRUCTION_FILE_NAME
 DEFAULT_LOG_FORMAT
 DEFAULT_LOG_MAX_COUNT
@@ -699,6 +704,7 @@ type ExecCredentialSourceOptions
 type ExecTarget
 type ExternalHandlerOf
 type FileLockOptions
+GATEWAY_CREDENTIAL_ID
 GIT_DIFF_FILTERS
 GIT_ESCAPE_FLAGS
 GIT_READ_VERBS
@@ -761,6 +767,8 @@ type ModelTruncationOptions
 NATIVE_AGENT
 NATIVE_AGENT_NAME
 type NativeCatalogOverrides
+type NativeGatewayOptions
+NativeGatewaySchema
 type NativeModelRef
 type NativeProtocolError
 type NativeSessionState

@@ -23,6 +23,7 @@ export { _systemOneClientDeps } from "#src/command-safety/systemone-client";
 export * from "#src/config/bash-approval";
 export * from "#src/config/catalog-overrides";
 export * from "#src/config/native-agent/index";
+export * from "#src/config/schemas-gateway";
 export * from "#src/config/schemas-sandbox";
 export * as coreModule from "#src/cost/core/index";
 export * from "#src/infra/errors";

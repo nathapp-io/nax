@@ -68,6 +68,12 @@ export {
   priceCall,
   type TokenUsage,
 } from "#src/cost/core/index";
+export {
+  DEFAULT_GATEWAY_KEY_ENV,
+  GATEWAY_CREDENTIAL_ID,
+  type NativeGatewayOptions,
+  NativeGatewaySchema,
+} from "#src/config/schemas-gateway";
 export { type ModelSpec, parseModelSpec } from "#src/cost/model-spec";
 export type { ImageAttachment } from "#src/cost/standard-types";
 export type { AgentLogger, CredentialAuthConfig, CredentialsConfig } from "#src/infra/index";
