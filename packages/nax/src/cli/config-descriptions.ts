@@ -349,6 +349,18 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
   "agent.acp": "ACP agent transport settings (claude, codex, cursor, opencode, gemini, pi)",
   "agent.native.instructionFileName":
     "Repository instruction filename (default: AGENTS.md). Custom Markdown basenames load without AGENTS/CLAUDE fallbacks.",
+  "agent.native.gateway":
+    "Global-only. Route native provider requests through one gateway, which then sends them on. Store the gateway key with `nax auth import` under the id `gateway`, or set the NAX_GATEWAY_KEY environment variable. This block holds no secret.",
+  "agent.native.gateway.url":
+    "Gateway base URL. A routed request goes to <url>/p/<provider><path and query>. https, or loopback http; remote plain http requires allowInsecureHttp: true. Credentials in the URL are rejected.",
+  "agent.native.gateway.allowInsecureHttp":
+    "Explicitly allow a remote plaintext http gateway. WARNING: sends the gateway key unencrypted; inert for https and loopback.",
+  "agent.native.gateway.providers":
+    "Provider ids to route through the gateway. Omit to route every provider except openai-codex; the id `gateway` is reserved and never routed.",
+  "agent.native.gateway.keyEnv":
+    "Environment-variable name holding the gateway key when no stored credential exists (default: NAX_GATEWAY_KEY). Never store the secret value here.",
+  "agent.native.gateway.tagHeader":
+    "Optional request header carrying the feature/story tag, so gateway traffic can be attributed. Must be an HTTP header token and not a credential header name.",
   "agent.native.catalogOverrides":
     "Native only. Explicit catalog entries for model ids newer than the bundled pi-ai snapshot, plus optional provider-wide baseUrl/headers.",
   "agent.native.catalogOverrides.baseUrl":

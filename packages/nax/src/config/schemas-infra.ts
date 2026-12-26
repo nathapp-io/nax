@@ -5,7 +5,7 @@
  */
 
 import { isAbsolute } from "node:path";
-import { parseModelSpec } from "@nathapp/nax-agent";
+import { NativeGatewaySchema, parseModelSpec } from "@nathapp/nax-agent";
 import { DEFAULT_INSTRUCTION_FILE_NAME, isInstructionFileName } from "@nathapp/nax-agent/internal";
 import { z } from "zod";
 import { DEFAULT_AGENT_NAME, DEFAULT_AGENT_PROTOCOL } from "./agent-defaults";
@@ -446,6 +446,12 @@ const AgentNativeConfigSchema = z
     transportRetry: AgentNativeTransportRetryConfigSchema.default({ maxAttempts: 3, baseDelayMs: 2000 }),
     /** nax#1982: explicit catalog entries for ids the bundled pi-ai snapshot does not know. */
     catalogOverrides: z.array(ProviderCatalogOverrideSchema).default([]),
+    /**
+     * Route native provider requests through one gateway. Global-only (it
+     * redirects where credentials are sent), so it is refused in every other
+     * layer by `rejectGlobalOnlyKeys`. No default: absent means no gateway.
+     */
+    gateway: NativeGatewaySchema.optional(),
   })
   // Strict: the issue's retracted singular `catalogOverride` is the typo a
   // user is most likely to carry over, and a silently stripped key would

@@ -89,6 +89,26 @@ function refuseMachineSignInKey(path: string, layerName: string): never {
   );
 }
 
+/**
+ * `agent.native.gateway` redirects where native provider requests — and the
+ * credentials they carry — are sent: a repository (or a profile, or a package
+ * override) declaring it would pick the host the operator's gateway key goes to.
+ *
+ * Only the key's path reaches the refusal; the configured URL is never echoed.
+ */
+function rejectNonGlobalGatewayKey(layerConf: Record<string, unknown>, layerName: string): void {
+  const agent = objectAt(layerConf, "agent");
+  if (agent === null) return;
+  const native = objectAt(agent, "native");
+  if (native === null) return;
+  if (!Object.hasOwn(native, "gateway")) return;
+  throw new NaxError(
+    `agent.native.gateway belongs in ~/.nax/config.json and cannot be set in ${layerName}`,
+    "GATEWAY_CONFIG_NOT_GLOBAL",
+    { stage: "config", layerName, path: "agent.native.gateway" },
+  );
+}
+
 /** Rejects settings that are only trusted when supplied by the global operator config. */
 export function rejectGlobalOnlyKeys<T extends Record<string, unknown>>(layerConf: T, layerName: string): T {
   // `trust` is a consent decision the operator makes about THIS repository. A
@@ -108,5 +128,6 @@ export function rejectGlobalOnlyKeys<T extends Record<string, unknown>>(layerCon
   }
   rejectNonGlobalKodaKeys(layerConf, layerName);
   rejectNonGlobalMcpOAuthKeys(layerConf, layerName);
+  rejectNonGlobalGatewayKey(layerConf, layerName);
   return layerConf;
 }
