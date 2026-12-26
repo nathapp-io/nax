@@ -29,8 +29,9 @@ import type { GuardedCredentialStore } from "./credentials/index.ts";
 import { type CredentialSource, createSessionCredentialStore } from "./credentials/session-source.ts";
 import { toAdapterFailure } from "./errors.ts";
 import { billedOnFailure } from "./failed-round-trip-spend.ts";
-import { gatewayRouting, gatewayTagHeaders, hasGatewayKey, stampId } from "./gateway.ts";
+import { gatewayRouting, gatewayTagHeaders, hasGatewayKey } from "./gateway.ts";
 import { NATIVE_AGENT, parseNativeModel } from "./models.ts";
+import { withRequestAuth } from "./request-auth.ts";
 import { createInstructionInteraction } from "./session/instruction-interaction.ts";
 import { compactHistory as compactStoredHistory } from "./session/manual-compaction.ts";
 import {
@@ -221,7 +222,11 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
     return resolved.input?.includes("image") === true;
   }
 
-  async sendTurn(handle: SessionHandle, prompt: string, opts: SendTurnOpts): Promise<TurnResult> {
+  sendTurn(handle: SessionHandle, prompt: string, opts: SendTurnOpts): Promise<TurnResult> {
+    return withRequestAuth(() => this.sendTurnRequest(handle, prompt, opts));
+  }
+
+  private async sendTurnRequest(handle: SessionHandle, prompt: string, opts: SendTurnOpts): Promise<TurnResult> {
     const client = await this.client();
     // US-002: the model, rate card, window, settings and session id come from
     // the same resolution manual compaction uses, so the two cannot disagree
@@ -505,9 +510,8 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
       timestamp: Date.now(),
     });
     markNativeTurnOutcome(this.state, handle.id, false);
-    // US-006: the store only observes `provider` while a request is in flight,
-    // so the stamp is read here, after the loop.
-    return { ...result, ...authFields(stampId(routing, provider), this.ownStore) };
+    // Routed requests use the identity captured at key resolution, never another turn's last read.
+    return { ...result, ...authFields(provider, this.ownStore, routing !== undefined) };
   }
 
   /**

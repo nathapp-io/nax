@@ -12,10 +12,10 @@
  */
 
 import type { CredentialStore, ProviderId, StoredCredential } from "@nathapp/nax-ai";
-import { GATEWAY_CREDENTIAL_ID } from "#src/config/schemas-gateway";
 import type { CredentialAuthConfig } from "#src/infra/index";
 import { getSafeLogger, NaxError } from "#src/infra/index";
 import type { AuthStamp } from "#src/session/session-types";
+import { observeReadAuth } from "../request-auth.ts";
 import { fingerprintCredential } from "./fingerprint.ts";
 
 /**
@@ -134,20 +134,11 @@ function toStamp(identity: Identity): AuthStamp {
  */
 export function createChangeGuard(inner: CredentialStore, options: ChangeGuardOptions): GuardedCredentialStore {
   const identities = new Map<ProviderId, Identity>();
-  // Providers whose latest read found nothing: the retained identity is kept for
-  // change detection only and must not be reported as what served a request.
-  const absent = new Set<ProviderId>();
 
   async function read(providerId: ProviderId): Promise<StoredCredential | undefined> {
     const credential = await inner.read(providerId);
     // An absent credential says nothing about identity; leave the stored one be.
-    // Only the gateway credential tracks absence (its key may fall back to an
-    // environment variable); direct providers keep the retained identity.
-    if (credential === undefined) {
-      if (providerId === GATEWAY_CREDENTIAL_ID) absent.add(providerId);
-      return undefined;
-    }
-    absent.delete(providerId);
+    if (credential === undefined) return undefined;
 
     const described = options.describe(providerId);
     const identity: Identity = {
@@ -161,6 +152,7 @@ export function createChangeGuard(inner: CredentialStore, options: ChangeGuardOp
     if (previous === undefined) {
       getSafeLogger()?.info("credentials", "credential.resolved", identityData(providerId, identity));
       identities.set(providerId, identity);
+      observeReadAuth(providerId, toStamp(identity));
       return credential;
     }
 
@@ -193,6 +185,7 @@ export function createChangeGuard(inner: CredentialStore, options: ChangeGuardOp
     // servedAuth promises the *last observed* identity, not the first. A refused
     // change never reaches here, which is what keeps the provider refused.
     identities.set(providerId, identity);
+    observeReadAuth(providerId, toStamp(identity));
     return credential;
   }
 
@@ -201,7 +194,7 @@ export function createChangeGuard(inner: CredentialStore, options: ChangeGuardOp
     modify: (providerId, fn) => inner.modify(providerId, fn),
     delete: (providerId) => inner.delete(providerId),
     servedAuth: (providerId) => {
-      const identity = absent.has(providerId) ? undefined : identities.get(providerId);
+      const identity = identities.get(providerId);
       return identity === undefined ? undefined : toStamp(identity);
     },
   };

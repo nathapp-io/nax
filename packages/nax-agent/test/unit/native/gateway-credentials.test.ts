@@ -223,6 +223,57 @@ const sessionOpts = () => ({
   resolvedPermissions: { mode: "default" as const, toolGrants: [], bashApproval: "gated" as const },
 });
 
+const routedOpts = { model: { provider: "gw-prov", model: `gw-prov/${OVERRIDE_MODEL}` } };
+const routedCtx = { catalogOverrides: [override], sessionKey: "a", gateway };
+
+async function checkInterleavedRequest({
+  session,
+  storedFirst,
+  responseStatus,
+}: {
+  session: boolean;
+  storedFirst: boolean;
+  responseStatus: number;
+}): Promise<void> {
+  status = responseStatus;
+  process.env.NAX_GATEWAY_KEY = "gw-env";
+  if (storedFirst) await storeKey("gateway", "gw-first");
+  await naxCredentialStore().read("gateway");
+  const expected = storedFirst ? servedAuth("gateway") : undefined;
+  const respond = globalThis.fetch;
+  let interleaved = false;
+  globalThis.fetch = mockFetch(async (input, init) => {
+    if (!interleaved) {
+      interleaved = true;
+      if (storedFirst) await naxCredentialStore().delete("gateway");
+      else await storeKey("gateway", "gw-second");
+      await nativeComplete("second", routedOpts, routedCtx);
+    }
+    return respond(input, init);
+  });
+  const adapter = new NativeSessionAdapter([override], { gateway });
+  const handle = await adapter.openSession("interleaved", { ...sessionOpts(), modelDef: routedOpts.model });
+  try {
+    if (responseStatus === 200) {
+      const result = session
+        ? await adapter.sendTurn(handle, "first", turnOpts)
+        : await nativeComplete("first", routedOpts, routedCtx);
+      expect(result.auth).toEqual(expected);
+    } else {
+      const failure = session
+        ? await adapter.sendTurn(handle, "first", turnOpts).then(
+            () => undefined,
+            (error: unknown) => (error instanceof SessionTurnError ? error.adapterFailure : undefined),
+          )
+        : (await nativeComplete("first", routedOpts, routedCtx)).adapterFailure;
+      expect(failure).toMatchObject({ outcome: "fail-auth", auth: expected ?? null });
+    }
+    expect(interleaved).toBe(true);
+  } finally {
+    await adapter.closeSession(handle);
+  }
+}
+
 describe("auth failures and the auth stamp", () => {
   test("AC-13/14: a routed 401 is fail-auth and the message names the gateway", async () => {
     process.env.NAX_GATEWAY_KEY = "k";
@@ -251,9 +302,6 @@ describe("auth failures and the auth stamp", () => {
     expect(urls[0]?.startsWith(GW)).toBe(false);
   });
 
-  const routedOpts = { model: { provider: "gw-prov", model: `gw-prov/${OVERRIDE_MODEL}` } };
-  const routedCtx = { catalogOverrides: [override], sessionKey: "a", gateway };
-
   test("AC-17: a routed nativeComplete with a stored gateway key stamps servedAuth('gateway')", async () => {
     status = 200;
     await storeKey("gateway", "gw-stored");
@@ -276,6 +324,17 @@ describe("auth failures and the auth stamp", () => {
     expect(turn.auth).toBeDefined();
     expect(turn.auth).toEqual(servedAuth("gateway"));
   });
+
+  for (const session of [false, true]) {
+    for (const storedFirst of [false, true]) {
+      test.each([200, 401])(
+        `interleaved ${session ? "session" : "completion"}, ${storedFirst ? "stored" : "environment"} first, status %i retains request attribution`,
+        async (responseStatus) => {
+          await checkInterleavedRequest({ session, storedFirst, responseStatus });
+        },
+      );
+    }
+  }
 
   test("AC-19: a routed nativeComplete whose key came from the environment has no auth", async () => {
     status = 200;

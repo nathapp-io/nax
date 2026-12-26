@@ -12,8 +12,9 @@ import type { PricingRates, TokenUsage } from "../cost/standard-types.ts";
 import { _adapterDeps, authFields, isProtocolStreamError } from "./adapter-deps.ts";
 import { getNativeClient, type NativeCatalogOverrides } from "./client.ts";
 import { toAdapterFailure } from "./errors.ts";
-import { type GatewayRouting, gatewayRouting, gatewayTagHeaders, stampId } from "./gateway.ts";
+import { type GatewayRouting, gatewayRouting, gatewayTagHeaders } from "./gateway.ts";
 import { buildRateCard, parseNativeModel, toThinkingLevel } from "./models.ts";
+import { withRequestAuth } from "./request-auth.ts";
 import { nativeSessionId } from "./session-affinity.ts";
 
 export interface NativeCompleteOptions {
@@ -63,7 +64,15 @@ export interface NativeCompleteResult {
   adapterFailure?: AdapterFailure;
 }
 
-export async function nativeComplete(
+export function nativeComplete(
+  prompt: string,
+  options: NativeCompleteOptions,
+  context: NativeCompleteContext,
+): Promise<NativeCompleteResult> {
+  return withRequestAuth(() => completeRequest(prompt, options, context));
+}
+
+async function completeRequest(
   prompt: string,
   options: NativeCompleteOptions,
   context: NativeCompleteContext,
@@ -139,7 +148,7 @@ export async function nativeComplete(
       rates: resolvedRates,
       // US-006: the credential identity the store observed while serving
       // this call. Absent (not undefined) when it observed nothing.
-      ...authFields(stampId(routing, provider)),
+      ...authFields(provider, undefined, routing !== undefined),
     };
   } catch (err) {
     // Returned, not rethrown: rethrowing routes through

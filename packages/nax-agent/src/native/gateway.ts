@@ -5,6 +5,7 @@
 import { type CredentialStore, type GatewayOptions, isGatewayRouted } from "@nathapp/nax-ai";
 import { DEFAULT_GATEWAY_KEY_ENV, GATEWAY_CREDENTIAL_ID, type NativeGatewayOptions } from "#src/config/schemas-gateway";
 import { naxCredentialStore } from "./credentials/index.ts";
+import { captureReadAuth, setGatewayAuth } from "./request-auth.ts";
 
 /**
  * The key order: an `api-key` store entry with a non-empty key wins; any other
@@ -17,8 +18,13 @@ export async function readGatewayKey(
   store: CredentialStore,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<string | undefined> {
-  const entry = await store.read(GATEWAY_CREDENTIAL_ID);
-  if (entry !== undefined) return entry.kind === "api-key" && entry.key !== "" ? entry.key : undefined;
+  setGatewayAuth("environment");
+  const { value: entry, auth } = await captureReadAuth(GATEWAY_CREDENTIAL_ID, () => store.read(GATEWAY_CREDENTIAL_ID));
+  if (entry !== undefined) {
+    if (entry.kind !== "api-key" || entry.key === "") return undefined;
+    setGatewayAuth("store", auth);
+    return entry.key;
+  }
   const value = env[gateway.keyEnv ?? DEFAULT_GATEWAY_KEY_ENV];
   return value === undefined || value === "" ? undefined : value;
 }

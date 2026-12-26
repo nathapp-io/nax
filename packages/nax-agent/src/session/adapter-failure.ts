@@ -63,6 +63,9 @@ export interface AdapterFailure {
   retriable: boolean;
   /** Seconds to wait before retrying (for rate-limit failures) */
   retryAfterSeconds?: number;
+  /** Request-specific credential identity; null means no stored identity (for example an environment key).
+   * Absent preserves legacy adapters' shared-store attribution. */
+  auth?: import("./session-types.ts").AuthStamp | null;
   /**
    * Observability tag — distinguishes outcome subtypes. No semantic effect on retry/swap.
    * Examples: "idle-watchdog" (fail-stale from idle watchdog cancellation),

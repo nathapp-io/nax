@@ -43,11 +43,17 @@ export function authStampFor(
   if (agent !== DEFAULT_AGENT_NAME || reason.outcome !== "fail-auth") return undefined;
   const providerId = providerOf(modelId);
   if (!providerId) return undefined;
-  return { providerId, fingerprint: deps.servedAuth(credentialIdFor(gateway, providerId))?.fingerprint };
+  const auth = reason.auth === undefined ? deps.servedAuth(credentialIdFor(gateway, providerId)) : reason.auth;
+  return { providerId, fingerprint: auth?.fingerprint };
 }
 
 export function authModelOf(modelDef: ModelDef | undefined): string | undefined {
   return modelDef ? `${modelDef.provider}/${modelDef.model}` : undefined;
+}
+
+/** Environment gateway keys have no comparable identity; a retained store stamp cannot recover them. */
+function canRefreshAuth(credentialId: string, stamp: AuthCooldownStamp): boolean {
+  return credentialId === stamp.providerId || stamp.fingerprint !== undefined;
 }
 
 /** Run-scoped claims are made before credential metadata is read. */
@@ -134,6 +140,7 @@ export async function refreshAuthCooldowns(
     const { providerId, fingerprint: previousFingerprint } = auth;
     let fingerprint: string | undefined;
     const credentialId = credentialIdFor(gateway, providerId);
+    if (!canRefreshAuth(credentialId, auth)) continue;
     try {
       await deps.readCredential(credentialId);
       fingerprint = deps.servedAuth(credentialId)?.fingerprint;
@@ -159,6 +166,7 @@ export async function refreshAuthCooldowns(
   for (const { providerId, fingerprint } of tracker.stamps()) {
     if (parked.has(providerId)) continue;
     const credentialId = credentialIdFor(gateway, providerId);
+    if (!canRefreshAuth(credentialId, { providerId, fingerprint })) continue;
     try {
       await deps.readCredential(credentialId);
       const current = deps.servedAuth(credentialId)?.fingerprint;

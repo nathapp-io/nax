@@ -12,6 +12,7 @@
 
 import { NaxError } from "#src/infra/index";
 import type { AdapterFailure } from "#src/session/adapter-failure";
+import { gatewayFailureAuth } from "./request-auth.ts";
 
 const FAILURES: Readonly<Record<string, AdapterFailure>> = Object.freeze({
   "rate-limit": {
@@ -121,6 +122,7 @@ export function toAdapterFailure(
   if (routed === undefined || failure.outcome !== FAILURES.auth?.outcome) return failure;
   return {
     ...failure,
+    auth: gatewayFailureAuth(),
     message: `${failure.message}; the request went through the gateway: check the "gateway" credential (nax auth) or the ${routed.keyEnv} environment variable`,
   };
 }
