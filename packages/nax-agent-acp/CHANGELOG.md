@@ -5,7 +5,17 @@ step with `@nathapp/nax-agent`.
 
 ## [0.96.23] - 2026-12-26
 
-- No changes in this package. Released in lockstep with the other nax packages.
+### Added
+
+- The ACP server reads `agent.native.gateway` from `config.json`, with `config.local.json` applied
+  over it, and sends provider requests through that gateway (#3245). Routed providers are not offered
+  a terminal login.
+
+### Changed
+
+- When a gateway is configured but the config cannot be read or is not valid, the server refuses to
+  start instead of falling back to direct provider requests. The same fault on a later reload is
+  reported as a problem (#3245).
 
 ## [0.96.22] - 2026-12-26
 
