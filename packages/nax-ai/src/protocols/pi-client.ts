@@ -1378,7 +1378,7 @@ export function createPiDeps(
       if (gateway !== undefined && model.provider === GATEWAY_PROVIDER_ID) {
         throw new AuthResolutionError(model.provider, new Error(reservedGatewayProviderMessage()));
       }
-      const routed = gateway !== undefined && isGatewayRouted(gateway, model.provider);
+      const routed = gateway !== undefined && isGatewayRouted(gateway, model.provider, model.api);
       let gatewayKey: string | undefined;
       if (gateway !== undefined && routed) {
         try {

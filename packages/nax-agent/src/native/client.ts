@@ -218,7 +218,16 @@ export async function getNativeClient(
       { builtFor: summariseOverrides(cachedOverrides ?? []), requested: summariseOverrides(catalogOverrides) },
     );
   }
-  const memoKey = gatewayMemoKey(gateway);
+  // Snapshot before keying and building: the built client must behave as the
+  // key says even if the caller later mutates its options.
+  const snapshot: NativeGatewayOptions | undefined =
+    gateway === undefined
+      ? undefined
+      : {
+          ...gateway,
+          ...(gateway.providers !== undefined ? { providers: [...gateway.providers] } : {}),
+        };
+  const memoKey = gatewayMemoKey(snapshot);
   let existing = cached.get(memoKey);
   if (existing === undefined) {
     if (cached.size === 0) {
@@ -230,7 +239,9 @@ export async function getNativeClient(
     // Cache the promise, not the value, so concurrent callers share one build.
     // Drop it on rejection: a failed catalog load should not be permanent.
     const build: Promise<Client> =
-      gateway === undefined ? _clientDeps.build(catalogOverrides) : _clientDeps.build(catalogOverrides, { gateway });
+      snapshot === undefined
+        ? _clientDeps.build(catalogOverrides)
+        : _clientDeps.build(catalogOverrides, { gateway: snapshot });
     existing = build.catch((err: unknown) => {
       cached.delete(memoKey);
       if (cached.size === 0) {

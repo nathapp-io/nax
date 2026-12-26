@@ -28,15 +28,20 @@ const CREDENTIAL_HEADERS = new Set([
 export function isGatewayRouted(
   gateway: { readonly providers?: readonly string[] } | undefined,
   provider: string,
+  protocol?: string,
 ): boolean {
   if (gateway === undefined) return false;
+  if (protocol === "openai-codex-responses") return false;
   if (provider === "openai-codex" || provider === GATEWAY_PROVIDER_ID) return false;
   return gateway.providers === undefined || gateway.providers.includes(provider);
 }
 
 export function gatewayRequestUrl(requestUrl: string, gatewayUrl: string, provider: string): string {
+  if (provider === "" || provider === "." || provider === "..") {
+    throw new Error(`Provider id "${provider}" cannot be used as a gateway path segment.`);
+  }
   const u = new URL(requestUrl);
-  return `${gatewayUrl.replace(/\/+$/, "")}/p/${provider}${u.pathname}${u.search}`;
+  return `${gatewayUrl.replace(/\/+$/, "")}/p/${encodeURIComponent(provider)}${u.pathname}${u.search}`;
 }
 
 export function reservedGatewayProviderMessage(): string {
@@ -50,6 +55,12 @@ export function dropCredentialHeaders<T>(headers: Readonly<Record<string, T>>): 
     if (!CREDENTIAL_HEADERS.has(name.toLowerCase())) out[name] = value;
   }
   return out;
+}
+
+/** Exactly the key, or the key as a bearer token: the forms the wire library generates. */
+function carriesGatewayKey(value: string, key: string): boolean {
+  const v = value.trim();
+  return v === key || (v.length === key.length + 7 && /^bearer /i.test(v) && v.slice(7) === key);
 }
 
 type FetchFn = typeof globalThis.fetch;
@@ -69,7 +80,9 @@ export function gatewayFetch(gateway: GatewayOptions, provider: string, key: str
     );
     const headers = new Headers(init?.headers ?? original?.headers);
     for (const name of [...headers.keys()]) {
-      if (CREDENTIAL_HEADERS.has(name.toLowerCase()) && !(headers.get(name) ?? "").includes(key)) headers.delete(name);
+      if (CREDENTIAL_HEADERS.has(name.toLowerCase()) && !carriesGatewayKey(headers.get(name) ?? "", key)) {
+        headers.delete(name);
+      }
     }
     const nextInit: RequestInit = { ...(init ?? {}), headers, redirect: "manual" };
     if (original !== undefined) {

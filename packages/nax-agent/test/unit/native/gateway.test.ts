@@ -162,6 +162,25 @@ describe("one client per gateway setting", () => {
   });
 });
 
+describe("client cache snapshot", () => {
+  test("mutating the options after the first lookup does not change the cached client's setting", async () => {
+    const seen: (NativeGatewayOptions | undefined)[] = [];
+    _clientDeps.build = async (_o, options?: BuildNativeClientOptions) => {
+      seen.push(options?.gateway);
+      return FAKE_CLIENT;
+    };
+    const providers = ["anthropic"];
+    const mutable: { url: string; providers: string[]; keyEnv?: string } = { url: GW, providers, keyEnv: "A_KEY" };
+    await getNativeClient([], mutable);
+    providers.push("openai");
+    mutable.keyEnv = "B_KEY";
+    await getNativeClient([], { url: GW, providers: ["anthropic"], keyEnv: "A_KEY" });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.providers).toEqual(["anthropic"]);
+    expect(seen[0]?.keyEnv).toBe("A_KEY");
+  });
+});
+
 describe("classifier factories and the shadow builder", () => {
   beforeEach(async () => {
     process.env.NAX_GATEWAY_KEY = "env-key-cls";

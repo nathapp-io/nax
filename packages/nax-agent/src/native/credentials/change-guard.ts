@@ -133,11 +133,18 @@ function toStamp(identity: Identity): AuthStamp {
  */
 export function createChangeGuard(inner: CredentialStore, options: ChangeGuardOptions): GuardedCredentialStore {
   const identities = new Map<ProviderId, Identity>();
+  // Providers whose latest read found nothing: the retained identity is kept for
+  // change detection only and must not be reported as what served a request.
+  const absent = new Set<ProviderId>();
 
   async function read(providerId: ProviderId): Promise<StoredCredential | undefined> {
     const credential = await inner.read(providerId);
     // An absent credential says nothing about identity; leave the stored one be.
-    if (credential === undefined) return undefined;
+    if (credential === undefined) {
+      absent.add(providerId);
+      return undefined;
+    }
+    absent.delete(providerId);
 
     const described = options.describe(providerId);
     const identity: Identity = {
@@ -191,7 +198,7 @@ export function createChangeGuard(inner: CredentialStore, options: ChangeGuardOp
     modify: (providerId, fn) => inner.modify(providerId, fn),
     delete: (providerId) => inner.delete(providerId),
     servedAuth: (providerId) => {
-      const identity = identities.get(providerId);
+      const identity = absent.has(providerId) ? undefined : identities.get(providerId);
       return identity === undefined ? undefined : toStamp(identity);
     },
   };

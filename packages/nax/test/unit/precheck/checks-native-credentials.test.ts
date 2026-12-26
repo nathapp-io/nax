@@ -184,8 +184,11 @@ async function withGatewayStore(
         }));
       }
       _nativeCredentialDeps.providersWithoutCredentials = providersWithoutCredentials;
-      await fn();
-      _resetCredentialStore();
+      try {
+        await fn();
+      } finally {
+        _resetCredentialStore();
+      }
     });
   } finally {
     cleanupTempDir(dir);

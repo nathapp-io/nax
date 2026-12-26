@@ -351,6 +351,21 @@ describe("createChangeGuard", () => {
     expect(stamp).toEqual({ fingerprint: await fingerprintCredential(credential), source: "exec", account: "team-a" });
   });
 
+  test("servedAuth reports nothing once the latest read found the credential absent", async () => {
+    const stub = makeStubStore();
+    const guard = createChangeGuard(stub.store, {
+      onChange: "warn",
+      salt: Buffer.from("s"),
+      describe: () => undefined,
+    });
+    stub.set({ kind: "api-key", key: "sk-a" });
+    await guard.read("gateway");
+    expect(guard.servedAuth("gateway")).toBeDefined();
+    stub.set(undefined);
+    await guard.read("gateway");
+    expect(guard.servedAuth("gateway")).toBeUndefined();
+  });
+
   test("AC23: servedAuth returns undefined for a provider that was never read", () => {
     const stub = makeStubStore();
     const guard = createChangeGuard(stub.store, { onChange: "warn", describe: () => undefined });
