@@ -3,7 +3,7 @@
   "feature": "native-gateway-mode",
   "branchName": "feat/native-gateway-mode",
   "createdAt": "2026-12-26T08:59:12.709Z",
-  "updatedAt": "2026-12-26T09:19:33.636Z",
+  "updatedAt": "2026-12-26T09:22:04.970Z",
   "userStories": [
     {
       "id": "US-001",
@@ -239,14 +239,20 @@
       "dependencies": [
         "US-002"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 13 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 13 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "balanced",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "packages/nax-ai/src/protocols/pi-client.ts",
@@ -305,6 +311,7 @@
         "costUsd": 0.000050022,
         "decidedAt": "2026-12-26T09:10:56.945Z"
       },
+      "storyGitRef": "736d3d839b4753367953cb5806e7c271429f58b9",
       "outOfScope": [
         "A gateway response body that echoes the key is not redacted; error text is handled as provider error text is today."
       ]
