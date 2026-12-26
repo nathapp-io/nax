@@ -226,6 +226,30 @@ describe("the tag header", () => {
     for (const summary of summaries) expect(summary.headers.get(TAG_HEADER)).toBe("demo/US-001");
   });
 
+  test("manual compactHistory forwards the session tag to its summary request", async () => {
+    const root = await newRoot();
+    const adapter = new NativeSessionAdapter([], { gateway: tagged });
+    const handle = await adapter.openSession("gw-manual", {
+      ...sessionOpts(root),
+      requestTag: "demo/manual",
+    });
+    await nativeSessionStateOf(adapter)
+      .transcripts.get(handle.id)
+      ?.store.save(handle.id, {
+        savedAt: "now",
+        messages: [
+          { role: "user", content: "first exploration" },
+          { role: "assistant", content: "a".repeat(20000) },
+          { role: "user", content: "last turn" },
+          { role: "assistant", content: "kept" },
+        ],
+      });
+    await adapter.compactHistory(handle, { signal: new AbortController().signal }).catch(() => undefined);
+    const summaries = seen.filter((s) => s.body.includes("Summarize the conversation above"));
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]?.headers.get(TAG_HEADER)).toBe("demo/manual");
+  });
+
   test("AC-9: nativeComplete with requestTag sends the header on a routed request", async () => {
     await complete(tagged, "demo/US-001");
     expect(tagOf()).toBe("demo/US-001");
