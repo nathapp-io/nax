@@ -75,7 +75,10 @@ export class CooldownStore {
     // slot always describes the newest fault.
     // A failed-read stamp is the exception: any later read releases it, so it
     // neither replaces a rejected key's stamp nor carries onto another fault.
-    const held = this._at(key)?.auth;
+    const existing = this._at(key);
+    // A failed read says nothing about an unstamped park (a spent quota): leave that park in place.
+    if (auth?.readFailed && existing && !existing.auth) return;
+    const held = existing?.auth;
     const rejected = held?.readFailed ? undefined : held;
     const stamped = auth?.readFailed ? (rejected ?? auth) : (auth ?? rejected);
     this._entries.set(key, { failure, expiresAt, ...(stamped ? { auth: stamped } : {}) });

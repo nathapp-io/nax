@@ -132,7 +132,11 @@ function baseAdapterFailure(protocolError: NativeProtocolError): AdapterFailure 
   const base =
     credentialCode === undefined
       ? (FAILURES[protocolError.kind] ?? UNKNOWN)
-      : { ...FAILURES.auth, message: `Credential authentication failed: ${credentialCode}` };
+      : {
+          ...FAILURES.auth,
+          message: `Credential authentication failed: ${credentialCode}`,
+          authReadFailed: true as const,
+        };
   return protocolError.retryAfter === undefined ? base : { ...base, retryAfterSeconds: protocolError.retryAfter };
 }
 

@@ -6,6 +6,11 @@ export interface AuthReloginNotice {
   readonly message: string;
 }
 
+/** The credential was never sent to the provider: its read failed, or a changed credential was refused. */
+export function authUnreadableHint(providerId: string): string {
+  return `Credentials for ${providerId} could not be read, or a changed credential was refused. Check where they come from with: nax auth list`;
+}
+
 /** Stored entry is absent for credentials supplied by the environment or a helper. */
 export function authReloginHint(providerId: string, credential: StoredEntry | undefined, now: number): string {
   if (credential?.kind === "oauth" && credential.expires !== undefined && credential.expires > now)

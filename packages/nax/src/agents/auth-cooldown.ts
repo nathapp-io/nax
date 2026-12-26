@@ -10,7 +10,7 @@ import {
 import { DEFAULT_AGENT_NAME } from "@/config";
 import type { ModelDef } from "@/config/schema-types";
 import type { AdapterFailure } from "@/context/engine";
-import { type AuthReloginNotice, authReloginHint } from "./auth-relogin";
+import { type AuthReloginNotice, authReloginHint, authUnreadableHint } from "./auth-relogin";
 import { providerOf } from "./cooldown-provider";
 import type { CooldownStore } from "./cooldown-store";
 import type { LoggerLike } from "./manager-types";
@@ -86,7 +86,9 @@ export class AuthReloginTracker {
     const { providerId, fingerprint } = stamp;
     const key = JSON.stringify([providerId, fingerprint]);
     // A failed read recovers on its own, so it claims nothing for the run and never displaces a live notice.
-    if (stamp.readFailed ? this._order.has(providerId) : this._claimed.has(key)) return;
+    // A key rejected again does replace a failed-read notice, or that notice would hide the rejection.
+    const claimed = this._claimed.has(key) && !this._notices.get(providerId)?.stamp.readFailed;
+    if (stamp.readFailed ? this._order.has(providerId) : claimed) return;
     if (!stamp.readFailed) this._claimed.add(key);
     this._order.add(providerId);
     const report = Symbol();
@@ -106,7 +108,9 @@ export class AuthReloginTracker {
     const message =
       gateway !== undefined && credentialId !== providerId
         ? gatewayReloginHint(stamp, gateway)
-        : authReloginHint(providerId, credential, deps.now());
+        : stamp.readFailed
+          ? authUnreadableHint(providerId)
+          : authReloginHint(providerId, credential, deps.now());
     logger.warn("agent-manager", message, {
       storyId: "_agent",
       agent,

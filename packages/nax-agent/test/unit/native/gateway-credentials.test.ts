@@ -230,9 +230,10 @@ function failingHelper(): void {
   _resetCredentialStore();
 }
 
-async function routedFailure(session: boolean) {
-  if (!session) return (await nativeComplete("first", routedOpts, routedCtx)).adapterFailure;
-  const adapter = new NativeSessionAdapter([override], { gateway });
+async function requestFailure(session: boolean, routed: boolean) {
+  const { gateway: _gateway, ...directCtx } = routedCtx;
+  if (!session) return (await nativeComplete("first", routedOpts, routed ? routedCtx : directCtx)).adapterFailure;
+  const adapter = new NativeSessionAdapter([override], routed ? { gateway } : undefined);
   const handle = await adapter.openSession("failing", { ...sessionOpts(), modelDef: routedOpts.model });
   try {
     return await adapter.sendTurn(handle, "first", turnOpts).then(
@@ -354,18 +355,39 @@ describe("auth failures and the auth stamp", () => {
     }
   }
 
+  test.each([false, true])(
+    "a direct provider's failed credential read is reported as one (session: %s)",
+    async (session) => {
+      failingHelper();
+      const failure = await requestFailure(session, false);
+      expect(failure).toMatchObject({ outcome: "fail-auth", authReadFailed: true });
+      expect(urls).toEqual([]);
+    },
+  );
+
+  test.each([false, true])(
+    "a direct provider's rejected key is not reported as a failed read (session: %s)",
+    async (session) => {
+      await storeKey("gw-prov", "rejected");
+      const failure = await requestFailure(session, false);
+      expect(failure).toMatchObject({ outcome: "fail-auth" });
+      expect(failure?.authReadFailed).toBeUndefined();
+      expect(urls).toHaveLength(1);
+    },
+  );
+
   for (const session of [false, true]) {
     test(`a gateway key read that fails is reported as a failed read, not an environment key (${session ? "session" : "completion"})`, async () => {
       failingHelper();
       process.env.NAX_GATEWAY_KEY = "gw-env";
-      const failure = await routedFailure(session);
+      const failure = await requestFailure(session, true);
       expect(failure).toMatchObject({ outcome: "fail-auth", auth: null, authReadFailed: true });
       expect(urls).toEqual([]);
     });
 
     test(`a rejected environment key is not reported as a failed read (${session ? "session" : "completion"})`, async () => {
       process.env.NAX_GATEWAY_KEY = "gw-env";
-      const failure = await routedFailure(session);
+      const failure = await requestFailure(session, true);
       expect(failure).toMatchObject({ outcome: "fail-auth", auth: null });
       expect(failure?.authReadFailed).toBeUndefined();
     });

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { createChangeGuard, toAdapterFailure } from "@nathapp/nax-agent/internal";
 import { makeAgentAdapter, makeAgentRegistry } from "@test/helpers";
 import { AuthCoordinator } from "@/agents/auth-cooldown";
 import { CooldownStore } from "@/agents/cooldown-store";
@@ -248,6 +249,103 @@ describe("a gateway key read that failed", () => {
     });
     expect(cooling).toBe(parked);
     expect(notices).toHaveLength(1);
+  });
+});
+
+describe("a direct provider whose credential read failed", () => {
+  const READ_FAILED: AdapterFailure = { ...AUTH, authReadFailed: true };
+
+  test("recovers once the same key reads again", async () => {
+    const { manager: m } = setup();
+    m.markUnavailable("native", READ_FAILED, "balanced");
+    await m.refreshAuthCooldowns();
+    expect(readCredential).toHaveBeenCalledWith("openai-codex");
+    expect(m.isUnavailable("native", "balanced")).toBe(false);
+  });
+
+  test("stays parked while the read still fails or the changed key is still refused", async () => {
+    const { manager: m } = setup();
+    m.markUnavailable("native", READ_FAILED, "balanced");
+    readCredential.mockRejectedValue(new Error("CREDENTIAL_CHANGED"));
+    await m.refreshAuthCooldowns();
+    expect(m.isUnavailable("native", "balanced")).toBe(true);
+  });
+
+  test("under onChange refuse, a changed key stays parked until the original is restored", async () => {
+    let key = "original";
+    const guard = createChangeGuard(
+      {
+        read: async () => ({ kind: "api-key", key }),
+        modify: async () => undefined,
+        delete: async () => {},
+      },
+      { onChange: "refuse", salt: Buffer.from("s"), describe: () => undefined },
+    );
+    await guard.read("openai-codex");
+    _agentManagerDeps.servedAuth = (id) => guard.servedAuth(id);
+    _agentManagerDeps.readCredential = async (id) => {
+      await guard.read(id);
+    };
+    const { manager: m } = setup();
+    key = "changed";
+    const refused = await guard.read("openai-codex").then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    m.markUnavailable("native", toAdapterFailure({ kind: "auth", cause: refused }), "balanced");
+    await m.refreshAuthCooldowns();
+    expect(m.isUnavailable("native", "balanced")).toBe(true);
+    key = "original";
+    await m.refreshAuthCooldowns();
+    expect(m.isUnavailable("native", "balanced")).toBe(false);
+  });
+
+  test("a failed read does not replace a quota park", async () => {
+    const { manager: m } = setup();
+    m.markUnavailable("native", QUOTA, "balanced");
+    m.markUnavailable("native", READ_FAILED, "balanced");
+    await m.refreshAuthCooldowns();
+    expect(m.isUnavailable("native", "balanced")).toBe(true);
+  });
+
+  test("a key rejected again replaces a failed-read notice", async () => {
+    let current = "K";
+    const coordinator = new AuthCoordinator(
+      new CooldownStore(() => 0),
+      {
+        now: () => 0,
+        listStoredProviders: async () => [],
+        readCredential: async () => {},
+        servedAuth: () => ({ fingerprint: current, source: "exec" }),
+      },
+      logger,
+    );
+    const rejected: AdapterFailure = { ...AUTH, auth: { fingerprint: "K", source: "exec" } };
+    await coordinator.reportAuthFailure("native", rejected, "openai-codex/gpt-6.1-sol");
+    current = "replaced";
+    await coordinator.refreshAuthCooldowns();
+    expect(coordinator.authRelogins()).toEqual([]);
+    await coordinator.reportAuthFailure("native", READ_FAILED, "openai-codex/gpt-6.1-sol");
+    current = "K";
+    await coordinator.reportAuthFailure("native", rejected, "openai-codex/gpt-6.1-sol");
+    expect(coordinator.authRelogins()[0]?.message).toContain("rejected");
+  });
+
+  test("the notice does not claim the credential was rejected", async () => {
+    const coordinator = new AuthCoordinator(
+      new CooldownStore(() => 0),
+      {
+        now: () => 0,
+        listStoredProviders: async () => [{ providerId: "openai-codex", kind: "api-key" }],
+        readCredential: async () => {},
+        servedAuth: () => ({ fingerprint: "aaa", source: "exec" }),
+      },
+      logger,
+    );
+    await coordinator.reportAuthFailure("native", READ_FAILED, "openai-codex/gpt-6.1-sol");
+    const message = coordinator.authRelogins()[0]?.message;
+    expect(message).toContain("could not be read");
+    expect(message).not.toContain("rejected");
   });
 });
 
