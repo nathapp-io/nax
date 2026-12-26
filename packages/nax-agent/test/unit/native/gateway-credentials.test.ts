@@ -17,6 +17,13 @@ import {
 } from "@nathapp/nax-agent/internal";
 import { defaultProviders } from "@nathapp/nax-ai";
 import { hasGatewayKey } from "#src/index";
+import {
+  _resetCredentialsConfig,
+  type CredentialAuthConfig,
+  type CredentialsConfig,
+  configureCredentials,
+  credentialsConfig,
+} from "#src/infra/credentials-config";
 import { providersWithoutCredentials } from "#src/native/auth";
 import { nativeComplete } from "#src/native/complete";
 import { NativeSessionAdapter } from "#src/native/session-adapter";
@@ -34,11 +41,29 @@ const realFetch = globalThis.fetch;
 const envBackup = { ...process.env };
 let dir: string;
 let status: number;
+let savedCredentials: CredentialsConfig | undefined;
 let urls: string[];
 
+async function readAuthConfigFromDir(): Promise<CredentialAuthConfig> {
+  const file = Bun.file(join(process.env.NAX_GLOBAL_CONFIG_DIR ?? dir, "config.json"));
+  const config: { auth?: Partial<CredentialAuthConfig> } = (await file.exists()) ? await file.json() : {};
+  const auth = config.auth ?? {};
+  const exec = auth.exec === undefined ? undefined : { ...auth.exec, timeoutMs: auth.exec.timeoutMs ?? 10_000 };
+  return { source: auth.source ?? "file", onChange: auth.onChange ?? "warn", ...(exec === undefined ? {} : { exec }) };
+}
+
 beforeEach(() => {
+  try {
+    savedCredentials = credentialsConfig();
+  } catch {
+    savedCredentials = undefined;
+  }
   dir = makeTempDir("nax-gw-cred-");
   process.env.NAX_GLOBAL_CONFIG_DIR = dir;
+  configureCredentials({
+    configDir: () => process.env.NAX_GLOBAL_CONFIG_DIR ?? dir,
+    readAuthConfig: readAuthConfigFromDir,
+  });
   delete process.env.NAX_GATEWAY_KEY;
   delete process.env.OTHER_GW_KEY;
   _resetCredentialStore();
@@ -73,6 +98,8 @@ afterEach(() => {
   _clientDeps.build = REAL_BUILD;
   _resetNativeClient();
   _resetCredentialStore();
+  if (savedCredentials !== undefined) configureCredentials(savedCredentials);
+  else _resetCredentialsConfig();
   cleanupTempDir(dir);
 });
 
