@@ -3,7 +3,7 @@
   "feature": "native-gateway-mode",
   "branchName": "feat/native-gateway-mode",
   "createdAt": "2026-12-26T08:59:12.709Z",
-  "updatedAt": "2026-12-26T10:41:47.688Z",
+  "updatedAt": "2026-12-26T10:52:29.592Z",
   "userStories": [
     {
       "id": "US-001",
@@ -850,14 +850,20 @@
         "US-006",
         "US-008"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 7 criteria -> medium (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 7 criteria -> medium (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "balanced",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "packages/nax/src/agents/registry.ts",
@@ -915,6 +921,7 @@
         "costUsd": 0.000029694,
         "decidedAt": "2026-12-26T09:10:56.945Z"
       },
+      "storyGitRef": "29f8cee394cfdee22480ed901a5e29f04773b34f",
       "outOfScope": [
         "Chat and classifier call sites are US-010."
       ]
