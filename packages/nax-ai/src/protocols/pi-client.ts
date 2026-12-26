@@ -1376,7 +1376,7 @@ export function createPiDeps(
     stream: async function* (model, context, options_, onResponse) {
       const gateway = options.gateway;
       if (gateway !== undefined && model.provider === GATEWAY_PROVIDER_ID) {
-        throw classifyThrown(new AuthResolutionError(model.provider, new Error(reservedGatewayProviderMessage())));
+        throw new AuthResolutionError(model.provider, new Error(reservedGatewayProviderMessage()));
       }
       const routed = gateway !== undefined && isGatewayRouted(gateway, model.provider);
       let gatewayKey: string | undefined;
@@ -1384,14 +1384,12 @@ export function createPiDeps(
         try {
           gatewayKey = await gateway.key();
         } catch (err) {
-          throw classifyThrown(new AuthResolutionError(model.provider, err));
+          throw new AuthResolutionError(model.provider, err);
         }
         if (gatewayKey === undefined || gatewayKey === "") {
-          throw classifyThrown(
-            new AuthResolutionError(
-              model.provider,
-              new Error("No gateway key is available for the gateway-routed provider."),
-            ),
+          throw new AuthResolutionError(
+            model.provider,
+            new Error("No gateway key is available for the gateway-routed provider."),
           );
         }
       }
