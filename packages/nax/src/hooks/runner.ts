@@ -31,14 +31,16 @@ const HOOK_LIFECYCLE_DEPS: CommandLifecycleDeps = {
 
 /**
  * Injectable seams for tests: how long output may keep draining after the hook
- * process exits or is killed, and the process-group reap run when it exits on
- * its own.
+ * process exits or is killed, the kill grace period, and the process-group reap
+ * run once it has exited.
  */
 export const _hookRunnerDeps = {
   streamDrainTimeoutMs: STREAM_DRAIN_TIMEOUT_MS,
-  /** Stop whatever the hook left in its process group after a normal exit (L74). */
+  /** Grace between SIGTERM and SIGKILL, for the hook and for whatever it left behind. */
+  killGraceMs: HOOK_KILL_GRACE_MS,
+  /** Stop whatever the hook left in its process group, however it ended (L74, #3252). */
   reapGroup: (pid: number): Promise<boolean> =>
-    reapSurvivingGroup(HOOK_LIFECYCLE_DEPS, { pid, gracePeriodMs: HOOK_KILL_GRACE_MS }),
+    reapSurvivingGroup(HOOK_LIFECYCLE_DEPS, { pid, gracePeriodMs: _hookRunnerDeps.killGraceMs }),
 };
 
 /** A stream read incrementally, so what arrived before a deadline is kept. */
@@ -322,7 +324,7 @@ export async function executeHook(
   const timeoutId = setTimeout(() => {
     timedOut = true;
     killProcessGroup(proc.pid, "SIGTERM");
-    killTimeoutId = setTimeout(() => killProcessGroup(proc.pid, "SIGKILL"), HOOK_KILL_GRACE_MS);
+    killTimeoutId = setTimeout(() => killProcessGroup(proc.pid, "SIGKILL"), _hookRunnerDeps.killGraceMs);
   }, timeout);
 
   const stdoutCapture = captureStream(proc.stdout);
@@ -331,10 +333,12 @@ export async function executeHook(
   clearTimeout(timeoutId);
   clearTimeout(killTimeoutId);
 
-  // A hook that exits on its own leaves its process group behind: it is spawned
-  // `detached`, so a background child it started keeps running (re-parented to
-  // pid 1) and still holds the pipes the drain below reads. Reap before draining.
-  await reapHookGroup(proc.pid, timedOut);
+  // The hook's exit does not end its process group: it is spawned `detached`, so
+  // a background child it started keeps running (re-parented to pid 1) and still
+  // holds the pipes the drain below reads. That includes a timed-out hook whose
+  // child ignored the SIGTERM, since the hook's exit just cancelled the pending
+  // SIGKILL. Reap before draining.
+  await reapHookGroup(proc.pid);
 
   // Bounded on BOTH paths: a hook that exits 0 but left a background child (`notify &`, a daemon)
   // leaves that child holding the pipes, and the kill timer is already cleared, so an unbounded
@@ -366,14 +370,12 @@ export async function executeHook(
 }
 
 /**
- * Stop whatever a normally exited hook left in its process group (L74).
+ * Stop whatever an exited or timed-out hook left in its process group (L74, #3252).
  *
  * Best effort by design: reaping a failed or already-empty group must not throw
- * and must not change the hook's own result. A timed-out hook already had its
- * group signalled on the deadline, so it returns before reaping.
+ * and must not change the hook's own result.
  */
-async function reapHookGroup(pid: number, timedOut: boolean): Promise<void> {
-  if (timedOut) return;
+async function reapHookGroup(pid: number): Promise<void> {
   try {
     await _hookRunnerDeps.reapGroup(pid);
   } catch (err) {

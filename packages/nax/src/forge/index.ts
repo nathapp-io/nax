@@ -71,6 +71,7 @@ export type {
   PrThread,
   PrTrust,
 } from "./pr-types";
+export { runCapped } from "./run-capped";
 export { _templateDeps, findPrTemplate } from "./template";
 export type { BodySection, MergeOptions, TemplateMode } from "./template-merge";
 export { DEFAULT_SECTION_ALIASES, mergeTemplate } from "./template-merge";

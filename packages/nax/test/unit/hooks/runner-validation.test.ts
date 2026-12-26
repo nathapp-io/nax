@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanupTempDir, makeTempDir, useUntrustedRegistry } from "@test/helpers";
+import { cleanupTempDir, makeTempDir, useUntrustedRegistry, waitForCondition } from "@test/helpers";
 import type { LoadedHooksConfig } from "@/hooks/runner";
 import { _hookRunnerDeps, executeHook, fireHook, validateHookCommand } from "@/hooks/runner";
 import type { HookContext, HooksConfig } from "@/hooks/types";
@@ -134,7 +134,16 @@ describe("fireHook — a global config with no hooks map (US-002)", () => {
   });
 });
 
-describe("executeHook — the group a normally exited hook leaves behind (US-002)", () => {
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+describe("executeHook — the group an exited or timed-out hook leaves behind (US-002, #3252)", () => {
   let project = "";
   const originalReapGroup = _hookRunnerDeps.reapGroup;
   afterEach(() => {
@@ -171,6 +180,29 @@ describe("executeHook — the group a normally exited hook leaves behind (US-002
     expect(result.success).toBe(true);
     expect(reaped).toEqual([hookPid]);
   });
+
+  test("#3252: a timed-out hook's child that ignores SIGTERM is killed", async () => {
+    project = makeTempDir();
+    const originalGrace = _hookRunnerDeps.killGraceMs;
+    _hookRunnerDeps.killGraceMs = 200;
+    const pidFile = join(project, "child.pid");
+    const loop = "i=0; while [ $i -lt 60 ]; do sleep 0.1; i=$((i+1)); done";
+    const script = writeScript(
+      "stubborn-child.sh",
+      `#!/bin/sh\nsh -c 'trap "" TERM; echo $$ > "${pidFile}"; ${loop}' &\nwait\n`,
+    );
+    let child = 0;
+    try {
+      const result = await executeHook({ command: `'${script}'`, timeout: 500 }, ctx, project);
+      expect(result).toEqual({ success: false, output: "Hook timed out after 500ms" });
+      child = Number((await Bun.file(pidFile).text()).trim());
+      expect(child).toBeGreaterThan(1);
+      await waitForCondition(() => !isAlive(child), 1_000, 25);
+    } finally {
+      _hookRunnerDeps.killGraceMs = originalGrace;
+      if (child > 1 && isAlive(child)) process.kill(child, "SIGKILL");
+    }
+  }, 15_000);
 
   test("US-002 AC-9: returns the hook's normal result when reapGroup rejects", async () => {
     project = makeTempDir();
