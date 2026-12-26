@@ -3,7 +3,7 @@
   "feature": "native-gateway-mode",
   "branchName": "feat/native-gateway-mode",
   "createdAt": "2026-12-26T08:59:12.709Z",
-  "updatedAt": "2026-12-26T09:57:42.750Z",
+  "updatedAt": "2026-12-26T10:22:39.001Z",
   "userStories": [
     {
       "id": "US-001",
@@ -648,14 +648,20 @@
       "dependencies": [
         "US-006"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 19 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 19 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "balanced",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "packages/nax-agent/src/native/auth.ts",
@@ -720,6 +726,7 @@
         "costUsd": 0.000040446,
         "decidedAt": "2026-12-26T09:10:56.945Z"
       },
+      "storyGitRef": "52bdf8e4861815435f1a01279d5879f950aba691",
       "outOfScope": [
         "A session-owned credential store still answers `hasCredentials()` true without a read."
       ]
