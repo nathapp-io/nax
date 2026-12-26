@@ -67,13 +67,14 @@ describe("native closePhysicalSession — run teardown reaches the session maps"
       transcriptOwner: "call-1",
     });
     // keepOpen: session-run-hop skips closeSession, so the descriptor stays
-    // RUNNING and every map keeps its entry. The per-turn entries `open` does
-    // not set are added here so the test covers all twelve, not only the five
+    // RUNNING and every map keeps its entry. The entries `open` does not set
+    // are added here so the test covers every session map, not only the ones
     // the open path happens to populate.
     state.carryHistoryAcrossModels.add(name);
     state.failed.add(name);
     state.lastUsage.set(name, { promptTokens: 10, anchorIndex: 0 });
     state.systemPrompts.set(name, "close-test prompt");
+    state.requestTags.set(name, "US-001");
     expect(collectionsHolding(name)).toEqual(exportedCollections());
     await closeStorySessions(sm, "US-001", () => adapter);
     expect(sm.getForStory("US-001")).toHaveLength(0);
