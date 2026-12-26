@@ -22,6 +22,7 @@ import {
   _forgeKind,
   hasOpenPr as _hasOpenPr,
   openPr as _openDraft,
+  runCapped,
 } from "@/forge";
 import type { IPostRunAction, NaxPlugin, PluginLogger, PostRunActionResult, PostRunContext } from "@/plugins/types";
 import { isPublishableBranch } from "@/utils/git";
@@ -47,11 +48,9 @@ const GIT_DEFAULT_BRANCH_CMD: readonly string[] = [
 export const DEFAULT_SUBPROCESS_TIMEOUT_MS = 30_000;
 
 /**
- * Default subprocess runner — wraps Bun.spawn with concurrent stdout/stderr
- * reads so non-trivial output does not deadlock, under a wall-clock cap so a
- * wedged `git push` / `gh` / `glab` cannot hang the run's completion phase.
- * Mirrors the nax-finish defaultRun pattern (`src/plugins/builtin/nax-finish/index.ts:66-97`).
- * Tests override `_autoPrDeps.run`.
+ * Default subprocess runner: the forge module's `runCapped`, so a wedged
+ * `git push` / `gh` / `glab` cannot hang the run's completion phase. It keeps
+ * the ambient credentials: no injected forge token. Tests override `_autoPrDeps.run`.
  */
 export async function defaultRun(
   cmd: string[],
@@ -59,30 +58,12 @@ export async function defaultRun(
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   // Hardened for every command: `git push` directly, and gh / glab run git
   // underneath; the GIT_CONFIG_* entries are inert to anything else.
-  const argv = cmd[0] === "git" ? hardenedGitArgv(cmd) : cmd; // #2210: status / diff only
-  const proc = Bun.spawn(argv, { cwd: opts.cwd, env: gitSpawnEnv(), stdout: "pipe", stderr: "pipe" });
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_SUBPROCESS_TIMEOUT_MS;
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    proc.kill();
-  }, timeoutMs);
-  try {
-    const [exitCode, stdout, stderr] = await Promise.all([
-      proc.exited,
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-    ]);
-    return timedOut
-      ? {
-          exitCode: exitCode === 0 ? 124 : exitCode,
-          stdout,
-          stderr: `${stderr}\n[auto-pr] command killed after ${timeoutMs}ms timeout`,
-        }
-      : { exitCode, stdout, stderr };
-  } finally {
-    clearTimeout(timer);
-  }
+  return runCapped(cmd[0] === "git" ? hardenedGitArgv(cmd) : cmd, {
+    cwd: opts.cwd,
+    env: gitSpawnEnv(),
+    timeoutMs: opts.timeoutMs ?? DEFAULT_SUBPROCESS_TIMEOUT_MS,
+    label: "auto-pr",
+  });
 }
 
 /**

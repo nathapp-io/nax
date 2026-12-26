@@ -28,7 +28,7 @@ import { OBJECT_ID } from "@/utils/git-object-id";
 
 /**
  * Injectable spawn seam — mirrors `_gitDeps.spawn` (`src/utils/git.ts`) and
- * the `_forgeDeps` (`src/forge/deps.ts`) pattern so a unit test can pin the
+ * the `_runCappedDeps` (`src/forge/run-capped.ts`) pattern so a unit test can pin the
  * `Bun.spawn` calls without `mock.module()`.
  *
  * `mkdtemp` / `rm` are also injectable so the temporary-index cleanup can be
