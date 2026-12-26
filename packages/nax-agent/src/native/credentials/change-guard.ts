@@ -15,6 +15,7 @@ import type { CredentialStore, ProviderId, StoredCredential } from "@nathapp/nax
 import type { CredentialAuthConfig } from "#src/infra/index";
 import { getSafeLogger, NaxError } from "#src/infra/index";
 import type { AuthStamp } from "#src/session/session-types";
+import { GATEWAY_CREDENTIAL_ID } from "#src/config/schemas-gateway";
 import { fingerprintCredential } from "./fingerprint.ts";
 
 /**
@@ -140,8 +141,10 @@ export function createChangeGuard(inner: CredentialStore, options: ChangeGuardOp
   async function read(providerId: ProviderId): Promise<StoredCredential | undefined> {
     const credential = await inner.read(providerId);
     // An absent credential says nothing about identity; leave the stored one be.
+    // Only the gateway credential tracks absence (its key may fall back to an
+    // environment variable); direct providers keep the retained identity.
     if (credential === undefined) {
-      absent.add(providerId);
+      if (providerId === GATEWAY_CREDENTIAL_ID) absent.add(providerId);
       return undefined;
     }
     absent.delete(providerId);

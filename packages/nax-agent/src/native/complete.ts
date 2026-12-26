@@ -95,7 +95,7 @@ export async function nativeComplete(
       messages: [{ role: "user", content: prompt }],
       ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
       sessionId,
-      ...gatewayTagHeaders(context.gateway, provider, options.requestTag),
+      ...gatewayTagHeaders(context.gateway, resolved, options.requestTag),
       signal: cancellation.signal,
       ...(thinking !== undefined ? { thinking } : {}),
     });

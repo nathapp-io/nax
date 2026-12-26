@@ -62,11 +62,11 @@ const PRINTABLE_ASCII = /^[\x20-\x7E]+$/;
  */
 export function gatewayTagHeaders(
   gateway: NativeGatewayOptions | undefined,
-  provider: string,
+  model: { readonly provider: string; readonly protocol?: string },
   tag: string | undefined,
 ): { readonly headers?: Readonly<Record<string, string>> } {
   if (gateway?.tagHeader === undefined || tag === undefined || !PRINTABLE_ASCII.test(tag)) return {};
-  if (!isGatewayRouted(gateway, provider)) return {};
+  if (gatewayRouting(gateway, model) === undefined) return {};
   return { headers: { [gateway.tagHeader]: tag } };
 }
 

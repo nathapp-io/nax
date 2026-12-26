@@ -149,8 +149,11 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
   }
 
   /** The session's gateway tag header for `provider`, or `{}`. */
-  private tagHeaders(sessionName: string, provider: string): { readonly headers?: Readonly<Record<string, string>> } {
-    return gatewayTagHeaders(this.gateway, provider, this.state.requestTags.get(sessionName));
+  private tagHeaders(
+    sessionName: string,
+    model: { readonly provider: string; readonly protocol?: string },
+  ): { readonly headers?: Readonly<Record<string, string>> } {
+    return gatewayTagHeaders(this.gateway, model, this.state.requestTags.get(sessionName));
   }
 
   private get state(): NativeSessionState {
@@ -362,7 +365,7 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
           resolution: sessionModel,
           deadline,
           signal: turnSignal,
-          ...this.tagHeaders(handle.id, provider),
+          ...this.tagHeaders(handle.id, resolved),
         }),
         complete: async (messages, tools, requestOptions, onDelta) => {
           // The controller is armed with what is LEFT of the turn, so N
@@ -401,7 +404,7 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
                   messages,
                   ...(tools.length > 0 ? { tools } : {}),
                   sessionId,
-                  ...this.tagHeaders(handle.id, provider),
+                  ...this.tagHeaders(handle.id, resolved),
                   ...systemFieldFor(this.state, handle.id),
                   signal,
                   ...(requestThinking !== undefined ? { thinking: requestThinking } : {}),
@@ -524,15 +527,18 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
    * opened with `noTurnDeadline` compacts with no deadline, like its turns.
    */
   async compactHistory(handle: SessionHandle, opts: { signal: AbortSignal }): Promise<CompactResult> {
+    const client = await this.client();
+    const compactModel = parseNativeModel(handle.modelDef?.model ?? "");
+    const compactResolved = await client.model(compactModel.provider, compactModel.model).catch(() => compactModel);
     return compactStoredHistory({
       state: this.state,
       handle,
-      client: await this.client(),
+      client,
       deadline: createTurnDeadline(recordedTurnBudgetSeconds(this.state.timeouts.get(handle.id)), () =>
         _adapterDeps.now(),
       ),
       signal: opts.signal,
-      ...this.tagHeaders(handle.id, parseNativeModel(handle.modelDef?.model ?? "").provider),
+      ...this.tagHeaders(handle.id, compactResolved),
     });
   }
 
