@@ -3,7 +3,7 @@
   "feature": "native-gateway-mode",
   "branchName": "feat/native-gateway-mode",
   "createdAt": "2026-12-26T08:59:12.709Z",
-  "updatedAt": "2026-12-26T09:29:52.984Z",
+  "updatedAt": "2026-12-26T09:42:44.795Z",
   "userStories": [
     {
       "id": "US-001",
@@ -441,14 +441,20 @@
         "US-003",
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 11 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 11 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "balanced",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "packages/nax-agent/src/native/client.ts",
@@ -508,6 +514,7 @@
         "costUsd": 0.000046809000000000005,
         "decidedAt": "2026-12-26T09:10:56.945Z"
       },
+      "storyGitRef": "6505b95b933ab41fee0a46e6f66b45bb71240da6",
       "outOfScope": [
         "The `onChange` guard applies to the `gateway` entry as to any entry; no new rule is added."
       ]
