@@ -3,7 +3,7 @@
   "feature": "native-gateway-mode",
   "branchName": "feat/native-gateway-mode",
   "createdAt": "2026-12-26T08:59:12.709Z",
-  "updatedAt": "2026-12-26T09:42:44.795Z",
+  "updatedAt": "2026-12-26T09:57:42.750Z",
   "userStories": [
     {
       "id": "US-001",
@@ -542,14 +542,20 @@
       "dependencies": [
         "US-005"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 13 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 13 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "balanced",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "packages/nax-agent/src/native/session-adapter.ts",
@@ -608,6 +614,7 @@
         "costUsd": 0.000034923000000000004,
         "decidedAt": "2026-12-26T09:10:56.945Z"
       },
+      "storyGitRef": "e034d20ce09430a95d45287c2436252ab76569c4",
       "outOfScope": [
         "Credential-presence checks and failure text are US-007."
       ]
