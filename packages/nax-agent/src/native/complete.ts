@@ -4,6 +4,7 @@
  * standard vocabulary, and the per-adapter one-shot session key.
  */
 
+import type { NativeGatewayOptions } from "#src/config/schemas-gateway";
 import { priceCall } from "#src/cost/core/index";
 import type { AdapterFailure } from "#src/session/adapter-failure";
 import type { AuthStamp, SessionModel } from "#src/session/session-types";
@@ -11,6 +12,7 @@ import type { PricingRates, TokenUsage } from "../cost/standard-types.ts";
 import { _adapterDeps, authFields, isProtocolStreamError } from "./adapter-deps.ts";
 import { getNativeClient, type NativeCatalogOverrides } from "./client.ts";
 import { toAdapterFailure } from "./errors.ts";
+import { gatewayTagHeaders } from "./gateway.ts";
 import { buildRateCard, parseNativeModel, toThinkingLevel } from "./models.ts";
 import { nativeSessionId } from "./session-affinity.ts";
 
@@ -25,6 +27,8 @@ export interface NativeCompleteOptions {
    * cancels the request signal handed to `client.complete`.
    */
   readonly signal?: AbortSignal;
+  /** Attribution tag sent in the gateway's `tagHeader` on a routed request. */
+  readonly requestTag?: string;
 }
 
 export interface NativeCompleteContext {
@@ -34,6 +38,8 @@ export interface NativeCompleteContext {
    * instance so a run's one-shots share a backend and keep a cache warm.
    */
   readonly sessionKey: string;
+  /** Routes the requests of routed providers through a gateway. */
+  readonly gateway?: NativeGatewayOptions;
 }
 
 export interface NativeCompleteResult {
@@ -78,7 +84,7 @@ export async function nativeComplete(
   const cancellation = callCancellation(callerSignal);
 
   try {
-    const client = await getNativeClient(context.catalogOverrides);
+    const client = await getNativeClient(context.catalogOverrides, context.gateway);
     const resolved = await client.model(provider, model);
     cancellation.armTimeout(options.timeoutMs);
 
@@ -87,6 +93,7 @@ export async function nativeComplete(
       messages: [{ role: "user", content: prompt }],
       ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
       sessionId,
+      ...gatewayTagHeaders(context.gateway, provider, options.requestTag),
       signal: cancellation.signal,
       ...(thinking !== undefined ? { thinking } : {}),
     });

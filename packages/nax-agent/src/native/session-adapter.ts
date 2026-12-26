@@ -9,6 +9,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { Client, ResolvedModel } from "@nathapp/nax-ai";
+import type { NativeGatewayOptions } from "#src/config/schemas-gateway";
 import { priceCall } from "#src/cost/core/index";
 import { getSafeLogger, NaxError } from "#src/infra/index";
 import type { CompactResult } from "#src/session/agent-session-types";
@@ -28,6 +29,7 @@ import type { GuardedCredentialStore } from "./credentials/index.ts";
 import { type CredentialSource, createSessionCredentialStore } from "./credentials/session-source.ts";
 import { toAdapterFailure } from "./errors.ts";
 import { billedOnFailure } from "./failed-round-trip-spend.ts";
+import { gatewayTagHeaders } from "./gateway.ts";
 import { NATIVE_AGENT, parseNativeModel } from "./models.ts";
 import { createInstructionInteraction } from "./session/instruction-interaction.ts";
 import { compactHistory as compactStoredHistory } from "./session/manual-compaction.ts";
@@ -111,12 +113,15 @@ export interface NativeSessionAdapterOptions {
   readonly credentials?: CredentialSource;
   /** Build and own a client even without `credentials` (for per-session catalog overrides). */
   readonly ownClient?: boolean;
+  /** Routes the requests of routed providers through a gateway (`agent.native.gateway`). */
+  readonly gateway?: NativeGatewayOptions;
 }
 
 export class NativeSessionAdapter implements AgentSessionAdapter {
   private readonly ownStore: GuardedCredentialStore | undefined;
   private ownClient: Promise<Client> | undefined;
   private readonly owns: boolean;
+  private readonly gateway: NativeGatewayOptions | undefined;
 
   constructor(
     private readonly catalogOverrides: NativeCatalogOverrides = [],
@@ -124,19 +129,28 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
   ) {
     adapterStates.set(this, createNativeSessionState());
     this.ownStore = options.credentials !== undefined ? createSessionCredentialStore(options.credentials) : undefined;
+    this.gateway = options.gateway;
     this.owns = this.ownStore !== undefined || options.ownClient === true;
   }
 
   /** The module memo for nax (one client per process, as before); an owned client for an embedder session. */
   private client(): Promise<Client> {
-    if (!this.owns) return getNativeClient(this.catalogOverrides);
+    if (!this.owns) return getNativeClient(this.catalogOverrides, this.gateway);
     this.ownClient ??= _clientDeps
-      .build(this.catalogOverrides, this.ownStore !== undefined ? { credentials: this.ownStore } : {})
+      .build(this.catalogOverrides, {
+        ...(this.ownStore !== undefined ? { credentials: this.ownStore } : {}),
+        ...(this.gateway !== undefined ? { gateway: this.gateway } : {}),
+      })
       .catch((err: unknown) => {
         this.ownClient = undefined;
         throw err;
       });
     return this.ownClient;
+  }
+
+  /** The session's gateway tag header for `provider`, or `{}`. */
+  private tagHeaders(sessionName: string, provider: string): { readonly headers?: Readonly<Record<string, string>> } {
+    return gatewayTagHeaders(this.gateway, provider, this.state.requestTags.get(sessionName));
   }
 
   private get state(): NativeSessionState {
@@ -336,7 +350,12 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
         onActivity: (activity) => {
           hooks?.onStreamActivity?.(buildNativeStreamEvent(eventBase, activity, Date.now()));
         },
-        summarize: createSessionSummarizer({ resolution: sessionModel, deadline, signal: turnSignal }),
+        summarize: createSessionSummarizer({
+          resolution: sessionModel,
+          deadline,
+          signal: turnSignal,
+          ...this.tagHeaders(handle.id, provider),
+        }),
         complete: async (messages, tools, requestOptions, onDelta) => {
           // The controller is armed with what is LEFT of the turn, so N
           // round-trips can no longer add up to N x timeoutSeconds. Still
@@ -374,6 +393,7 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
                   messages,
                   ...(tools.length > 0 ? { tools } : {}),
                   sessionId,
+                  ...this.tagHeaders(handle.id, provider),
                   ...systemFieldFor(this.state, handle.id),
                   signal,
                   ...(requestThinking !== undefined ? { thinking: requestThinking } : {}),
@@ -504,6 +524,7 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
         _adapterDeps.now(),
       ),
       signal: opts.signal,
+      ...this.tagHeaders(handle.id, parseNativeModel(handle.modelDef?.model ?? "").provider),
     });
   }
 

@@ -165,6 +165,8 @@ export interface NativeSessionState {
    */
   readonly systemPrompts: Map<string, string>;
   readonly repositoryInstructions: Map<string, RepositoryInstructions>;
+  /** Session name -> the gateway request tag, set at open, cleared on close. */
+  readonly requestTags: Map<string, string>;
 }
 
 export function createNativeSessionState(): NativeSessionState {
@@ -183,6 +185,7 @@ export function createNativeSessionState(): NativeSessionState {
     lastUsage: new Map(),
     systemPrompts: new Map(),
     repositoryInstructions: new Map(),
+    requestTags: new Map(),
   };
 }
 
@@ -300,6 +303,8 @@ export async function openNativeSession(
   else state.transcriptOwners.delete(name);
   if (opts.carryHistoryAcrossModels === true) state.carryHistoryAcrossModels.add(name);
   else state.carryHistoryAcrossModels.delete(name);
+  if (opts.requestTag !== undefined) state.requestTags.set(name, opts.requestTag);
+  else state.requestTags.delete(name);
   recordSystemPrompt(state, name, opts);
   const instructions = await openRepositoryInstructions(name, opts, store);
   state.repositoryInstructions.set(name, instructions);
@@ -364,6 +369,7 @@ export function clearNativeSessionState(state: NativeSessionState, sessionName: 
   state.lastUsage.delete(sessionName);
   state.systemPrompts.delete(sessionName);
   state.repositoryInstructions.delete(sessionName);
+  state.requestTags.delete(sessionName);
 }
 
 /**
