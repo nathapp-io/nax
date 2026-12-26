@@ -36,6 +36,7 @@ const CONTEXT = { catalogOverrides: [], sessionKey: "k1" };
 interface Seen {
   url: string;
   headers: Headers;
+  body: string;
 }
 const realFetch = globalThis.fetch;
 const envBackup = { ...process.env };
@@ -57,6 +58,7 @@ beforeEach(() => {
     seen.push({
       url: req !== undefined ? req.url : String(input instanceof URL ? input.href : input),
       headers: new Headers(init?.headers ?? req?.headers),
+      body: typeof init?.body === "string" ? init.body : "",
     });
     return new Response("{}", { status: 401, headers: { "content-type": "application/json" } });
   });
@@ -204,6 +206,7 @@ describe("the tag header", () => {
     const handle = await adapter.openSession("gw-a8", {
       ...sessionOpts(root),
       requestTag: "demo/US-001",
+      modelDef: { provider: "anthropic", model: MODEL, contextWindow: 8000 },
       compaction: { enabled: true, compactAtPercent: 90, keepRecentPercent: 30 },
     });
     await nativeSessionStateOf(adapter)
@@ -218,9 +221,9 @@ describe("the tag header", () => {
         ],
       });
     await adapter.sendTurn(handle, "continue", turnOpts).catch(() => undefined);
-    expect(seen.length).toBeGreaterThan(0);
-    // The first request of the turn is the compaction summary (the history is over the threshold).
-    expect(tagOf(0)).toBe("demo/US-001");
+    const summaries = seen.filter((s) => s.body.includes("Summarize the conversation above"));
+    expect(summaries.length).toBeGreaterThan(0);
+    for (const summary of summaries) expect(summary.headers.get(TAG_HEADER)).toBe("demo/US-001");
   });
 
   test("AC-9: nativeComplete with requestTag sends the header on a routed request", async () => {
