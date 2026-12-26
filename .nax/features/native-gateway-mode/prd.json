@@ -3,7 +3,7 @@
   "feature": "native-gateway-mode",
   "branchName": "feat/native-gateway-mode",
   "createdAt": "2026-12-26T08:59:12.709Z",
-  "updatedAt": "2026-12-26T11:15:47.340Z",
+  "updatedAt": "2026-12-26T11:21:59.243Z",
   "userStories": [
     {
       "id": "US-001",
@@ -1157,14 +1157,20 @@
         "US-007",
         "US-008"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 24 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 24 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "balanced",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "packages/nax/src/cli/auth-list.ts",
@@ -1223,6 +1229,7 @@
         "costUsd": 0.000042714,
         "decidedAt": "2026-12-26T09:10:56.945Z"
       },
+      "storyGitRef": "05c9e8f909759f23dd596f2bf2fe723452fbd131",
       "outOfScope": [
         "A gateway key taken from the environment has no fingerprint, so its cooldown is not released during a run."
       ]
