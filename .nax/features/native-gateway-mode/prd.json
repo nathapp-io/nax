@@ -3,7 +3,7 @@
   "feature": "native-gateway-mode",
   "branchName": "feat/native-gateway-mode",
   "createdAt": "2026-12-26T08:59:12.709Z",
-  "updatedAt": "2026-12-26T08:59:12.709Z",
+  "updatedAt": "2026-12-26T09:14:04.171Z",
   "userStories": [
     {
       "id": "US-001",
@@ -36,14 +36,20 @@
       ],
       "tags": [],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 23 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 23 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "balanced",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "packages/nax-ai/src/classify/pi-classifier.ts",
@@ -56,11 +62,57 @@
         "packages/nax-ai/src/protocols/gateway.ts",
         "packages/nax-ai/test/protocols/gateway.test.ts"
       ],
+      "workdir": "packages/nax-ai",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "apply",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.79,
+        "answers": {
+          "difficulty": 2.79,
+          "config_or_rename": 0,
+          "new_subsystem": 1,
+          "security_critical": 1,
+          "novel_algorithm": 0.22,
+          "convention_heavy": 0.03
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 2309,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000048489,
+        "decidedAt": "2026-12-26T09:10:56.945Z"
+      },
+      "storyGitRef": "1bff6104ee24049a77b6e5498a4a28bfd7194c3c",
       "outOfScope": [
         "Chat requests are routed by US-002 and US-003."
-      ],
-      "workdir": "packages/nax-ai",
-      "workdirSource": "stated"
+      ]
     },
     {
       "id": "US-002",
@@ -106,11 +158,56 @@
       "expectedFiles": [
         "packages/nax-ai/test/protocols/pi-client-gateway.test.ts"
       ],
+      "workdir": "packages/nax-ai",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "apply",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.81,
+        "answers": {
+          "difficulty": 2.8,
+          "config_or_rename": 0,
+          "new_subsystem": 0.99,
+          "security_critical": 1,
+          "novel_algorithm": 0.32,
+          "convention_heavy": 0.03
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 2364,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.00004964400000000001,
+        "decidedAt": "2026-12-26T09:10:56.945Z"
+      },
       "outOfScope": [
         "Declared and environment credential headers and routed failure cases are US-003."
-      ],
-      "workdir": "packages/nax-ai",
-      "workdirSource": "stated"
+      ]
     },
     {
       "id": "US-003",
@@ -154,11 +251,56 @@
       "expectedFiles": [
         "packages/nax-ai/test/protocols/pi-client-gateway-failures.test.ts"
       ],
+      "workdir": "packages/nax-ai",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "apply",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.81,
+        "answers": {
+          "difficulty": 2.8,
+          "config_or_rename": 0,
+          "new_subsystem": 0.98,
+          "security_critical": 1,
+          "novel_algorithm": 0.21,
+          "convention_heavy": 0.03
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 2382,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000050022,
+        "decidedAt": "2026-12-26T09:10:56.945Z"
+      },
       "outOfScope": [
         "A gateway response body that echoes the key is not redacted; error text is handled as provider error text is today."
-      ],
-      "workdir": "packages/nax-ai",
-      "workdirSource": "stated"
+      ]
     },
     {
       "id": "US-004",
@@ -201,9 +343,6 @@
         "packages/nax-agent/src/config/schemas-gateway.ts",
         "packages/nax-agent/test/unit/config/schemas-gateway.test.ts"
       ],
-      "outOfScope": [
-        "Nothing reads the schema until US-006 and US-008."
-      ],
       "modifiedFiles": [
         {
           "path": "packages/nax-agent/api/nax-agent.api.txt",
@@ -211,7 +350,56 @@
         }
       ],
       "workdir": "packages/nax-agent",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "apply",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.38,
+        "answers": {
+          "difficulty": 1.89,
+          "config_or_rename": 0.05,
+          "new_subsystem": 0.95,
+          "security_critical": 1,
+          "novel_algorithm": 0.13,
+          "convention_heavy": 0.1
+        },
+        "fallback": "low-confidence",
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 2146,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000045066,
+        "decidedAt": "2026-12-26T09:10:56.945Z"
+      },
+      "outOfScope": [
+        "Nothing reads the schema until US-006 and US-008."
+      ]
     },
     {
       "id": "US-005",
@@ -255,11 +443,56 @@
         "packages/nax-agent/src/native/gateway.ts",
         "packages/nax-agent/test/unit/native/gateway.test.ts"
       ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "apply",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.87,
+        "answers": {
+          "difficulty": 2.87,
+          "config_or_rename": 0,
+          "new_subsystem": 0.99,
+          "security_critical": 1,
+          "novel_algorithm": 0.29,
+          "convention_heavy": 0.05
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 2229,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000046809000000000005,
+        "decidedAt": "2026-12-26T09:10:56.945Z"
+      },
       "outOfScope": [
         "The `onChange` guard applies to the `gateway` entry as to any entry; no new rule is added."
-      ],
-      "workdir": "packages/nax-agent",
-      "workdirSource": "stated"
+      ]
     },
     {
       "id": "US-006",
@@ -303,11 +536,56 @@
       "expectedFiles": [
         "packages/nax-agent/test/unit/native/gateway-requests.test.ts"
       ],
+      "workdir": "packages/nax-agent",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "apply",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.6,
+        "answers": {
+          "difficulty": 2.6,
+          "config_or_rename": 0,
+          "new_subsystem": 0.99,
+          "security_critical": 0.99,
+          "novel_algorithm": 0.15,
+          "convention_heavy": 0.04
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1663,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000034923000000000004,
+        "decidedAt": "2026-12-26T09:10:56.945Z"
+      },
       "outOfScope": [
         "Credential-presence checks and failure text are US-007."
-      ],
-      "workdir": "packages/nax-agent",
-      "workdirSource": "stated"
+      ]
     },
     {
       "id": "US-007",
@@ -357,9 +635,6 @@
       "expectedFiles": [
         "packages/nax-agent/test/unit/native/gateway-credentials.test.ts"
       ],
-      "outOfScope": [
-        "A session-owned credential store still answers `hasCredentials()` true without a read."
-      ],
       "modifiedFiles": [
         {
           "path": "packages/nax-agent/api/nax-agent.api.txt",
@@ -367,7 +642,55 @@
         }
       ],
       "workdir": "packages/nax-agent",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "apply",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.53,
+        "answers": {
+          "difficulty": 2.46,
+          "config_or_rename": 0,
+          "new_subsystem": 0.98,
+          "security_critical": 1,
+          "novel_algorithm": 0.08,
+          "convention_heavy": 0.04
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1926,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000040446,
+        "decidedAt": "2026-12-26T09:10:56.945Z"
+      },
+      "outOfScope": [
+        "A session-owned credential store still answers `hasCredentials()` true without a read."
+      ]
     },
     {
       "id": "US-008",
@@ -412,11 +735,56 @@
       "expectedFiles": [
         "packages/nax/test/unit/config/loader-gateway.test.ts"
       ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "apply",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.8,
+        "answers": {
+          "difficulty": 2.05,
+          "config_or_rename": 0.05,
+          "new_subsystem": 0.98,
+          "security_critical": 1,
+          "novel_algorithm": 0.07,
+          "convention_heavy": 0.12
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1586,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000033306,
+        "decidedAt": "2026-12-26T09:10:56.945Z"
+      },
       "outOfScope": [
         "The field rules of the schema are pinned by US-004."
-      ],
-      "workdir": "packages/nax",
-      "workdirSource": "stated"
+      ]
     },
     {
       "id": "US-009",
@@ -454,11 +822,56 @@
       "expectedFiles": [
         "packages/nax/test/unit/agents/native/adapter-gateway.test.ts"
       ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "apply",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.68,
+        "answers": {
+          "difficulty": 2.2,
+          "config_or_rename": 0,
+          "new_subsystem": 0.98,
+          "security_critical": 0.99,
+          "novel_algorithm": 0.07,
+          "convention_heavy": 0.04
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1414,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000029694,
+        "decidedAt": "2026-12-26T09:10:56.945Z"
+      },
       "outOfScope": [
         "Chat and classifier call sites are US-010."
-      ],
-      "workdir": "packages/nax",
-      "workdirSource": "stated"
+      ]
     },
     {
       "id": "US-010",
@@ -496,11 +909,56 @@
       "expectedFiles": [
         "packages/nax/test/unit/chat/gateway-threading.test.ts"
       ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "apply",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.54,
+        "answers": {
+          "difficulty": 2.44,
+          "config_or_rename": 0.01,
+          "new_subsystem": 0.98,
+          "security_critical": 0.99,
+          "novel_algorithm": 0.11,
+          "convention_heavy": 0.05
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1315,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000027615000000000002,
+        "decidedAt": "2026-12-26T09:10:56.945Z"
+      },
       "outOfScope": [
         "The request tag is not set for chat sessions, which have no feature or story."
-      ],
-      "workdir": "packages/nax",
-      "workdirSource": "stated"
+      ]
     },
     {
       "id": "US-011",
@@ -546,11 +1004,56 @@
         "packages/nax/src/precheck/checks-gateway.ts",
         "packages/nax/test/unit/precheck/checks-gateway.test.ts"
       ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "apply",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.78,
+        "answers": {
+          "difficulty": 2.05,
+          "config_or_rename": 0,
+          "new_subsystem": 0.98,
+          "security_critical": 0.99,
+          "novel_algorithm": 0.07,
+          "convention_heavy": 0.06
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1491,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000031311,
+        "decidedAt": "2026-12-26T09:10:56.945Z"
+      },
       "outOfScope": [
         "No warning is added for a plain-http gateway; the schema already requires `allowInsecureHttp` for a remote one."
-      ],
-      "workdir": "packages/nax",
-      "workdirSource": "stated"
+      ]
     },
     {
       "id": "US-012",
@@ -606,11 +1109,56 @@
       "expectedFiles": [
         "packages/nax/test/unit/cli/auth-list-gateway.test.ts"
       ],
+      "workdir": "packages/nax",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "apply",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.61,
+        "answers": {
+          "difficulty": 2.39,
+          "config_or_rename": 0,
+          "new_subsystem": 0.99,
+          "security_critical": 1,
+          "novel_algorithm": 0.09,
+          "convention_heavy": 0.1
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 2034,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000042714,
+        "decidedAt": "2026-12-26T09:10:56.945Z"
+      },
       "outOfScope": [
         "A gateway key taken from the environment has no fingerprint, so its cooldown is not released during a run."
-      ],
-      "workdir": "packages/nax",
-      "workdirSource": "stated"
+      ]
     },
     {
       "id": "US-013",
@@ -658,12 +1206,57 @@
       "expectedFiles": [
         "packages/nax-agent-acp/test/unit/server/gateway.test.ts"
       ],
+      "workdir": "packages/nax-agent-acp",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "apply",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.67,
+        "answers": {
+          "difficulty": 2.33,
+          "config_or_rename": 0,
+          "new_subsystem": 0.99,
+          "security_critical": 1,
+          "novel_algorithm": 0.08,
+          "convention_heavy": 0.05
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1693,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000035553,
+        "decidedAt": "2026-12-26T09:10:56.945Z"
+      },
       "outOfScope": [
         "A `config.json` that is not valid JSON keeps today's fallback to defaults, because the reader cannot tell whether it named a gateway.",
         "A gateway changed while the server runs takes effect only after a restart."
-      ],
-      "workdir": "packages/nax-agent-acp",
-      "workdirSource": "stated"
+      ]
     }
   ],
   "outOfScope": [
