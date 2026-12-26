@@ -3,7 +3,7 @@
   "feature": "native-gateway-mode",
   "branchName": "feat/native-gateway-mode",
   "createdAt": "2026-12-26T08:59:12.709Z",
-  "updatedAt": "2026-12-26T10:57:34.650Z",
+  "updatedAt": "2026-12-26T11:15:47.340Z",
   "userStories": [
     {
       "id": "US-001",
@@ -1045,14 +1045,20 @@
         "US-007",
         "US-008"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 14 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 14 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "fast",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "fast",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "packages/nax/src/precheck/checks-model-resolution.ts",
@@ -1111,6 +1117,7 @@
         "costUsd": 0.000031311,
         "decidedAt": "2026-12-26T09:10:56.945Z"
       },
+      "storyGitRef": "1fb7139ed911212c263c87d92472f61c80202eb3",
       "outOfScope": [
         "No warning is added for a plain-http gateway; the schema already requires `allowInsecureHttp` for a remote one."
       ]
