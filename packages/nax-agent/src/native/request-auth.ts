@@ -7,7 +7,9 @@ interface ReadIdentity {
   auth?: AuthStamp;
 }
 const reads = new AsyncLocalStorage<ReadIdentity>();
-const requests = new AsyncLocalStorage<{ identity?: { source: "store" | "environment"; auth?: AuthStamp } }>();
+/** `unread` = the key read has not completed; it is what a read that throws leaves behind. */
+type GatewayAuthSource = "store" | "environment" | "unread";
+const requests = new AsyncLocalStorage<{ identity?: { source: GatewayAuthSource; auth?: AuthStamp } }>();
 
 /** Called by the guard at the exact point a read's identity is accepted. */
 export function observeReadAuth(provider: string, auth: AuthStamp): void {
@@ -31,7 +33,7 @@ export function withRequestAuth<T>(request: () => Promise<T>): Promise<T> {
 }
 
 /** Reset before a key read so a failed read cannot inherit an earlier round trip's stamp. */
-export function setGatewayAuth(source: "store" | "environment", auth?: AuthStamp): void {
+export function setGatewayAuth(source: GatewayAuthSource, auth?: AuthStamp): void {
   const request = requests.getStore();
   if (request !== undefined) request.identity = { source, ...(auth === undefined ? {} : { auth }) };
 }
@@ -42,7 +44,11 @@ export function gatewayAuthFields(): { auth?: AuthStamp } {
   return auth === undefined ? {} : { auth };
 }
 
-/** null explicitly forbids a cooldown consumer from falling back to shared store state. */
-export function gatewayFailureAuth(): AuthStamp | null {
-  return requests.getStore()?.identity?.auth ?? null;
+/**
+ * `auth: null` explicitly forbids a cooldown consumer from falling back to shared store state.
+ * `authReadFailed` tells a key that was never read from an environment key; both have no identity.
+ */
+export function gatewayFailureAuth(): { auth: AuthStamp | null; authReadFailed?: true } {
+  const identity = requests.getStore()?.identity;
+  return { auth: identity?.auth ?? null, ...(identity?.source === "unread" ? { authReadFailed: true } : {}) };
 }

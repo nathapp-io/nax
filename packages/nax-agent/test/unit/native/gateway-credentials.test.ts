@@ -171,11 +171,7 @@ describe("providersWithoutCredentials with a gateway", () => {
   });
 
   test("AC-8: rejects with the helper's error when the helper fails for gateway", async () => {
-    const script = join(dir, "helper.sh");
-    writeFileSync(script, "#!/bin/sh\ncat > /dev/null\nexit 1\n");
-    chmodSync(script, 0o755);
-    writeFileSync(join(dir, "config.json"), JSON.stringify({ auth: { source: "exec", exec: { command: [script] } } }));
-    _resetCredentialStore();
+    failingHelper();
     await expect(providersWithoutCredentials(["anthropic"], gateway)).rejects.toMatchObject({
       code: "CREDENTIAL_HELPER_FAILED",
     });
@@ -225,6 +221,28 @@ const sessionOpts = () => ({
 
 const routedOpts = { model: { provider: "gw-prov", model: `gw-prov/${OVERRIDE_MODEL}` } };
 const routedCtx = { catalogOverrides: [override], sessionKey: "a", gateway };
+
+function failingHelper(): void {
+  const script = join(dir, "helper.sh");
+  writeFileSync(script, "#!/bin/sh\ncat > /dev/null\nexit 1\n");
+  chmodSync(script, 0o755);
+  writeFileSync(join(dir, "config.json"), JSON.stringify({ auth: { source: "exec", exec: { command: [script] } } }));
+  _resetCredentialStore();
+}
+
+async function routedFailure(session: boolean) {
+  if (!session) return (await nativeComplete("first", routedOpts, routedCtx)).adapterFailure;
+  const adapter = new NativeSessionAdapter([override], { gateway });
+  const handle = await adapter.openSession("failing", { ...sessionOpts(), modelDef: routedOpts.model });
+  try {
+    return await adapter.sendTurn(handle, "first", turnOpts).then(
+      () => undefined,
+      (error: unknown) => (error instanceof SessionTurnError ? error.adapterFailure : undefined),
+    );
+  } finally {
+    await adapter.closeSession(handle);
+  }
+}
 
 async function checkInterleavedRequest({
   session,
@@ -334,6 +352,23 @@ describe("auth failures and the auth stamp", () => {
         },
       );
     }
+  }
+
+  for (const session of [false, true]) {
+    test(`a gateway key read that fails is reported as a failed read, not an environment key (${session ? "session" : "completion"})`, async () => {
+      failingHelper();
+      process.env.NAX_GATEWAY_KEY = "gw-env";
+      const failure = await routedFailure(session);
+      expect(failure).toMatchObject({ outcome: "fail-auth", auth: null, authReadFailed: true });
+      expect(urls).toEqual([]);
+    });
+
+    test(`a rejected environment key is not reported as a failed read (${session ? "session" : "completion"})`, async () => {
+      process.env.NAX_GATEWAY_KEY = "gw-env";
+      const failure = await routedFailure(session);
+      expect(failure).toMatchObject({ outcome: "fail-auth", auth: null });
+      expect(failure?.authReadFailed).toBeUndefined();
+    });
   }
 
   test("AC-19: a routed nativeComplete whose key came from the environment has no auth", async () => {

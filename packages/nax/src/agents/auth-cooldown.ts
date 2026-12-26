@@ -15,7 +15,8 @@ import { providerOf } from "./cooldown-provider";
 import type { CooldownStore } from "./cooldown-store";
 import type { LoggerLike } from "./manager-types";
 
-export type AuthCooldownStamp = { providerId: string; fingerprint?: string };
+/** `readFailed`: the credential could not be read, so any later successful read recovers it. */
+export type AuthCooldownStamp = { providerId: string; fingerprint?: string; readFailed?: true };
 
 export interface AuthCooldownDeps {
   now(): number;
@@ -29,7 +30,10 @@ export function credentialIdFor(gateway: NativeGatewayOptions | undefined, provi
   return gateway !== undefined && isGatewayRouted(gateway, providerId) ? GATEWAY_CREDENTIAL_ID : providerId;
 }
 
-function gatewayReloginHint(providerId: string, gateway: NativeGatewayOptions): string {
+function gatewayReloginHint({ providerId, readFailed }: AuthCooldownStamp, gateway: NativeGatewayOptions): string {
+  if (readFailed) {
+    return `Gateway key for ${providerId} could not be read. Check the "${GATEWAY_CREDENTIAL_ID}" credential and its helper.`;
+  }
   return `Gateway key was rejected for ${providerId}. Replace the "${GATEWAY_CREDENTIAL_ID}" credential with nax auth import, or update ${gateway.keyEnv ?? DEFAULT_GATEWAY_KEY_ENV}.`;
 }
 
@@ -44,7 +48,7 @@ export function authStampFor(
   const providerId = providerOf(modelId);
   if (!providerId) return undefined;
   const auth = reason.auth === undefined ? deps.servedAuth(credentialIdFor(gateway, providerId)) : reason.auth;
-  return { providerId, fingerprint: auth?.fingerprint };
+  return { providerId, fingerprint: auth?.fingerprint, ...(reason.authReadFailed ? { readFailed: true } : {}) };
 }
 
 export function authModelOf(modelDef: ModelDef | undefined): string | undefined {
@@ -53,7 +57,12 @@ export function authModelOf(modelDef: ModelDef | undefined): string | undefined 
 
 /** Environment gateway keys have no comparable identity; a retained store stamp cannot recover them. */
 function canRefreshAuth(credentialId: string, stamp: AuthCooldownStamp): boolean {
-  return credentialId === stamp.providerId || stamp.fingerprint !== undefined;
+  return credentialId === stamp.providerId || stamp.fingerprint !== undefined || stamp.readFailed === true;
+}
+
+/** Called after a successful read: is the fault behind `stamp` gone? */
+function hasRecovered(stamp: AuthCooldownStamp, current: string | undefined): boolean {
+  return stamp.readFailed === true || (current !== undefined && current !== stamp.fingerprint);
 }
 
 /** Run-scoped claims are made before credential metadata is read. */
@@ -61,7 +70,7 @@ export class AuthReloginTracker {
   private readonly _claimed = new Set<string>();
   private readonly _order = new Set<string>();
   private readonly _pending = new Map<string, symbol>();
-  private readonly _notices = new Map<string, { notice: AuthReloginNotice; fingerprint?: string }>();
+  private readonly _notices = new Map<string, { notice: AuthReloginNotice; stamp: AuthCooldownStamp }>();
 
   async report(
     agent: string,
@@ -76,8 +85,9 @@ export class AuthReloginTracker {
     if (!stamp) return;
     const { providerId, fingerprint } = stamp;
     const key = JSON.stringify([providerId, fingerprint]);
-    if (this._claimed.has(key)) return;
-    this._claimed.add(key);
+    // A failed read recovers on its own, so it claims nothing for the run and never displaces a live notice.
+    if (stamp.readFailed ? this._order.has(providerId) : this._claimed.has(key)) return;
+    if (!stamp.readFailed) this._claimed.add(key);
     this._order.add(providerId);
     const report = Symbol();
     this._pending.set(providerId, report);
@@ -95,7 +105,7 @@ export class AuthReloginTracker {
     if (this._pending.get(providerId) !== report) return;
     const message =
       gateway !== undefined && credentialId !== providerId
-        ? gatewayReloginHint(providerId, gateway)
+        ? gatewayReloginHint(stamp, gateway)
         : authReloginHint(providerId, credential, deps.now());
     logger.warn("agent-manager", message, {
       storyId: "_agent",
@@ -103,7 +113,7 @@ export class AuthReloginTracker {
       providerId,
       ...(credential ? { kind: credential.kind, expires: credential.expires } : {}),
     });
-    this._notices.set(providerId, { notice: { providerId, agent, message }, fingerprint });
+    this._notices.set(providerId, { notice: { providerId, agent, message }, stamp });
   }
 
   notices(): readonly AuthReloginNotice[] {
@@ -113,7 +123,7 @@ export class AuthReloginTracker {
     });
   }
   stamps(): readonly AuthCooldownStamp[] {
-    return [...this._notices].map(([providerId, { fingerprint }]) => ({ providerId, fingerprint }));
+    return [...this._notices.values()].map(({ stamp }) => stamp);
   }
   drop(providerId: string): void {
     this._notices.delete(providerId);
@@ -151,10 +161,11 @@ export async function refreshAuthCooldowns(
       });
       continue;
     }
-    if (fingerprint === undefined || fingerprint === previousFingerprint) continue;
+    if (!hasRecovered(auth, fingerprint)) continue;
     if (!store.release(key)) continue;
     tracker.drop(providerId);
-    logger.info("agent-manager", `Credential changed for ${providerId} — ${agent} available again`, {
+    const cause = auth.readFailed ? "readable again" : "changed";
+    logger.info("agent-manager", `Credential ${cause} for ${providerId} — ${agent} available again`, {
       storyId: "_agent",
       agent,
       providerId,
@@ -163,14 +174,15 @@ export async function refreshAuthCooldowns(
     });
   }
   const parked = new Set(cooldowns.map(({ auth }) => auth.providerId));
-  for (const { providerId, fingerprint } of tracker.stamps()) {
+  for (const stamp of tracker.stamps()) {
+    const { providerId } = stamp;
     if (parked.has(providerId)) continue;
     const credentialId = credentialIdFor(gateway, providerId);
-    if (!canRefreshAuth(credentialId, { providerId, fingerprint })) continue;
+    if (!canRefreshAuth(credentialId, stamp)) continue;
     try {
       await deps.readCredential(credentialId);
       const current = deps.servedAuth(credentialId)?.fingerprint;
-      if (current !== undefined && current !== fingerprint) tracker.drop(providerId);
+      if (hasRecovered(stamp, current)) tracker.drop(providerId);
     } catch (error) {
       logger.debug?.("agent-manager", "[auth-cooldown] Credential read failed; keeping notice", {
         providerId,
