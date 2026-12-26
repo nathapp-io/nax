@@ -255,6 +255,7 @@ export const verifyScopedOp: DeterministicOperation<
       // Absolute package dir — must match the abs dirs registered via markNewPackageDirs.
       packageDir: input.workdir,
       setupCommand: quality.quality?.commands?.setup,
+      quality: quality.quality,
     });
 
     const regressionMode = input.regressionMode ?? "deferred";

@@ -4,7 +4,7 @@
  * un-marked dirs are never set up.
  */
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { realOrRaw } from "@nathapp/nax-agent/internal";
 import { cleanupTempDir, makeSpawn, makeTempDir, type SpawnStub, useUntrustedRegistry } from "@test/helpers";
 import { _newPackageSetupDeps, markNewPackageDirs, maybeRunNewPackageSetup } from "@/execution";
@@ -156,6 +156,57 @@ describe("maybeRunNewPackageSetup", () => {
     });
 
     expect(spawnMock.calls).toHaveLength(0);
+  });
+});
+
+describe("maybeRunNewPackageSetup: environment", () => {
+  const NAMES = ["EXAMPLE_TOKEN", "EXAMPLE_KEPT", "NPM_TOKEN", "GITHUB_TOKEN"] as const;
+  const saved = NAMES.map((name) => [name, process.env[name]] as const);
+  beforeEach(() => {
+    for (const name of NAMES) process.env[name] = "dummy";
+  });
+  afterEach(() => {
+    _newPackageSetupDeps.spawn = originalSpawn;
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+
+  /** The `NAMES` the setup command was given, under one strip configuration. */
+  async function visibleNames(quality?: { stripEnvVars: string[]; extraStripEnvVars: string[] }): Promise<string[]> {
+    const spawnMock = spawnOk(0);
+    _newPackageSetupDeps.spawn = spawnMock.spawn;
+    const runtime = {};
+    markNewPackageDirs(runtime, ["/repo/packages/portfolio"]);
+    await maybeRunNewPackageSetup({
+      runtime,
+      storyId: "US-001",
+      packageDir: "/repo/packages/portfolio",
+      setupCommand: "bun install",
+      quality,
+    });
+    const env = spawnMock.lastEnv();
+    expect(env.PATH).toBe(process.env.PATH);
+    return NAMES.filter((name) => env[name] !== undefined);
+  }
+
+  test("removes the listed names and keeps a registry token the install may need", async () => {
+    expect(await visibleNames({ stripEnvVars: ["EXAMPLE_TOKEN", "NPM_TOKEN"], extraStripEnvVars: [] })).toEqual([
+      "EXAMPLE_KEPT",
+      "NPM_TOKEN",
+      "GITHUB_TOKEN",
+    ]);
+  });
+
+  test("removes a registry token named in extraStripEnvVars", async () => {
+    expect(
+      await visibleNames({ stripEnvVars: ["EXAMPLE_TOKEN", "NPM_TOKEN"], extraStripEnvVars: ["NPM_TOKEN"] }),
+    ).toEqual(["EXAMPLE_KEPT", "GITHUB_TOKEN"]);
+  });
+
+  test("without a quality config it uses the default list", async () => {
+    expect(await visibleNames()).toEqual(["EXAMPLE_TOKEN", "EXAMPLE_KEPT", "NPM_TOKEN"]);
   });
 });
 
