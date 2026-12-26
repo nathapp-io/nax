@@ -27,11 +27,22 @@ function isSelectorPath(path: readonly string[]): boolean {
   );
 }
 
-/**
- * Apply one override key to the in-place result accumulator. Every branch of
- * the original loop settled the key (`continue`), so there is no fall-through:
- * the three guard arms skip/delete and the merge arms assign.
- */
+function handleExtraStripEnvVars(options: {
+  result: Record<string, unknown>;
+  path: readonly string[];
+  key: string;
+  overrideValue: unknown;
+}): boolean {
+  const { result, path, key, overrideValue } = options;
+  if (path.length !== 2 || path[0] !== "quality" || key !== "extraStripEnvVars") return false;
+  if (overrideValue === null) return true;
+  if (!Array.isArray(overrideValue)) return false;
+  const baseNames = Array.isArray(result[key]) ? result[key] : [];
+  result[key] = [...new Set([...baseNames, ...overrideValue])];
+  return true;
+}
+
+/** Apply one override key to the in-place result accumulator. */
 function applyOverrideKey(result: Record<string, unknown>, path: readonly string[], overrideValue: unknown): void {
   const key = path[path.length - 1] as string;
   // SEC-07: never assign into __proto__/constructor/prototype — doing so
@@ -45,6 +56,8 @@ function applyOverrideKey(result: Record<string, unknown>, path: readonly string
   if (overrideValue === undefined) {
     return;
   }
+
+  if (handleExtraStripEnvVars({ result, path, key, overrideValue })) return;
 
   // Handle null values - remove key from result
   if (overrideValue === null) {

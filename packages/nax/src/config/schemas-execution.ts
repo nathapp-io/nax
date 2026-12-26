@@ -316,6 +316,8 @@ export const SparseStallDetectionConfigSchema = z.object({
 
 export const QualityConfigSchema = z.object({
   scopeTestThreshold: z.number().int().min(0).default(10),
+  /** Additional environment names to strip from quality commands, merged across config layers. */
+  extraStripEnvVars: z.array(z.string().min(1)).default([]),
   /**
    * Stall detection for spawned gate commands. The block's own field defaults
    * are the source of the numbers; the object default is the parsed block, so

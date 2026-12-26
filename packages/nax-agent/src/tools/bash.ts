@@ -61,6 +61,12 @@ export interface BashToolOptions {
   readonly shell?: string;
   /** `quality.stripEnvVars` — secrets removed before the spawn. */
   readonly stripEnvVars?: readonly string[];
+  /**
+   * US-001: extra environment entries for the command, applied last so they
+   * win for the same name over the inherited environment, `stripEnvVars` and
+   * the `AGENT=1` overlay. Absent and empty are treated alike.
+   */
+  readonly commandEnv?: Readonly<Record<string, string>>;
   /** The stage's granted patterns, for the DESCRIPTION only. The policy is the
    * gate; naming the granted forms here is what stops the model spending a
    * turn discovering them by denial. Ignored under `raw` (see
@@ -265,6 +271,20 @@ interface BashLaunchRequest {
 }
 
 /**
+ * US-001: layer `commandEnv` over the agent-output overlay, a later step
+ * winning over an earlier one for the same name. Undefined when the combined
+ * record has no entry, so the caller passes no `env` key at all; an absent and
+ * an empty `commandEnv` produce the same record.
+ */
+function commandEnvOverlay(
+  overlay: Readonly<Record<string, string>> | undefined,
+  commandEnv: Readonly<Record<string, string>> | undefined,
+): Readonly<Record<string, string>> | undefined {
+  if (commandEnv === undefined || Object.keys(commandEnv).length === 0) return overlay;
+  return { ...(overlay ?? {}), ...commandEnv };
+}
+
+/**
  * Intercept, launch, post-process — everything that decides WHICH command ran.
  * `run` keeps only the framing.
  *
@@ -296,12 +316,16 @@ async function launchIntercepted({
   // left to speak for itself, and a stripped AGENT stays stripped. The overlay
   // is a small record layered on top of `process.env` — undefined when there
   // is nothing to add, so the child inherits its parent untouched.
+  // US-001: `commandEnv` is set over the overlay, last, so it wins for the
+  // same name; the combined record is still one `env` with nothing to add
+  // represented by no `env` key at all.
   const agentOverlay = agentOutputOverlay(opts.stripEnvVars ?? []);
+  const envOverlay = commandEnvOverlay(agentOverlay, opts.commandEnv);
   const common = {
     cwd: ctx.root,
     timeoutMs,
     stripEnvVars: [...(opts.stripEnvVars ?? [])],
-    ...(agentOverlay !== undefined ? { env: agentOverlay } : {}),
+    ...(envOverlay !== undefined ? { env: envOverlay } : {}),
     ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),
     ...backgroundLaunch,
   };

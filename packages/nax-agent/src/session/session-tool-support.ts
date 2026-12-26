@@ -160,6 +160,17 @@ export interface SessionToolSupportArgs {
    * exists to do it.
    */
   readonly sandboxConfig?: SandboxConfig;
+  /**
+   * US-003: host environment entries added to every command this session's
+   * Bash tool runs. ABSENT or empty changes nothing.
+   */
+  readonly commandEnv?: Readonly<Record<string, string>>;
+  /**
+   * US-003: host environment names removed from every command this session's
+   * Bash tool runs, after the session's own masked credential names. ABSENT or
+   * empty changes nothing.
+   */
+  readonly stripEnvVars?: readonly string[];
   readonly askResolver: AskResolver;
   readonly interceptor: CommandInterceptor | undefined;
   readonly askRules?: readonly ToolGrant[];
@@ -187,6 +198,24 @@ export interface SessionToolSupportArgs {
    * point as `commandShadow`; ABSENT in every session without one.
    */
   readonly webExposure?: WebExposurePort;
+}
+
+/**
+ * US-003: the environment options the session's Bash tool receives. The masked
+ * credential names lead (US-005), then the host's own list, without
+ * duplicates; each key is ABSENT when the combined answer has nothing to say,
+ * so an empty `commandEnv` and an empty `stripEnvVars` change nothing.
+ */
+function envToolOptions(args: SessionToolSupportArgs): {
+  readonly stripEnvVars?: readonly string[];
+  readonly commandEnv?: Readonly<Record<string, string>>;
+} {
+  const stripEnvVars = [...new Set([...maskedEnvNameList(args.sandboxConfig), ...(args.stripEnvVars ?? [])])];
+  const commandEnv = args.commandEnv;
+  return {
+    ...(stripEnvVars.length > 0 ? { stripEnvVars } : {}),
+    ...(commandEnv !== undefined && Object.keys(commandEnv).length > 0 ? { commandEnv } : {}),
+  };
 }
 
 /**
@@ -245,7 +274,6 @@ export function buildSessionToolSupport(args: SessionToolSupportArgs): SessionTo
     ...(args.askRules ?? []),
   ];
   const providerInstructions = renderProviderInstructions(args.providerTools?.instructions ?? []);
-  const maskedNames = maskedEnvNameList(args.sandboxConfig);
   const support = buildCodingToolSupport({
     root: args.root,
     commandCwd: args.root,
@@ -261,9 +289,10 @@ export function buildSessionToolSupport(args: SessionToolSupportArgs): SessionTo
       : {}),
     ...(providerInstructions !== undefined ? { providerInstructions } : {}),
     bashApproval: args.bashApproval,
-    // US-005 (B2): every masked name stays out of the command's environment
-    // even when no launcher carries the plan.
-    ...(maskedNames.length > 0 ? { stripEnvVars: maskedNames } : {}),
+    // US-005 (B2) + US-003: every masked name stays out of the command's
+    // environment even when no launcher carries the plan, and the session's
+    // own strip list and command additions ride alongside it.
+    ...envToolOptions(args),
     protectedPaths: args.protectedPaths,
     ownedPaths: EMPTY_OWNED_PATHS_POLICY,
     askResolver: args.askResolver,

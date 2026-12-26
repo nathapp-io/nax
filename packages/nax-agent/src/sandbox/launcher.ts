@@ -302,11 +302,10 @@ function withoutPlanNames(
 ): Readonly<Record<string, string>> | undefined {
   if (env === undefined || plan === undefined || plan.entries.length === 0) return env;
   const maskedNames = new Set(plan.entries.map((entry) => maskingKey(entry.name)));
-  const kept: Record<string, string> = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (!maskedNames.has(maskingKey(key))) kept[key] = value;
-  }
-  return kept;
+  // `Object.fromEntries` defines each kept entry as an own data property; a
+  // plain `kept[key] = value` would invoke the inherited `__proto__` setter
+  // and silently drop a variable actually named so.
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !maskedNames.has(maskingKey(key))));
 }
 
 function logicalArgv(req: LaunchRequest): readonly string[] {

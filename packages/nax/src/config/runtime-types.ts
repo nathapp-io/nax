@@ -190,6 +190,8 @@ export interface QualityConfig {
   shell: string;
   /** Environment variables to strip during verification (prevents AI-optimized output) */
   stripEnvVars: string[];
+  /** Additional environment variable names to strip, merged additively across config layers. */
+  extraStripEnvVars: string[];
 }
 
 /** TDD config */

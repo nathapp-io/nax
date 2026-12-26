@@ -1,8 +1,34 @@
-import { describe, expect, test } from "bun:test";
-import { probeSandbox } from "#src/sandbox/index";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { _probeDeps, probeSandbox } from "#src/sandbox/index";
 import { makeFakeSandboxBackend } from "#test/helpers/index";
 
 describe("probeSandbox", () => {
+  const originalRunArgv = _probeDeps.runArgv;
+  beforeEach(() => {
+    _probeDeps.runArgv = async ({ argv, onSpawn }) => {
+      onSpawn?.();
+      const script = argv.at(-1) ?? "";
+      if (script.includes("Can't mount proc")) {
+        return {
+          exitCode: 1,
+          stdout: "",
+          stderr: "bwrap: Can't mount proc on /proc: Operation not permitted",
+          timedOut: false,
+        };
+      }
+      const markers = /echo ok > (.*?); echo leak > (.*?); exit 0/.exec(script);
+      const allowed = markers?.[1];
+      const denied = markers?.[2];
+      if (allowed === undefined || denied === undefined) throw new Error("probe script did not contain its markers");
+      await Bun.write(allowed, "ok");
+      if (!script.includes("> /dev/null")) await Bun.write(denied, "leak");
+      return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+    };
+  });
+  afterEach(() => {
+    _probeDeps.runArgv = originalRunArgv;
+  });
+
   test("available when the allowed write lands and the denied write does not", async () => {
     const backend = makeFakeSandboxBackend("enforce");
     expect(await probeSandbox(backend)).toEqual({ available: true });

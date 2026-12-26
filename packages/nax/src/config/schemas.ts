@@ -199,6 +199,7 @@ export const NaxConfigSchema = z
     install: InstallConfigSchema.default({ allowScripts: false }),
     quality: QualityConfigSchema.default({
       scopeTestThreshold: 10,
+      extraStripEnvVars: [],
       commands: {},
       lintOutput: {
         format: "auto",
