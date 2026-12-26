@@ -6,7 +6,7 @@ export {
   isBuiltInModelMap,
   NATIVE_AGENT_NAME,
 } from "./agent-defaults";
-export { configureNaxCredentials, readGlobalAuthConfig } from "./auth";
+export { configureNaxCredentials, readGlobalAuthConfig, readGlobalGatewayConfig } from "./auth";
 export { defaultConfigWarn } from "./compat-shims";
 export { rejectGlobalOnlyKeys } from "./global-only-keys";
 export { BASH_DECLARING_STAGES, findInertBashStages } from "./inert-bash-stages";

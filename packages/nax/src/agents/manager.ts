@@ -20,7 +20,7 @@ import { DispatchEventBus, type IDispatchEventBus } from "../runtime/dispatch-ev
 // Nested-barrel alias, not the parent barrel — the parent closes a runtime import cycle (check:import-cycles).
 import { resolveIdleWatchdogSettings } from "../runtime/middleware/idle-watchdog";
 import { knownSessionRole } from "../runtime/session-role";
-import { AuthCoordinator, authModelOf, authStampFor } from "./auth-cooldown";
+import { AuthCoordinator, authModelOf } from "./auth-cooldown";
 import type { AuthReloginNotice } from "./auth-relogin";
 import { classifyCompleteException } from "./complete-exception-classifier";
 import { CooldownStore } from "./cooldown-store";
@@ -105,7 +105,7 @@ export class AgentManager implements IAgentManager {
     this._registry = registry;
     this._loggerOverride = opts?.logger;
     this._logger = opts?.logger ?? getSafeLogger() ?? { warn: () => {}, info: () => {} };
-    this._auth = new AuthCoordinator(this._cooldowns, _agentManagerDeps, this._logger);
+    this._auth = new AuthCoordinator(this._cooldowns, _agentManagerDeps, this._logger, config.agent?.native?.gateway);
     this._middleware = opts?.middleware ?? MiddlewareChain.empty();
     this._runId = opts?.runId ?? crypto.randomUUID();
     this._sendPrompt = opts?.sendPrompt;
@@ -155,13 +155,7 @@ export class AgentManager implements IAgentManager {
 
   markUnavailable(agent: string, reason: AdapterFailure, tier?: string, model?: string, authModel?: string): void {
     const modelId = this._fallbackIdentity.modelId(agent, tier, model);
-    this._cooldowns.mark(
-      agent,
-      reason,
-      tier,
-      modelId,
-      authStampFor(agent, reason, authModel ?? modelId, _agentManagerDeps),
-    );
+    this._cooldowns.mark(agent, reason, tier, modelId, this._auth.stampFor(agent, reason, authModel ?? modelId));
     this._emitter.emit("onAgentUnavailable", { agent, tier, failure: reason });
   }
 

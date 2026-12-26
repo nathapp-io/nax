@@ -1,12 +1,16 @@
 import {
   ambientShadows,
+  GATEWAY_CREDENTIAL_ID,
+  hasGatewayKey,
+  isGatewayRouted,
   listStoredProviders,
+  type NativeGatewayOptions,
   naxCredentialStore,
   type StoredEntry,
   servedAuth,
 } from "@nathapp/nax-agent";
 import chalk from "chalk";
-import { readGlobalAuthConfig } from "@/config";
+import { readGlobalAuthConfig, readGlobalGatewayConfig } from "@/config";
 
 export type AuthListExecStatus =
   | { status: "served"; account?: string }
@@ -19,12 +23,21 @@ export interface AuthListProvider {
   exec?: AuthListExecStatus;
   ambient: boolean;
   available: boolean;
+  routed?: true;
+}
+
+export interface AuthListGateway {
+  url: string;
+  providers?: string[];
+  keyAvailable: boolean;
+  error?: string;
 }
 
 export interface AuthListReport {
   source: "file" | "exec";
   helper?: { command: string[] };
   providers: AuthListProvider[];
+  gateway?: AuthListGateway;
 }
 
 export function errorCode(error: unknown, fallback: string): string {
@@ -113,12 +126,20 @@ function renderExpiry(stored: AuthListProvider["stored"]): string {
 function renderProviderRow(provider: AuthListProvider): string {
   const stored = provider.stored;
   const shadow = provider.ambient ? chalk.yellow(" shadows an environment variable") : "";
-  return `  ${provider.providerId.padEnd(20)} ${stored?.kind ?? ""}${renderExecStatus(provider.exec)}${renderExpiry(stored)}${shadow}`;
+  const via = provider.routed ? chalk.dim(" via gateway") : "";
+  return `  ${provider.providerId.padEnd(20)} ${stored?.kind ?? ""}${renderExecStatus(provider.exec)}${renderExpiry(stored)}${shadow}${via}`;
 }
 
 export function renderAuthListText(report: AuthListReport): string[] {
   const sourceLabel = report.source === "exec" ? `exec (${report.helper?.command.join(" ") ?? ""})` : "file";
   const lines = [`Credential source: ${sourceLabel}`];
+  if (report.gateway !== undefined) {
+    const scope = report.gateway.providers?.join(", ") ?? "all native providers";
+    const key = report.gateway.keyAvailable
+      ? ""
+      : `; key unavailable${report.gateway.error ? ` (${report.gateway.error})` : ""}`;
+    lines.push(`Gateway: ${report.gateway.url} (${scope})${key}`);
+  }
   if (report.providers.length === 0) {
     lines.push("No credentials stored. Add one with `nax auth login <provider>`.");
     return lines;
@@ -130,12 +151,28 @@ export function renderAuthListJson(report: AuthListReport): string {
   return JSON.stringify(report, null, 2);
 }
 
+async function readGatewayStatus(config: NativeGatewayOptions): Promise<AuthListGateway> {
+  const base = { url: config.url, ...(config.providers !== undefined ? { providers: [...config.providers] } : {}) };
+  try {
+    return { ...base, keyAvailable: await hasGatewayKey(config) };
+  } catch (error) {
+    return { ...base, keyAvailable: false, error: errorCode(error, "GATEWAY_KEY_LOOKUP_FAILED") };
+  }
+}
+
 export async function collectAuthList(providerIds: readonly string[]): Promise<AuthListReport> {
   const auth = await readGlobalAuthConfig();
-  const entries = await listStoredProviders();
+  const gatewayConfig = await readGlobalGatewayConfig();
+  const gateway = gatewayConfig === undefined ? undefined : await readGatewayStatus(gatewayConfig);
+  const entries = (await listStoredProviders()).filter(
+    (entry) => gatewayConfig === undefined || entry.providerId !== GATEWAY_CREDENTIAL_ID,
+  );
   const entriesByProvider = new Map(entries.map((entry) => [entry.providerId, entry]));
   const requested = providerIds.map((id) => id.trim()).filter((id) => id.length > 0);
-  const providers = [...new Set([...entries.map((entry) => entry.providerId), ...requested])].sort();
+  const wanted = [...new Set([...entries.map((entry) => entry.providerId), ...requested])];
+  const providers = wanted
+    .filter((id) => gatewayConfig === undefined || id !== GATEWAY_CREDENTIAL_ID)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const [ambientProviders, execStatuses] = await Promise.all([
     ambientShadows(providers),
     auth.source === "exec" ? Promise.all(providers.map(readExecStatus)) : Promise.resolve([]),
@@ -145,8 +182,10 @@ export async function collectAuthList(providerIds: readonly string[]): Promise<A
     const stored = publicStoredEntry(entriesByProvider.get(providerId));
     const ambient = ambientSet.has(providerId);
     const exec = auth.source === "exec" ? execStatuses[index] : undefined;
-    const available =
-      auth.source === "file"
+    const routed = gatewayConfig !== undefined && gateway !== undefined && isGatewayRouted(gatewayConfig, providerId);
+    const available = routed
+      ? (gateway?.keyAvailable ?? false)
+      : auth.source === "file"
         ? stored !== null || ambient
         : exec?.status === "served" || (exec?.status === "declined" && (stored !== null || ambient));
     return {
@@ -155,6 +194,7 @@ export async function collectAuthList(providerIds: readonly string[]): Promise<A
       ...(exec !== undefined ? { exec } : {}),
       ambient,
       available,
+      ...(routed ? { routed: true as const } : {}),
     };
   });
 
@@ -162,5 +202,6 @@ export async function collectAuthList(providerIds: readonly string[]): Promise<A
     source: auth.source,
     ...(auth.source === "exec" && auth.exec !== undefined ? { helper: { command: auth.exec.command } } : {}),
     providers: reportProviders,
+    ...(gateway !== undefined ? { gateway } : {}),
   };
 }

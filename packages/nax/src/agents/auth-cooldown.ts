@@ -1,5 +1,12 @@
 /** Provider-scoped native auth retirement and credential-change recovery. */
-import type { AuthStamp, StoredEntry } from "@nathapp/nax-agent";
+import {
+  type AuthStamp,
+  DEFAULT_GATEWAY_KEY_ENV,
+  GATEWAY_CREDENTIAL_ID,
+  isGatewayRouted,
+  type NativeGatewayOptions,
+  type StoredEntry,
+} from "@nathapp/nax-agent";
 import { DEFAULT_AGENT_NAME } from "@/config";
 import type { ModelDef } from "@/config/schema-types";
 import type { AdapterFailure } from "@/context/engine";
@@ -17,16 +24,26 @@ export interface AuthCooldownDeps {
   readCredential(providerId: string): Promise<void>;
 }
 
+/** The credential id a provider's auth is read from: the gateway credential when the provider is routed. */
+export function credentialIdFor(gateway: NativeGatewayOptions | undefined, providerId: string): string {
+  return gateway !== undefined && isGatewayRouted(gateway, providerId) ? GATEWAY_CREDENTIAL_ID : providerId;
+}
+
+function gatewayReloginHint(providerId: string, gateway: NativeGatewayOptions): string {
+  return `Gateway key was rejected for ${providerId}. Replace the "${GATEWAY_CREDENTIAL_ID}" credential with nax auth import, or update ${gateway.keyEnv ?? DEFAULT_GATEWAY_KEY_ENV}.`;
+}
+
 export function authStampFor(
   agent: string,
   reason: AdapterFailure,
   modelId: string | undefined,
   deps: Pick<AuthCooldownDeps, "servedAuth">,
+  gateway?: NativeGatewayOptions,
 ): AuthCooldownStamp | undefined {
   if (agent !== DEFAULT_AGENT_NAME || reason.outcome !== "fail-auth") return undefined;
   const providerId = providerOf(modelId);
   if (!providerId) return undefined;
-  return { providerId, fingerprint: deps.servedAuth(providerId)?.fingerprint };
+  return { providerId, fingerprint: deps.servedAuth(credentialIdFor(gateway, providerId))?.fingerprint };
 }
 
 export function authModelOf(modelDef: ModelDef | undefined): string | undefined {
@@ -46,9 +63,10 @@ export class AuthReloginTracker {
     modelId: string | undefined,
     deps: AuthCooldownDeps,
     logger: LoggerLike,
+    gateway?: NativeGatewayOptions,
   ): Promise<void> {
     if (!failure) return;
-    const stamp = authStampFor(agent, failure, modelId, deps);
+    const stamp = authStampFor(agent, failure, modelId, deps, gateway);
     if (!stamp) return;
     const { providerId, fingerprint } = stamp;
     const key = JSON.stringify([providerId, fingerprint]);
@@ -57,9 +75,10 @@ export class AuthReloginTracker {
     this._order.add(providerId);
     const report = Symbol();
     this._pending.set(providerId, report);
+    const credentialId = credentialIdFor(gateway, providerId);
     let credential: StoredEntry | undefined;
     try {
-      credential = (await deps.listStoredProviders()).find((entry) => entry.providerId === providerId);
+      credential = (await deps.listStoredProviders()).find((entry) => entry.providerId === credentialId);
     } catch (error) {
       // Metadata failure must not hide the actionable fallback hint.
       logger.debug?.("agent-manager", "[auth-cooldown] Credential metadata read failed; using the generic hint", {
@@ -68,7 +87,10 @@ export class AuthReloginTracker {
       });
     }
     if (this._pending.get(providerId) !== report) return;
-    const message = authReloginHint(providerId, credential, deps.now());
+    const message =
+      gateway !== undefined && credentialId !== providerId
+        ? gatewayReloginHint(providerId, gateway)
+        : authReloginHint(providerId, credential, deps.now());
     logger.warn("agent-manager", message, {
       storyId: "_agent",
       agent,
@@ -105,14 +127,16 @@ export async function refreshAuthCooldowns(
   tracker: AuthReloginTracker,
   deps: AuthCooldownDeps,
   logger: LoggerLike,
+  gateway?: NativeGatewayOptions,
 ): Promise<void> {
   const cooldowns = store.authCooldowns();
   for (const { key, agent, auth } of cooldowns) {
     const { providerId, fingerprint: previousFingerprint } = auth;
     let fingerprint: string | undefined;
+    const credentialId = credentialIdFor(gateway, providerId);
     try {
-      await deps.readCredential(providerId);
-      fingerprint = deps.servedAuth(providerId)?.fingerprint;
+      await deps.readCredential(credentialId);
+      fingerprint = deps.servedAuth(credentialId)?.fingerprint;
     } catch (error) {
       logger.debug?.("agent-manager", "[auth-cooldown] Credential read failed; keeping cooldown", {
         providerId,
@@ -134,9 +158,10 @@ export async function refreshAuthCooldowns(
   const parked = new Set(cooldowns.map(({ auth }) => auth.providerId));
   for (const { providerId, fingerprint } of tracker.stamps()) {
     if (parked.has(providerId)) continue;
+    const credentialId = credentialIdFor(gateway, providerId);
     try {
-      await deps.readCredential(providerId);
-      const current = deps.servedAuth(providerId)?.fingerprint;
+      await deps.readCredential(credentialId);
+      const current = deps.servedAuth(credentialId)?.fingerprint;
       if (current !== undefined && current !== fingerprint) tracker.drop(providerId);
     } catch (error) {
       logger.debug?.("agent-manager", "[auth-cooldown] Credential read failed; keeping notice", {
@@ -154,10 +179,15 @@ export class AuthCoordinator {
     private readonly _store: CooldownStore,
     private readonly _deps: AuthCooldownDeps,
     private readonly _logger: LoggerLike,
+    private readonly _gateway?: NativeGatewayOptions,
   ) {}
 
+  stampFor(agent: string, reason: AdapterFailure, modelId: string | undefined): AuthCooldownStamp | undefined {
+    return authStampFor(agent, reason, modelId, this._deps, this._gateway);
+  }
+
   reportAuthFailure(agent: string, failure: AdapterFailure | undefined, modelId: string | undefined): Promise<void> {
-    return this._tracker.report(agent, failure, modelId, this._deps, this._logger);
+    return this._tracker.report(agent, failure, modelId, this._deps, this._logger, this._gateway);
   }
   authRelogins(): readonly AuthReloginNotice[] {
     return this._tracker.notices();
@@ -166,6 +196,6 @@ export class AuthCoordinator {
     this._tracker.clear();
   }
   refreshAuthCooldowns(): Promise<void> {
-    return refreshAuthCooldowns(this._store, this._tracker, this._deps, this._logger);
+    return refreshAuthCooldowns(this._store, this._tracker, this._deps, this._logger, this._gateway);
   }
 }
