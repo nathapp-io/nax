@@ -4,6 +4,26 @@ All notable changes to `@nathapp/nax-agent` are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While the version is `0.x`, a minor
 release may change the public API.
 
+## [0.96.23] - 2026-12-26
+
+### Added
+
+- `nativeBackend` takes `gateway`, which sends provider requests through one pass-through gateway
+  (#3245). A request goes to `<url>/p/<provider>` plus the provider's own path, and carries the
+  gateway key instead of the provider's key. The key is the stored credential with the id `gateway`,
+  or else the `keyEnv` variable (default `NAX_GATEWAY_KEY`). `providers` limits which providers are
+  routed. `openai-codex` always goes direct.
+- `requestTag` on a session is sent in the header named by `gateway.tagHeader` (#3245).
+- `NativeGatewayOptions`, `NativeGatewaySchema`, `DEFAULT_GATEWAY_KEY_ENV`, `GATEWAY_CREDENTIAL_ID`,
+  `hasGatewayKey` and `isGatewayRouted` are exported (#3245).
+- An adapter failure carries `auth`, the credential identity of the failed routed request (`null` when
+  it has none), and `authReadFailed` when the gateway key could not be read (#3245, #3247).
+
+### Changed
+
+- `providersWithoutCredentials` takes the gateway as an optional second argument. A routed provider
+  counts as missing only when no gateway key is available (#3245).
+
 ## [0.96.22] - 2026-12-26
 
 ### Added
