@@ -148,6 +148,7 @@ const SKIP_AFTER: ReadonlySet<UnavailableError> = new Set(["timeout", "unknown_m
 export function createStoryClassify(opts: {
   model?: string | readonly string[];
   timeoutMs: number;
+  gateway?: Parameters<typeof createNativeClassify>[0]["gateway"];
 }): (story: UserStory) => Promise<StoryClassification> {
   const models = modelList(opts.model);
   const classifiers = new Map<string, NativeClassify>();
@@ -155,7 +156,11 @@ export function createStoryClassify(opts: {
   const classifierFor = (model: string): NativeClassify => {
     let classify = classifiers.get(model);
     if (classify === undefined) {
-      classify = _storyClassifierDeps.createClassify({ model, timeoutMs: opts.timeoutMs });
+      classify = _storyClassifierDeps.createClassify({
+        model,
+        timeoutMs: opts.timeoutMs,
+        ...(opts.gateway !== undefined ? { gateway: opts.gateway } : {}),
+      });
       classifiers.set(model, classify);
     }
     return classify;

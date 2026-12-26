@@ -108,6 +108,7 @@ async function subagentSessionOptions(
       ...chatBackendPosture(input.mode, input.config, posture),
       ...(hostPorts ? { hostPorts } : {}),
       model: input.model,
+      ...(input.config.agent?.native?.gateway !== undefined ? { gateway: input.config.agent.native.gateway } : {}),
       bashApproval: settings.bashApproval,
       allowUnsandboxed: true,
       allowUnsandboxedCommands: true,
