@@ -23,6 +23,18 @@ describe("openSessionExtras", () => {
     expect("sandbox" in openSessionExtras({}, undefined)).toBe(false);
   });
 
+  test("requestTag is <featureName>/<storyId> when both are known", () => {
+    expect(openSessionExtras({ featureName: "demo", storyId: "US-001" }, undefined).requestTag).toBe("demo/US-001");
+  });
+
+  test("no requestTag property without a storyId", () => {
+    expect("requestTag" in openSessionExtras({ featureName: "demo" }, undefined)).toBe(false);
+  });
+
+  test("no requestTag property without a featureName", () => {
+    expect("requestTag" in openSessionExtras({ storyId: "US-001" }, undefined)).toBe(false);
+  });
+
   test("no root and no feature: no transcriptDir key at all", () => {
     expect(openSessionExtras({}, undefined)).toEqual({ transcriptDir: undefined });
   });

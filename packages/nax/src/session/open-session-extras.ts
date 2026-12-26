@@ -20,6 +20,7 @@ export function openSessionExtras(
     | "transcriptOwner"
     | "toolAudit"
     | "featureName"
+    | "storyId"
     | "instructionDirectories"
     | "instructionFileName"
     | "instructionProtectedPaths"
@@ -47,11 +48,13 @@ export function openSessionExtras(
   | "declaredTools"
   | "sandbox"
   | "toolSurface"
+  | "requestTag"
 > {
   return {
     transcriptDir: opts.transcriptDir ?? deriveNativeTranscriptDir({ featureName: opts.featureName, transcriptRoot }),
     ...(opts.transcriptOwner !== undefined ? { transcriptOwner: opts.transcriptOwner } : {}),
     ...(opts.toolAudit !== undefined ? { toolAudit: opts.toolAudit } : {}),
+    ...(opts.featureName && opts.storyId ? { requestTag: `${opts.featureName}/${opts.storyId}` } : {}),
     ...transcriptArchiveFor(opts.featureName, transcriptRoot, config),
     ...(opts.providerTools !== undefined ? { providerTools: opts.providerTools } : {}),
     ...(opts.providerInstructions !== undefined ? { providerInstructions: opts.providerInstructions } : {}),
