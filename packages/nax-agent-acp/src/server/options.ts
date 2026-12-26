@@ -3,7 +3,7 @@
  * built-in default. Config dir: master plan M-5.
  */
 import { join } from "node:path";
-import { defaultSessionsDir } from "@nathapp/nax-agent";
+import { defaultSessionsDir, type NativeGatewayOptions } from "@nathapp/nax-agent";
 import type { CliFlags } from "#src/server/cli";
 import {
   BASH_APPROVALS,
@@ -30,6 +30,8 @@ export interface ServerOptions {
   readonly catalogOverrides: readonly Readonly<Record<string, unknown>>[];
   /** `execution.compaction` from config.json, passed to the native backend as given. */
   readonly compaction?: CompactionSettings;
+  /** `agent.native.gateway`, read at start-up. */
+  readonly gateway?: NativeGatewayOptions;
   readonly mcpConnectTimeoutSeconds: number;
 }
 
@@ -153,6 +155,7 @@ export function resolveServerOptions(input: {
       tiers: file.tiers,
       catalogOverrides: file.catalogOverrides,
       ...(file.compaction !== undefined ? { compaction: file.compaction } : {}),
+      ...(file.gateway !== undefined ? { gateway: file.gateway } : {}),
       mcpConnectTimeoutSeconds: mcpTimeout.value,
     },
   };

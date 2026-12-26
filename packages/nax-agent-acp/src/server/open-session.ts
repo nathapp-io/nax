@@ -13,6 +13,7 @@ import {
   type EmbedderTool,
   type NativeBackendOptions,
   type NativeCatalogOverrides,
+  type NativeGatewayOptions,
   nativeBackend,
   resumeAgentSession,
   type SessionBackend,
@@ -68,6 +69,8 @@ export interface NativeOpenDeps {
   readonly turnTimeoutSeconds: number;
   /** `execution.compaction` from config.json; absent leaves nax-agent's defaults (on). */
   readonly compaction?: CompactionSettings;
+  /** `agent.native.gateway`; absent calls providers directly. */
+  readonly gateway?: NativeGatewayOptions;
   readonly create?: (options: CreateAgentSessionOptions) => Promise<AgentSession>;
   readonly resume?: (sessionId: string, options: CreateAgentSessionOptions) => Promise<AgentSession>;
   readonly backend?: (options: NativeBackendOptions) => SessionBackend;
@@ -94,6 +97,7 @@ export function nativeOpenSession(deps: NativeOpenDeps): OpenSession {
         ...(TOOL_PROFILES.has(request.profile) ? { bashApproval: request.bashApproval } : {}),
         ...(deps.catalogOverrides.length > 0 ? { catalogOverrides: deps.catalogOverrides } : {}),
         ...(deps.compaction !== undefined ? { compaction: deps.compaction } : {}),
+        ...(deps.gateway !== undefined ? { gateway: deps.gateway } : {}),
       }),
       sessionId: request.sessionId,
       profile: request.profile,
