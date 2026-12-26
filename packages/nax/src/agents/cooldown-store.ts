@@ -73,7 +73,11 @@ export class CooldownStore {
     // could never release it: the run-long park the auth release path exists to
     // undo would survive. The incoming failure and its expiry still win, so the
     // slot always describes the newest fault.
-    const stamped = auth ?? this._at(key)?.auth;
+    // A failed-read stamp is the exception: any later read releases it, so it
+    // neither replaces a rejected key's stamp nor carries onto another fault.
+    const held = this._at(key)?.auth;
+    const rejected = held?.readFailed ? undefined : held;
+    const stamped = auth?.readFailed ? (rejected ?? auth) : (auth ?? rejected);
     this._entries.set(key, { failure, expiresAt, ...(stamped ? { auth: stamped } : {}) });
   }
 

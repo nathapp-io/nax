@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { makeAgentAdapter, makeAgentRegistry } from "@test/helpers";
 import { AuthCoordinator } from "@/agents/auth-cooldown";
 import { CooldownStore } from "@/agents/cooldown-store";
@@ -151,6 +151,105 @@ test.each([false, true])(
     expect(coordinator.authRelogins()).toHaveLength(1);
   },
 );
+
+describe("a gateway key read that failed", () => {
+  const failure: AdapterFailure = { ...AUTH, auth: null, authReadFailed: true };
+
+  const REJECTED: AdapterFailure = { ...AUTH, auth: null };
+
+  function gatewayCoordinator() {
+    return new AuthCoordinator(
+      new CooldownStore(() => 0),
+      {
+        now: () => 0,
+        listStoredProviders: async () => [],
+        readCredential: async () => {},
+        servedAuth: () => undefined,
+      },
+      logger,
+      { url: "https://gateway.example" },
+    );
+  }
+
+  test.each([
+    { next: "a rejected environment key", second: REJECTED, text: "was rejected" },
+    { next: "a second outage", second: failure, text: "could not be read" },
+  ])("after a recovered outage, $next is still reported", async ({ second, text }) => {
+    const coordinator = gatewayCoordinator();
+    await coordinator.reportAuthFailure("native", failure, "anthropic/model");
+    await coordinator.refreshAuthCooldowns();
+    await coordinator.reportAuthFailure("native", second, "anthropic/model");
+    expect(logger.warn).toHaveBeenCalledTimes(2);
+    expect(coordinator.authRelogins()).toHaveLength(1);
+    expect(coordinator.authRelogins()[0]?.message).toContain(text);
+  });
+
+  test("a late failed read does not replace the notice for a rejected key", async () => {
+    const coordinator = gatewayCoordinator();
+    await coordinator.reportAuthFailure("native", REJECTED, "anthropic/model");
+    await coordinator.reportAuthFailure("native", failure, "anthropic/model");
+    await coordinator.refreshAuthCooldowns();
+    expect(coordinator.authRelogins()).toHaveLength(1);
+    expect(coordinator.authRelogins()[0]?.message).toContain("was rejected");
+  });
+
+  test("a late failed read does not replace the stamp of a rejected key", () => {
+    const store = new CooldownStore(() => 0);
+    store.mark("native", REJECTED, "balanced", "anthropic/model", { providerId: "anthropic" });
+    store.mark("native", failure, "balanced", "anthropic/model", { providerId: "anthropic", readFailed: true });
+    expect(store.authCooldowns()[0]?.auth).toEqual({ providerId: "anthropic" });
+  });
+
+  test("a quota park does not inherit a failed read's stamp", () => {
+    const store = new CooldownStore(() => 0);
+    store.mark("native", failure, "balanced", "anthropic/model", { providerId: "anthropic", readFailed: true });
+    store.mark("native", QUOTA, "balanced", "anthropic/model");
+    expect(store.authCooldowns()).toEqual([]);
+    expect(store.isCooling("native", "balanced", "anthropic/model")).toBe(true);
+  });
+
+  async function failedRead(parked: boolean, readCredential: () => Promise<void>, served = true) {
+    const store = new CooldownStore(() => 0);
+    const coordinator = new AuthCoordinator(
+      store,
+      {
+        now: () => 0,
+        listStoredProviders: async () => [],
+        readCredential,
+        servedAuth: () => (served ? { fingerprint: "same-key-as-before-the-outage", source: "exec" } : undefined),
+      },
+      logger,
+      { url: "https://gateway.example" },
+    );
+    await coordinator.reportAuthFailure("native", failure, "anthropic/model");
+    if (parked) {
+      const stamp = coordinator.stampFor("native", failure, "anthropic/model");
+      store.mark("native", failure, "balanced", "anthropic/model", stamp);
+    }
+    await coordinator.refreshAuthCooldowns();
+    return { cooling: store.isCooling("native", "balanced", "anthropic/model"), notices: coordinator.authRelogins() };
+  }
+
+  test.each([true, false])("recovers once the key reads again, even unchanged (parked: %s)", async (parked) => {
+    const { cooling, notices } = await failedRead(parked, async () => {});
+    expect(cooling).toBe(false);
+    expect(notices).toEqual([]);
+  });
+
+  test("recovers once the read succeeds with no stored key, so the environment key gets its turn", async () => {
+    const { cooling, notices } = await failedRead(true, async () => {}, false);
+    expect(cooling).toBe(false);
+    expect(notices).toEqual([]);
+  });
+
+  test.each([true, false])("stays as it was while the key still cannot be read (parked: %s)", async (parked) => {
+    const { cooling, notices } = await failedRead(parked, async () => {
+      throw new Error("helper down");
+    });
+    expect(cooling).toBe(parked);
+    expect(notices).toHaveLength(1);
+  });
+});
 
 test("AC-9 rate limit has no auth stamp", () => {
   const { manager: m } = setup();

@@ -18,8 +18,9 @@ export async function readGatewayKey(
   store: CredentialStore,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<string | undefined> {
-  setGatewayAuth("environment");
+  setGatewayAuth("unread");
   const { value: entry, auth } = await captureReadAuth(GATEWAY_CREDENTIAL_ID, () => store.read(GATEWAY_CREDENTIAL_ID));
+  setGatewayAuth("environment");
   if (entry !== undefined) {
     if (entry.kind !== "api-key" || entry.key === "") return undefined;
     setGatewayAuth("store", auth);

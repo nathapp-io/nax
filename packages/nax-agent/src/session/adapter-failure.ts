@@ -66,6 +66,8 @@ export interface AdapterFailure {
   /** Request-specific credential identity; null means no stored identity (for example an environment key).
    * Absent preserves legacy adapters' shared-store attribution. */
   auth?: import("./session-types.ts").AuthStamp | null;
+  /** The gateway key could not be read, so no key was tried: the failure clears once a read succeeds. */
+  authReadFailed?: true;
   /**
    * Observability tag — distinguishes outcome subtypes. No semantic effect on retry/swap.
    * Examples: "idle-watchdog" (fail-stale from idle watchdog cancellation),

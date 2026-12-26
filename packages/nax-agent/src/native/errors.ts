@@ -122,7 +122,7 @@ export function toAdapterFailure(
   if (routed === undefined || failure.outcome !== FAILURES.auth?.outcome) return failure;
   return {
     ...failure,
-    auth: gatewayFailureAuth(),
+    ...gatewayFailureAuth(),
     message: `${failure.message}; the request went through the gateway: check the "gateway" credential (nax auth) or the ${routed.keyEnv} environment variable`,
   };
 }
