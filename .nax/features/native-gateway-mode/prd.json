@@ -3,7 +3,7 @@
   "feature": "native-gateway-mode",
   "branchName": "feat/native-gateway-mode",
   "createdAt": "2026-12-26T08:59:12.709Z",
-  "updatedAt": "2026-12-26T11:21:59.243Z",
+  "updatedAt": "2026-12-26T11:26:29.114Z",
   "userStories": [
     {
       "id": "US-001",
@@ -1261,14 +1261,20 @@
         "US-006",
         "US-007"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 16 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 16 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "balanced",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "packages/nax-agent-acp/src/server/nax-config.ts",
@@ -1327,6 +1333,7 @@
         "costUsd": 0.000035553,
         "decidedAt": "2026-12-26T09:10:56.945Z"
       },
+      "storyGitRef": "bce6f120be574adda17e026dc45246662f0e08ff",
       "outOfScope": [
         "A `config.json` that is not valid JSON keeps today's fallback to defaults, because the reader cannot tell whether it named a gateway.",
         "A gateway changed while the server runs takes effect only after a restart."
