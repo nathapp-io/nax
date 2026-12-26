@@ -6,7 +6,16 @@ release may change the public API.
 
 ## [0.96.22] - 2026-12-26
 
-- No changes in this package. Released in lockstep with the other nax packages.
+### Added
+
+- `nativeBackend` takes `commandEnv`, variables to add to the session's Bash commands, and
+  `stripEnvVars`, host variables to keep out of them (#3238). They apply to the `ask`, `full` and
+  `review` profiles.
+- Masked variables, `sandbox.credentials.maskedEnv` (#3237). A sandboxed command sees a dummy value,
+  and the sandbox proxy puts the real one into requests to the listed hosts. This needs
+  `network.allowedDomains`; without it, or outside the sandbox, the variable is withheld.
+- The exec credential helper can be asked for a named secret, which is where a masked variable's
+  value comes from. `createExecSecretSource` and `defaultSecretSource` are exported (#3237).
 
 ## [0.96.21] - 2026-12-25
 
