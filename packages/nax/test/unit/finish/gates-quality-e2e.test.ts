@@ -85,6 +85,7 @@ describe("resolveGateCommands — e2e", () => {
         cwd: "/repo",
         setup: "docker compose up -d",
         stallDetection: DEFAULT_CONFIG.quality.stallDetection,
+        stripEnvVars: DEFAULT_CONFIG.quality.stripEnvVars,
       },
     ]);
   });
@@ -114,6 +115,7 @@ describe("resolveGateCommands — e2e", () => {
         cwd: "/repo/apps/web",
         setup: "docker compose -f web.yml up -d",
         stallDetection: DEFAULT_CONFIG.quality.stallDetection,
+        stripEnvVars: DEFAULT_CONFIG.quality.stripEnvVars,
       },
     ]);
   });
@@ -137,6 +139,7 @@ describe("resolveGateCommands — e2e", () => {
         cwd: "/repo",
         setup: "docker compose up -d",
         stallDetection: DEFAULT_CONFIG.quality.stallDetection,
+        stripEnvVars: DEFAULT_CONFIG.quality.stripEnvVars,
       },
     ]);
   });

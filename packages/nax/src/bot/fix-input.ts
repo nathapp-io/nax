@@ -35,7 +35,14 @@ const installSchema = z.object({
 });
 const checksSchema = z.object({
   source: z.enum(["config", "agents-md", "claude-md", "detected", "none"]),
-  gates: z.array(z.object({ name: z.string().min(1), command: commandSchema, setup: commandSchema.optional() })),
+  gates: z.array(
+    z.object({
+      name: z.string().min(1),
+      command: commandSchema,
+      setup: commandSchema.optional(),
+      stripEnvVars: z.array(z.string()).optional(),
+    }),
+  ),
   preRun: z.array(z.object({ command: z.string().trim().min(1), timeoutSeconds: z.number().positive().finite() })),
   install: installSchema.optional(),
 });

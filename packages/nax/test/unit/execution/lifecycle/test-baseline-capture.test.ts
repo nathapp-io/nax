@@ -23,7 +23,7 @@
  * through the suite (adversarial review, US-002).
  */
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { type DeepPartial, makeNaxConfig, makeSparseNaxConfig } from "@test/helpers";
 import type { NaxConfig } from "@/config";
 import {
@@ -63,6 +63,7 @@ function makeOptions(config: NaxConfig = makeBaselineConfig()): CaptureRunBaseli
  * re-implemented copy after every test would silently substitute test logic for
  * production logic. AC3/AC4/AC6 run against these originals.
  */
+const shippedDeps = { ..._captureDeps };
 const shippedResolvers = {
   clearStoryBaselines: _captureDeps.clearStoryBaselines,
   resolveGateTimeoutSeconds: _captureDeps.resolveGateTimeoutSeconds,
@@ -97,8 +98,10 @@ function resetCaptureDeps(): void {
   ) => undefined;
 }
 
+beforeEach(resetCaptureDeps);
+// The stubs must not outlive this file: other files run the shipped deps.
 afterEach(() => {
-  resetCaptureDeps();
+  Object.assign(_captureDeps, shippedDeps);
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

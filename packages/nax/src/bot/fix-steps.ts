@@ -10,7 +10,7 @@ import { buildBotPrFixPrompt, renderCheckoutState } from "@/prompts";
 import type { GraphState, StepResult } from "@/step-graph";
 import type { FindingTrigger } from "@/workflow/blocking-findings";
 import type { PrStepContext } from "@/workflow/branch-step-context";
-import { type GateCommand, gateOutputTail, runQualityGates } from "../finish/gates/quality";
+import { type GateCommand, gateOutputTail, runQualityGates, withCurrentStripEnvVars } from "../finish/gates/quality";
 import { runBranchFix } from "../workflow/branch-fix";
 import type { CiWaitOutcome } from "../workflow/ci-wait";
 import { readHead } from "../workflow/git";
@@ -324,7 +324,10 @@ export async function gatesStep(env: BotFixEnv, _state: BotFixState): Promise<St
   const commands = env.checks.gates;
   if (commands.length === 0) return { patch: { outcome: "no-gates" }, exit: "no-gates" };
   // Use the reviewed checks, but verify the fixed tree, never the snapshot.
-  const worktreeCommands = commands.map((gate) => ({ ...gate, cwd: env.checkout.worktree }));
+  const worktreeCommands = commands.map((gate) => ({
+    ...withCurrentStripEnvVars(gate, env.config),
+    cwd: env.checkout.worktree,
+  }));
   const tails = new Map<string, string>();
   const log = logGateFailure("fix");
   const result = await _fixStepsDeps.runQualityGates(env.checkout.worktree, worktreeCommands, {

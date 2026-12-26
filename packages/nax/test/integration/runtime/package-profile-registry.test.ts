@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { cleanupTempDir, makeNaxConfig, makeTempDir, makeTestRuntime } from "@test/helpers";
-import { createConfigLoader, loadConfigForWorkdir } from "@/config";
+import { createConfigLoader, DEFAULT_CONFIG, loadConfigForWorkdir } from "@/config";
 import { _clearRootConfigCache } from "@/config/loader";
 import { NaxError } from "@/errors";
 import { resolveGateCommands } from "@/finish/gates/quality";
@@ -169,6 +169,7 @@ describe("package profile registry integration", () => {
       command: "false",
       cwd: join(repo, "packages/api"),
       stallDetection: DEFAULT_GATE_STALL_POLICY,
+      stripEnvVars: DEFAULT_CONFIG.quality.stripEnvVars,
     });
   });
 });

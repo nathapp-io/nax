@@ -55,8 +55,14 @@ function trustedGate(
   name: string;
   command: string;
   stallDetection: typeof DEFAULT_GATE_STALL_POLICY;
+  stripEnvVars: string[];
 } {
-  return { name, command, stallDetection: DEFAULT_GATE_STALL_POLICY };
+  return {
+    name,
+    command,
+    stallDetection: DEFAULT_GATE_STALL_POLICY,
+    stripEnvVars: DEFAULT_CONFIG.quality.stripEnvVars,
+  };
 }
 
 const original = { ..._botChecksDeps };
@@ -236,6 +242,21 @@ describe("resolveBotChecks", () => {
     expect(await resolveBotChecks(input)).toEqual(none);
     expect(input.extract).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledTimes(failure === "show" ? 1 : 2);
+  });
+  test("keeps a config gate's stripEnvVars, and gives a derived gate the input config's", async () => {
+    input.config = makeNaxConfig({ quality: { stripEnvVars: ["INPUT_TOKEN"] } });
+    input.hasBaseNax = true;
+    _botChecksDeps.resolveGateCommands = mock(async () => [
+      { name: "lint", command: "bun run lint", cwd: "/snap", stripEnvVars: ["SNAPSHOT_TOKEN"] },
+    ]);
+    expect((await resolveBotChecks(input)).gates[0]?.stripEnvVars).toEqual(["SNAPSHOT_TOKEN"]);
+
+    input.hasBaseNax = false;
+    files["AGENTS.md"] = "checks";
+    expect((await resolveBotChecks(input)).gates[0]?.stripEnvVars).toEqual(["INPUT_TOKEN"]);
+
+    files = { "package.json": JSON.stringify({ scripts: { lint: "x" } }) };
+    expect((await resolveBotChecks(input)).gates[0]?.stripEnvVars).toEqual(["INPUT_TOKEN"]);
   });
   test("preserves config gate setup", async () => {
     input.hasBaseNax = true;

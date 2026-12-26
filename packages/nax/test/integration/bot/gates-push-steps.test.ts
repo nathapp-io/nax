@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { makeBotFixEnv, makeNaxConfig } from "@test/helpers";
 import * as bot from "@/bot";
+import { DEFAULT_CONFIG } from "@/config";
 import type { GateCommand } from "@/finish/gates/quality";
 import type { CiWaitOutcome } from "@/workflow/ci-wait";
 
@@ -9,6 +10,7 @@ beforeEach(() => {
   bot._fixStepsDeps.runGit = async () => ({ exitCode: 0, stdout: "", stderr: "" });
 });
 afterEach(() => Object.assign(bot._fixStepsDeps, original));
+const stripEnvVars = DEFAULT_CONFIG.quality.stripEnvVars;
 const state = (): bot.BotFixState => ({ step: "gates", timings: {} });
 const commands = (): GateCommand[] => [
   { name: "test", command: ["test-command", "second-command"], cwd: "/snapshot" },
@@ -37,7 +39,7 @@ describe("gatesStep", () => {
     expect(await bot.gatesStep(env, state())).toEqual({ exit: "passed", patch: {} });
     expect(run).toHaveBeenCalledWith(
       env.checkout.worktree,
-      [{ name: "test", command: "npm run test", cwd: env.checkout.worktree }],
+      [{ name: "test", command: "npm run test", cwd: env.checkout.worktree, stripEnvVars }],
       { onGate: expect.any(Function) },
     );
   });
@@ -47,10 +49,30 @@ describe("gatesStep", () => {
     await bot.gatesStep(env, state());
     expect(run).toHaveBeenCalledWith(
       env.checkout.worktree,
-      commands().map((gate) => ({ ...gate, cwd: env.checkout.worktree })),
+      commands().map((gate) => ({ ...gate, cwd: env.checkout.worktree, stripEnvVars })),
       { onGate: expect.any(Function) },
     );
     expect(env.checks.gates).toEqual(commands());
+  });
+  test("a saved gate runs under its own strip list and the current config's", async () => {
+    const run = fakeGates();
+    const base = gateEnv();
+    const [saved, legacy] = commands();
+    if (saved === undefined || legacy === undefined) throw new Error("expected two gates");
+    const env = {
+      ...base,
+      config: makeNaxConfig({ quality: { stripEnvVars: ["CURRENT", "BOTH"] } }),
+      checks: { ...base.checks, gates: [{ ...saved, stripEnvVars: ["SAVED", "BOTH"] }, legacy] },
+    };
+    await bot.gatesStep(env, state());
+    expect(run).toHaveBeenCalledWith(
+      env.checkout.worktree,
+      [
+        { ...saved, cwd: env.checkout.worktree, stripEnvVars: ["SAVED", "BOTH", "CURRENT"] },
+        { ...legacy, cwd: env.checkout.worktree, stripEnvVars: ["CURRENT", "BOTH"] },
+      ],
+      { onGate: expect.any(Function) },
+    );
   });
   test("checks AC-15 empty gates skips runner and reports no-gates", async () => {
     const run = fakeGates();
@@ -86,7 +108,7 @@ describe("gatesStep baseline (nax#2631)", () => {
     const env = gateEnv();
     await bot.gatesStep(env, state());
     expect(onHead).toHaveBeenCalledWith(env.checkout.worktree, env.info.headSha, [
-      { ...commands()[0], cwd: env.checkout.worktree },
+      { ...commands()[0], cwd: env.checkout.worktree, stripEnvVars },
     ]);
   });
   test("a gate red on the unmodified head too is baseline-red, with CI's verdict on that head", async () => {

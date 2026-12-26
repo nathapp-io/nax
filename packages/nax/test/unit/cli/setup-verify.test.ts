@@ -36,4 +36,19 @@ describe("runSetupGate", () => {
 
     expect(exitCode).toBe(7);
   });
+
+  test("runs the test command without the names in quality.stripEnvVars", async () => {
+    const saved = process.env.EXAMPLE_TOKEN;
+    process.env.EXAMPLE_TOKEN = "dummy";
+    try {
+      const config = makeNaxConfig({
+        quality: { commands: { test: 'test -z "$EXAMPLE_TOKEN"' }, stripEnvVars: ["EXAMPLE_TOKEN"] },
+      });
+
+      expect(await runSetupGate(process.cwd(), config)).toBe(0);
+    } finally {
+      if (saved === undefined) delete process.env.EXAMPLE_TOKEN;
+      else process.env.EXAMPLE_TOKEN = saved;
+    }
+  });
 });

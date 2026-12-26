@@ -59,6 +59,22 @@ afterEach(() => {
 describe("runPreRunSteps", () => {
   withDepsRestore(_preRunDeps);
 
+  test("removes stripEnvVars from the step's environment; without the option the step inherits it", async () => {
+    const saved = process.env.EXAMPLE_TOKEN;
+    process.env.EXAMPLE_TOKEN = "dummy";
+    try {
+      const steps = [{ command: "a", timeoutSeconds: 1 }];
+      await runPreRunSteps({ steps, workdir: "/repo", stripEnvVars: ["EXAMPLE_TOKEN"] });
+      await runPreRunSteps({ steps, workdir: "/repo" });
+      expect(execCalls[0]?.env?.EXAMPLE_TOKEN).toBeUndefined();
+      expect(execCalls[0]?.env?.PATH).toBe(process.env.PATH);
+      expect(execCalls[1]?.env).toBeUndefined();
+    } finally {
+      if (saved === undefined) delete process.env.EXAMPLE_TOKEN;
+      else process.env.EXAMPLE_TOKEN = saved;
+    }
+  });
+
   beforeEach(() => {
     execCalls.length = 0;
     trustCalls.length = 0;

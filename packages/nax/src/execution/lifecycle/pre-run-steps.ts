@@ -21,7 +21,7 @@ import type { PreRunStepConfig } from "@/config/runtime-types-execution";
 import { NaxError } from "@/errors";
 import { getSafeLogger } from "@/logger";
 import { assertTrusted } from "@/trust";
-import { executeWithTimeout, type TestExecutionResult } from "@/verification";
+import { executeWithTimeout, normalizeEnvironment, type TestExecutionResult } from "@/verification";
 
 /** Characters of a failing step's output kept for the log line. */
 const OUTPUT_TAIL_CHARS = 2000;
@@ -45,6 +45,12 @@ export interface RunPreRunStepsOptions {
   readonly steps: readonly PreRunStepConfig[];
   /** Run workdir (repo root) — the cwd every step runs from. */
   readonly workdir: string;
+  /**
+   * Names to remove from the steps' environment, for steps that are quality
+   * commands (the bot's build). Absent for `execution.preRun` and installs,
+   * which inherit it: a private registry may need its token.
+   */
+  readonly stripEnvVars?: readonly string[];
 }
 
 /**
@@ -54,13 +60,14 @@ export interface RunPreRunStepsOptions {
  * non-zero or times out; later steps do not run. No-op when `steps` is empty.
  */
 export async function runPreRunSteps(opts: RunPreRunStepsOptions): Promise<void> {
+  const env = opts.stripEnvVars === undefined ? undefined : normalizeEnvironment(process.env, [...opts.stripEnvVars]);
   for (const step of opts.steps) {
     // "pre-run" is asserted before `executeWithTimeout`'s own "test-command"
     // check on the same cwd, so a refusal names the pre-run step rather than
     // the test surface the step happens to run through.
     await _preRunDeps.assertTrusted(opts.workdir, "pre-run");
     const startedAt = _preRunDeps.now();
-    const result = await _preRunDeps.executeWithTimeout(step.command, step.timeoutSeconds, undefined, {
+    const result = await _preRunDeps.executeWithTimeout(step.command, step.timeoutSeconds, env, {
       cwd: opts.workdir,
       keepBackgroundProcesses: true,
     });
