@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { makeConfigSlice, makeMockCallContext, makeMockRuntime, makeNaxConfig } from "@test/helpers";
+import { makeConfigSlice, makeMockCallContext, makeMockRuntime, makeNaxConfig, makeSpawn } from "@test/helpers";
 import type { ConfigSelector, NaxConfig } from "@/config";
+import { _newPackageSetupDeps, markNewPackageDirs } from "@/execution";
 import type { Finding } from "@/findings";
 import type { LogEntry } from "@/logger";
 import { addSink, initLogger, resetLogger } from "@/logger";
@@ -12,10 +13,10 @@ import type { ResolvedTestPatterns, SelectScopedTestsInput } from "@/test-runner
 import { _scopedSelectionDeps, selectScopedTests } from "@/test-runners";
 
 function ctxWithQuality(
-  quality?: { commands?: { test?: string; testScoped?: string } },
+  quality?: { commands?: { test?: string; testScoped?: string; setup?: string }; stripEnvVars?: string[] },
   opts: { hasOverride?: boolean; repoRoot?: string; overlay?: Partial<NaxConfig> } = {},
 ): CallContext {
-  const config = makeNaxConfig(quality ? { quality: { commands: quality.commands } } : {});
+  const config = makeNaxConfig(quality ? { quality } : {});
   const runtime = makeMockRuntime({ config });
   const packageView: PackageView = {
     packageDir: "packages/agent",
@@ -102,6 +103,23 @@ describe("verifyScopedOp suite coverage", () => {
       expect(calls).toBe(0);
     } finally {
       _scopedSelectionDeps.getChangedTestFiles = old;
+    }
+  });
+
+  test("new-package setup runs without the names in the config's strip list", async () => {
+    const originalSpawn = _newPackageSetupDeps.spawn;
+    const setup = makeSpawn();
+    _newPackageSetupDeps.spawn = setup.spawn;
+    try {
+      // PATH is always set, so its absence shows the op passed its own list on.
+      const setupCtx = ctxWithQuality({ commands: { test: "pytest -q", setup: "uv sync" }, stripEnvVars: ["PATH"] });
+      markNewPackageDirs(setupCtx.runtime, [input.workdir]);
+      await verifyScopedOp.execute(input, setupCtx, fakeDeps());
+      expect(setup.calls).toHaveLength(1);
+      expect(setup.calls[0]?.opts.env).toBeDefined();
+      expect(setup.lastEnv().PATH).toBeUndefined();
+    } finally {
+      _newPackageSetupDeps.spawn = originalSpawn;
     }
   });
 

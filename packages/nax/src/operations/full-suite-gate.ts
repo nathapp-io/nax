@@ -332,6 +332,7 @@ export const fullSuiteGateOp: DeterministicOperation<
       // Absolute package dir — must match the abs dirs registered via markNewPackageDirs.
       packageDir: input.workdir,
       setupCommand: gateCtx.config.quality?.commands?.setup,
+      quality: gateCtx.config.quality,
     });
     logger.info("verify[regression]", "Running full-suite gate", {
       storyId: input.story.id,

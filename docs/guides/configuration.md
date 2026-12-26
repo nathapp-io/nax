@@ -689,6 +689,8 @@ record loop, so no billed call is made and its `close()` still runs. `nax chat -
 
 Quality commands run through a shell (`/bin/sh -c <command>`), so quoting, pipes and operators such as `&&` work. Secret environment variables listed in `quality.stripEnvVars` (tokens and API keys by default) are removed before the command is spawned.
 
+`quality.commands.setup`, which prepares a newly created package, keeps `NPM_TOKEN`, `NPM_AUTH_TOKEN` and `YARN_NPM_AUTH_TOKEN` so an install can read a private registry. Name one in `quality.extraStripEnvVars` (global or root project config, not a package `config.json`) to remove it there too.
+
 An `&&` chain, however, stops at the first failing step and hides every failure after it:
 
 ```json

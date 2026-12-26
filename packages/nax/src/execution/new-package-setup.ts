@@ -21,6 +21,7 @@
 
 import path from "node:path";
 import { normalizeCommandSpec, type QualityCommandSpec } from "@nathapp/nax-agent/internal";
+import { DEFAULT_CONFIG, type NaxConfig } from "@/config";
 import { spawn } from "@/utils/bun-deps";
 import { getSafeLogger } from "../logger";
 import { assertTrusted } from "../trust";
@@ -63,6 +64,22 @@ function claimSetup(runtime: object, absPackageDir: string): boolean {
   return true;
 }
 
+/** Kept for setup although they are on the default strip list: an install may read a private registry. */
+const REGISTRY_TOKEN_NAMES: ReadonlySet<string> = new Set(["NPM_TOKEN", "NPM_AUTH_TOKEN", "YARN_NPM_AUTH_TOKEN"]);
+
+type SetupStripConfig = Pick<NaxConfig["quality"], "stripEnvVars" | "extraStripEnvVars">;
+
+/**
+ * The environment setup runs in: nax's own, without the names in
+ * `quality.stripEnvVars`. Registry tokens stay, unless
+ * `quality.extraStripEnvVars` names them, which only a user's own choice does.
+ */
+function setupEnv(quality: Partial<SetupStripConfig> | undefined): Record<string, string | undefined> {
+  const { stripEnvVars = DEFAULT_CONFIG.quality.stripEnvVars, extraStripEnvVars = [] } = quality ?? {};
+  const removed = new Set([...stripEnvVars.filter((name) => !REGISTRY_TOKEN_NAMES.has(name)), ...extraStripEnvVars]);
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !removed.has(name)));
+}
+
 /** Injectable process spawn for testability. */
 export const _newPackageSetupDeps = { spawn };
 
@@ -77,6 +94,8 @@ export async function maybeRunNewPackageSetup(opts: {
   storyId: string;
   packageDir: string;
   setupCommand: QualityCommandSpec | undefined;
+  /** The package's resolved `quality` config; absent means the default strip list. */
+  quality?: Partial<SetupStripConfig>;
 }): Promise<void> {
   const { runtime, storyId, packageDir, setupCommand } = opts;
   if (!runtime || !setupCommand) return;
@@ -89,13 +108,14 @@ export async function maybeRunNewPackageSetup(opts: {
   await assertTrusted(packageDir, "package-setup");
 
   const logger = getSafeLogger();
+  const env = setupEnv(opts.quality);
   for (const command of normalizeCommandSpec(setupCommand)) {
     const argv = parseCommandToArgv(command);
     if (argv.length === 0) continue;
     logger?.info("setup", "Running setup for newly-created package", { storyId, packageDir, command });
     try {
       // nax-git-env-allow: not git: new-package setup command
-      const proc = _newPackageSetupDeps.spawn(argv, { cwd: packageDir, stdout: "pipe", stderr: "pipe" });
+      const proc = _newPackageSetupDeps.spawn(argv, { cwd: packageDir, env, stdout: "pipe", stderr: "pipe" });
       const [exitCode, stdout, stderr] = await Promise.all([
         proc.exited,
         new Response(proc.stdout).text(),

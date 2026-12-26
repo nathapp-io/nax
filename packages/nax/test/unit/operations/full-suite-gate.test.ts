@@ -370,7 +370,7 @@ describe("fullSuiteGateOp — new-package setup wiring (C1 regression)", () => {
       capture.cwd = String(opts.cwd);
       capture.count += 1;
       return { exitCode: 0 };
-    }).spawn;
+    });
   }
 
   test("setup fires when dirs are registered as ABSOLUTE but packageView.packageDir is RELATIVE", async () => {
@@ -379,14 +379,16 @@ describe("fullSuiteGateOp — new-package setup wiring (C1 regression)", () => {
     // while ctx.packageView.packageDir is the relative key. The gate must pass
     // input.workdir (absolute) so the registry match succeeds and setup runs once.
     const capture = { cwd: undefined as string | undefined, count: 0 };
-    _newPackageSetupDeps.spawn = spawnCapture(capture);
+    const setup = spawnCapture(capture);
+    _newPackageSetupDeps.spawn = setup.spawn;
 
     const ctx = ctxWithConfig({ quality: { commands: { setup: "uv sync" } } }, { packageDir: "packages/portfolio" });
     markNewPackageDirs(ctx.runtime, ["/repo/packages/portfolio"]); // ABSOLUTE registration
 
     const deps = makeDeps({
       resolveGateContext: async (): Promise<FullSuiteGateContext> => ({
-        config: makeNaxConfig({ quality: { commands: { setup: "uv sync" } } }),
+        // PATH is always set, so its absence shows the gate passed its own list on.
+        config: makeNaxConfig({ quality: { commands: { setup: "uv sync" }, stripEnvVars: ["PATH"] } }),
         testCmd: "bun test",
         fullSuiteTimeout: 60,
         cmdWorkdir: "/repo/packages/portfolio",
@@ -397,6 +399,8 @@ describe("fullSuiteGateOp — new-package setup wiring (C1 regression)", () => {
 
     expect(capture.count).toBe(1);
     expect(capture.cwd).toBe("/repo/packages/portfolio");
+    expect(setup.calls[0]?.opts.env).toBeDefined();
+    expect(setup.lastEnv().PATH).toBeUndefined();
   });
 });
 
