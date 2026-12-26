@@ -22,6 +22,7 @@ const original = { ..._qualityGateDeps };
 afterEach(() => Object.assign(_qualityGateDeps, original));
 
 /** A policy that is neither the default nor zero on either detector. */
+const stripEnvVars = DEFAULT_CONFIG.quality.stripEnvVars;
 const ROOT_POLICY = { repeatedLineThreshold: 10, silenceTimeoutSeconds: 5 };
 
 /** The structured evidence a detector stop leaves on a result and a record. */
@@ -91,7 +92,7 @@ describe("resolveGateCommands — stall policy", () => {
     _qualityGateDeps.loadPackageOverride = async () => null;
 
     expect(await resolveGateCommands("/repo", [])).toEqual([
-      { name: "test", command: "root test", cwd: "/repo", stallDetection: ROOT_POLICY },
+      { name: "test", command: "root test", cwd: "/repo", stallDetection: ROOT_POLICY, stripEnvVars },
     ]);
   });
 
@@ -100,7 +101,7 @@ describe("resolveGateCommands — stall policy", () => {
     _qualityGateDeps.loadPackageOverride = async () => null;
 
     expect(await resolveGateCommands("/repo", [])).toEqual([
-      { name: "lint", command: "biome lint", cwd: "/repo", stallDetection: DEFAULT_GATE_STALL_POLICY },
+      { name: "lint", command: "biome lint", cwd: "/repo", stallDetection: DEFAULT_GATE_STALL_POLICY, stripEnvVars },
     ]);
   });
 
@@ -112,11 +113,12 @@ describe("resolveGateCommands — stall policy", () => {
       overlayNaming({ test: "pkg test" }, { silenceTimeoutSeconds: 0 });
 
     expect(await resolveGateCommands("/repo", ["pkg"])).toEqual([
-      { name: "lint", command: "root lint", cwd: "/repo", stallDetection: ROOT_POLICY },
+      { name: "lint", command: "root lint", cwd: "/repo", stallDetection: ROOT_POLICY, stripEnvVars },
       {
         name: "test@pkg",
         command: "pkg test",
         cwd: "/repo/pkg",
+        stripEnvVars,
         stallDetection: { repeatedLineThreshold: ROOT_POLICY.repeatedLineThreshold, silenceTimeoutSeconds: 0 },
       },
     ]);
@@ -127,8 +129,8 @@ describe("resolveGateCommands — stall policy", () => {
     _qualityGateDeps.loadPackageOverride = async () => overlayNaming({ test: "pkg test" }, {});
 
     expect(await resolveGateCommands("/repo", ["pkg"])).toEqual([
-      { name: "lint", command: "root lint", cwd: "/repo", stallDetection: ROOT_POLICY },
-      { name: "test@pkg", command: "pkg test", cwd: "/repo/pkg", stallDetection: ROOT_POLICY },
+      { name: "lint", command: "root lint", cwd: "/repo", stallDetection: ROOT_POLICY, stripEnvVars },
+      { name: "test@pkg", command: "pkg test", cwd: "/repo/pkg", stallDetection: ROOT_POLICY, stripEnvVars },
     ]);
   });
 
@@ -143,7 +145,7 @@ describe("resolveGateCommands — stall policy", () => {
     });
 
     expect(await resolveGateCommands("/repo", ["pkg"])).toEqual([
-      { name: "test", command: "root test", cwd: "/repo", stallDetection: ROOT_POLICY },
+      { name: "test", command: "root test", cwd: "/repo", stallDetection: ROOT_POLICY, stripEnvVars },
     ]);
   });
 
@@ -157,11 +159,12 @@ describe("resolveGateCommands — stall policy", () => {
       overlayNaming({ typecheck: "tsc --noEmit" }, { silenceTimeoutSeconds: 1 });
 
     expect(await resolveGateCommands("/repo", ["."])).toEqual([
-      { name: "build", command: "tsc --noEmit", cwd: "/repo", stallDetection: ROOT_POLICY },
+      { name: "build", command: "tsc --noEmit", cwd: "/repo", stallDetection: ROOT_POLICY, stripEnvVars },
       {
         name: "typecheck@.",
         command: "tsc --noEmit",
         cwd: "/repo",
+        stripEnvVars,
         stallDetection: { repeatedLineThreshold: ROOT_POLICY.repeatedLineThreshold, silenceTimeoutSeconds: 1 },
       },
     ]);
@@ -176,7 +179,7 @@ describe("resolveGateCommands — stall policy", () => {
     });
 
     expect(await resolveGateCommands("/repo", ["."])).toEqual([
-      { name: "build", command: "tsc --noEmit", cwd: "/repo", stallDetection: ROOT_POLICY },
+      { name: "build", command: "tsc --noEmit", cwd: "/repo", stallDetection: ROOT_POLICY, stripEnvVars },
     ]);
   });
 });
@@ -242,11 +245,12 @@ describe("resolveGateCommands — a package's DECLARED policy is validated (B4)"
       overlayWithPolicy({ test: "pkg test" }, { silenceTimeoutSeconds: 0 });
 
     expect(await resolveGateCommands("/repo", ["pkg"])).toEqual([
-      { name: "lint", command: "root lint", cwd: "/repo", stallDetection: ROOT_POLICY },
+      { name: "lint", command: "root lint", cwd: "/repo", stallDetection: ROOT_POLICY, stripEnvVars },
       {
         name: "test@pkg",
         command: "pkg test",
         cwd: "/repo/pkg",
+        stripEnvVars,
         stallDetection: { repeatedLineThreshold: ROOT_POLICY.repeatedLineThreshold, silenceTimeoutSeconds: 0 },
       },
     ]);

@@ -3,6 +3,7 @@ import { makeBotFixEnv, makeBotReviewDeps, makeScriptedCallOp, makeTestRuntime }
 import type { BotChecks, PostReviewInput } from "@/bot";
 import { _botReviewDeps, _postDeps, _reviewStepDeps, postPrReview, runBotReview } from "@/bot";
 import { _checkoutStateDeps } from "@/bot/checkout-state";
+import { DEFAULT_CONFIG } from "@/config";
 import { NaxError } from "@/errors";
 import type { runPreRunSteps } from "@/execution/lifecycle/pre-run-steps";
 import { initLogger, resetLogger } from "@/logger";
@@ -126,7 +127,11 @@ describe("runBotReview builds the fresh review worktree", () => {
     await runBotReview(input);
     expect(preRun).toHaveBeenCalledTimes(2);
     expect(preRun.mock.calls[0]?.[0]).toEqual({ steps: INSTALL_STEPS, workdir: "/checkout" });
-    expect(preRun.mock.calls[1]?.[0]).toEqual({ steps: BUILD_STEPS, workdir: "/checkout" });
+    expect(preRun.mock.calls[1]?.[0]).toEqual({
+      steps: BUILD_STEPS,
+      workdir: "/checkout",
+      stripEnvVars: DEFAULT_CONFIG.quality.stripEnvVars,
+    });
   });
   test("AC-7: the prompt reports both setup steps as succeeded", async () => {
     await runBotReview(input);

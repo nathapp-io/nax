@@ -186,6 +186,8 @@ export interface CommandRunInput {
   readonly workdir: string;
   /** Root-relative label recorded as the evidence `cwd`. */
   readonly cwd: string;
+  /** `quality.stripEnvVars`, so the baseline runs in the same environment as the gate. */
+  readonly stripEnvVars: readonly string[];
   readonly deps: TestBaselineCaptureDeps;
 }
 
@@ -196,7 +198,7 @@ export interface CommandRunInput {
  * from commands that never ran.
  */
 export async function runCaptureCommands(input: CommandRunInput): Promise<CaptureLoopOutcome> {
-  const { commands, timeoutSeconds, workdir, cwd, deps } = input;
+  const { commands, timeoutSeconds, workdir, cwd, stripEnvVars, deps } = input;
   let timedOut: CommandRun | undefined;
   let thrown: CommandRun | undefined;
   const outcomes: CommandOutcome[] = [];
@@ -206,7 +208,7 @@ export async function runCaptureCommands(input: CommandRunInput): Promise<Captur
     const startedAt = deps.clockMs();
     let result: CaptureRunnerResult;
     try {
-      result = await deps.runCommand(command, timeoutSeconds, workdir);
+      result = await deps.runCommand(command, timeoutSeconds, workdir, stripEnvVars);
     } catch (err) {
       thrown = { command, cwd, durationMs: deps.clockMs() - startedAt, error: err };
       break;
@@ -366,6 +368,7 @@ async function runGroup(group: CommandGroup, input: CapturePackageBaselinesInput
     timeoutSeconds: group.timeoutSeconds,
     workdir: group.cmdWorkdir,
     cwd: relativeCwd(opts.root, group.cmdWorkdir),
+    stripEnvVars: opts.config.quality?.stripEnvVars ?? [],
     deps,
   });
 

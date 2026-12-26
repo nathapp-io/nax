@@ -10,11 +10,12 @@ import { getLogger } from "@/logger";
 import { defineStepGraph, runStepGraph, type StepGraph } from "@/step-graph";
 // Import lifecycle/workflow leaves, never their orchestration barrels.
 import { runPreRunSteps } from "../execution/lifecycle/pre-run-steps";
+import { withCurrentStripEnvVars } from "../finish/gates/quality";
 import { botRunDir } from "../workflow/paths";
 import { withChainRulings } from "./chain-advise";
 import { initBotInteractionChain } from "./chat-asks";
 import { checkLocalCommits } from "./checkout-in-place";
-import { type BotChecks, resolveBotChecks, reviewBuildSteps } from "./checks";
+import { type BotChecks, buildStripEnvVars, resolveBotChecks, reviewBuildSteps } from "./checks";
 import { botCostEnv } from "./cost";
 import { withCarriedFixFindings } from "./fix-carried";
 import { checkPushAccess, loadLatestReview } from "./fix-input";
@@ -273,7 +274,11 @@ async function runFixBuild(env: BotFixEnv): Promise<void> {
   const steps = reviewBuildSteps(env.checks);
   if (steps.length === 0) return;
   try {
-    await _botFixDeps.runPreRunSteps({ steps, workdir: env.checkout.worktree });
+    await _botFixDeps.runPreRunSteps({
+      steps,
+      workdir: env.checkout.worktree,
+      stripEnvVars: withCurrentStripEnvVars({ stripEnvVars: buildStripEnvVars(env.checks) }, env.config).stripEnvVars,
+    });
   } catch (error) {
     if (!(error instanceof NaxError) || error.code !== "PRE_RUN_FAILED") throw error;
     const command = typeof error.context?.command === "string" ? error.context.command : "unknown";

@@ -22,6 +22,7 @@ import {
   type BaselineEvidence,
   clearStoryBaselines,
   executeWithTimeout,
+  normalizeEnvironment,
   type TestBaseline,
   writeRunBaseline,
   writeStoryBaseline,
@@ -75,7 +76,12 @@ export interface TestBaselineCaptureDeps {
    *     unaffected: `string` is a subtype of `string | readonly string[]`.
    */
   resolveTestCommands: (config: NaxConfig, workdir: string) => Promise<string | readonly string[] | undefined>;
-  runCommand: (command: string, timeoutSeconds: number, workdir: string) => Promise<CaptureRunnerResult>;
+  runCommand: (
+    command: string,
+    timeoutSeconds: number,
+    workdir: string,
+    stripEnvVars: readonly string[],
+  ) => Promise<CaptureRunnerResult>;
   captureGitRef: (workdir: string) => Promise<string>;
   parseTestOutput: (output: string) => CaptureParsedSummary;
   writeRunBaseline: (root: string, featureId: string, baseline: TestBaseline) => Promise<void>;
@@ -119,14 +125,19 @@ export const _captureDeps: TestBaselineCaptureDeps = {
     // string-form callers see the same `string | string[] | undefined` shape.
     return testCommand;
   },
-  runCommand: async (command, timeoutSeconds, workdir) => {
+  runCommand: async (command, timeoutSeconds, workdir, stripEnvVars) => {
     // Forward `workdir` so the spawned command runs from the resolved package
     // dir — `executeWithTimeout` defaults `cwd` to `process.cwd()`, which
     // breaks when nax is launched from a parent shell / editor / CI with a
     // different cwd than the target repo (monorepo-awareness §1).
-    const result = await executeWithTimeout(command, timeoutSeconds, undefined, {
-      cwd: workdir,
-    });
+    const result = await executeWithTimeout(
+      command,
+      timeoutSeconds,
+      normalizeEnvironment(process.env, [...stripEnvVars]),
+      {
+        cwd: workdir,
+      },
+    );
     return {
       success: result.success,
       output: result.output ?? "",
@@ -317,6 +328,7 @@ async function captureRunBaselineInner(opts: CaptureRunBaselineOptions): Promise
     timeoutSeconds,
     workdir,
     cwd: relativeCwd(root, workdir),
+    stripEnvVars: config.quality?.stripEnvVars ?? [],
     deps: _captureDeps,
   });
   const { parsedSummaries } = outcome;

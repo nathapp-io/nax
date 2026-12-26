@@ -1,4 +1,4 @@
-import type { NaxConfig } from "../config";
+import { DEFAULT_CONFIG, type NaxConfig } from "../config";
 import { getLogger } from "../logger";
 import { runQualityCommand } from "../quality/runner";
 import { type GateStallPolicy, resolveStallDetection } from "../utils/gate-stall";
@@ -7,6 +7,7 @@ import { type GateStallPolicy, resolveStallDetection } from "../utils/gate-stall
 type SetupQuality = {
   readonly commands?: Record<string, string>;
   readonly stallDetection?: Partial<GateStallPolicy>;
+  readonly stripEnvVars?: string[];
 };
 
 /**
@@ -44,6 +45,7 @@ export async function runSetupGate(workdir: string, config: NaxConfig): Promise<
     workdir,
     storyId: "setup",
     stallDetection: resolveStallDetection(quality?.stallDetection),
+    stripEnvVars: quality?.stripEnvVars ?? DEFAULT_CONFIG.quality.stripEnvVars,
   });
   return result.exitCode;
 }

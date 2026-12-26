@@ -3,7 +3,7 @@ import { errorMessage } from "@nathapp/nax-agent/internal";
 import type { NaxConfig } from "@/config";
 import type { PreRunStepConfig } from "@/config/runtime-types-execution";
 import { NaxError } from "@/errors";
-import { DEFAULT_GATE_TIMEOUT_MS, GATE_ORDER, resolveGateCommands } from "@/finish";
+import { DEFAULT_GATE_TIMEOUT_MS, GATE_ORDER, gateStripEnvVars, resolveGateCommands } from "@/finish";
 import { getSafeLogger } from "@/logger";
 import type { BotChecksExtractOutput } from "@/operations/bot-checks-extract";
 import type { QualityCommandSpec } from "@/quality";
@@ -21,6 +21,8 @@ export interface BotCheck {
    * at the quality gate runner, never to a re-read of the fixed tree.
    */
   readonly stallDetection?: GateStallPolicy;
+  /** The names removed from this gate's environment; absent means the default list, applied by the gate runner. */
+  readonly stripEnvVars?: readonly string[];
 }
 
 export type InstallReason = "package-manager" | "lockfile-order";
@@ -129,13 +131,16 @@ function selectPreRun(input: ResolveBotChecksInput, install?: string): readonly 
 }
 
 /**
- * The policy a gate derived from the trusted snapshot input runs under: the
- * input config's own `quality.stallDetection`, completed from the schema
- * defaults when unset. Never a threshold the extraction inferred, and never a
+ * What a gate derived from the trusted snapshot input runs under: the input
+ * config's own `quality.stallDetection` and `quality.stripEnvVars`, completed
+ * from the schema defaults when unset. Never a threshold the extraction inferred, and never a
  * read of the fixed tree.
  */
-function trustedPolicy(input: ResolveBotChecksInput): GateStallPolicy {
-  return resolveStallDetection(input.config.quality?.stallDetection);
+function trustedPolicy(input: ResolveBotChecksInput): { stallDetection: GateStallPolicy; stripEnvVars: string[] } {
+  return {
+    stallDetection: resolveStallDetection(input.config.quality?.stallDetection),
+    stripEnvVars: gateStripEnvVars(input.config.quality?.stripEnvVars),
+  };
 }
 
 async function configChecks(input: ResolveBotChecksInput): Promise<BotChecks | null> {
@@ -145,7 +150,7 @@ async function configChecks(input: ResolveBotChecksInput): Promise<BotChecks | n
     if (!gates.length) return null;
     return {
       source: "config",
-      gates: gates.map(({ name, command, setup, stallDetection }) => ({
+      gates: gates.map(({ name, command, setup, stallDetection, stripEnvVars }) => ({
         name,
         command,
         ...(setup === undefined ? {} : { setup }),
@@ -153,6 +158,7 @@ async function configChecks(input: ResolveBotChecksInput): Promise<BotChecks | n
         // carries the policy that config gave it, and re-deriving it here would
         // substitute the input config's.
         ...(stallDetection === undefined ? {} : { stallDetection }),
+        ...(stripEnvVars === undefined ? {} : { stripEnvVars }),
       })),
       preRun: selectPreRun(input),
     };
@@ -188,9 +194,7 @@ async function instructionChecks(input: ResolveBotChecksInput): Promise<BotCheck
     }
     const policy = trustedPolicy(input);
     const gates = GATE_ORDER.flatMap((name) =>
-      extracted.gates
-        .filter((entry) => entry.gate === name)
-        .map(({ command }) => ({ name, command, stallDetection: policy })),
+      extracted.gates.filter((entry) => entry.gate === name).map(({ command }) => ({ name, command, ...policy })),
     );
     if (!gates.length) return null;
     return {
@@ -340,7 +344,7 @@ async function detectedChecks(input: ResolveBotChecksInput): Promise<BotChecks |
     if (!isRecord(manifest) || !isRecord(manifest.scripts)) return null;
     const choice = await lockfileCommands(input);
     const policy = trustedPolicy(input);
-    const gates = scriptGates(manifest.scripts, choice.prefix).map((gate) => ({ ...gate, stallDetection: policy }));
+    const gates = scriptGates(manifest.scripts, choice.prefix).map((gate) => ({ ...gate, ...policy }));
     return gates.length ? { source: "detected", gates, ...derivedSetup(input, choice) } : null;
   } catch (cause) {
     getSafeLogger()?.warn("bot", "Skipping base detected checks", {
@@ -382,6 +386,14 @@ export function barCommands(checks: BotChecks): string[] {
 /** Lists represent multiple shell commands, not argv; setup and preRun are not gates. */
 export function checkCommands(checks: BotChecks): string[] {
   return checks.gates.flatMap(({ command }) => (typeof command === "string" ? [command] : command));
+}
+
+/**
+ * The strip list a build step runs under: the build gate's own, so the step and the gate run in the
+ * same environment.
+ */
+export function buildStripEnvVars(checks: BotChecks): string[] {
+  return gateStripEnvVars(checks.gates.find(({ name }) => name === "build")?.stripEnvVars);
 }
 
 /**

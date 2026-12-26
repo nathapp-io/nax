@@ -8,6 +8,7 @@ import { _fixStepsDeps, checkStep, fixStep, gatesStep } from "@/bot/fix-steps";
 import { botGit } from "@/bot/git";
 import { openBotLog } from "@/bot/log";
 import { repairStep } from "@/bot/repair-step";
+import { DEFAULT_CONFIG } from "@/config";
 import { NaxError } from "@/errors";
 import { NAX_WORKFLOW_PR_MARKER, type PrComment, withNaxBotMarker } from "@/forge";
 import { getLogger, initLogger, resetLogger } from "@/logger";
@@ -395,6 +396,7 @@ describe("runBotFix", () => {
     expect(preRun.mock.calls[1]?.[0]).toEqual({
       steps: [{ command: BUILD, timeoutSeconds: REVIEW_BUILD_TIMEOUT_SECONDS }],
       workdir: "/worktree",
+      stripEnvVars: DEFAULT_CONFIG.quality.stripEnvVars,
     });
     expect(events.indexOf("pre-run")).toBeLessThan(events.indexOf("fix"));
   });

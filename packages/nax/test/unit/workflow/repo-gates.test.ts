@@ -59,6 +59,7 @@ describe("runRepoGates", () => {
         command: "root test",
         cwd: fc.projectDir,
         stallDetection: DEFAULT_CONFIG.quality.stallDetection,
+        stripEnvVars: DEFAULT_CONFIG.quality.stripEnvVars,
       },
     ];
     expect(seen).toEqual([expected]);

@@ -144,14 +144,14 @@ describe("loadLatestReview", () => {
     expect(hint).toContain("bun.lock");
     expect(hint).toContain("Set execution.preRun in the base branch's .nax/config.json");
   });
-  test("saved-checks round trip keeps a command list with blank entries", async () => {
+  test("saved-checks round trip keeps a command list with blank entries and the strip list", async () => {
     const dir = temp();
     const review: bot.BotReviewArtifact = {
       ...artifact("h1"),
       version: 2,
       checks: {
         source: "config",
-        gates: [{ name: "test", command: ["bun run test", ""] }],
+        gates: [{ name: "test", command: ["bun run test", ""], stripEnvVars: ["EXAMPLE_TOKEN"] }],
         preRun: [],
       },
       events: [],

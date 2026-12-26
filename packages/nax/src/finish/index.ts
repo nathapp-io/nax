@@ -16,8 +16,10 @@ export {
   DEFAULT_GATE_TIMEOUT_MS,
   GATE_ORDER,
   gateOutputTail,
+  gateStripEnvVars,
   resolveGateCommands,
   runQualityGates,
+  withCurrentStripEnvVars,
 } from "./gates/quality";
 export type { LedgerEntry, LedgerState } from "./ledger";
 export {

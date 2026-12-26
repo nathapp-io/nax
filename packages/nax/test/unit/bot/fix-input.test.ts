@@ -78,6 +78,7 @@ test.each([
   { source: "detected", gates: [{ name: "test", command: 42 }], preRun: [] },
   { source: "detected", gates: [], preRun: [{ command: "npm ci" }] },
   { source: "invented", gates: [], preRun: [] },
+  { source: "config", gates: [{ name: "test", command: "x", stripEnvVars: "EXAMPLE_TOKEN" }], preRun: [] },
 ])("rejects malformed saved checks %j", async (checks) => {
   bot._fixInputDeps.glob = async () => ["review"];
   bot._fixInputDeps.readText = async () => JSON.stringify({ version: 2, headSha: "h", pr: REF, checks });

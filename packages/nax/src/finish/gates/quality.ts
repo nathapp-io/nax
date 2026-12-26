@@ -21,6 +21,7 @@
 import { join } from "node:path";
 import type { QualityCommandSpec } from "@nathapp/nax-agent/internal";
 import {
+  DEFAULT_CONFIG,
   loadConfig,
   loadPackageOverride,
   type NaxConfig,
@@ -167,6 +168,13 @@ export interface GateCommand {
    * gate leaves out from the leaf default.
    */
   stallDetection?: GateStallPolicy;
+  /**
+   * The names removed from the environment of `command` and `setup`: the root
+   * config's `quality.stripEnvVars`, for a package gate too, because a package
+   * `config.json` cannot change that list. Carried on the description for the same
+   * reason as `stallDetection`; a gate without one runs under the default list.
+   */
+  stripEnvVars?: readonly string[];
 }
 
 type QualityCommands = NaxConfig["quality"]["commands"];
@@ -263,9 +271,7 @@ export async function resolveGateCommands(repoRoot: string, packageDirs: string[
     setup?: QualityCommandSpec,
   ): void => {
     seenRuns.add(runKey(cwd, command, stallDetection, setup));
-    out.push(
-      setup === undefined ? { name, command, cwd, stallDetection } : { name, command, cwd, setup, stallDetection },
-    );
+    out.push({ name, command, cwd, ...(setup === undefined ? {} : { setup }), stallDetection, stripEnvVars });
   };
 
   /**
@@ -277,6 +283,7 @@ export async function resolveGateCommands(repoRoot: string, packageDirs: string[
 
   const rootConfig = await _qualityGateDeps.loadConfig(repoRoot);
   const rootCommands: QualityCommands = rootConfig.quality?.commands ?? {};
+  const stripEnvVars = gateStripEnvVars(rootConfig.quality?.stripEnvVars);
   // Resolved once, through the seam, so every gate of this resolution carries
   // the same completed policy and the resolution itself is observable.
   const rootStall = rootConfig.quality?.stallDetection;
@@ -327,6 +334,20 @@ export async function resolveGateCommands(repoRoot: string, packageDirs: string[
   return out;
 }
 
+/** The list a gate's commands run under; a gate or config without one gets the default list, never none. */
+export function gateStripEnvVars(configured: readonly string[] | undefined): string[] {
+  return [...(configured ?? DEFAULT_CONFIG.quality.stripEnvVars)];
+}
+
+/** A saved gate may predate a config edit, so the current config's list applies on top of the saved one. */
+export function withCurrentStripEnvVars<T extends { readonly stripEnvVars?: readonly string[] }>(
+  gate: T,
+  config: Pick<NaxConfig, "quality">,
+): T & { stripEnvVars: string[] } {
+  const names = [...(gate.stripEnvVars ?? []), ...gateStripEnvVars(config.quality?.stripEnvVars)];
+  return { ...gate, stripEnvVars: [...new Set(names)] };
+}
+
 /** Reject with QUALITY_GATES_ABORTED once the run signal has fired. */
 function throwIfAborted(signal: AbortSignal | undefined, gate: string): void {
   if (!signal?.aborted) return;
@@ -359,6 +380,7 @@ async function runGateSetup(
     workdir: gate.cwd,
     timeoutMs,
     stallDetection,
+    stripEnvVars: gateStripEnvVars(gate.stripEnvVars),
     // Spread: the key is absent, never `undefined`, when there is no signal.
     ...(signal === undefined ? {} : { signal }),
   });
@@ -417,6 +439,7 @@ export async function runQualityGates(
       workdir: gate.cwd,
       timeoutMs,
       stallDetection,
+      stripEnvVars: gateStripEnvVars(gate.stripEnvVars),
       ...(opts.signal === undefined ? {} : { signal: opts.signal }),
     });
     throwIfAborted(opts.signal, gate.name);

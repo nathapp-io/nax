@@ -19,7 +19,7 @@ import type { CallerRulingsFile, CallerRulingsReport } from "./caller-rulings";
 import { initBotInteractionChain } from "./chat-asks";
 import type { PrCheckout } from "./checkout";
 import { listCiConfigFiles } from "./checkout-state";
-import { type BotCheckSource, type BotChecks, checkCommands, reviewBuildSteps } from "./checks";
+import { type BotCheckSource, type BotChecks, buildStripEnvVars, checkCommands, reviewBuildSteps } from "./checks";
 import { headCiInput } from "./ci-final-ready";
 import { type BotCostEnv, botCostEnv } from "./cost";
 import type { BotDecision } from "./decisions";
@@ -266,7 +266,7 @@ async function runReviewBuild(prepared: PreparedReview, checks: BotChecks): Prom
   if (inPlace === true || steps.length === 0) return { buildRan: [] };
   const buildRan = steps.map(({ command }) => command);
   try {
-    await _botReviewDeps.runPreRunSteps({ steps, workdir: worktree });
+    await _botReviewDeps.runPreRunSteps({ steps, workdir: worktree, stripEnvVars: buildStripEnvVars(checks) });
     return { buildRan };
   } catch (err) {
     const failed = preRunFailedCommand(err, "Build step failed");
