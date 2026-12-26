@@ -77,8 +77,8 @@ afterEach(() => {
   _resetCredentialStore();
 });
 
-function completeOptions(extra: Partial<ResolvedCompleteOptions> = {}): ResolvedCompleteOptions {
-  return { modelDef: MODEL_DEF, resolvedPermissions: PERMISSIONS, ...extra } as ResolvedCompleteOptions;
+function completeOptions(extra: { featureName?: string; storyId?: string } = {}): ResolvedCompleteOptions {
+  return { workdir: dir, modelDef: MODEL_DEF, resolvedPermissions: PERMISSIONS, ...extra };
 }
 
 describe("gateway on the native adapter from the registry", () => {
