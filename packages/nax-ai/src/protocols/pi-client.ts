@@ -1413,7 +1413,11 @@ export function createPiDeps(
         // session, the other an application.
         ...vendorAppHeaders(model.provider, options.clientApp),
         ...vendorSessionHeaders(model.provider, options_?.sessionId),
-        ...options_?.headers,
+        ...(options_?.headers !== undefined
+          ? gatewayKey !== undefined
+            ? dropCredentialHeaders(options_.headers)
+            : options_.headers
+          : {}),
       });
       // Validated here rather than only at the client boundary: this is where
       // headers reach the wire, and a protocol-direct caller never passes

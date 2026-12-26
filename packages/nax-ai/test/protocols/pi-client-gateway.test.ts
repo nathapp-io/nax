@@ -182,6 +182,21 @@ describe("gateway routing of chat requests", () => {
     expect(seen[0]?.headers.get("user-agent")).toBe(direct);
   });
 
+  it("drops caller credential headers on a routed request", async () => {
+    const seen = stubFetch();
+    const client = createClient({
+      providers: await defaultProviders(),
+      protocols: defaultProtocols({ gateway: gateway() }),
+      transportRetries: 0,
+    });
+    const model = await client.model(ANTHROPIC.provider, ANTHROPIC.model);
+    await client
+      .complete(model, { ...REQ, headers: { "X-Api-Key": `${KEY}+provider-secret`, "x-keep": "1" } })
+      .catch(() => undefined);
+    expect(seen[0]?.headers.get("x-api-key")).toBe(KEY);
+    expect(seen[0]?.headers.get("x-keep")).toBe("1");
+  });
+
   describe("redirects (real servers)", () => {
     const servers: http.Server[] = [];
     afterEach(async () => {
@@ -241,6 +256,9 @@ describe("gateway routing of chat requests", () => {
     expect(seen[0]?.headers.get("x-api-key")).toBe("sk-ant-api03-direct");
   });
 
+  const codexJwt = `h.${Buffer.from(
+    JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acct" } }),
+  ).toString("base64url")}.s`;
   it("AC-15 openai-codex goes to its own URL with no providers list", async () => {
     const seen = stubFetch();
     const probe = await defaultProviders();
@@ -251,9 +269,10 @@ describe("gateway routing of chat requests", () => {
       model,
       gateway: gateway(),
       credentials: createMemoryCredentialStore({
-        "openai-codex": { kind: "api-key", key: "codex-token" },
+        "openai-codex": { kind: "oauth", access: codexJwt, refresh: "r", expires: Date.now() + 3_600_000 },
       }),
     });
-    for (const s of seen) expect(s.url.startsWith(GW)).toBe(false);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen[0]?.url.startsWith("https://chatgpt.com/")).toBe(true);
   });
 });
