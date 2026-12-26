@@ -3,7 +3,7 @@
   "feature": "native-gateway-mode",
   "branchName": "feat/native-gateway-mode",
   "createdAt": "2026-12-26T08:59:12.709Z",
-  "updatedAt": "2026-12-26T10:52:29.592Z",
+  "updatedAt": "2026-12-26T10:57:34.650Z",
   "userStories": [
     {
       "id": "US-001",
@@ -943,14 +943,20 @@
         "US-006",
         "US-008"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 6 criteria -> medium (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 6 criteria -> medium (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "balanced",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "packages/nax/src/chat/open-chat-session.ts",
@@ -1009,6 +1015,7 @@
         "costUsd": 0.000027615000000000002,
         "decidedAt": "2026-12-26T09:10:56.945Z"
       },
+      "storyGitRef": "491c82818d64bc2339279ce7c8f01654ab5552e4",
       "outOfScope": [
         "The request tag is not set for chat sessions, which have no feature or story."
       ]
