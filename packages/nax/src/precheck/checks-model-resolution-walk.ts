@@ -15,13 +15,16 @@
  *   - `catalogOverrides`: the user's `agent.native.catalogOverrides` list,
  *     returned alongside so the check's resolver hands them to the
  *     override-aware native client (AC4).
+ *   - `gateway`: `agent.native.gateway`, off the same merged config — the
+ *     check drops the direct-destination warnings for the providers the
+ *     gateway routes and adds the gateway's own (US-011).
  *
  * `mergeWithDefaults` deep-merges the input against DEFAULT_CONFIG so callers
  * can drive the walk with a single-site override (e.g. `{ agent: { native:
  * { catalogOverrides: [...] } } }`) without restating every other key.
  */
 
-import { parseModelSpec } from "@nathapp/nax-agent";
+import { type NativeGatewayOptions, parseModelSpec } from "@nathapp/nax-agent";
 import { DEFAULT_AGENT_NAME, DEFAULT_CONFIG, isConfiguredModelTierObject, type NaxConfig } from "@/config";
 import type { ConfiguredModel, ProviderCatalogOverride } from "@/config/schema-types";
 
@@ -227,11 +230,16 @@ function applyOverlay(base: Record<string, unknown>, override: unknown): Record<
  * sites the user typed and every `models.<agent>.<tier>` entry — the latter is what
  * the dispatch reads, so an entry that names an absent id is just as blocking as a
  * literal pin to the same id.
+ *
+ * `gateway` is `agent.native.gateway` off the same merged config: the check needs
+ * it to drop the direct-destination warnings for the providers the gateway routes
+ * and to add the gateway's own (US-011).
  */
 export function collectConfiguredModelPins(config: unknown): {
   pins: LiteralPin[];
   tierEntries: ModelsTierEntry[];
   catalogOverrides: readonly ProviderCatalogOverride[];
+  gateway: NativeGatewayOptions | undefined;
 } {
   const cfg = mergeWithDefaults(config);
 
@@ -354,5 +362,5 @@ export function collectConfiguredModelPins(config: unknown): {
   // the resolver must accept these so the check passes for any id the user declared.
   const catalogOverrides = cfg.agent?.native?.catalogOverrides ?? [];
 
-  return { pins, tierEntries, catalogOverrides };
+  return { pins, tierEntries, catalogOverrides, gateway: cfg.agent?.native?.gateway };
 }
