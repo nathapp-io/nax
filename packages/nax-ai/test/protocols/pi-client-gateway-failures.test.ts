@@ -175,7 +175,8 @@ describe("routed request failures", () => {
     });
     expect(err?.kind).toBe("auth");
     const chain: unknown[] = [];
-    for (let c: unknown = err; c !== undefined && chain.length < 10; c = (c as { cause?: unknown }).cause) chain.push(c);
+    for (let c: unknown = err; c !== undefined && chain.length < 10; c = (c as { cause?: unknown }).cause)
+      chain.push(c);
     expect(chain).toContain(boom);
   });
 
@@ -192,7 +193,9 @@ describe("routed request failures", () => {
       model: "m1",
       gateway: gateway(),
       credentials: createMemoryCredentialStore({ gateway: { kind: "api-key", key: "stored-gw" } }),
-      overrides: [{ ...acme(), provider: "gateway", models: [{ ...(acme().models?.[0] as ResolvedModel), provider: "gateway" }] }],
+      overrides: [
+        { ...acme(), provider: "gateway", models: [{ ...(acme().models?.[0] as ResolvedModel), provider: "gateway" }] },
+      ],
     });
     expect(err?.kind).toBe("auth");
     expect(err?.message).toContain("gateway");
