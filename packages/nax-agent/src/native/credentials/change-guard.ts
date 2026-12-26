@@ -12,10 +12,10 @@
  */
 
 import type { CredentialStore, ProviderId, StoredCredential } from "@nathapp/nax-ai";
+import { GATEWAY_CREDENTIAL_ID } from "#src/config/schemas-gateway";
 import type { CredentialAuthConfig } from "#src/infra/index";
 import { getSafeLogger, NaxError } from "#src/infra/index";
 import type { AuthStamp } from "#src/session/session-types";
-import { GATEWAY_CREDENTIAL_ID } from "#src/config/schemas-gateway";
 import { fingerprintCredential } from "./fingerprint.ts";
 
 /**
