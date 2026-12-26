@@ -33,7 +33,8 @@ interface Seen {
 }
 const REAL_BUILD = _clientDeps.build;
 const realFetch = globalThis.fetch;
-const envBackup = { ...process.env };
+const ENV_KEYS = ["NAX_GATEWAY_KEY", "ANTHROPIC_API_KEY"] as const;
+const envBackup = new Map<string, string | undefined>();
 let seen: Seen[];
 let dir: string;
 
@@ -53,6 +54,7 @@ function native(tagHeader?: string) {
 beforeEach(() => {
   seen = [];
   dir = mkdtempSync(join(tmpdir(), "nax-gw-run-"));
+  for (const k of ENV_KEYS) envBackup.set(k, process.env[k]);
   process.env.NAX_GATEWAY_KEY = "gw-key-env";
   process.env.ANTHROPIC_API_KEY = "direct-anthropic-key";
   _resetCredentialStore();
@@ -72,7 +74,11 @@ beforeEach(() => {
 afterEach(() => {
   globalThis.fetch = realFetch;
   _clientDeps.build = REAL_BUILD;
-  process.env = { ...envBackup };
+  for (const k of ENV_KEYS) {
+    const v = envBackup.get(k);
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
   _resetNativeClient();
   _resetCredentialStore();
 });
