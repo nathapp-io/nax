@@ -113,7 +113,19 @@ export interface NativeProtocolError {
  * provider's own recovery time and the retry layers need it. FAILURES is a
  * frozen shared table, so the entry is copied rather than assigned onto.
  */
-export function toAdapterFailure(protocolError: NativeProtocolError): AdapterFailure {
+export function toAdapterFailure(
+  protocolError: NativeProtocolError,
+  routed?: { readonly keyEnv: string },
+): AdapterFailure {
+  const failure = baseAdapterFailure(protocolError);
+  if (routed === undefined || failure.outcome !== FAILURES.auth?.outcome) return failure;
+  return {
+    ...failure,
+    message: `${failure.message}; the request went through the gateway: check the "gateway" credential (nax auth) or the ${routed.keyEnv} environment variable`,
+  };
+}
+
+function baseAdapterFailure(protocolError: NativeProtocolError): AdapterFailure {
   const credentialCode = credentialFaultCode(protocolError);
   const base =
     credentialCode === undefined

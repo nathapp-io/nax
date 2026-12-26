@@ -465,10 +465,12 @@ gitIgnorePatternsOf
 gitTool
 globTool
 grepTool
+hasGatewayKey
 headlessAskResolver
 importPiCredentials
 inputClassTokens
 isForgeCapable
+isGatewayRouted
 isKnownManager
 isMemoryBadResponse
 isMemoryPushRejected

@@ -12,7 +12,7 @@ import type { PricingRates, TokenUsage } from "../cost/standard-types.ts";
 import { _adapterDeps, authFields, isProtocolStreamError } from "./adapter-deps.ts";
 import { getNativeClient, type NativeCatalogOverrides } from "./client.ts";
 import { toAdapterFailure } from "./errors.ts";
-import { gatewayTagHeaders } from "./gateway.ts";
+import { type GatewayRouting, gatewayRouting, gatewayTagHeaders, stampId } from "./gateway.ts";
 import { buildRateCard, parseNativeModel, toThinkingLevel } from "./models.ts";
 import { nativeSessionId } from "./session-affinity.ts";
 
@@ -83,9 +83,11 @@ export async function nativeComplete(
   const thinking = toThinkingLevel(effort);
   const cancellation = callCancellation(callerSignal);
 
+  let routing: GatewayRouting | undefined;
   try {
     const client = await getNativeClient(context.catalogOverrides, context.gateway);
     const resolved = await client.model(provider, model);
+    routing = gatewayRouting(context.gateway, resolved);
     cancellation.armTimeout(options.timeoutMs);
 
     const sessionId = nativeSessionId(context.sessionKey);
@@ -137,7 +139,7 @@ export async function nativeComplete(
       rates: resolvedRates,
       // US-006: the credential identity the store observed while serving
       // this call. Absent (not undefined) when it observed nothing.
-      ...authFields(provider),
+      ...authFields(stampId(routing, provider)),
     };
   } catch (err) {
     // Returned, not rethrown: rethrowing routes through
@@ -148,7 +150,7 @@ export async function nativeComplete(
         output: "",
         tokenUsage: { inputTokens: 0, outputTokens: 0 },
         estimatedCostUsd: 0,
-        adapterFailure: toAdapterFailure(err.protocolError),
+        adapterFailure: toAdapterFailure(err.protocolError, routing),
       };
     }
     throw err;

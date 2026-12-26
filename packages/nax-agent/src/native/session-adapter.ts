@@ -8,7 +8,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import type { Client, ResolvedModel } from "@nathapp/nax-ai";
+import { type Client, isGatewayRouted, type ResolvedModel } from "@nathapp/nax-ai";
 import type { NativeGatewayOptions } from "#src/config/schemas-gateway";
 import { priceCall } from "#src/cost/core/index";
 import { getSafeLogger, NaxError } from "#src/infra/index";
@@ -29,7 +29,7 @@ import type { GuardedCredentialStore } from "./credentials/index.ts";
 import { type CredentialSource, createSessionCredentialStore } from "./credentials/session-source.ts";
 import { toAdapterFailure } from "./errors.ts";
 import { billedOnFailure } from "./failed-round-trip-spend.ts";
-import { gatewayTagHeaders } from "./gateway.ts";
+import { gatewayRouting, gatewayTagHeaders, hasGatewayKey, stampId } from "./gateway.ts";
 import { NATIVE_AGENT, parseNativeModel } from "./models.ts";
 import { createInstructionInteraction } from "./session/instruction-interaction.ts";
 import { compactHistory as compactStoredHistory } from "./session/manual-compaction.ts";
@@ -185,15 +185,22 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
     try {
       if (this.ownStore !== undefined) return true;
       if (await _adapterDeps.authSourceIsExec()) return true;
-      if ((await _adapterDeps.listStoredProviders()).length > 0) return true;
+      const gateway = this.gateway;
+      if (gateway !== undefined && (await hasGatewayKey(gateway))) return true;
+      // With a gateway only providers that are not routed count; the stored `gateway` entry counts for nothing.
+      const direct = (id: string): boolean =>
+        gateway === undefined || !(id === "gateway" || isGatewayRouted(gateway, id));
+      if ((await _adapterDeps.listStoredProviders()).some((entry) => direct(entry.providerId))) return true;
       if (
         this.catalogOverrides.some(
-          (override) => override.authEnv !== undefined && !!_adapterDeps.readEnv(override.authEnv),
+          (o) => o.authEnv !== undefined && direct(o.provider) && !!_adapterDeps.readEnv(o.authEnv),
         )
       ) {
         return true;
       }
-      return await _adapterDeps.anyAmbientCredential();
+      return await (gateway === undefined
+        ? _adapterDeps.anyAmbientCredential()
+        : _adapterDeps.anyAmbientCredential(direct));
     } catch {
       return true;
     }
@@ -219,6 +226,7 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
     const sessionModel = await resolveSessionModel(client, this.state, handle);
     const { rates, pricingSource, contextWindow, thinking, provider, sessionId } = sessionModel;
     const resolved = sessionModel.model;
+    const routing = gatewayRouting(this.gateway, resolved);
     // Refuse before runNativeTurn: its error path deliberately saves history.
     assertImageInput(handle, resolved, opts.images);
     this.state.repositoryInstructions
@@ -467,7 +475,7 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
       // Only a protocol fault is wrapped. A TypeError from our own code is not a
       // vendor failure, and dressing it as one would hide the bug.
       if (isProtocolStreamError(err)) {
-        const adapterFailure = toAdapterFailure(err.protocolError);
+        const adapterFailure = toAdapterFailure(err.protocolError, routing);
         const usage = readNativeTurnFailureUsage(err);
         throw new SessionTurnError(
           err.protocolError.message,
@@ -496,7 +504,7 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
     markNativeTurnOutcome(this.state, handle.id, false);
     // US-006: the store only observes `provider` while a request is in flight,
     // so the stamp is read here, after the loop.
-    return { ...result, ...authFields(provider, this.ownStore) };
+    return { ...result, ...authFields(stampId(routing, provider), this.ownStore) };
   }
 
   /**

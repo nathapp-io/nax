@@ -4,6 +4,7 @@
  */
 import { type CredentialStore, type GatewayOptions, isGatewayRouted } from "@nathapp/nax-ai";
 import { DEFAULT_GATEWAY_KEY_ENV, GATEWAY_CREDENTIAL_ID, type NativeGatewayOptions } from "#src/config/schemas-gateway";
+import { naxCredentialStore } from "./credentials/index.ts";
 
 /**
  * The key order: an `api-key` store entry with a non-empty key wins; any other
@@ -20,6 +21,37 @@ export async function readGatewayKey(
   if (entry !== undefined) return entry.kind === "api-key" && entry.key !== "" ? entry.key : undefined;
   const value = env[gateway.keyEnv ?? DEFAULT_GATEWAY_KEY_ENV];
   return value === undefined || value === "" ? undefined : value;
+}
+
+export { isGatewayRouted };
+
+/** The credential id whose identity stamps a result: the gateway for a routed request, else the provider. */
+export function stampId(routing: GatewayRouting | undefined, provider: string): string {
+  return routing?.credentialId ?? provider;
+}
+
+/** Is a gateway key available (store entry `gateway`, else the key variable)? Rejects when the store read fails. */
+export async function hasGatewayKey(gateway: NativeGatewayOptions): Promise<boolean> {
+  return (await readGatewayKey(gateway, naxCredentialStore())) !== undefined;
+}
+
+/** What a routed request needs to name and stamp: the key variable and the credential id. */
+export interface GatewayRouting {
+  readonly keyEnv: string;
+  readonly credentialId: string;
+}
+
+/**
+ * The routing of a request for `model`, or undefined when it is not routed:
+ * its provider is routed and its protocol is not `openai-codex-responses`.
+ */
+export function gatewayRouting(
+  gateway: NativeGatewayOptions | undefined,
+  model: { readonly provider: string; readonly protocol?: string },
+): GatewayRouting | undefined {
+  if (gateway === undefined || !isGatewayRouted(gateway, model.provider)) return undefined;
+  if (model.protocol === "openai-codex-responses") return undefined;
+  return { keyEnv: gateway.keyEnv ?? DEFAULT_GATEWAY_KEY_ENV, credentialId: GATEWAY_CREDENTIAL_ID };
 }
 
 const PRINTABLE_ASCII = /^[\x20-\x7E]+$/;
