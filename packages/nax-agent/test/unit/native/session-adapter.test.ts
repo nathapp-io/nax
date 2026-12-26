@@ -289,6 +289,7 @@ describe("NativeSessionAdapter closePhysicalSession -- run teardown reaches the 
     transportRetry: { maxAttempts: 3, baseDelayMs: 2000 },
     spinBreaker: DEFAULT_SPIN_BREAKER_SETTINGS,
     carryHistoryAcrossModels: true,
+    requestTag: "demo/US-001",
     systemPrompt: "s3-4 teardown",
   });
 

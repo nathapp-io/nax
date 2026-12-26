@@ -64,6 +64,7 @@ function createAdapter(raw: NativeBackendOptions): NativeSessionAdapter {
   return new NativeSessionAdapter(overrides, {
     ...(raw.credentials !== undefined ? { credentials: raw.credentials } : {}),
     ...(owns ? { ownClient: true } : {}),
+    ...(raw.gateway !== undefined ? { gateway: raw.gateway } : {}),
   });
 }
 

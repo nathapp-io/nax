@@ -8,7 +8,8 @@
  */
 
 import { randomUUID } from "node:crypto";
-import type { Client, ResolvedModel } from "@nathapp/nax-ai";
+import { type Client, isGatewayRouted, type ResolvedModel } from "@nathapp/nax-ai";
+import type { NativeGatewayOptions } from "#src/config/schemas-gateway";
 import { priceCall } from "#src/cost/core/index";
 import { getSafeLogger, NaxError } from "#src/infra/index";
 import type { CompactResult } from "#src/session/agent-session-types";
@@ -28,7 +29,9 @@ import type { GuardedCredentialStore } from "./credentials/index.ts";
 import { type CredentialSource, createSessionCredentialStore } from "./credentials/session-source.ts";
 import { toAdapterFailure } from "./errors.ts";
 import { billedOnFailure } from "./failed-round-trip-spend.ts";
+import { gatewayRouting, gatewayTagHeaders, hasGatewayKey } from "./gateway.ts";
 import { NATIVE_AGENT, parseNativeModel } from "./models.ts";
+import { withRequestAuth } from "./request-auth.ts";
 import { createInstructionInteraction } from "./session/instruction-interaction.ts";
 import { compactHistory as compactStoredHistory } from "./session/manual-compaction.ts";
 import {
@@ -111,12 +114,15 @@ export interface NativeSessionAdapterOptions {
   readonly credentials?: CredentialSource;
   /** Build and own a client even without `credentials` (for per-session catalog overrides). */
   readonly ownClient?: boolean;
+  /** Routes the requests of routed providers through a gateway (`agent.native.gateway`). */
+  readonly gateway?: NativeGatewayOptions;
 }
 
 export class NativeSessionAdapter implements AgentSessionAdapter {
   private readonly ownStore: GuardedCredentialStore | undefined;
   private ownClient: Promise<Client> | undefined;
   private readonly owns: boolean;
+  private readonly gateway: NativeGatewayOptions | undefined;
 
   constructor(
     private readonly catalogOverrides: NativeCatalogOverrides = [],
@@ -124,19 +130,31 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
   ) {
     adapterStates.set(this, createNativeSessionState());
     this.ownStore = options.credentials !== undefined ? createSessionCredentialStore(options.credentials) : undefined;
+    this.gateway = options.gateway;
     this.owns = this.ownStore !== undefined || options.ownClient === true;
   }
 
   /** The module memo for nax (one client per process, as before); an owned client for an embedder session. */
   private client(): Promise<Client> {
-    if (!this.owns) return getNativeClient(this.catalogOverrides);
+    if (!this.owns) return getNativeClient(this.catalogOverrides, this.gateway);
     this.ownClient ??= _clientDeps
-      .build(this.catalogOverrides, this.ownStore !== undefined ? { credentials: this.ownStore } : {})
+      .build(this.catalogOverrides, {
+        ...(this.ownStore !== undefined ? { credentials: this.ownStore } : {}),
+        ...(this.gateway !== undefined ? { gateway: this.gateway } : {}),
+      })
       .catch((err: unknown) => {
         this.ownClient = undefined;
         throw err;
       });
     return this.ownClient;
+  }
+
+  /** The session's gateway tag header for `provider`, or `{}`. */
+  private tagHeaders(
+    sessionName: string,
+    model: { readonly provider: string; readonly protocol?: string },
+  ): { readonly headers?: Readonly<Record<string, string>> } {
+    return gatewayTagHeaders(this.gateway, model, this.state.requestTags.get(sessionName));
   }
 
   private get state(): NativeSessionState {
@@ -171,15 +189,22 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
     try {
       if (this.ownStore !== undefined) return true;
       if (await _adapterDeps.authSourceIsExec()) return true;
-      if ((await _adapterDeps.listStoredProviders()).length > 0) return true;
+      const gateway = this.gateway;
+      if (gateway !== undefined && (await hasGatewayKey(gateway))) return true;
+      // With a gateway only providers that are not routed count; the stored `gateway` entry counts for nothing.
+      const direct = (id: string): boolean =>
+        gateway === undefined || !(id === "gateway" || isGatewayRouted(gateway, id));
+      if ((await _adapterDeps.listStoredProviders()).some((entry) => direct(entry.providerId))) return true;
       if (
         this.catalogOverrides.some(
-          (override) => override.authEnv !== undefined && !!_adapterDeps.readEnv(override.authEnv),
+          (o) => o.authEnv !== undefined && direct(o.provider) && !!_adapterDeps.readEnv(o.authEnv),
         )
       ) {
         return true;
       }
-      return await _adapterDeps.anyAmbientCredential();
+      return await (gateway === undefined
+        ? _adapterDeps.anyAmbientCredential()
+        : _adapterDeps.anyAmbientCredential(direct));
     } catch {
       return true;
     }
@@ -197,7 +222,11 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
     return resolved.input?.includes("image") === true;
   }
 
-  async sendTurn(handle: SessionHandle, prompt: string, opts: SendTurnOpts): Promise<TurnResult> {
+  sendTurn(handle: SessionHandle, prompt: string, opts: SendTurnOpts): Promise<TurnResult> {
+    return withRequestAuth(() => this.sendTurnRequest(handle, prompt, opts));
+  }
+
+  private async sendTurnRequest(handle: SessionHandle, prompt: string, opts: SendTurnOpts): Promise<TurnResult> {
     const client = await this.client();
     // US-002: the model, rate card, window, settings and session id come from
     // the same resolution manual compaction uses, so the two cannot disagree
@@ -205,6 +234,7 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
     const sessionModel = await resolveSessionModel(client, this.state, handle);
     const { rates, pricingSource, contextWindow, thinking, provider, sessionId } = sessionModel;
     const resolved = sessionModel.model;
+    const routing = gatewayRouting(this.gateway, resolved);
     // Refuse before runNativeTurn: its error path deliberately saves history.
     assertImageInput(handle, resolved, opts.images);
     this.state.repositoryInstructions
@@ -336,7 +366,12 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
         onActivity: (activity) => {
           hooks?.onStreamActivity?.(buildNativeStreamEvent(eventBase, activity, Date.now()));
         },
-        summarize: createSessionSummarizer({ resolution: sessionModel, deadline, signal: turnSignal }),
+        summarize: createSessionSummarizer({
+          resolution: sessionModel,
+          deadline,
+          signal: turnSignal,
+          ...this.tagHeaders(handle.id, resolved),
+        }),
         complete: async (messages, tools, requestOptions, onDelta) => {
           // The controller is armed with what is LEFT of the turn, so N
           // round-trips can no longer add up to N x timeoutSeconds. Still
@@ -374,6 +409,7 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
                   messages,
                   ...(tools.length > 0 ? { tools } : {}),
                   sessionId,
+                  ...this.tagHeaders(handle.id, resolved),
                   ...systemFieldFor(this.state, handle.id),
                   signal,
                   ...(requestThinking !== undefined ? { thinking: requestThinking } : {}),
@@ -447,7 +483,7 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
       // Only a protocol fault is wrapped. A TypeError from our own code is not a
       // vendor failure, and dressing it as one would hide the bug.
       if (isProtocolStreamError(err)) {
-        const adapterFailure = toAdapterFailure(err.protocolError);
+        const adapterFailure = toAdapterFailure(err.protocolError, routing);
         const usage = readNativeTurnFailureUsage(err);
         throw new SessionTurnError(
           err.protocolError.message,
@@ -474,9 +510,8 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
       timestamp: Date.now(),
     });
     markNativeTurnOutcome(this.state, handle.id, false);
-    // US-006: the store only observes `provider` while a request is in flight,
-    // so the stamp is read here, after the loop.
-    return { ...result, ...authFields(provider, this.ownStore) };
+    // Routed requests use the identity captured at key resolution, never another turn's last read.
+    return { ...result, ...authFields(provider, this.ownStore, routing !== undefined) };
   }
 
   /**
@@ -496,14 +531,18 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
    * opened with `noTurnDeadline` compacts with no deadline, like its turns.
    */
   async compactHistory(handle: SessionHandle, opts: { signal: AbortSignal }): Promise<CompactResult> {
+    const client = await this.client();
+    const compactModel = parseNativeModel(handle.modelDef?.model ?? "");
+    const compactResolved = await client.model(compactModel.provider, compactModel.model).catch(() => compactModel);
     return compactStoredHistory({
       state: this.state,
       handle,
-      client: await this.client(),
+      client,
       deadline: createTurnDeadline(recordedTurnBudgetSeconds(this.state.timeouts.get(handle.id)), () =>
         _adapterDeps.now(),
       ),
       signal: opts.signal,
+      ...this.tagHeaders(handle.id, compactResolved),
     });
   }
 

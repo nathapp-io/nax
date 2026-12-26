@@ -5,8 +5,15 @@
  */
 
 import { afterEach, describe, expect, mock, test } from "bun:test";
-import { makeNaxConfig, withDepsRestore } from "@test/helpers";
-import { _nativeCredentialDeps, checkNativeCredentials, findMissingNativeCredentials } from "@/precheck/checks";
+import { providersWithoutCredentials } from "@nathapp/nax-agent";
+import { _resetCredentialStore, naxCredentialStore } from "@nathapp/nax-agent/internal";
+import { cleanupTempDir, makeNaxConfig, makeTempDir, withDepsRestore, withEnvVars } from "@test/helpers";
+import {
+  _nativeCredentialDeps,
+  checkNativeCredentials,
+  describeMissingNativeCredentials,
+  findMissingNativeCredentials,
+} from "@/precheck/checks";
 
 const originalDeps = { ..._nativeCredentialDeps };
 
@@ -145,5 +152,92 @@ describe("findMissingNativeCredentials", () => {
     const missing = await findMissingNativeCredentials(makeNaxConfig({ agent: { default: "native" } }));
 
     expect(missing).toEqual([{ provider: "x-provider", tiers: ["fast"] }]);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// US-011: a routed provider's credential is the gateway key. Its own stored
+// entry is never read, so a stored key of its own does not satisfy the check.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const GATEWAY_URL = "http://127.0.0.1:8060";
+
+const gatewayConfig = () => makeNaxConfig({ agent: { default: "native", native: { gateway: { url: GATEWAY_URL } } } });
+
+/**
+ * Run `fn` against a fresh isolated global config dir, optionally holding a
+ * stored api-key credential, with the real `providersWithoutCredentials`
+ * installed on the seam (preload stubs it to "all credentialed").
+ */
+async function withGatewayStore(
+  options: { readonly providerId?: string; readonly env: Readonly<Record<string, string | undefined>> },
+  fn: () => Promise<void>,
+): Promise<void> {
+  const dir = makeTempDir("nax-precheck-gw-cred-");
+  try {
+    await withEnvVars({ NAX_GLOBAL_CONFIG_DIR: dir, ...options.env }, async () => {
+      _resetCredentialStore();
+      if (options.providerId !== undefined) {
+        await naxCredentialStore().modify(options.providerId, async () => ({
+          kind: "api-key",
+          key: "sk-stored-direct",
+        }));
+      }
+      _nativeCredentialDeps.providersWithoutCredentials = providersWithoutCredentials;
+      try {
+        await fn();
+      } finally {
+        _resetCredentialStore();
+      }
+    });
+  } finally {
+    cleanupTempDir(dir);
+  }
+}
+
+describe("findMissingNativeCredentials with a gateway", () => {
+  withDepsRestore(_nativeCredentialDeps);
+
+  test("AC-9: a routed tier provider with its own stored key and no gateway key is reported missing", async () => {
+    await withGatewayStore({ providerId: "anthropic", env: { NAX_GATEWAY_KEY: undefined } }, async () => {
+      const missing = await findMissingNativeCredentials(gatewayConfig());
+
+      expect(missing.map((entry) => entry.provider)).toEqual(["anthropic"]);
+      expect(missing[0]?.gatewayKeyEnv).toBe("NAX_GATEWAY_KEY");
+    });
+  });
+
+  test("AC-10: with a gateway key no routed tier provider is reported missing", async () => {
+    await withGatewayStore({ env: { NAX_GATEWAY_KEY: "gw-key" } }, async () => {
+      expect(await findMissingNativeCredentials(gatewayConfig())).toEqual([]);
+    });
+  });
+});
+
+describe("describeMissingNativeCredentials with a routed provider", () => {
+  const routed = { provider: "anthropic", tiers: ["powerful"], gatewayKeyEnv: "NAX_GATEWAY_KEY" };
+
+  test("AC-11: names the NAX_GATEWAY_KEY variable", () => {
+    const text = describeMissingNativeCredentials([routed]);
+
+    expect(text).toContain("NAX_GATEWAY_KEY");
+    expect(text).toContain("gateway");
+  });
+
+  test("AC-12: names the configured keyEnv variable", () => {
+    const text = describeMissingNativeCredentials([{ ...routed, gatewayKeyEnv: "EXAMPLE_GATEWAY_KEY" }]);
+
+    expect(text).toContain("EXAMPLE_GATEWAY_KEY");
+  });
+
+  test("AC-13: does not suggest nax auth login for the routed provider", () => {
+    expect(describeMissingNativeCredentials([routed])).not.toContain("nax auth login");
+  });
+
+  test("AC-14: still suggests nax auth login for a direct provider missing beside it", () => {
+    const text = describeMissingNativeCredentials([routed, { provider: "openai", tiers: ["fast"] }]);
+
+    expect(text).toContain("nax auth login openai");
+    expect(text).not.toContain("nax auth login anthropic");
   });
 });

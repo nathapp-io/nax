@@ -109,6 +109,8 @@ export interface SessionSummarizerInput {
    * facade's deadline and close signal. The per-call budget is fanned in here.
    */
   readonly signal: AbortSignal;
+  /** Extra request headers (the gateway tag header), when the session has one. */
+  readonly headers?: Readonly<Record<string, string>>;
 }
 
 /** The `summarize` closure both `sendTurn` and `compactHistory` hand the compaction core. */
@@ -126,6 +128,7 @@ export function createSessionSummarizer(input: SessionSummarizerInput): NonNulla
       const res = await resolution.client.complete(resolution.model, {
         messages: [...span, { role: "user", content: summaryPrompt(previousSummary) }],
         sessionId: resolution.sessionId,
+        ...(input.headers !== undefined ? { headers: input.headers } : {}),
         signal: callSignal,
         // A summary restates the transcript; it does not need reasoning.
         // "off", not an absent level: absent means the backend default,

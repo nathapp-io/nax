@@ -107,6 +107,10 @@ async function serveAcp(flags: CliFlags, deps: MainDeps): Promise<number> {
   setAgentLogger(logger);
   const configDir = resolveConfigDir(flags, deps.env, deps.homedir);
   const loaded = await loadNaxConfig(configDir, deps.readFile);
+  if (loaded.refusal !== undefined) {
+    deps.writeErr(`nax-agent: ${redactSecrets(loaded.refusal)}\n`);
+    return 2;
+  }
   if (loaded.warning !== undefined) logger.warn("config", loaded.warning);
   const resolved = resolveServerOptions({ flags, env: deps.env, file: loaded.config, configDir });
   if (!resolved.ok) {
@@ -135,6 +139,7 @@ async function serveAcp(flags: CliFlags, deps: MainDeps): Promise<number> {
       catalogOverrides: overrides,
       turnTimeoutSeconds: TURN_TIMEOUT_SECONDS,
       ...(resolved.options.compaction !== undefined ? { compaction: resolved.options.compaction } : {}),
+      ...(resolved.options.gateway !== undefined ? { gateway: resolved.options.gateway } : {}),
     }),
     storage,
     transcripts,
@@ -147,6 +152,10 @@ async function serveAcp(flags: CliFlags, deps: MainDeps): Promise<number> {
     reloadOptions: async () => {
       const reloaded = await loadNaxConfig(configDir, deps.readFile);
       const again = resolveServerOptions({ flags, env: deps.env, file: reloaded.config, configDir });
+      if (reloaded.refusal !== undefined) {
+        logger.warn("config", redactSecrets(reloaded.refusal));
+        return { problem: redactSecrets(reloaded.refusal) };
+      }
       const problem = reloaded.warning ?? (again.ok ? undefined : again.message);
       if (problem === undefined) return again.ok ? { options: again.options } : {};
       // Config paths and option names only, never file contents.

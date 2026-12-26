@@ -128,7 +128,12 @@ export function createAgentRegistry(config: AgentManagerConfig): AgentRegistry {
           ? // `agent` is already picked by agentManagerConfigSelector, so this
             // needs no ADR-019 selector change: it is declaration data for the
             // native client, not model resolution at the callOp seam.
-            new NativeAgentAdapter(undefined, config.agent?.native?.catalogOverrides ?? [])
+            new NativeAgentAdapter(
+              undefined,
+              config.agent?.native?.catalogOverrides ?? [],
+              undefined,
+              config.agent?.native?.gateway,
+            )
           : acpAdapterFor(name);
       adapterCache.set(name, adapter);
       logger?.debug("agents", `Created ${adapter.constructor.name} for ${name}`, { name });

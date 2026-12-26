@@ -106,6 +106,8 @@ export interface OpenSessionOpts extends TrackedSpawnDeadlineOptions {
    * for `turnTimeoutSeconds: "none"` (nax chat, #2962).
    */
   noTurnDeadline?: boolean;
+  /** Native only: attribution tag for the gateway tag header (ACP ignores it). */
+  requestTag?: string;
   /** ACP: acpx --prompt-retries value (default 0 — opt-in). */
   promptRetries?: number;
   /** Fired once the session is physically established, before the first prompt. */

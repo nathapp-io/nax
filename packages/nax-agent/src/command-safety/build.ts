@@ -11,6 +11,7 @@
  * default that no shipped profile opts into.
  */
 import { join } from "node:path";
+import type { NativeGatewayOptions } from "#src/config/schemas-gateway";
 import { errorMessage } from "#src/infra/errors";
 import { getSafeLogger } from "#src/infra/index";
 import { createModelClassify } from "../native/command-classifier.ts";
@@ -39,6 +40,8 @@ export interface BuildCommandShadowOptions {
   readonly outputDir: string;
   readonly runId: string;
   readonly storyId?: string;
+  /** Routes a `shadow.model` classifier through the gateway; the `shadow.url` backend is never routed. */
+  readonly gateway?: NativeGatewayOptions;
   readonly env: Readonly<Record<string, string | undefined>>;
 }
 
@@ -52,7 +55,11 @@ export function buildCommandShadow(opts: BuildCommandShadowOptions): CommandShad
   return createCommandShadow({
     classify:
       shadow.model !== undefined
-        ? _buildCommandShadowDeps.createModelClassify({ model: shadow.model, timeoutMs: shadow.timeoutMs })
+        ? _buildCommandShadowDeps.createModelClassify({
+            model: shadow.model,
+            timeoutMs: shadow.timeoutMs,
+            ...(opts.gateway !== undefined ? { gateway: opts.gateway } : {}),
+          })
         : createSystemOneClient({
             url: shadow.url as string,
             timeoutMs: shadow.timeoutMs,

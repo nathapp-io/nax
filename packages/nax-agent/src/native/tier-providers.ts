@@ -1,3 +1,4 @@
+import { isGatewayRouted } from "@nathapp/nax-ai";
 import { NATIVE_AGENT } from "./models.ts";
 
 /**
@@ -6,7 +7,10 @@ import { NATIVE_AGENT } from "./models.ts";
  */
 export interface NativeTierConfig {
   readonly agent?: {
-    readonly native?: { readonly catalogOverrides?: readonly { readonly provider: string }[] };
+    readonly native?: {
+      readonly catalogOverrides?: readonly { readonly provider: string }[];
+      readonly gateway?: { readonly providers?: readonly string[] };
+    };
   };
   readonly models?: Readonly<
     Record<string, Readonly<Record<string, string | { readonly model: string } | undefined>> | undefined>
@@ -26,7 +30,11 @@ export function nativeTierProviders(config: NativeTierConfig): Map<string, strin
   for (const [tier, entry] of Object.entries(config.models?.[NATIVE_AGENT] ?? {})) {
     if (entry === undefined) continue;
     const provider = providerOf(typeof entry === "string" ? entry : entry.model);
-    if (provider === undefined || overridden.has(provider)) continue;
+    if (
+      provider === undefined ||
+      (overridden.has(provider) && !isGatewayRouted(config.agent?.native?.gateway, provider))
+    )
+      continue;
     byProvider.set(provider, [...(byProvider.get(provider) ?? []), tier]);
   }
   return byProvider;

@@ -5,6 +5,7 @@
  * to keep each file within the 600-line project limit.
  */
 
+import type { NativeGatewayOptions } from "@nathapp/nax-agent";
 import type { ProviderCatalogOverride } from "./schema-types";
 
 /** Generate command configuration */
@@ -162,6 +163,11 @@ export interface AgentNativeConfig {
    * config pin route. One list per process — the client is memoised.
    */
   catalogOverrides?: ProviderCatalogOverride[];
+  /**
+   * Route native provider requests through one gateway. Set in the global
+   * config only — it redirects where credentials are sent.
+   */
+  gateway?: NativeGatewayOptions;
 }
 
 /** Bounded same-agent retry after a wall-clock timeout (US-002) */

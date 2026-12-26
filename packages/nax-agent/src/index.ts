@@ -1,8 +1,4 @@
-/**
- * @nathapp/nax-agent public entry (S1 spec 4.4, S2 spec 5.3). Every export is named — no
- * `export *`, no "_" name (those live on ./internal) — and api/nax-agent.api.txt pins both.
- */
-
+/** @nathapp/nax-agent public entry: every export named, no "_" name (see ./internal); api/nax-agent.api.txt pins both. */
 // biome-ignore assist/source/organizeImports: hand-ordered by byte code — `session-adapter` sorts before `session/` because `-` is below `/`
 export type {
   CommandInterceptor,
@@ -68,6 +64,9 @@ export {
   priceCall,
   type TokenUsage,
 } from "#src/cost/core/index";
+export type { NativeGatewayOptions } from "#src/config/schemas-gateway";
+export { DEFAULT_GATEWAY_KEY_ENV, GATEWAY_CREDENTIAL_ID, NativeGatewaySchema } from "#src/config/schemas-gateway";
+export { hasGatewayKey, isGatewayRouted } from "#src/native/gateway";
 export { type ModelSpec, parseModelSpec } from "#src/cost/model-spec";
 export type { ImageAttachment } from "#src/cost/standard-types";
 export type { AgentLogger, CredentialAuthConfig, CredentialsConfig } from "#src/infra/index";
@@ -444,7 +443,6 @@ export {
 export { nativeBackend } from "#src/session/native-backend";
 export type { NativeBackendOptions } from "#src/session/native-backend-options";
 export type { ProtocolIds } from "#src/session/protocol-types";
-// Reflowed from a 9-line expanded block: this entry is at its 600-line cap, and `ChoiceAnswerMode` needs a line.
 export type { ApprovalRequest, BackendInfo, BackendOpenContext, OpenedBackend } from "#src/session/session-backend";
 export type { SessionAskPort, SessionBackend, TurnContribution } from "#src/session/session-backend";
 export {

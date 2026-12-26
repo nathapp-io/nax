@@ -177,6 +177,7 @@ export async function buildDispatchAskWiring(
     runId: opts.runId,
     ...(opts.storyId !== undefined ? { storyId: opts.storyId } : {}),
     env: process.env,
+    ...(opts.config.agent?.native?.gateway !== undefined ? { gateway: opts.config.agent.native.gateway } : {}),
   });
   return {
     askResolver,

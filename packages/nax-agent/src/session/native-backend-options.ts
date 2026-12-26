@@ -6,6 +6,7 @@
  */
 import { z } from "zod";
 import type { BashApprovalMode } from "#src/config/bash-approval";
+import { type NativeGatewayOptions, NativeGatewaySchema } from "#src/config/schemas-gateway";
 import { SandboxConfigSchema } from "#src/config/schemas-sandbox";
 import type { NativeCatalogOverrides } from "#src/native/client";
 import type { CredentialSource } from "#src/native/credentials/session-source";
@@ -25,6 +26,8 @@ export interface NativeBackendOptions {
   readonly instructionFileName?: string;
   readonly credentials?: CredentialSource;
   readonly catalogOverrides?: NativeCatalogOverrides;
+  /** Routes the requests of routed providers through a gateway. */
+  readonly gateway?: NativeGatewayOptions;
   readonly loopHandlers?: LoopHandlerSet;
   /** Copied into every turn's loop-handler context as `role` (for example "tui"). */
   readonly loopHandlerRole?: string;
@@ -123,6 +126,7 @@ const OptionsSchema = z.strictObject({
     )
     .optional(),
   catalogOverrides: z.array(z.custom(isRecord, "must be a catalog override object")).optional(),
+  gateway: NativeGatewaySchema.optional(),
   loopHandlers: z.array(z.custom(isRecord, "must be a loop handler entry")).optional(),
   loopHandlerRole: z.string().min(1).optional(),
   hostPorts: z

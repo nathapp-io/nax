@@ -152,6 +152,19 @@ describe("offerDefaultModel", () => {
     await expect(stat(path())).rejects.toThrow();
   });
 
+  test("a gateway refusal preserves the existing balanced model without prompting or writing", async () => {
+    const existing = JSON.stringify({
+      models: { native: { balanced: "openai/existing" } },
+      agent: { native: { gateway: { url: "ftp://invalid" } } },
+    });
+    await writeFile(path(), existing);
+    const run = await offer();
+    expect(await readFile(path(), "utf8")).toBe(existing);
+    expect(run.prompts).toEqual([]);
+    expect(run.out.join("\n")).toContain("gateway");
+    expect(run.out.join("\n")).toContain("left unchanged");
+  });
+
   test("no TTY: nothing is written or asked, one instruction line is printed", async () => {
     const run = await offer({ isTTY: false });
     expect(run.prompts).toEqual([]);

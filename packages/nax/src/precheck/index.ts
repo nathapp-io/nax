@@ -16,6 +16,7 @@ import type { PRD } from "../prd/types";
 export {
   _checkDiskSpaceDeps,
   _configSecretsCheckDeps,
+  _gatewayCheckDeps,
   _modelResolutionDeps,
   _nativeCredentialDeps,
   checkAgentCLI,
@@ -26,6 +27,7 @@ export {
   checkConfigSecrets,
   checkDependenciesInstalled,
   checkDiskSpace,
+  checkGateway,
   checkGitignoreCoversNax,
   checkGitRepoExists,
   checkGitUserConfigured,

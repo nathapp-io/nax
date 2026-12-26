@@ -4,6 +4,7 @@
  * standard vocabulary, and the per-adapter one-shot session key.
  */
 
+import type { NativeGatewayOptions } from "#src/config/schemas-gateway";
 import { priceCall } from "#src/cost/core/index";
 import type { AdapterFailure } from "#src/session/adapter-failure";
 import type { AuthStamp, SessionModel } from "#src/session/session-types";
@@ -11,7 +12,9 @@ import type { PricingRates, TokenUsage } from "../cost/standard-types.ts";
 import { _adapterDeps, authFields, isProtocolStreamError } from "./adapter-deps.ts";
 import { getNativeClient, type NativeCatalogOverrides } from "./client.ts";
 import { toAdapterFailure } from "./errors.ts";
+import { type GatewayRouting, gatewayRouting, gatewayTagHeaders } from "./gateway.ts";
 import { buildRateCard, parseNativeModel, toThinkingLevel } from "./models.ts";
+import { withRequestAuth } from "./request-auth.ts";
 import { nativeSessionId } from "./session-affinity.ts";
 
 export interface NativeCompleteOptions {
@@ -25,6 +28,8 @@ export interface NativeCompleteOptions {
    * cancels the request signal handed to `client.complete`.
    */
   readonly signal?: AbortSignal;
+  /** Attribution tag sent in the gateway's `tagHeader` on a routed request. */
+  readonly requestTag?: string;
 }
 
 export interface NativeCompleteContext {
@@ -34,6 +39,8 @@ export interface NativeCompleteContext {
    * instance so a run's one-shots share a backend and keep a cache warm.
    */
   readonly sessionKey: string;
+  /** Routes the requests of routed providers through a gateway. */
+  readonly gateway?: NativeGatewayOptions;
 }
 
 export interface NativeCompleteResult {
@@ -57,7 +64,15 @@ export interface NativeCompleteResult {
   adapterFailure?: AdapterFailure;
 }
 
-export async function nativeComplete(
+export function nativeComplete(
+  prompt: string,
+  options: NativeCompleteOptions,
+  context: NativeCompleteContext,
+): Promise<NativeCompleteResult> {
+  return withRequestAuth(() => completeRequest(prompt, options, context));
+}
+
+async function completeRequest(
   prompt: string,
   options: NativeCompleteOptions,
   context: NativeCompleteContext,
@@ -77,9 +92,11 @@ export async function nativeComplete(
   const thinking = toThinkingLevel(effort);
   const cancellation = callCancellation(callerSignal);
 
+  let routing: GatewayRouting | undefined;
   try {
-    const client = await getNativeClient(context.catalogOverrides);
+    const client = await getNativeClient(context.catalogOverrides, context.gateway);
     const resolved = await client.model(provider, model);
+    routing = gatewayRouting(context.gateway, resolved);
     cancellation.armTimeout(options.timeoutMs);
 
     const sessionId = nativeSessionId(context.sessionKey);
@@ -87,6 +104,7 @@ export async function nativeComplete(
       messages: [{ role: "user", content: prompt }],
       ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
       sessionId,
+      ...gatewayTagHeaders(context.gateway, resolved, options.requestTag),
       signal: cancellation.signal,
       ...(thinking !== undefined ? { thinking } : {}),
     });
@@ -130,7 +148,7 @@ export async function nativeComplete(
       rates: resolvedRates,
       // US-006: the credential identity the store observed while serving
       // this call. Absent (not undefined) when it observed nothing.
-      ...authFields(provider),
+      ...authFields(provider, undefined, routing !== undefined),
     };
   } catch (err) {
     // Returned, not rethrown: rethrowing routes through
@@ -141,7 +159,7 @@ export async function nativeComplete(
         output: "",
         tokenUsage: { inputTokens: 0, outputTokens: 0 },
         estimatedCostUsd: 0,
-        adapterFailure: toAdapterFailure(err.protocolError),
+        adapterFailure: toAdapterFailure(err.protocolError, routing),
       };
     }
     throw err;

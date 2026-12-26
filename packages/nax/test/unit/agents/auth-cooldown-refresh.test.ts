@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { makeAgentAdapter, makeAgentRegistry } from "@test/helpers";
+import { AuthCoordinator } from "@/agents/auth-cooldown";
 import { CooldownStore } from "@/agents/cooldown-store";
 import { _agentManagerDeps, AgentManager } from "@/agents/manager";
 import { failurePolicyFor } from "@/agents/retry/failure-policy";
@@ -113,6 +114,44 @@ test("AC-8 stamp records served fingerprint", () => {
     },
   ]);
 });
+test.each([
+  { source: "stored", auth: { fingerprint: "request-key", source: "file" as const }, expected: "request-key" },
+  { source: "environment", auth: null, expected: undefined },
+])("an interleaved $source failure parks the request identity, not the latest store read", ({ auth, expected }) => {
+  const { manager: m } = setup();
+  const failure = { ...AUTH, auth };
+  fingerprint = "another-request-key";
+  m.markUnavailable("native", failure, "balanced");
+  expect(entries(m)[0]?.auth).toEqual({ providerId: "openai-codex", fingerprint: expected });
+});
+
+test.each([false, true])(
+  "a retained store identity cannot recover environment-backed gateway auth (parked: %s)",
+  async (parked) => {
+    const store = new CooldownStore(() => 0);
+    const failure = { ...AUTH, auth: null };
+    const coordinator = new AuthCoordinator(
+      store,
+      {
+        now: () => 0,
+        listStoredProviders: async () => [],
+        readCredential: async () => {},
+        servedAuth: () => ({ fingerprint: "retained-from-another-request", source: "file" }),
+      },
+      logger,
+      { url: "https://gateway.example" },
+    );
+    await coordinator.reportAuthFailure("native", failure, "anthropic/model");
+    if (parked) {
+      const stamp = coordinator.stampFor("native", failure, "anthropic/model");
+      store.mark("native", failure, "balanced", "anthropic/model", stamp);
+    }
+    await coordinator.refreshAuthCooldowns();
+    expect(store.isCooling("native", "balanced", "anthropic/model")).toBe(parked);
+    expect(coordinator.authRelogins()).toHaveLength(1);
+  },
+);
+
 test("AC-9 rate limit has no auth stamp", () => {
   const { manager: m } = setup();
   m.markUnavailable("native", RATE, "balanced");

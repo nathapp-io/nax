@@ -69,6 +69,7 @@ export {
 export { createMemoryCredentialStore } from "./credentials/memory-store.ts";
 export type { ClientApp } from "./protocols/client-app.ts";
 export { collectStream, ProtocolStreamError, partialUsageOf } from "./protocols/collect.ts";
+export { type GatewayOptions, gatewayRequestUrl, isGatewayRouted } from "./protocols/gateway.ts";
 export {
   DEFAULT_PROTOCOL_NAMES,
   defaultProtocols,

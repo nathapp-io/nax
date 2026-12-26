@@ -166,6 +166,10 @@ export async function offerDefaultModel(input: OfferInput): Promise<void> {
   if (input.pinned) return;
   const path = join(input.configDir, "config.json");
   const loaded = await loadNaxConfig(input.configDir, input.readFile);
+  if (loaded.refusal !== undefined) {
+    input.out(`${path} was left unchanged (${loaded.refusal}).`);
+    return;
+  }
   if (loaded.warning === undefined && loaded.config.tiers.some((t) => t.tier === "balanced")) return;
   if (loaded.warning !== undefined) {
     input.out(`${path} was left unchanged (${loaded.warning}).`);

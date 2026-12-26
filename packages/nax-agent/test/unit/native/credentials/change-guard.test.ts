@@ -99,6 +99,21 @@ function credentialEvents(): LogCall[] {
 }
 
 describe("createChangeGuard", () => {
+  test.each(["anthropic", "gateway"])(
+    "without gateway routing, %s retains its identity after an absent read",
+    async (provider) => {
+      const stub = makeStubStore();
+      stub.set(API_KEY("retained"));
+      const guard = createChangeGuard(stub.store, { onChange: "warn", describe: () => undefined });
+      await guard.read(provider);
+      const identity = guard.servedAuth(provider);
+      expect(identity).toBeDefined();
+      stub.set(undefined);
+      expect(await guard.read(provider)).toBeUndefined();
+      expect(guard.servedAuth(provider)).toEqual(identity);
+    },
+  );
+
   test("AC8: the first read of a provider logs credential.resolved at info with providerId, kind, source and fingerprint", async () => {
     const stub = makeStubStore();
     const credential = API_KEY("K1");

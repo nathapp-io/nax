@@ -184,6 +184,13 @@ function sessionMeta(
   };
 }
 
+type GatewaySetting = NonNullable<NonNullable<NaxConfig["agent"]>["native"]>["gateway"];
+
+function gatewayOption(config: NaxConfig): { gateway?: GatewaySetting } {
+  const gateway = config.agent?.native?.gateway;
+  return gateway !== undefined ? { gateway } : {};
+}
+
 async function sessionOptions(
   request: OpenChatSessionRequest,
   {
@@ -230,6 +237,7 @@ async function sessionOptions(
           }
         : {}),
       model: meta.model,
+      ...gatewayOption(request.config),
       bashApproval: meta.bashApproval,
       allowUnsandboxed: true,
       allowUnsandboxedCommands: true,
@@ -481,6 +489,7 @@ export async function openChatSession(
         config: request.config.execution.commandSafety,
         outputDir: request.storage.dir,
         runId: meta.sessionId,
+        ...gatewayOption(request.config),
         env: deps.env,
       });
     if (request.resumeId === undefined) await request.storage.writeMeta(meta);

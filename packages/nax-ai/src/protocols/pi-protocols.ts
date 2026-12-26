@@ -13,6 +13,7 @@
 import type { ProviderOverride } from "../providers/types.ts";
 import type { CredentialStore } from "../types.ts";
 import type { ClientApp } from "./client-app.ts";
+import type { GatewayOptions } from "./gateway.ts";
 import { recordDeclaredOverrides } from "./override-declaration.ts";
 import type { ProtocolEntries } from "./registry.ts";
 import type { Transport } from "./types.ts";
@@ -99,6 +100,8 @@ export interface ProtocolOptions {
    * protocol entries do not cover — see protocols/override-declaration.ts.
    */
   readonly providerOverrides?: readonly ProviderOverride[];
+  /** Routes requests of routed providers through a gateway; see gateway.ts. */
+  readonly gateway?: GatewayOptions;
 }
 
 /** @deprecated Use {@link ProtocolOptions}. Kept as a non-breaking alias. */

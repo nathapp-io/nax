@@ -12,6 +12,7 @@
 
 import { NaxError } from "#src/infra/index";
 import type { AdapterFailure } from "#src/session/adapter-failure";
+import { gatewayFailureAuth } from "./request-auth.ts";
 
 const FAILURES: Readonly<Record<string, AdapterFailure>> = Object.freeze({
   "rate-limit": {
@@ -113,7 +114,20 @@ export interface NativeProtocolError {
  * provider's own recovery time and the retry layers need it. FAILURES is a
  * frozen shared table, so the entry is copied rather than assigned onto.
  */
-export function toAdapterFailure(protocolError: NativeProtocolError): AdapterFailure {
+export function toAdapterFailure(
+  protocolError: NativeProtocolError,
+  routed?: { readonly keyEnv: string },
+): AdapterFailure {
+  const failure = baseAdapterFailure(protocolError);
+  if (routed === undefined || failure.outcome !== FAILURES.auth?.outcome) return failure;
+  return {
+    ...failure,
+    auth: gatewayFailureAuth(),
+    message: `${failure.message}; the request went through the gateway: check the "gateway" credential (nax auth) or the ${routed.keyEnv} environment variable`,
+  };
+}
+
+function baseAdapterFailure(protocolError: NativeProtocolError): AdapterFailure {
   const credentialCode = credentialFaultCode(protocolError);
   const base =
     credentialCode === undefined

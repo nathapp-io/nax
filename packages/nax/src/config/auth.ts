@@ -1,6 +1,7 @@
+import { type NativeGatewayOptions, NativeGatewaySchema } from "@nathapp/nax-agent";
 import { configureCredentials } from "@nathapp/nax-agent/internal";
 import { NaxError } from "../errors";
-import { globalLocalConfigPath, globalSharedConfigPath } from "./global-files";
+import { globalLocalConfigPath, globalSharedConfigPath, loadGlobalConfigRaw } from "./global-files";
 import { deepMergeConfig } from "./merger";
 import { globalConfigDir } from "./paths";
 import { type AuthConfig, AuthConfigSchema } from "./schemas-auth";
@@ -59,4 +60,23 @@ export async function readGlobalAuthConfig(): Promise<AuthConfig> {
 /** Configure the native credential store to read nax's live global config. */
 export function configureNaxCredentials(): void {
   configureCredentials({ configDir: globalConfigDir, readAuthConfig: readGlobalAuthConfig });
+}
+
+/**
+ * The native gateway of the global layer (`agent.native.gateway`, `config.json` with
+ * `config.local.json` merged over it), or undefined when none is set. Not env-expanded.
+ */
+export async function readGlobalGatewayConfig(): Promise<NativeGatewayOptions | undefined> {
+  const raw = await loadGlobalConfigRaw();
+  const agent = isPlainRecord(raw?.agent) ? raw.agent : undefined;
+  const native = isPlainRecord(agent?.native) ? agent.native : undefined;
+  if (native === undefined || !Object.hasOwn(native, "gateway") || native.gateway === undefined) return undefined;
+  const result = NativeGatewaySchema.safeParse(native.gateway);
+  if (!result.success) {
+    throw new NaxError(`Invalid global gateway configuration: ${result.error.message}`, "GATEWAY_CONFIG_INVALID", {
+      stage: "config",
+      issues: result.error.issues,
+    });
+  }
+  return result.data;
 }

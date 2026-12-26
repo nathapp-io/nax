@@ -9,8 +9,10 @@ import {
   type AuthMethod,
   type AuthResult,
   createTerminalAuthInteraction,
+  isGatewayRouted,
   loginProviderIds,
   type NativeCatalogOverrides,
+  type NativeGatewayOptions,
   NaxError,
   providersWithoutCredentials,
   redactSecrets,
@@ -23,7 +25,10 @@ export interface AuthPorts {
   /** Providers `runLogin` can serve (M-33). */
   loginProviderIds(): Promise<readonly string[]>;
   /** Of these providers, those with neither a stored nor an ambient credential (M-29). */
-  providersWithoutCredentials(providerIds: readonly string[]): Promise<readonly string[]>;
+  providersWithoutCredentials(
+    providerIds: readonly string[],
+    gateway?: NativeGatewayOptions,
+  ): Promise<readonly string[]>;
   runLogin(providerId: string, interaction: AuthInteraction, method?: AuthMethod): Promise<AuthResult>;
   /** The terminal login UI, writing its lines through `log`. */
   interaction(log: (line: string) => void): AuthInteraction;
@@ -51,11 +56,13 @@ export function terminalAuthMethods(input: {
   readonly providers?: readonly string[];
   readonly overridden: ReadonlySet<string>;
   readonly loginProviders: readonly string[];
+  /** Routed providers get no terminal login. */
+  readonly routed?: (provider: string) => boolean;
 }): AcpAuthMethod[] {
   const loginable = new Set(input.loginProviders);
   const named = [...input.models.map(providerOf), ...(input.providers ?? [])];
   const providers = [...new Set(named.filter((p): p is string => p !== undefined))].filter(
-    (p) => loginable.has(p) && !input.overridden.has(p),
+    (p) => loginable.has(p) && !input.overridden.has(p) && input.routed?.(p) !== true,
   );
   return providers.map((p) => ({
     id: `${METHOD_PREFIX}${p}`,
@@ -76,6 +83,7 @@ export interface ServerAuth {
 export function createServerAuth(deps: {
   readonly methods: readonly AcpAuthMethod[];
   readonly overridden: ReadonlySet<string>;
+  readonly routed?: (provider: string) => boolean;
   readonly missing: AuthPorts["providersWithoutCredentials"];
 }): ServerAuth {
   const check = async (provider: string): Promise<void> => {
@@ -103,7 +111,8 @@ export function createServerAuth(deps: {
     },
     async ensureCredentials(model) {
       const provider = providerOf(model);
-      if (provider === undefined || deps.overridden.has(provider)) return;
+      if (provider === undefined) return;
+      if (deps.overridden.has(provider) && deps.routed?.(provider) !== true) return;
       await check(provider);
     },
   };
@@ -135,9 +144,18 @@ export async function loadServerAuth(input: {
   // No model configured: a first-time user has nothing to derive a provider from, so every one is offered (#2414).
   const noModel = options.defaultModel === undefined;
   const models = noModel ? [] : [...options.tiers.map((t) => t.model), options.defaultModel];
+  const { gateway } = options;
+  const routed = (provider: string): boolean => gateway !== undefined && isGatewayRouted(gateway, provider);
   return createServerAuth({
-    methods: terminalAuthMethods({ models, providers: noModel ? loginProviders : [], overridden, loginProviders }),
+    methods: terminalAuthMethods({
+      models,
+      providers: noModel ? loginProviders : [],
+      overridden,
+      loginProviders,
+      routed,
+    }),
     overridden,
-    missing: (ids) => ports.providersWithoutCredentials(ids),
+    routed,
+    missing: (ids) => ports.providersWithoutCredentials(ids, ...(gateway !== undefined ? [gateway] : [])),
   });
 }

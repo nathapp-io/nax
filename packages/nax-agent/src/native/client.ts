@@ -12,9 +12,11 @@
 import { createHash } from "node:crypto";
 import { type Client, type CredentialStore, createClient, defaultProtocols, defaultProviders } from "@nathapp/nax-ai";
 import type { ProviderCatalogOverride } from "#src/config/catalog-overrides";
+import type { NativeGatewayOptions } from "#src/config/schemas-gateway";
 import { NaxError } from "#src/infra/index";
 import { byCodePoint } from "#src/internal/sort";
 import { naxCredentialStore } from "./credentials/index.ts";
+import { toGatewayOptions } from "./gateway.ts";
 import { toProviderOverrides } from "./models.ts";
 
 /** The catalog overrides a native client is built with (`agent.native.catalogOverrides`). */
@@ -60,6 +62,8 @@ export interface BuildNativeClientOptions {
    * its own store, so it never reads the process slot.
    */
   readonly credentials?: CredentialStore;
+  /** Routes the requests of routed providers through a gateway (`agent.native.gateway`). */
+  readonly gateway?: NativeGatewayOptions;
 }
 
 /**
@@ -97,6 +101,9 @@ export async function buildNativeClient(
         // the process, so nax-ai takes it here rather than on every request.
         clientApp: NAX_CLIENT_APP,
         providerOverrides,
+        ...(options.gateway !== undefined
+          ? { gateway: toGatewayOptions(options.gateway, () => options.credentials ?? naxCredentialStore()) }
+          : {}),
       }),
     // nax-ai applies these last (`normaliseCatalog`), replacing any bundled
     // entry with the same id and lazily creating the provider bucket when the
@@ -182,15 +189,25 @@ function summariseOverrides(overrides: readonly ProviderCatalogOverride[]): {
   };
 }
 
-let cached: Promise<Client> | undefined;
-/** Override set the cached build was created for — kept for secret-free summarising. */
+/** One build per distinct gateway setting; "" is the no-gateway build. */
+const cached = new Map<string, Promise<Client>>();
+/** Override set the cached builds were created for — kept for secret-free summarising. */
 let cachedOverrides: readonly ProviderCatalogOverride[] | undefined;
-/** Serialised override set the cached build was created for. */
+/** Serialised override set the cached builds were created for. */
 let cachedOverridesKey: string | undefined;
 
-export async function getNativeClient(catalogOverrides: NativeCatalogOverrides = []): Promise<Client> {
+/** Identity of a gateway setting for the memo: `url`, `providers` and `keyEnv`. */
+function gatewayMemoKey(gateway: NativeGatewayOptions | undefined): string {
+  if (gateway === undefined) return "";
+  return JSON.stringify([gateway.url, gateway.providers ?? null, gateway.keyEnv ?? null]);
+}
+
+export async function getNativeClient(
+  catalogOverrides: NativeCatalogOverrides = [],
+  gateway?: NativeGatewayOptions,
+): Promise<Client> {
   const overridesKey = canonicalOverrideKey(catalogOverrides);
-  if (cached !== undefined && overridesKey !== cachedOverridesKey) {
+  if (cached.size > 0 && overridesKey !== cachedOverridesKey) {
     // The client is a constant of the process (catalog load is ~50ms / ~650KB),
     // so overrides must be collected into ONE set before the first build. A
     // silent second build would swap the client under in-flight sessions.
@@ -201,26 +218,46 @@ export async function getNativeClient(catalogOverrides: NativeCatalogOverrides =
       { builtFor: summariseOverrides(cachedOverrides ?? []), requested: summariseOverrides(catalogOverrides) },
     );
   }
-  if (cached === undefined) {
-    // Shallow copy: the caller's array may later be mutated (e.g. a push), which
-    // would mislabel `builtFor` — the summary must describe the set that was built.
-    cachedOverrides = [...catalogOverrides];
-    cachedOverridesKey = overridesKey;
+  // Snapshot before keying and building: the built client must behave as the
+  // key says even if the caller later mutates its options.
+  const snapshot: NativeGatewayOptions | undefined =
+    gateway === undefined
+      ? undefined
+      : {
+          ...gateway,
+          ...(gateway.providers !== undefined ? { providers: [...gateway.providers] } : {}),
+        };
+  const memoKey = gatewayMemoKey(snapshot);
+  let existing = cached.get(memoKey);
+  if (existing === undefined) {
+    if (cached.size === 0) {
+      // Shallow copy: the caller's array may later be mutated (e.g. a push), which
+      // would mislabel `builtFor` — the summary must describe the set that was built.
+      cachedOverrides = [...catalogOverrides];
+      cachedOverridesKey = overridesKey;
+    }
     // Cache the promise, not the value, so concurrent callers share one build.
     // Drop it on rejection: a failed catalog load should not be permanent.
-    cached = _clientDeps.build(catalogOverrides).catch((err: unknown) => {
-      cached = undefined;
-      cachedOverrides = undefined;
-      cachedOverridesKey = undefined;
+    const build: Promise<Client> =
+      snapshot === undefined
+        ? _clientDeps.build(catalogOverrides)
+        : _clientDeps.build(catalogOverrides, { gateway: snapshot });
+    existing = build.catch((err: unknown) => {
+      cached.delete(memoKey);
+      if (cached.size === 0) {
+        cachedOverrides = undefined;
+        cachedOverridesKey = undefined;
+      }
       throw err;
     });
+    cached.set(memoKey, existing);
   }
-  return cached;
+  return existing;
 }
 
 /** Clears the memo. Tests only. */
 export function _resetNativeClient(): void {
-  cached = undefined;
+  cached.clear();
   cachedOverrides = undefined;
   cachedOverridesKey = undefined;
 }

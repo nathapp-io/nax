@@ -3,6 +3,7 @@
  */
 
 import type { ClientApp } from "../protocols/client-app.ts";
+import type { GatewayOptions } from "../protocols/gateway.ts";
 import type { Pricing } from "../providers/types.ts";
 import type { CredentialStore, TokenUsage } from "../types.ts";
 
@@ -67,4 +68,5 @@ export interface Classifier {
 export interface ClassifierOptions {
   readonly credentials?: CredentialStore;
   readonly clientApp?: ClientApp;
+  readonly gateway?: GatewayOptions;
 }

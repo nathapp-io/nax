@@ -8,7 +8,14 @@
  * there is no binary, no command and no pid.
  */
 
-import type { AgentSessionAdapter, OpenSessionOpts, SendTurnOpts, SessionHandle, TurnResult } from "@nathapp/nax-agent";
+import type {
+  AgentSessionAdapter,
+  NativeGatewayOptions,
+  OpenSessionOpts,
+  SendTurnOpts,
+  SessionHandle,
+  TurnResult,
+} from "@nathapp/nax-agent";
 import { NATIVE_AGENT, NativeSessionAdapter, nativeComplete, newSessionKey } from "@nathapp/nax-agent";
 import type { ProviderCatalogOverride } from "@/config/schema-types";
 import { toSessionModel } from "../session-model-mapping";
@@ -51,8 +58,10 @@ export class NativeAgentAdapter implements AgentAdapter {
     private readonly catalogOverrides: readonly ProviderCatalogOverride[] = [],
     /** Test seam: the session adapter to compose. Production passes nothing. */
     sessions?: Required<AgentSessionAdapter>,
+    private readonly gateway?: NativeGatewayOptions,
   ) {
-    this.sessions = sessions ?? new NativeSessionAdapter(catalogOverrides);
+    this.sessions =
+      sessions ?? new NativeSessionAdapter(catalogOverrides, gateway !== undefined ? { gateway } : undefined);
     this.capabilities = {
       supportedTiers: supportedTiers.length > 0 ? supportedTiers : DEFAULT_TIERS,
       maxContextTokens: CONSERVATIVE_CONTEXT_TOKENS,
@@ -96,8 +105,13 @@ export class NativeAgentAdapter implements AgentAdapter {
         // aborted run's one-shot keeps the provider working on a reply that
         // `callOp` will discard.
         ...(options.signal !== undefined ? { signal: options.signal } : {}),
+        ...(options.featureName && options.storyId ? { requestTag: `${options.featureName}/${options.storyId}` } : {}),
       },
-      { catalogOverrides: this.catalogOverrides, sessionKey: this.oneShotKey },
+      {
+        catalogOverrides: this.catalogOverrides,
+        sessionKey: this.oneShotKey,
+        ...(this.gateway !== undefined ? { gateway: this.gateway } : {}),
+      },
     );
   }
 

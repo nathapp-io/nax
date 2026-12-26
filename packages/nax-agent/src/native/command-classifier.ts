@@ -13,6 +13,7 @@ import {
   type ClassifyAnswer,
   createClassifier,
 } from "@nathapp/nax-ai";
+import type { NativeGatewayOptions } from "#src/config/schemas-gateway";
 import { CLASSIFY_QUESTIONS } from "../command-safety/questions.ts";
 import type { Classify } from "../command-safety/systemone-client.ts";
 import {
@@ -23,12 +24,14 @@ import {
   type QuestionId,
 } from "../command-safety/types.ts";
 import { naxCredentialStore } from "./credentials/index.ts";
+import { toGatewayOptions } from "./gateway.ts";
 import { parseNativeModel } from "./models.ts";
 
 export interface ModelClassifyOptions {
   /** "provider/model", e.g. "openrouter/typesafe/jev-1.14". */
   readonly model: string;
   readonly timeoutMs: number;
+  readonly gateway?: NativeGatewayOptions;
 }
 
 /** Injectable seams: tests supply the classifier and drive the timeout by hand. */
@@ -77,6 +80,7 @@ export function createModelClassify(options: ModelClassifyOptions): Classify {
       classifier = _commandClassifierDeps.createClassifier({
         clientApp: { name: "nax" },
         credentials: naxCredentialStore(),
+        ...(options.gateway !== undefined ? { gateway: toGatewayOptions(options.gateway, naxCredentialStore) } : {}),
       });
     } catch {
       return { error: "provider" };

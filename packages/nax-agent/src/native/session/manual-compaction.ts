@@ -83,6 +83,8 @@ export interface ManualCompactionRequest {
   readonly deadline: TurnDeadline;
   /** Aborts on that deadline or on `close()`; a summarizer throw propagates instead. */
   readonly signal: AbortSignal;
+  /** Extra request headers for the summary call (the gateway tag header). */
+  readonly headers?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -134,7 +136,12 @@ export async function compactHistory(request: ManualCompactionRequest): Promise<
     return { compacted: false, tokensBefore, tokensAfter: tokensBefore, usage: ZERO_USAGE, costUsd: 0 };
   }
   const applied = await summarizeAndApply(messages, plan, {
-    summarize: createSessionSummarizer({ resolution, deadline, signal }),
+    summarize: createSessionSummarizer({
+      resolution,
+      deadline,
+      signal,
+      ...(request.headers !== undefined ? { headers: request.headers } : {}),
+    }),
     contextWindow: resolution.contextWindow,
     compaction: resolution.compaction,
   });

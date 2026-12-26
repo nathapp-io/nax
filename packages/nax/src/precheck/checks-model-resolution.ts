@@ -20,9 +20,10 @@
  * the bundled catalog.
  */
 
-import { NATIVE_AGENT, resolveNativeId } from "@nathapp/nax-agent";
+import { isGatewayRouted, NATIVE_AGENT, resolveNativeId } from "@nathapp/nax-agent";
 import type { ProviderCatalogOverride } from "@/config/schema-types";
 import { checkCatalogEndpoints } from "./checks-catalog-endpoints";
+import { checkGateway } from "./checks-gateway";
 import {
   collectConfiguredModelPins,
   type LiteralPin,
@@ -91,7 +92,7 @@ export { collectConfiguredModelPins };
  * orchestrator, which splits by tier: blockers fail-fast, warnings queue.
  */
 export async function checkModelResolution(config: unknown): Promise<Check[]> {
-  const { pins, tierEntries, catalogOverrides } = collectConfiguredModelPins(config);
+  const { pins, tierEntries, catalogOverrides, gateway } = collectConfiguredModelPins(config);
 
   // Track which (provider, model) pairs the native resolver has rejected at the
   // catalog level — collapses the per-site duplicates into one warning (AC6).
@@ -175,7 +176,13 @@ export async function checkModelResolution(config: unknown): Promise<Check[]> {
   // override is enough to reroute a real, credentialed model. Config alone
   // cannot make that visible; this line can. A warning, never a blocker: an
   // arbitrary gateway is the feature, not a fault.
-  for (const override of catalogOverrides) {
+  //
+  // US-011: a provider the gateway routes never contacts its own host and never
+  // sends its own credential — the request goes to the gateway with the gateway
+  // key — so neither the redirect warning nor the catalog-endpoints warnings
+  // apply to it.
+  const directOverrides = catalogOverrides.filter((override) => !isGatewayRouted(gateway, override.provider));
+  for (const override of directOverrides) {
     if (override.baseUrl === undefined) continue;
     checks.push({
       name: "model-resolution",
@@ -195,7 +202,8 @@ export async function checkModelResolution(config: unknown): Promise<Check[]> {
       message: `Native catalog resolver rejected the bundled snapshot — every configured native id is treated as unverified until the catalog is back. Configure missing ids under agent.native.catalogOverrides. Sample unresolved ids: ${sample}.`,
     });
   }
-  checks.push(...checkCatalogEndpoints(catalogOverrides, _modelResolutionDeps.env));
+  checks.push(...checkCatalogEndpoints(directOverrides, _modelResolutionDeps.env));
+  checks.push(...(await checkGateway(gateway)));
   if (checks.length === 0) {
     return [{ name: "model-resolution", tier: "blocker", passed: true, message: "All configured model ids resolve" }];
   }

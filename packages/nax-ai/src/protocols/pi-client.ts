@@ -30,7 +30,7 @@ import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completio
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { createPiAuthResolver, toPiCredentialStore } from "../auth/pi-auth.ts";
-import type { AuthResolver } from "../auth/resolver.ts";
+import type { AuthResolver, ResolvedAuth } from "../auth/resolver.ts";
 import {
   assertOverrideModelProvider,
   assertOverrideModelRouting,
@@ -49,12 +49,20 @@ import { toTokenUsage, totalTokens } from "../usage.ts";
 import { clientUserAgent, vendorAppHeaders } from "./client-app.ts";
 import { observeErrorResponses } from "./error-response-fetch.ts";
 import {
+  AuthResolutionError,
   classifyProviderError,
   classifyThrown,
   ProtocolSetupError,
   parseRetryAfter,
   statusFromSdkMessage,
 } from "./errors.ts";
+import {
+  dropCredentialHeaders,
+  GATEWAY_PROVIDER_ID,
+  gatewayFetch,
+  isGatewayRouted,
+  reservedGatewayProviderMessage,
+} from "./gateway.ts";
 import type { PiProtocolOptions } from "./pi-protocols.ts";
 import {
   assertValidHeaders,
@@ -1366,10 +1374,33 @@ export function createPiDeps(
     },
 
     stream: async function* (model, context, options_, onResponse) {
+      const gateway = options.gateway;
+      if (gateway !== undefined && model.provider === GATEWAY_PROVIDER_ID) {
+        throw new AuthResolutionError(model.provider, new Error(reservedGatewayProviderMessage()));
+      }
+      const routed = gateway !== undefined && isGatewayRouted(gateway, model.provider, model.api);
+      let gatewayKey: string | undefined;
+      if (gateway !== undefined && routed) {
+        try {
+          gatewayKey = await gateway.key();
+        } catch (err) {
+          throw new AuthResolutionError(model.provider, err);
+        }
+        if (gatewayKey === undefined || gatewayKey === "") {
+          throw new AuthResolutionError(
+            model.provider,
+            new Error("No gateway key is available for the gateway-routed provider."),
+          );
+        }
+      }
       // Resolve through nax-ai's own port, not through Models' internal path,
       // so the seam a native backend will use is exercised in production
-      // rather than merely exported.
-      const auth = await resolver.resolve({ provider: model.provider, model: model.id });
+      // rather than merely exported. A routed request never reads the
+      // provider's own credential.
+      const auth: ResolvedAuth =
+        gatewayKey !== undefined
+          ? { apiKey: gatewayKey }
+          : await resolver.resolve({ provider: model.provider, model: model.id });
       // The vendor header goes under the caller's own headers, so an explicit
       // one still wins; auth stays last and wins over both. Left undefined when
       // there is nothing on the request side, so mergeRequestHeaders can return
@@ -1380,7 +1411,11 @@ export function createPiDeps(
         // session, the other an application.
         ...vendorAppHeaders(model.provider, options.clientApp),
         ...vendorSessionHeaders(model.provider, options_?.sessionId),
-        ...options_?.headers,
+        ...(options_?.headers !== undefined
+          ? gatewayKey !== undefined
+            ? dropCredentialHeaders(options_.headers)
+            : options_.headers
+          : {}),
       });
       // Validated here rather than only at the client boundary: this is where
       // headers reach the wire, and a protocol-direct caller never passes
@@ -1401,7 +1436,19 @@ export function createPiDeps(
       assertValidUserAgent(userAgent);
       const mergedHeaders = mergeRequestHeaders(requestHeaders, auth.headers);
       const stream = streamSimple ?? models.streamSimple.bind(models);
-      yield* stream(model, context, {
+      // Routed: the model keeps its real base URL (pi derives body behaviour from
+      // it) apart from a trailing slash, which keeps api.openai.com/v1 from being
+      // read as a ChatGPT sign-in; declared credential headers are dropped.
+      const wireModel: Model<Api> =
+        gatewayKey !== undefined
+          ? {
+              ...model,
+              ...(model.baseUrl === "https://api.openai.com/v1" ? { baseUrl: `${model.baseUrl}/` } : {}),
+              ...(model.headers !== undefined ? { headers: dropCredentialHeaders(model.headers) } : {}),
+            }
+          : model;
+      const fetchFn = observeErrorResponses(onResponse);
+      yield* stream(wireModel, context, {
         // Construction-time first, so a per-request option could still override
         // it later without this line having to move.
         transport: options.transport ?? DEFAULT_TRANSPORT,
@@ -1425,7 +1472,10 @@ export function createPiDeps(
         // means the existing `error` case needs no second source to consult.
         // pi-ai's own retry, when it succeeds, still overwrites what a failed
         // attempt recorded — its response is the later, real one.
-        fetch: observeErrorResponses(onResponse),
+        fetch:
+          gateway !== undefined && gatewayKey !== undefined
+            ? gatewayFetch(gateway, model.provider, gatewayKey, fetchFn)
+            : fetchFn,
       });
     },
   };

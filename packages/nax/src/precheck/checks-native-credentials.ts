@@ -19,9 +19,21 @@
  * `agent.native.catalogOverrides` are skipped: an override can carry its own
  * auth (headers) or need none (a local baseUrl), and pi's ambient probe knows
  * neither.
+ *
+ * US-011: with `agent.native.gateway` set, the providers it routes authenticate
+ * with the gateway key, so the probe is asked with the gateway and a routed
+ * provider's own stored entry does not satisfy it. Those entries name the
+ * gateway key variable instead of suggesting `nax auth login`.
  */
 
-import { NATIVE_AGENT, nativeTierProviders, providersWithoutCredentials } from "@nathapp/nax-agent";
+import {
+  DEFAULT_GATEWAY_KEY_ENV,
+  isGatewayRouted,
+  NATIVE_AGENT,
+  type NativeGatewayOptions,
+  nativeTierProviders,
+  providersWithoutCredentials,
+} from "@nathapp/nax-agent";
 import { resolveDefaultAgent } from "../agents";
 import type { PrecheckConfig } from "../config/selectors";
 import { NaxError } from "../errors";
@@ -32,10 +44,18 @@ const CHECK_NAME = "native-credentials";
 /** Test seam. */
 export const _nativeCredentialDeps = { providersWithoutCredentials, nativeTierProviders };
 
-/** A provider with no credential, and the `models.native` tiers that use it. */
+/**
+ * A provider with no credential, and the `models.native` tiers that use it.
+ *
+ * `gatewayKeyEnv` is present only when `agent.native.gateway` routes the
+ * provider: its requests authenticate with the gateway key, so the variable
+ * named here (and the `gateway` credential) is what the operator sets — the
+ * provider's own credential is never read (US-011).
+ */
 export interface MissingNativeCredential {
   readonly provider: string;
   readonly tiers: readonly string[];
+  readonly gatewayKeyEnv?: string;
 }
 
 /** Empty when the default agent is not native or every provider has a credential. */
@@ -43,8 +63,19 @@ export async function findMissingNativeCredentials(config: PrecheckConfig): Prom
   if (resolveDefaultAgent(config) !== NATIVE_AGENT) return [];
   const byProvider = _nativeCredentialDeps.nativeTierProviders(config);
   if (byProvider.size === 0) return [];
-  const missing = await _nativeCredentialDeps.providersWithoutCredentials([...byProvider.keys()]);
-  return missing.map((provider) => ({ provider, tiers: byProvider.get(provider) ?? [] }));
+  const gateway = config.agent?.native?.gateway;
+  const missing = await _nativeCredentialDeps.providersWithoutCredentials([...byProvider.keys()], gateway);
+  return missing.map((provider) => withGatewayKeyEnv(gateway, provider, byProvider.get(provider) ?? []));
+}
+
+/** A routed provider's entry names the variable the gateway key comes from. */
+function withGatewayKeyEnv(
+  gateway: NativeGatewayOptions | undefined,
+  provider: string,
+  tiers: string[],
+): MissingNativeCredential {
+  if (gateway === undefined || !isGatewayRouted(gateway, provider)) return { provider, tiers };
+  return { provider, tiers, gatewayKeyEnv: gateway.keyEnv ?? DEFAULT_GATEWAY_KEY_ENV };
 }
 
 /** One actionable sentence naming each missing provider, its tiers, and the fixes. */
@@ -52,12 +83,26 @@ export function describeMissingNativeCredentials(missing: readonly MissingNative
   const uses = missing
     .map(({ provider, tiers }) => `${provider} (${tiers.map((tier) => `models.native.${tier}`).join(", ")})`)
     .join("; ");
-  const logins = missing.map(({ provider }) => `nax auth login ${provider}`).join(" / ");
+  const fixes = missing.map(describeFix).join(" ");
   return (
     `The default native agent needs a credential for ${uses}, but none is stored or in the environment. ` +
-    `Run ${logins}, set the provider's API key environment variable, point models.native at a provider you have ` +
-    `credentials for, or set agent.default "claude" to use an ACP agent.`
+    `${fixes} Point models.native at a provider you have credentials for, or set agent.default "claude" to use an ACP agent.`
   );
+}
+
+/**
+ * How to supply the credential for one missing provider. A provider the gateway
+ * routes is paid for with the gateway key, so `nax auth login <provider>` would
+ * store a credential no routed request reads (US-011).
+ */
+function describeFix({ provider, gatewayKeyEnv }: MissingNativeCredential): string {
+  if (gatewayKeyEnv !== undefined) {
+    return (
+      `The gateway routes "${provider}": set the gateway key as the credential id "gateway" ` +
+      `or in the ${gatewayKeyEnv} environment variable.`
+    );
+  }
+  return `Run nax auth login ${provider} or set the ${provider} API key environment variable.`;
 }
 
 /**

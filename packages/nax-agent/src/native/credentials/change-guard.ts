@@ -15,6 +15,7 @@ import type { CredentialStore, ProviderId, StoredCredential } from "@nathapp/nax
 import type { CredentialAuthConfig } from "#src/infra/index";
 import { getSafeLogger, NaxError } from "#src/infra/index";
 import type { AuthStamp } from "#src/session/session-types";
+import { observeReadAuth } from "../request-auth.ts";
 import { fingerprintCredential } from "./fingerprint.ts";
 
 /**
@@ -151,6 +152,7 @@ export function createChangeGuard(inner: CredentialStore, options: ChangeGuardOp
     if (previous === undefined) {
       getSafeLogger()?.info("credentials", "credential.resolved", identityData(providerId, identity));
       identities.set(providerId, identity);
+      observeReadAuth(providerId, toStamp(identity));
       return credential;
     }
 
@@ -183,6 +185,7 @@ export function createChangeGuard(inner: CredentialStore, options: ChangeGuardOp
     // servedAuth promises the *last observed* identity, not the first. A refused
     // change never reaches here, which is what keeps the provider refused.
     identities.set(providerId, identity);
+    observeReadAuth(providerId, toStamp(identity));
     return credential;
   }
 

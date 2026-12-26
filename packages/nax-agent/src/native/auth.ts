@@ -12,6 +12,7 @@ import { join } from "node:path";
 import {
   ambientAuthAvailable,
   defaultProviders,
+  isGatewayRouted,
   isOAuthFlowPermitted,
   type LoginEvent,
   type LoginInteraction,
@@ -19,9 +20,11 @@ import {
   login,
   type ProviderId,
 } from "@nathapp/nax-ai";
+import type { NativeGatewayOptions } from "#src/config/schemas-gateway";
 import { NaxError } from "#src/infra/index";
 import type { AuthEvent, AuthInteraction, AuthMethod, AuthPrompt, AuthResult } from "./auth-types.ts";
 import { naxCredentialStore, readStoredEntries, type StoredEntry } from "./credentials/index.ts";
+import { hasGatewayKey } from "./gateway.ts";
 
 /**
  * Deliberately dumb: the two vocabularies are one-for-one by design, so this
@@ -313,9 +316,21 @@ export async function ambientShadows(providerIds: readonly string[]): Promise<st
  * asked — and they are issued as one batch, so N helper-served providers cost
  * the slowest helper rather than the sum of all of them.
  */
-export async function providersWithoutCredentials(providerIds: readonly string[]): Promise<string[]> {
-  const unique = [...new Set(providerIds)];
+export async function providersWithoutCredentials(
+  providerIds: readonly string[],
+  gateway?: NativeGatewayOptions,
+): Promise<string[]> {
+  const allUnique = [...new Set(providerIds)];
+  const routed = allUnique.filter((id) => isGatewayRouted(gateway, id));
+  const unique = allUnique.filter((id) => !routed.includes(id));
+  // A routed provider is missing exactly when no gateway key is available; its own entry and variable are never read.
+  const routedMissing = gateway !== undefined && routed.length > 0 && !(await hasGatewayKey(gateway)) ? routed : [];
+  if (routedMissing.length > 0 && unique.length === 0) return routedMissing;
+  const direct = await directProvidersWithoutCredentials(unique);
+  return [...routedMissing, ...direct];
+}
 
+async function directProvidersWithoutCredentials(unique: readonly string[]): Promise<string[]> {
   const store = naxCredentialStore();
   const stored = new Set<string>();
   // `allSettled`, not `all`: a rejection here is fatal for the run, and `all`
@@ -388,11 +403,11 @@ const AMBIENT_PROBE_TIMEOUT_MS = 2_000;
  * request-time auth error that is already mapped and handled. Where this
  * cannot answer, it must not guess "no".
  */
-export async function anyAmbientCredential(): Promise<boolean> {
+export async function anyAmbientCredential(include?: (providerId: string) => boolean): Promise<boolean> {
   let timer: unknown;
 
   const sweep = (async (): Promise<boolean> => {
-    const ids = await _authDeps.providerIds();
+    const ids = (await _authDeps.providerIds()).filter((id) => include === undefined || include(id));
     if (ids.length === 0) return false;
 
     // Resolve on the first success rather than awaiting every probe, so one

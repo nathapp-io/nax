@@ -9,6 +9,8 @@ import {
   type CredentialAuthConfig,
   type CredentialsConfig,
   type NativeBackendOptions,
+  type NativeGatewayOptions,
+  NativeGatewaySchema,
   nativeBackend,
   SESSION_META_MODES,
 } from "@nathapp/nax-agent";
@@ -43,11 +45,15 @@ export interface NaxConfigSubset {
   readonly agentServer: AgentServerSection;
   /** The raw `execution.compaction` object; absent when the file sets none. */
   readonly compaction?: CompactionSettings;
+  /** `agent.native.gateway`, validated; config.local.json applied over config.json. */
+  readonly gateway?: NativeGatewayOptions;
 }
 
 export interface LoadedNaxConfig {
   readonly config: NaxConfigSubset;
   readonly warning?: string;
+  /** Set when a gateway is named and the reader cannot honour it: the server must not start. */
+  readonly refusal?: string;
 }
 
 export const MODES = SESSION_META_MODES;
@@ -82,7 +88,12 @@ const SubsetSchema = z.object({
   models: z.object({ native: z.record(z.string(), z.unknown()).optional() }).optional(),
   agent: z
     .object({
-      native: z.object({ catalogOverrides: z.array(z.record(z.string(), z.unknown())).optional() }).optional(),
+      native: z
+        .object({
+          catalogOverrides: z.array(z.record(z.string(), z.unknown())).optional(),
+          gateway: z.unknown().optional(),
+        })
+        .optional(),
     })
     .optional(),
   auth: AuthSchema.optional(),
@@ -183,34 +194,86 @@ function fallback(path: string, reason: string): LoadedNaxConfig {
   };
 }
 
-export async function loadNaxConfig(configDir: string, readFile: ReadTextFile): Promise<LoadedNaxConfig> {
-  const path = join(configDir, "config.json");
+type ReadOutcome =
+  | { readonly kind: "absent" }
+  | { readonly kind: "failed"; readonly reason: string }
+  | { readonly kind: "json"; readonly json: unknown };
+
+async function readJson(path: string, readFile: ReadTextFile): Promise<ReadOutcome> {
   let text: string;
   try {
     text = await readFile(path, "utf8");
   } catch (error) {
-    if (errorCode(error) === "ENOENT") return { config: EMPTY_NAX_CONFIG };
-    return fallback(path, message(error));
+    if (errorCode(error) === "ENOENT") return { kind: "absent" };
+    return { kind: "failed", reason: message(error) };
   }
-  let json: unknown;
   try {
-    json = JSON.parse(text);
+    return { kind: "json", json: JSON.parse(text) };
   } catch {
     // Not the parser's message: on Node it quotes the offending text, which may hold a key.
-    return fallback(path, "invalid JSON");
+    return { kind: "failed", reason: "invalid JSON" };
   }
+}
+
+function rawGatewayOf(json: unknown): unknown {
+  if (!isPlainRecord(json) || !isPlainRecord(json.agent) || !isPlainRecord(json.agent.native)) return undefined;
+  return json.agent.native.gateway;
+}
+
+/** Key by key; a value from the local file (an array included) replaces the shared one. */
+function mergeGateway(shared: unknown, local: unknown): unknown {
+  if (local === undefined) return shared;
+  if (isPlainRecord(shared) && isPlainRecord(local)) return { ...shared, ...local };
+  return local;
+}
+
+function gatewayFrom(raw: unknown): { gateway?: NativeGatewayOptions; issue?: string } {
+  if (raw === undefined) return {};
+  const parsed = NativeGatewaySchema.safeParse(raw);
+  if (parsed.success) return { gateway: parsed.data };
+  const issue = parsed.error.issues[0];
+  const where = ["agent", "native", "gateway", ...(issue?.path ?? []).map(String)].join(".");
+  return { issue: `${where}: ${issue?.message}` };
+}
+
+export async function loadNaxConfig(configDir: string, readFile: ReadTextFile): Promise<LoadedNaxConfig> {
+  const path = join(configDir, "config.json");
+  const localPath = join(configDir, "config.local.json");
+  const [main, local] = await Promise.all([readJson(path, readFile), readJson(localPath, readFile)]);
+  const localJson = local.kind === "json" ? local.json : undefined;
+  const sharedRaw = main.kind === "json" ? rawGatewayOf(main.json) : undefined;
+  const localRaw = rawGatewayOf(localJson);
+  const named = sharedRaw !== undefined || localRaw !== undefined;
+  const stop = (reason: string, file: string): LoadedNaxConfig => {
+    const base = fallback(file, reason);
+    return named
+      ? { ...base, refusal: `refusing to start: ${file}: ${reason}; agent.native.gateway would be ignored` }
+      : base;
+  };
+  if (main.kind === "failed") return stop(main.reason, path);
+  if (local.kind === "failed" && sharedRaw !== undefined) return stop(local.reason, localPath);
+  if (main.kind === "absent" && localRaw === undefined) return { config: EMPTY_NAX_CONFIG };
+  const json = main.kind === "json" ? main.json : {};
   const parsed = SubsetSchema.safeParse(json);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
-    return fallback(path, `${issue?.path.join(".")}: ${issue?.message}`);
+    return stop(`${issue?.path.join(".")}: ${issue?.message}`, path);
   }
   const { tiers, issue } = tiersFrom(parsed.data.models?.native);
-  if (issue !== undefined) return fallback(path, issue);
+  if (issue !== undefined) return stop(issue, path);
   const compacted = compactionFrom(parsed.data.execution);
-  if (compacted.issue !== undefined) return fallback(path, compacted.issue);
+  if (compacted.issue !== undefined) return stop(compacted.issue, path);
+  const gw = gatewayFrom(mergeGateway(sharedRaw, localRaw));
+  if (gw.issue !== undefined) {
+    return {
+      config: EMPTY_NAX_CONFIG,
+      refusal: `refusing to start: invalid agent.native.gateway (${gw.issue})`,
+    };
+  }
   return {
     config: {
       ...(compacted.compaction !== undefined ? { compaction: compacted.compaction } : {}),
+      ...(gw.gateway !== undefined ? { gateway: gw.gateway } : {}),
       tiers,
       catalogOverrides: parsed.data.agent?.native?.catalogOverrides ?? [],
       auth: authFrom(parsed.data.auth),

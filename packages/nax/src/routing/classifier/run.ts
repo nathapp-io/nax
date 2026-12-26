@@ -307,7 +307,13 @@ export async function classifyPendingStories(
 
   const logger = deps.logger ?? getSafeLogger();
   const now = deps.now ?? (() => new Date());
-  const classify = deps.classify ?? createStoryClassify({ model: cc.model, timeoutMs: cc.timeoutMs });
+  const classify =
+    deps.classify ??
+    createStoryClassify({
+      model: cc.model,
+      timeoutMs: cc.timeoutMs,
+      ...(config.agent?.native?.gateway !== undefined ? { gateway: config.agent.native.gateway } : {}),
+    });
   if (cc.model === undefined) {
     logger?.warn("routing", "routing.classifier.model is not set; classifier decisions will fall back");
   }

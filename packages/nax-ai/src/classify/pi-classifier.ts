@@ -14,6 +14,13 @@ import type {
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { toPiCredentialStore } from "../auth/pi-auth.ts";
 import { clientUserAgent } from "../protocols/client-app.ts";
+import {
+  dropCredentialHeaders,
+  GATEWAY_PROVIDER_ID,
+  gatewayFetch,
+  isGatewayRouted,
+  reservedGatewayProviderMessage,
+} from "../protocols/gateway.ts";
 import { assertValidUserAgent } from "../protocols/request-headers.ts";
 import type { Pricing } from "../providers/types.ts";
 import { toTokenUsage } from "../usage.ts";
@@ -77,10 +84,32 @@ export function createClassifier(options?: ClassifierOptions, piClassify?: PiCla
       return models.getModelsOfType("classifier", provider).map(toClassifierModel);
     },
     async classify(model, request): Promise<ClassifyResult> {
+      const gateway = options?.gateway;
+      if (gateway !== undefined && model.provider === GATEWAY_PROVIDER_ID) {
+        return { status: "error", message: reservedGatewayProviderMessage() };
+      }
+      let gatewayKey: string | undefined;
+      if (gateway !== undefined && isGatewayRouted(gateway, model.provider)) {
+        try {
+          gatewayKey = await gateway.key();
+        } catch (err) {
+          return {
+            status: "error",
+            message: `Reading the gateway key failed: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
+        if (gatewayKey === undefined || gatewayKey === "") {
+          return { status: "error", message: "No gateway key is available for the gateway-routed provider." };
+        }
+      }
       const piModel = models.getModelOfType("classifier", model.provider, model.id);
       if (piModel === undefined) {
         return { status: "error", message: `Unknown classifier model "${model.id}" for provider "${model.provider}".` };
       }
+      const routedModel =
+        gatewayKey !== undefined && piModel.headers !== undefined
+          ? { ...piModel, headers: dropCredentialHeaders(piModel.headers) }
+          : piModel;
       const context = {
         state: request.state,
         questions: request.questions,
@@ -92,9 +121,12 @@ export function createClassifier(options?: ClassifierOptions, piClassify?: PiCla
         maxRetries: 0,
         ...(request.signal !== undefined ? { signal: request.signal } : {}),
         ...(identity !== undefined ? { identity } : {}),
+        ...(gateway !== undefined && gatewayKey !== undefined
+          ? { apiKey: gatewayKey, fetch: gatewayFetch(gateway, model.provider, gatewayKey) }
+          : {}),
       };
       try {
-        const result = await run(piModel, context, piOptions);
+        const result = await run(routedModel, context, piOptions);
         if (result.stopReason === "aborted") return { status: "aborted" };
         if (result.stopReason === "error") {
           return { status: "error", message: result.errorMessage ?? "Classification failed." };
