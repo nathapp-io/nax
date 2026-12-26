@@ -13,12 +13,16 @@ import {
   type ClassifyResult,
   createClassifier,
 } from "@nathapp/nax-ai";
+import type { NativeGatewayOptions } from "#src/config/schemas-gateway";
 import { naxCredentialStore } from "./credentials/index.ts";
+import { toGatewayOptions } from "./gateway.ts";
 
 export interface NativeClassifyOptions {
   /** "provider/model"; split on the first "/" (model ids may contain "/"). */
   readonly model: string;
   readonly timeoutMs: number;
+  /** Routes the model's request through the gateway when its provider is routed. */
+  readonly gateway?: NativeGatewayOptions;
 }
 
 export interface NativeClassifyRequest {
@@ -61,6 +65,7 @@ export function createNativeClassify(
       classifier = _nativeClassifyDeps.createClassifier({
         clientApp: { name: "nax" },
         credentials: naxCredentialStore(),
+        ...(opts.gateway !== undefined ? { gateway: toGatewayOptions(opts.gateway, naxCredentialStore) } : {}),
       });
     } catch {
       return { status: "unavailable", error: "provider" };
