@@ -4,6 +4,7 @@
  * Shared helper for killing process groups, preventing orphaned child processes.
  * Uses process.kill(-pid, signal) to kill the entire process group.
  */
+import { setTimeout as delay } from "node:timers/promises";
 
 /**
  * Kill a process group by PID, falling back to single process if group kill fails.
@@ -57,5 +58,27 @@ export function killProcessGroup(
     if (opts.throwOnGroupError) throw error;
     // Existing callers treat an inaccessible group as potentially live.
     return true;
+  }
+}
+
+const SWEEP_PASSES = 5;
+const SWEEP_PAUSE_MS = 10;
+
+/**
+ * Finish a group SIGKILL once the leader has exited (#3250). A child that was being forked while
+ * the group was signalled can miss the kill and run on with no owner, so probe the group and
+ * kill again until it is empty. Bounded, because a group that cannot be signalled counts as live.
+ * Never falls back to the bare pid, which may have been reused by then.
+ */
+export async function sweepKilledGroup(pgid: number, send: typeof killProcessGroup = killProcessGroup): Promise<void> {
+  const groupOnly = { singleProcessFallback: false };
+  try {
+    for (let pass = 0; pass < SWEEP_PASSES; pass += 1) {
+      if (!send(pgid, 0, groupOnly)) return;
+      send(pgid, "SIGKILL", groupOnly);
+      await delay(SWEEP_PAUSE_MS);
+    }
+  } catch {
+    // Best effort: the caller already has its aborted or timed-out result.
   }
 }

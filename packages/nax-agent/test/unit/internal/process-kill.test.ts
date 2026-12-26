@@ -1,5 +1,47 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { killProcessGroup } from "#src/internal/process-kill";
+import { killProcessGroup, sweepKilledGroup } from "#src/internal/process-kill";
+
+describe("sweepKilledGroup", () => {
+  type Send = typeof killProcessGroup;
+  const groupOnly = { singleProcessFallback: false };
+
+  test("sends nothing to an empty group", async () => {
+    const signals: unknown[] = [];
+    const send: Send = (_pid, signal) => {
+      signals.push(signal);
+      return false;
+    };
+    await sweepKilledGroup(1234, send);
+    expect(signals).toEqual([0]);
+  });
+
+  test("kills until the group is empty, never falling back to the bare pid", async () => {
+    const calls: unknown[][] = [];
+    const send: Send = (...args) => {
+      calls.push(args);
+      return calls.length < 5;
+    };
+    await sweepKilledGroup(1234, send);
+    expect(calls).toEqual([0, "SIGKILL", 0, "SIGKILL", 0].map((signal) => [1234, signal, groupOnly]));
+  });
+
+  test("gives up on a group that never empties", async () => {
+    let calls = 0;
+    const started = Date.now();
+    await sweepKilledGroup(1234, () => {
+      calls += 1;
+      return true;
+    });
+    expect(calls).toBe(10);
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  test("a throwing kill ends the sweep without rejecting", async () => {
+    await sweepKilledGroup(1234, () => {
+      throw new Error("EPERM");
+    });
+  });
+});
 
 describe("killProcessGroup", () => {
   let originalKill: typeof process.kill;

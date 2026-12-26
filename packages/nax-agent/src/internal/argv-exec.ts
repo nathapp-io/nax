@@ -16,7 +16,7 @@
  */
 import { setTimeout as delay } from "node:timers/promises";
 import { runtimeSpawn } from "#src/runtime/index";
-import { killProcessGroup } from "./process-kill.ts";
+import { killProcessGroup, sweepKilledGroup } from "./process-kill.ts";
 
 export interface RunArgvOptions {
   readonly argv: readonly string[];
@@ -426,7 +426,9 @@ export async function runArgv(options: RunArgvOptions): Promise<ArgvExecResult> 
   }
 
   // Cleanup time belongs to the runtime, outside the command deadline.
-  const processCleanup = aborted || timedOut ? undefined : await cleanupGroup(proc.pid);
+  const killed = aborted || timedOut;
+  if (killed) await sweepKilledGroup(proc.pid, _argvExecDeps.killProcessGroup);
+  const processCleanup = killed ? undefined : await cleanupGroup(proc.pid);
   return {
     ...result,
     orphansKilled: processCleanup !== undefined && "signal" in processCleanup,

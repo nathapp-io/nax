@@ -1231,6 +1231,7 @@ stripControlChars
 substituteCommand
 substituteCommandSpec
 summaryMessage
+sweepKilledGroup
 systemFieldFor
 taintApprovals
 toAdapterFailure

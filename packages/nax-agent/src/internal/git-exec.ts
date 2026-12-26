@@ -8,7 +8,7 @@ import { getSafeLogger } from "#src/infra/index";
 import { runtimeSpawn } from "#src/runtime/index";
 import { drainBounded } from "./bounded-io.ts";
 import { hardenedGitArgv, hardenedGitEnv } from "./git-env.ts";
-import { killProcessGroup } from "./process-kill.ts";
+import { killProcessGroup, sweepKilledGroup } from "./process-kill.ts";
 
 /**
  * Default timeout for git subprocess calls.
@@ -157,6 +157,7 @@ export async function gitWithTimeout(
   const exitCode = await proc.exited;
   clearTimeout(timerId);
   signal?.removeEventListener("abort", onAbort);
+  if (timedOut || signal?.aborted) await sweepKilledGroup(proc.pid, _gitDeps.killProcessGroup);
 
   if (timedOut) {
     // Don't await the drain promises here — a SIGKILL'd process's pipes may
