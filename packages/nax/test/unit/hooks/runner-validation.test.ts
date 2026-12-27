@@ -185,16 +185,17 @@ describe("executeHook — the group an exited or timed-out hook leaves behind (U
     project = makeTempDir();
     const originalGrace = _hookRunnerDeps.killGraceMs;
     _hookRunnerDeps.killGraceMs = 200;
+    // The hook gets 3 s: macOS can take over 500 ms to start a new script, and the child must be up first.
     const pidFile = join(project, "child.pid");
-    const loop = "i=0; while [ $i -lt 60 ]; do sleep 0.1; i=$((i+1)); done";
+    const loop = "i=0; while [ $i -lt 150 ]; do sleep 0.1; i=$((i+1)); done";
     const script = writeScript(
       "stubborn-child.sh",
       `#!/bin/sh\nsh -c 'trap "" TERM; echo $$ > "${pidFile}"; ${loop}' &\nwait\n`,
     );
     let child = 0;
     try {
-      const result = await executeHook({ command: `'${script}'`, timeout: 500 }, ctx, project);
-      expect(result).toEqual({ success: false, output: "Hook timed out after 500ms" });
+      const result = await executeHook({ command: `'${script}'`, timeout: 3_000 }, ctx, project);
+      expect(result).toEqual({ success: false, output: "Hook timed out after 3000ms" });
       child = Number((await Bun.file(pidFile).text()).trim());
       expect(child).toBeGreaterThan(1);
       await waitForCondition(() => !isAlive(child), 1_000, 25);
@@ -202,7 +203,7 @@ describe("executeHook — the group an exited or timed-out hook leaves behind (U
       _hookRunnerDeps.killGraceMs = originalGrace;
       if (child > 1 && isAlive(child)) process.kill(child, "SIGKILL");
     }
-  }, 15_000);
+  }, 30_000);
 
   test("US-002 AC-9: returns the hook's normal result when reapGroup rejects", async () => {
     project = makeTempDir();

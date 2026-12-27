@@ -10,6 +10,7 @@
 import { readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { gitSpawnEnv } from "@nathapp/nax-agent/internal";
+import { localCommandTimeoutMs, runCapped } from "@/quality";
 import { NaxError } from "../errors";
 import type { UserStory } from "../prd/types";
 import {
@@ -19,11 +20,6 @@ import {
   isTestFileByPatterns,
   type ResolvedTestPatterns,
 } from "../test-runners";
-
-/** Injectable deps for testability. */
-export const _greenfieldDeps = {
-  spawn: Bun.spawn as typeof Bun.spawn,
-};
 
 /** Directories excluded from the on-disk walk (used by `walkFiles` for the non-git
  * fallback path; the git-ls-files branch relies on git's own exclude rules). */
@@ -56,15 +52,13 @@ const IGNORE_DIRS = new Set([
  */
 async function gitLsFiles(workdir: string): Promise<string[] | null> {
   try {
-    const proc = _greenfieldDeps.spawn(["git", "ls-files"], {
+    // nax-git-env-allow: hardened env passed to runCapped
+    const { exitCode, stdout: output } = await runCapped(["git", "ls-files"], {
       cwd: workdir,
       env: gitSpawnEnv(),
-      stdout: "pipe",
-      stderr: "pipe",
+      timeoutMs: localCommandTimeoutMs(),
+      label: "greenfield",
     });
-    // Drain stdout concurrently with exited to avoid pipe-buffer deadlock on
-    // large repos (git blocks writing when the ~64KB OS buffer fills).
-    const [exitCode, output] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
     if (exitCode !== 0) return null;
     return output.split("\n").filter(Boolean);
   } catch {

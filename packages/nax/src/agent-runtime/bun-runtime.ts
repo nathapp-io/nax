@@ -50,6 +50,7 @@ export const bunAgentRuntime: AgentRuntime = {
       if (isVisibleGlobPath(path, exemptNax)) yield hit;
     }
   },
+  // spawn-deadline: nax-agent's callers bound each command, except pinned-directory's worker, which only does file I/O
   // nax-git-env-allow: the generic runtime; git callers (gitWithTimeout) pass hardenedGitEnv themselves
   spawn: (cmd, opts) => Bun.spawn([...cmd], opts) as unknown as AgentSpawnResult,
 };

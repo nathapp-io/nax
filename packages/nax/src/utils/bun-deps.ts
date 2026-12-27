@@ -36,6 +36,7 @@ export interface SpawnOptions {
 
 /** Injectable typed spawn — wraps Bun.spawn with proper return type */
 export function typedSpawn(cmd: string[], opts: SpawnOptions): SpawnResult {
+  // spawn-deadline: thin wrapper; callers bound it
   // nax-git-env-allow: generic _deps wrapper; git callers are checked at their own literal
   return Bun.spawn(cmd, opts) as unknown as SpawnResult;
 }

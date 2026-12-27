@@ -22,6 +22,7 @@
 import path from "node:path";
 import { normalizeCommandSpec, type QualityCommandSpec } from "@nathapp/nax-agent/internal";
 import { DEFAULT_CONFIG, type NaxConfig } from "@/config";
+import { type CappedSpawnOptions, runCapped } from "@/quality";
 import { spawn } from "@/utils/bun-deps";
 import { getSafeLogger } from "../logger";
 import { assertTrusted } from "../trust";
@@ -80,8 +81,11 @@ function setupEnv(quality: Partial<SetupStripConfig> | undefined): Record<string
   return Object.fromEntries(Object.entries(process.env).filter(([name]) => !removed.has(name)));
 }
 
-/** Injectable process spawn for testability. */
-export const _newPackageSetupDeps = { spawn };
+/** Cap for one setup command: a package install over a slow network fits, a stuck one does not hold the run (#3255). */
+const SETUP_TIMEOUT_MS = 600_000;
+
+/** Injectable process spawn and cap for testability. */
+export const _newPackageSetupDeps = { spawn, timeoutMs: SETUP_TIMEOUT_MS };
 
 /**
  * Run `quality.commands.setup` for a newly-created package, once. No-op when the
@@ -114,13 +118,14 @@ export async function maybeRunNewPackageSetup(opts: {
     if (argv.length === 0) continue;
     logger?.info("setup", "Running setup for newly-created package", { storyId, packageDir, command });
     try {
-      // nax-git-env-allow: not git: new-package setup command
-      const proc = _newPackageSetupDeps.spawn(argv, { cwd: packageDir, env, stdout: "pipe", stderr: "pipe" });
-      const [exitCode, stdout, stderr] = await Promise.all([
-        proc.exited,
-        new Response(proc.stdout).text(),
-        new Response(proc.stderr).text(),
-      ]);
+      const { exitCode, stdout, stderr } = await runCapped(argv, {
+        cwd: packageDir,
+        env,
+        timeoutMs: _newPackageSetupDeps.timeoutMs,
+        label: "setup",
+        // nax-git-env-allow: not git: new-package setup command
+        spawn: (cmd: string[], opts: CappedSpawnOptions) => _newPackageSetupDeps.spawn(cmd, opts),
+      });
       if (exitCode !== 0) {
         const output = [stdout, stderr].filter(Boolean).join("\n").slice(-MAX_SETUP_OUTPUT_CHARS);
         logger?.warn("setup", "Package setup command failed — continuing; verification will surface the impact", {

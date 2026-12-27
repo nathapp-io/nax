@@ -7,13 +7,14 @@
 
 import { errorMessage, gitSpawnEnv, hardenedGitArgv } from "@nathapp/nax-agent/internal";
 import { spawn } from "bun";
+import { runCapped } from "@/quality";
 import type { PluginRegistry } from "../plugins";
 import type { ReviewConfig } from "../review/types";
 import { GIT_TIMEOUT_MS } from "../utils/git";
 import { filterNaxInternalPaths, type NaxIgnoreIndex, resolveNaxIgnorePatterns } from "../utils/path-filters";
 
 /** Injectable deps for testing */
-export const _deferredReviewDeps = { spawn };
+export const _deferredReviewDeps = { spawn, timeoutMs: GIT_TIMEOUT_MS };
 
 export interface DeferredReviewResult {
   runStartRef: string;
@@ -29,46 +30,26 @@ export interface DeferredReviewResult {
 }
 
 /**
- * MED-04 — spawn a git command bounded by GIT_TIMEOUT_MS, SIGKILL-ing on
- * timeout. captureRunStartRef is awaited at the very start of executeUnified,
- * before crash handlers register the PID — a wedged git (NFS hang,
- * credential prompt) previously stalled the entire run with no way out.
- * Keeps `_deferredReviewDeps.spawn` as the injection point (rather than
- * delegating to utils/git's gitWithTimeout, which uses a separate `_gitDeps`)
- * so existing tests mocking `_deferredReviewDeps.spawn` are unaffected.
+ * MED-04 — a git command bounded by GIT_TIMEOUT_MS. captureRunStartRef is
+ * awaited at the very start of executeUnified, before crash handlers register
+ * the PID — a wedged git (NFS hang, credential prompt) previously stalled the
+ * entire run with no way out. `_deferredReviewDeps.spawn` stays the injection
+ * point.
  */
 async function spawnGitWithDeadline(
   args: string[],
   workdir: string,
 ): Promise<{ stdout: string; exitCode: number; timedOut: boolean }> {
-  const proc = _deferredReviewDeps.spawn({
-    cmd: hardenedGitArgv(["git", ...args]),
+  // nax-git-env-allow: hardened env passed to runCapped
+  const result = await runCapped(hardenedGitArgv(["git", ...args]), {
     cwd: workdir,
     env: gitSpawnEnv(),
-    stdout: "pipe",
-    stderr: "pipe",
+    timeoutMs: _deferredReviewDeps.timeoutMs,
+    label: "deferred-review",
+    // nax-git-env-allow: argv and env come from the runCapped call above
+    spawn: (cmd, opts) => _deferredReviewDeps.spawn({ cmd, ...opts }),
   });
-
-  let timedOut = false;
-  const timerId = setTimeout(() => {
-    timedOut = true;
-    try {
-      proc.kill("SIGKILL");
-    } catch {
-      // Process may have already exited
-    }
-  }, GIT_TIMEOUT_MS);
-
-  const stdoutPromise = new Response(proc.stdout).text().catch(() => "");
-  const stderrPromise = new Response(proc.stderr).text().catch(() => "");
-  try {
-    const exitCode = await proc.exited;
-    clearTimeout(timerId);
-    const [stdout] = await Promise.all([stdoutPromise, stderrPromise]);
-    return { stdout, exitCode, timedOut };
-  } finally {
-    clearTimeout(timerId);
-  }
+  return { stdout: result.stdout, exitCode: result.exitCode, timedOut: result.timedOut === true };
 }
 
 /** Capture the current HEAD git ref. Returns "" on failure. */

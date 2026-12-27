@@ -81,7 +81,7 @@ function allowMarked(lines: readonly string[], starts: readonly number[], code: 
  * blanks string/template contents so brackets inside them cannot unbalance a
  * scan. Newlines survive in both, so offsets map to the same line.
  */
-function mask(source: string): { code: string; shape: string } {
+export function mask(source: string): { code: string; shape: string } {
   const code = source.split("");
   const shape = source.split("");
   let i = 0;
@@ -116,14 +116,14 @@ function mask(source: string): { code: string; shape: string } {
 
 const OPEN: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
 
-function prevNonSpace(text: string, before: number): string {
+export function prevNonSpace(text: string, before: number): string {
   let k = before - 1;
   while (k >= 0 && /\s/.test(text[k] as string)) k--;
   return k >= 0 ? (text[k] as string) : "";
 }
 
 /** Offset of the `(` of the call enclosing `at`, or -1 when a statement boundary comes first. */
-function enclosingCallOpen(shape: string, at: number): number {
+export function enclosingCallOpen(shape: string, at: number): number {
   const stack: string[] = [];
   for (let k = at - 1; k >= 0; k--) {
     const c = shape[k] as string;
@@ -139,7 +139,7 @@ function enclosingCallOpen(shape: string, at: number): number {
   return -1;
 }
 
-function matchingClose(shape: string, open: number): number {
+export function matchingClose(shape: string, open: number): number {
   let depth = 0;
   for (let k = open; k < shape.length; k++) {
     if (shape[k] === "(") depth++;

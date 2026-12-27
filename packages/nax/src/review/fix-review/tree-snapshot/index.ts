@@ -28,7 +28,7 @@ import { OBJECT_ID } from "@/utils/git-object-id";
 
 /**
  * Injectable spawn seam — mirrors `_gitDeps.spawn` (`src/utils/git.ts`) and
- * the `_runCappedDeps` (`src/forge/run-capped.ts`) pattern so a unit test can pin the
+ * the `_runCappedDeps` (`src/quality/run-capped.ts`) pattern so a unit test can pin the
  * `Bun.spawn` calls without `mock.module()`.
  *
  * `mkdtemp` / `rm` are also injectable so the temporary-index cleanup can be
@@ -85,6 +85,7 @@ async function runGit(
   indexOverlay?: { GIT_INDEX_FILE: string },
   timeoutMs: number = _treeSnapshotDeps.gitTimeoutMs,
 ): Promise<GitRunResult> {
+  // spawn-deadline: killed by the timer below
   const proc = _treeSnapshotDeps.spawn(hardenedGitArgv(["git", ...args]), {
     cwd,
     env: gitSpawnEnv({ ...indexOverlay, GIT_NO_REPLACE_OBJECTS: "1" }),
@@ -96,8 +97,13 @@ async function runGit(
   // GIT_INDEX_FILE overlay. `setTimeout` rather than `Bun.sleep` because the
   // timer must be cancelled once git exits.
   let timedOut = false;
+  let expire: () => void = () => {};
+  const expired = new Promise<void>((resolve) => {
+    expire = resolve;
+  });
   const timer = setTimeout(() => {
     timedOut = true;
+    expire();
     try {
       proc.kill("SIGKILL");
     } catch {
@@ -109,9 +115,11 @@ async function runGit(
   const stdoutText = new Response(proc.stdout).text().catch(() => "");
   const stderrText = new Response(proc.stderr).text().catch(() => "");
   const exitCode = await proc.exited;
+  // A process git left behind can hold the pipes open, so the output is under the deadline too (#3255).
+  const output = await Promise.race([Promise.all([stdoutText, stderrText]), expired]);
   clearTimeout(timer);
   if (timedOut) return { stdout: "", stderr: `timed out after ${timeoutMs}ms`, exitCode: 1, timedOut: true };
-  const [stdout, stderr] = await Promise.all([stdoutText, stderrText]);
+  const [stdout, stderr] = output ?? ["", ""];
   return { stdout, stderr, exitCode };
 }
 

@@ -52,6 +52,7 @@ export const _versionDetectionDeps = {
 export async function getAgentVersion(binaryName: string): Promise<string | null> {
   let proc: ReturnType<typeof typedSpawn>;
   try {
+    // spawn-deadline: killed by the timer below
     // nax-git-env-allow: not git: agent binary --version probe
     proc = _versionDetectionDeps.spawn([binaryName, "--version"], {
       stdout: "pipe",
@@ -66,7 +67,6 @@ export async function getAgentVersion(binaryName: string): Promise<string | null
   // binary masquerading as one on PATH) used to hang the multi-agent
   // health precheck indefinitely. Race proc.exited against a SIGKILL
   // deadline; on timeout, return null rather than block.
-  const exitPromise = proc.exited.then((code) => ({ kind: "exit" as const, code }));
   type TimeoutResult = { kind: "timeout" };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<TimeoutResult>((resolve) => {
@@ -86,6 +86,13 @@ export async function getAgentVersion(binaryName: string): Promise<string | null
   const stderrPromise = new Response(proc.stderr).text().catch(() => "");
   const stdoutPromise = new Response(proc.stdout).text().catch(() => "");
 
+  // The output is under the deadline too: a process the wrapper left behind can hold the pipes open (#3255).
+  const exitPromise = Promise.all([proc.exited, stdoutPromise, stderrPromise]).then(([code, stdout, stderr]) => ({
+    kind: "exit" as const,
+    code,
+    stdout,
+    stderr,
+  }));
   const result = await Promise.race([exitPromise, timeoutPromise]);
   clearTimeout(timer);
 
@@ -98,7 +105,7 @@ export async function getAgentVersion(binaryName: string): Promise<string | null
     return null;
   }
 
-  const [stdout, stderr] = await Promise.all([stdoutPromise, stderrPromise]);
+  const { stdout, stderr } = result;
   // Surface stderr at debug level for diagnosability — a version-detection
   // failure that produces a non-empty stderr is otherwise silent.
   if (stderr.trim().length > 0) {

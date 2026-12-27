@@ -22,6 +22,7 @@ export const _clipboardDeps = {
   platform: process.platform,
   inTmux: (): boolean => tmuxFromEnv(process.env),
   spawn: Bun.spawn as ClipboardSpawn,
+  // spawn-deadline: copies in the chat UI only; no run waits on it
   spawnCopy: async (text: string): Promise<number> => _clipboardDeps.spawn(["pbcopy"], stdinOf(text)).exited,
   /**
    * `tmux load-buffer -w -`: the buffer, and (tmux 3.2+) the outer terminal's clipboard through
@@ -29,6 +30,7 @@ export const _clipboardDeps = {
    * default is `external`, so inside tmux this is the path that reaches the clipboard over SSH.
    */
   spawnTmux: async (text: string): Promise<number> =>
+    // spawn-deadline: copies in the chat UI only; no run waits on it
     _clipboardDeps.spawn(["tmux", "load-buffer", "-w", "-"], stdinOf(text)).exited,
 };
 

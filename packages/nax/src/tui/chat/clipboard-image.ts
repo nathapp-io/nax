@@ -83,6 +83,7 @@ async function runClipboardCommand(argv: readonly string[], timeoutMs: number): 
     kill: (signal?: number | NodeJS.Signals) => void;
   };
   try {
+    // spawn-deadline: killed by the timer below
     // nax-git-env-allow: not git: clipboard reader argv supplied by the caller
     proc = Bun.spawn([...argv], { stdout: "pipe", stderr: "ignore" });
   } catch (err) {
@@ -105,18 +106,17 @@ async function runClipboardCommand(argv: readonly string[], timeoutMs: number): 
       resolve("timed-out");
     }, timeoutMs);
   });
-  const outcome = await Promise.race([proc.exited, expired]);
+  // The output is under the deadline too: a process the reader left behind can hold the pipe open (#3255).
+  const outcome = await Promise.race([Promise.all([proc.exited, stdoutRead]), expired]);
   clearTimeout(timer);
   if (outcome === "timed-out") {
-    // The drain is abandoned, not awaited: a grandchild of the killed child can
-    // hold the pipe open, and waiting on it would undo the timeout.
-    void stdoutRead;
     // The `exited` race can be lost by a millisecond: wait for the SIGKILL to be
     // reaped, so `timed-out` is only reported once the child is really gone.
     await proc.exited;
     return { kind: "timed-out" };
   }
-  return { kind: "exited", exitCode: outcome, stdout: new Uint8Array(await stdoutRead) };
+  const [exitCode, stdout] = outcome;
+  return { kind: "exited", exitCode, stdout: new Uint8Array(stdout) };
 }
 
 /** Read an image from the clipboard, distinguishing "no image" from "cannot read". */

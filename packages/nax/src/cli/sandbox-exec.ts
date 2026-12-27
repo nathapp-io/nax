@@ -41,6 +41,7 @@ export const _sandboxExecDeps: {
   cwd: () => process.cwd(),
   env: () => process.env,
   spawn: (argv, opts) => {
+    // spawn-deadline: runs the user's own command in the foreground
     // nax-git-env-allow: Backend-produced sandbox argv must inherit opts.env after policy credential stripping and HOME restoration.
     const child = Bun.spawn([...argv], { ...opts, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
     return {
@@ -74,6 +75,7 @@ async function runChild(
   backend: SandboxBackend,
   commandId: string,
 ): Promise<number> {
+  // spawn-deadline: runs the user's own command in the foreground
   // nax-git-env-allow: Run sandbox backend argv with the already policy-filtered opts.env, not a Git-specific environment.
   const child = _sandboxExecDeps.spawn(argv, opts);
   try {

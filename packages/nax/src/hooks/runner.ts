@@ -305,6 +305,7 @@ export async function executeHook(
 
   // detached: the hook leads its own process group, so the timeout's
   // killProcessGroup(-pid) reaches every process it started (quality/runner.ts does the same).
+  // spawn-deadline: the hook's timeout, below
   // nax-git-env-allow: not git: hook argv (hooks.*.command)
   const proc = Bun.spawn(argv, {
     cwd: workdir,

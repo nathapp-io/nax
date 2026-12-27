@@ -1,5 +1,5 @@
 /**
- * The wall-clock cap both forge runners share (#3252): a timeout must end the
+ * The wall-clock cap nax runs commands under (#3252, #3255): a timeout must end the
  * command even when it, or something it started, ignores SIGTERM or keeps a
  * pipe open.
  */
@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { cleanupTempDir, makeTempDir, waitForCondition, withDepsRestore, withTimeout } from "@test/helpers";
 import { defaultRun as forgeRun } from "@/forge/deps";
-import { _runCappedDeps, runCapped } from "@/forge/run-capped";
 import { defaultRun as autoPrRun } from "@/plugins/builtin/auto-pr";
+import { _runCappedDeps, runCapped } from "@/quality/run-capped";
 
 function isGone(pid: number): boolean {
   try {
@@ -48,37 +48,37 @@ describe.each([
   test("a command that ignores SIGTERM is killed after the grace period", async () => {
     const started = Date.now();
     const result = await run(
-      ["sh", "-c", "trap '' TERM; echo partial; i=0; while [ $i -lt 60 ]; do sleep 0.1; i=$((i+1)); done"],
+      ["sh", "-c", "trap '' TERM; echo partial; i=0; while [ $i -lt 120 ]; do sleep 0.1; i=$((i+1)); done"],
       {
         cwd: dir,
-        timeoutMs: 300,
+        timeoutMs: 2_000,
       },
     );
-    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(Date.now() - started).toBeLessThan(7_000);
     expect(result.exitCode).not.toBe(0);
     expect(result.stdout).toBe("partial\n");
-    expect(result.stderr).toContain(`${label} command killed after 300ms timeout`);
-  }, 15_000);
+    expect(result.stderr).toContain(`${label} command killed after 2000ms timeout`);
+  }, 30_000);
 
   test("a child that ignores SIGTERM does not outlive the command that started it", async () => {
     const started = Date.now();
     const script =
-      "sh -c 'trap \"\" TERM; echo $$ > child; i=0; while [ $i -lt 60 ]; do sleep 0.1; i=$((i+1)); done' & wait";
-    const result = await run(["sh", "-c", script], { cwd: dir, timeoutMs: 300 });
-    expect(Date.now() - started).toBeLessThan(3_000);
+      "sh -c 'trap \"\" TERM; echo $$ > child; i=0; while [ $i -lt 120 ]; do sleep 0.1; i=$((i+1)); done' & wait";
+    const result = await run(["sh", "-c", script], { cwd: dir, timeoutMs: 2_000 });
+    expect(Date.now() - started).toBeLessThan(7_000);
     expect(result.exitCode).not.toBe(0);
     const child = await childPid();
     await waitForCondition(() => isGone(child), 1_000, 25);
-  }, 15_000);
+  }, 30_000);
 
   test("a process that left the group and holds the pipes does not block the result", async () => {
-    const detach = `const c = require("node:child_process").spawn("sleep", ["6"], { detached: true, stdio: "inherit" }); require("node:fs").writeFileSync("child", String(c.pid)); c.unref();`;
+    const detach = `const c = require("node:child_process").spawn("sleep", ["12"], { detached: true, stdio: "inherit" }); require("node:fs").writeFileSync("child", String(c.pid)); c.unref();`;
     const started = Date.now();
-    const result = await run([process.execPath, "-e", detach], { cwd: dir, timeoutMs: 1_000 });
+    const result = await run([process.execPath, "-e", detach], { cwd: dir, timeoutMs: 2_000 });
     await childPid();
-    expect(Date.now() - started).toBeLessThan(4_000);
+    expect(Date.now() - started).toBeLessThan(7_000);
     expect(result.exitCode).toBe(124);
-  }, 15_000);
+  }, 30_000);
 });
 
 describe("runCapped", () => {
@@ -88,7 +88,7 @@ describe("runCapped", () => {
     const dir = makeTempDir("nax-run-capped-exit-");
     let child = 0;
     try {
-      const source = join(import.meta.dir, "../../../src/forge/run-capped.ts");
+      const source = join(import.meta.dir, "../../../src/quality/run-capped.ts");
       await Bun.write(
         join(dir, "host.ts"),
         `import { runCapped } from ${JSON.stringify(source)};

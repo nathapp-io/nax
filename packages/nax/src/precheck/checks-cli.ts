@@ -3,6 +3,7 @@
  */
 
 import { NATIVE_AGENT } from "@nathapp/nax-agent";
+import { localCommandTimeoutMs, type RunCappedResult, runCapped } from "@/quality";
 import { spawn } from "@/utils/bun-deps";
 import { resolveDefaultAgent } from "../agents";
 import type { PrecheckConfig } from "../config/selectors";
@@ -13,22 +14,32 @@ export const _checkCliDeps = {
   spawn,
 };
 
+/** `<binary> --version` under the local-command cap: a wedged wrapper must not hold the precheck (#3255). */
+function probeVersion(binary: string): Promise<RunCappedResult> {
+  return runCapped([binary, "--version"], {
+    timeoutMs: localCommandTimeoutMs(),
+    label: "precheck",
+    untilExit: true,
+    // nax-git-env-allow: not git: agent CLI --version probe
+    spawn: (cmd, opts) => _checkCliDeps.spawn(cmd, opts),
+  });
+}
+
 /** Check if Claude CLI is available. Uses: claude --version */
 export async function checkClaudeCLI(): Promise<Check> {
   try {
-    const proc = _checkCliDeps.spawn(["claude", "--version"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-
-    const exitCode = await proc.exited;
+    const { exitCode, timedOut } = await probeVersion("claude");
     const passed = exitCode === 0;
 
     return {
       name: "claude-cli-available",
       tier: "blocker",
       passed,
-      message: passed ? "Claude CLI is available" : "Claude CLI not found. Install from https://claude.ai/download",
+      message: passed
+        ? "Claude CLI is available"
+        : timedOut
+          ? "Claude CLI did not answer `claude --version` in time"
+          : "Claude CLI not found. Install from https://claude.ai/download",
     };
   } catch {
     return {
@@ -63,20 +74,18 @@ export async function checkAgentCLI(config: PrecheckConfig): Promise<Check> {
   }
 
   try {
-    // nax-git-env-allow: not git: agent CLI --version probe
-    const proc = _checkCliDeps.spawn([agent, "--version"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-
-    const exitCode = await proc.exited;
+    const { exitCode, timedOut } = await probeVersion(agent);
     const passed = exitCode === 0;
 
     return {
       name: "agent-cli-available",
       tier: "blocker",
       passed,
-      message: passed ? `${agent} CLI is available` : `${agent} CLI not found. Install the ${agent} binary.`,
+      message: passed
+        ? `${agent} CLI is available`
+        : timedOut
+          ? `${agent} CLI did not answer \`${agent} --version\` in time`
+          : `${agent} CLI not found. Install the ${agent} binary.`,
     };
   } catch {
     return {

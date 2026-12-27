@@ -25,6 +25,8 @@ export { detectTool, MAX_RAW_TAIL_CHARS, parseDiagnostics } from "./diagnostics"
 export type { FullSuiteTimeoutConfig } from "./gate-timeout";
 export { DEFAULT_FULL_SUITE_TIMEOUT_SECONDS, resolveFullSuiteTimeoutSeconds } from "./gate-timeout";
 export { qualityLogsAreQuiet, runQualityQuietly } from "./log-scope";
+export type { CappedSpawnOptions, RunCappedOptions, RunCappedResult } from "./run-capped";
+export { localCommandTimeoutMs, runCapped } from "./run-capped";
 export type { QualityCommandOptions, QualityCommandResult } from "./runner";
 export { runQualityCommand } from "./runner";
 /** The timers and process-group seams {@link reapSurvivingGroup} drives. */

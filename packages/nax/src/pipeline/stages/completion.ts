@@ -297,6 +297,7 @@ async function drainAfterExit<T>(streamPromise: Promise<T>, empty: T): Promise<T
 async function getDiffText(workdir: string, baseRef: string | undefined): Promise<string> {
   if (!baseRef) return "";
   try {
+    // spawn-deadline: killed by the timer below
     const proc = _completionDeps.spawn(hardenedGitArgv(["git", "diff", `${baseRef}..HEAD`]), {
       cwd: workdir,
       env: gitSpawnEnv(),
@@ -357,6 +358,7 @@ async function getDiffFilePaths(workdir: string, baseRef: string | undefined): P
     // (not cwd) because `workdir` is the repo root for a single-package repo
     // and a package dir for a monorepo story, while the output is repo-rooted
     // either way.
+    // spawn-deadline: killed by the timer below
     const proc = _completionDeps.spawn(
       hardenedGitArgv(["git", "diff", "--name-only", `${baseRef}..HEAD`, "--", ...NAX_OWNED_TOP_EXCLUDE_PATHSPECS]),
       {

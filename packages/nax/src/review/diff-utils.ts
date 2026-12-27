@@ -56,6 +56,7 @@ async function runGitWithTimeout(
   workdir: string,
   timeoutMs: number = _diffUtilsDeps.timeoutMs,
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  // spawn-deadline: killed by the timer below
   const proc = _diffUtilsDeps.spawn({
     cmd: hardenedGitArgv(["git", ...args]),
     cwd: workdir,
@@ -64,9 +65,8 @@ async function runGitWithTimeout(
     stderr: "pipe",
   });
 
-  type RunResult = { kind: "exit"; code: number } | { kind: "timeout" };
+  type RunResult = { kind: "exit"; code: number; stdout: string; stderr: string } | { kind: "timeout" };
   let resolveTimeout: (v: RunResult) => void = () => {};
-  const exitPromise = proc.exited.then<RunResult>((code) => ({ kind: "exit", code }));
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<RunResult>((resolve) => {
     resolveTimeout = resolve;
@@ -88,6 +88,10 @@ async function runGitWithTimeout(
   const stdoutPromise = new Response(proc.stdout).text().catch(() => "");
   const stderrPromise = new Response(proc.stderr).text().catch(() => "");
 
+  // The output is under the deadline too: a process git left behind can hold the pipes open (#3255).
+  const exitPromise = Promise.all([proc.exited, stdoutPromise, stderrPromise]).then<RunResult>(
+    ([code, stdout, stderr]) => ({ kind: "exit", code, stdout, stderr }),
+  );
   const result = await Promise.race([exitPromise, timeoutPromise]);
   clearTimeout(timer);
 
@@ -97,8 +101,7 @@ async function runGitWithTimeout(
     return { stdout: "", stderr: "", exitCode: 1 };
   }
 
-  const [stdout, stderr] = await Promise.all([stdoutPromise, stderrPromise]);
-  return { stdout, stderr, exitCode: result.code };
+  return { stdout: result.stdout, stderr: result.stderr, exitCode: result.code };
 }
 
 /**

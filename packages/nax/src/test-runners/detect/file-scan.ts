@@ -117,6 +117,7 @@ export const _fileScanDeps = {
  */
 async function gitLsFiles(workdir: string): Promise<string[]> {
   try {
+    // spawn-deadline: killed by the timer below
     const proc = _fileScanDeps.spawn(["git", "ls-files"], {
       cwd: workdir,
       env: gitSpawnEnv(),
