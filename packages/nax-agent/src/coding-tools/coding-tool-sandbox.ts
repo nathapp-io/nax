@@ -31,6 +31,7 @@ import {
   warnSandboxUnavailableOnce,
 } from "#src/sandbox/index";
 import type { MaskedEnvPlan } from "#src/sandbox/launcher";
+import { isLiteralPath } from "#src/sandbox/literal-path";
 import { listNestedMandatoryDenies } from "#src/sandbox/nested-mandatory-denies";
 import { placeholderLedgerDirForPolicy } from "#src/sandbox/placeholder-ledger";
 import type { WebExposurePort } from "#src/session/agent-session-types";
@@ -47,6 +48,7 @@ export const _sessionSandboxDeps = {
   nestedMandatoryDenies: listNestedMandatoryDenies,
   commonDirTripwire: strayCommonDirTripwire,
   credentialFiles: listCredentialFiles,
+  sshAgentSocket: (): string | undefined => process.env.SSH_AUTH_SOCK,
   tempRoots: defaultTempRoots,
   homedir,
   platform: (): NodeJS.Platform => process.platform,
@@ -178,6 +180,13 @@ export async function resolveSessionSandbox(args: {
     runTmpRoot: args.runTmpRoot,
     tmpDir: args.tmpDir,
   });
+  const sshAgentSocket = _sessionSandboxDeps.sshAgentSocket();
+  if (sshAgentSocket !== undefined && !isLiteralPath(sshAgentSocket)) {
+    getSafeLogger()?.warn(
+      "sandbox",
+      "SSH_AUTH_SOCK holds a glob character; sandboxed commands can reach the SSH agent",
+    );
+  }
   const policyFor = async (root: string, tmpDirInForce: boolean) => {
     // US-005: the placeholder ledger directory, when this host keeps a ledger.
     // Read per build, like every other entry, and omitted entirely when there is
@@ -204,6 +213,7 @@ export async function resolveSessionSandbox(args: {
         : {}),
       ownedPaths: args.ownedPaths,
       ...(approvalsFile !== undefined ? { approvalsFile } : {}),
+      ...(sshAgentSocket !== undefined ? { sshAgentSocket } : {}),
       // US-006: a command inside the sandbox must not be able to rewrite the
       // trust store that decides whether repository code runs.
       ...(args.protectedPaths.trustStoreFile !== undefined

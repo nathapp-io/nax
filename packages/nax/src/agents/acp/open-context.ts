@@ -21,6 +21,7 @@ import {
   type TranscriptDoc,
   type TranscriptStore,
 } from "@nathapp/nax-agent";
+import { NEUTRAL_BUN_FLAGS } from "@nathapp/nax-agent/internal";
 import type { AcpAgentName, AcpBackendOptions, AcpProcessHooks } from "@nathapp/nax-agent-acp/client";
 import { z } from "zod";
 import { acpStateDir } from "@/config/paths";
@@ -82,7 +83,8 @@ function shellSandboxFromCarrier(value: string | undefined): AcpBackendOptions["
     const parsed = ShellSandboxCarrierSchema.parse(JSON.parse(value));
     return {
       runtime: _openContextDeps.execPath(),
-      runner: [_openContextDeps.entry(), "sandbox", "exec", "--"],
+      // The runner starts in the checkout under review: it must not read that checkout's Bun settings.
+      runner: [...NEUTRAL_BUN_FLAGS, _openContextDeps.entry(), "sandbox", "exec", "--"],
       ...parsed,
     };
   } catch {

@@ -69,8 +69,19 @@ and every path in it is literal and realpath-resolved.
 | **Writable** | the story root (the repo checkout); this run's temp root, which is also where `$TMPDIR` points — under `/tmp/nax/`, or `/tmp/nax-<uid>` when the shared parent is unusable and that folder is a real folder you own and can write and search, or the private `/tmp/nax-<uid>-<16 hex characters>` when it is not; the system temp dir and `/tmp` only with `filesystem.allowSharedTmp`; package-manager caches under `$HOME` (`.bun/install/cache`, `.npm`, `.cache`, `.cargo/registry`, `.cargo/git`, `go/pkg/mod`, `.gradle/caches`, `.m2/repository`, `.pnpm-store`; plus `Library/Caches` on macOS, and `/tmp/claude` on macOS unless this command carries its own `$TMPDIR` override); `filesystem.allowWrite` |
 | **Write-denied inside those** | every top-level `.nax/` entry except `.nax/scratchpad/` (whole: `features/`, `rules/`, `cache/`, ...), plus the entries nax loads as input even when absent (`config.json`, `mono/`, `rules/`, `context.md`, `hooks.json`, `plugins/`, `templates/`, `prompts/`); the root queue files (`.queue.txt`, `.queue.txt.processing`), the approvals file, and the git guards below |
 | **Write-denied on macOS, when confined** | `/tmp/claude` and `/private/tmp/claude`. srt always allows that directory, so the deny is the only thing that takes the write back; a confined session does not need it, because `$TMPDIR` already points inside the run's own root. Not denied when `filesystem.allowSharedTmp` is `true`. |
-| **Unreadable** | `~/.ssh`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.git-credentials`, `~/.config/gh`, `~/.gnupg`, `~/.kube`, nax's own `credentials*` files; `filesystem.denyRead` |
-| **Network** | unrestricted unless `network.allowedDomains` is set |
+| **Unreadable** | `~/.ssh`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.git-credentials`, `~/.config/gh`, `~/.config/glab-cli`, `~/Library/Application Support/glab-cli`, `~/.gnupg`, `~/.kube`, the SSH agent's socket (`SSH_AUTH_SOCK`), nax's own `credentials*` files; `filesystem.denyRead` |
+| **Network** | unrestricted unless `network.allowedDomains` is set, except for local (unix) sockets: macOS refuses those at or below an unreadable path, Linux refuses all of them |
+
+**Local sockets.** On macOS with an open network, a command reaches every other local socket of your user,
+Docker's included, and whoever reaches Docker's socket controls the host. Many test suites need it, so nax
+leaves it open; to close it, add its path to `filesystem.denyRead`. On Linux, and on macOS with
+`network.allowedDomains` set, a command reaches no local socket, so a test suite that starts containers fails
+inside the sandbox.
+
+**Other processes on macOS.** A command can read the start-up environment of any process your user runs, nax
+included. macOS sandbox rules cannot prevent it. Do not start long-running programs with a secret in an
+environment variable on a host that runs untrusted work, or run nax as its own user. On Linux the command sees
+only its own processes.
 
 **The private temp parent.** Neither `/tmp/nax` nor `/tmp/nax-<uid>` is trusted on sight: each is
 used only when it is absent, or a real folder (not a link) that the current user owns and can

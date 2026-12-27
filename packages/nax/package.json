@@ -4,7 +4,7 @@
   "description": "AI Coding Agent Orchestrator — loops until done",
   "type": "module",
   "bin": {
-    "nax": "./dist/nax.js"
+    "nax": "./bin/launch.js"
   },
   "scripts": {
     "dev": "bun run bin/nax.ts",
@@ -123,6 +123,7 @@
     "coding"
   ],
   "files": [
+    "bin/launch.js",
     "dist/",
     "README.md",
     "CHANGELOG.md"

@@ -94,6 +94,8 @@ export const BUILTIN_CREDENTIAL_READ_DENIES: readonly string[] = [
   ".git-credentials",
   ".config/gh",
   ".config/glab-cli",
+  // glab on macOS, unless XDG_CONFIG_HOME is set.
+  "Library/Application Support/glab-cli",
   ".gnupg",
   ".kube",
 ];

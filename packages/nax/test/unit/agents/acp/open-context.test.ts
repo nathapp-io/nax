@@ -458,7 +458,7 @@ describe("US-006 backend shell sandbox carrier", () => {
       const result = backendOptions("opencode", opts);
       expect(result.shellSandbox).toEqual({
         runtime: "/bin/bun",
-        runner: ["/opt/nax/nax.js", "sandbox", "exec", "--"],
+        runner: ["--config=/dev/null", "--no-env-file", "/opt/nax/nax.js", "sandbox", "exec", "--"],
         ...controls,
       });
       expect(result.env).not.toHaveProperty("NAX_ACP_SHELL_SANDBOX");

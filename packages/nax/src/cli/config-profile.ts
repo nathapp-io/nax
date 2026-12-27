@@ -6,9 +6,8 @@
 
 import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { resolveEnvVars } from "../config/dotenv";
 import { globalConfigDir, projectConfigDir } from "../config/paths";
-import { loadProfile, loadProfileEnv, resolveProfileName, validateProfileName } from "../config/profile";
+import { loadProfile, resolveProfileEnvVars, resolveProfileName, validateProfileName } from "../config/profile";
 import { NaxError } from "../errors";
 
 export interface ProfileShowOptions {
@@ -119,10 +118,9 @@ export async function profileShowCommand(
   opts: ProfileShowOptions,
 ): Promise<string> {
   const rawProfile = await loadProfile(profileName, startDir);
-  const envVars = await loadProfileEnv(profileName, startDir);
 
   if (opts.unmask) {
-    const resolved = resolveEnvVars(rawProfile, envVars) as Record<string, unknown>;
+    const resolved = await resolveProfileEnvVars(profileName, startDir, rawProfile, `Profile "${profileName}"`);
     const warning = "WARNING: Sensitive values are displayed in plaintext.";
     return `${warning}\n${JSON.stringify(resolved, null, 2)}`;
   }

@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { errorMessage } from "@nathapp/nax-agent/internal";
+import { errorMessage, neutralRuntimeArgv } from "@nathapp/nax-agent/internal";
 import chalk from "chalk";
 import type { Command } from "commander";
 import type { Instance } from "ink";
@@ -63,7 +63,7 @@ export const _chatCommandDeps = {
   createWorkflowProvider,
   collectAuthList,
   naxEntry: (): readonly string[] | undefined =>
-    process.argv[1] === undefined ? undefined : [process.execPath, process.argv[1]],
+    process.argv[1] === undefined ? undefined : [...neutralRuntimeArgv(), process.argv[1]],
   listCatalogModels,
   lookupThinkingLevels,
   stdinIsTTY: (): boolean => process.stdin.isTTY === true,

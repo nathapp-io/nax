@@ -768,6 +768,7 @@ type MirrorLockSeam
 type ModelTruncationOptions
 NATIVE_AGENT
 NATIVE_AGENT_NAME
+NEUTRAL_BUN_FLAGS
 type NativeCatalogOverrides
 type NativeGatewayOptions
 NativeGatewaySchema
@@ -1124,6 +1125,7 @@ nativeSessionId
 nativeSessionStateOf
 naxCredentialStore
 networkDenialHintLine
+neutralRuntimeArgv
 newSessionKey
 normalizeCommandSpec
 normalizeExec

@@ -4,6 +4,19 @@ All notable changes to `@nathapp/nax-agent` are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While the version is `0.x`, a minor
 release may change the public API.
 
+## [Unreleased]
+
+### Changed
+
+- Sandboxed commands on macOS cannot connect to a local socket at or below a path they may not read. The
+  SSH agent's socket (`SSH_AUTH_SOCK`) and glab's macOS folder are now such paths. Linux already refused
+  every local socket.
+
+### Fixed
+
+- The helper process for file changes in a pinned directory starts without that directory's
+  `bunfig.toml` and `.env`.
+
 ## [0.96.24] - 2026-12-27
 
 ### Changed

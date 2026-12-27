@@ -6,7 +6,8 @@
       "**",
       "!.worktrees/**",
       "!.claude/worktrees/**",
-      "!.nax-wt/**"
+      "!.nax-wt/**",
+      "!bin/launch.js"
     ]
   },
   "assist": {

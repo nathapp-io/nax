@@ -283,6 +283,22 @@ describe("buildSandboxPolicy", () => {
     expect(policy.denyRead).toContain(join(home, ".config", "glab-cli"));
   });
 
+  test("glab credentials are denied where macOS keeps them too", () => {
+    const policy = buildSandboxPolicy(input());
+    expect(policy.denyRead).toContain(join(home, "Library", "Application Support", "glab-cli"));
+  });
+
+  test("the SSH agent's socket is unreadable, wherever it lives", () => {
+    const socket = join(base, "agent.sock");
+    expect(buildSandboxPolicy(input({ sshAgentSocket: socket })).denyRead).toContain(socket);
+  });
+
+  test("an SSH agent socket that is relative or holds a glob character is left out, not fatal", () => {
+    for (const sshAgentSocket of ["agent.sock", join(base, "agent*.sock")]) {
+      expect(buildSandboxPolicy(input({ sshAgentSocket })).denyRead).toEqual(buildSandboxPolicy(input()).denyRead);
+    }
+  });
+
   test("US-009 AC-2: gh credentials remain denied under the input home", () => {
     const policy = buildSandboxPolicy(input());
     expect(policy.denyRead).toContain(join(home, ".config", "gh"));

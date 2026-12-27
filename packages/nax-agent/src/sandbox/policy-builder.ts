@@ -22,6 +22,7 @@ import {
   SRT_MANDATORY_DENY_FILES,
 } from "./defaults.ts";
 import { WORKTREE_COMMON_WRITE_DIRS, WORKTREE_CONFIG_FILE } from "./git-guards.ts";
+import { isLiteralPath } from "./literal-path.ts";
 import { effectiveAllowLocalBinding } from "./network.ts";
 import type { GitLayout } from "./policy-inputs.ts";
 import type { SandboxPolicy } from "./types.ts";
@@ -39,6 +40,11 @@ export interface SandboxPolicyInput {
   readonly projectStateDir?: string;
   readonly credentialFiles: readonly string[];
   readonly approvalsFile?: string;
+  /**
+   * The SSH agent's socket (`SSH_AUTH_SOCK`). `~/.ssh` is unreadable, and an agent signs with
+   * the same keys, so its socket is closed with it. Left out when it is not a plain absolute path.
+   */
+  readonly sshAgentSocket?: string;
   /** US-006 — the trust store (`trustStorePath()`), denied so a command cannot rewrite its own trust. */
   readonly trustStoreFile?: string;
   /**
@@ -101,6 +107,11 @@ function literal(paths: readonly string[]): string[] {
     });
   }
   return resolved;
+}
+
+/** The value is the user's environment, not a policy: one the policy cannot hold must not disable the sandbox. */
+function sshAgentDenies(socket: string | undefined): string[] {
+  return socket !== undefined && isAbsolute(socket) && isLiteralPath(socket) ? [socket] : [];
 }
 
 function gitDenies(root: string, git: GitLayout): string[] {
@@ -249,6 +260,7 @@ export function buildSandboxPolicy(input: SandboxPolicyInput): SandboxPolicy {
   const denyRead = literal([
     ...BUILTIN_CREDENTIAL_READ_DENIES.map((rel) => join(home, rel)),
     ...input.credentialFiles,
+    ...sshAgentDenies(input.sshAgentSocket),
     ...config.filesystem.denyRead.map((p) => resolve(root, expandHome(p, home))),
   ]);
   const allowed = config.network.allowedDomains;
