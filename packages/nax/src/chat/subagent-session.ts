@@ -111,6 +111,8 @@ async function subagentSessionOptions(
       ...(input.config.agent?.native?.gateway !== undefined ? { gateway: input.config.agent.native.gateway } : {}),
       bashApproval: settings.bashApproval,
       allowUnsandboxed: true,
+      // The parent reads what the subagent left in its temp folder after the subagent has closed.
+      keepTmpUntilExit: true,
       allowUnsandboxedCommands: true,
       carryHistoryAcrossModels: true,
       loopHandlers: input.loopHandlers,

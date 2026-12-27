@@ -573,7 +573,7 @@ export function createCodingToolRuntime(opts: {
         argvField,
         guard: opts.commandShadow?.guard,
         root: opts.policy.root,
-        tempConfined: opts.tempConfined ?? false,
+        tempConfined: opts.tempConfined === true && sandbox.askOption.unsandboxed === undefined, // nax#3262
         resolvedPaths: verdict.resolvedPaths,
       });
       if (guardDenial !== undefined) {

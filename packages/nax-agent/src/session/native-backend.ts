@@ -29,10 +29,11 @@ import { effectiveBashApproval, nativePostureRules } from "./native-posture-rule
 import { createSessionAskLink, createSessionAskResolver } from "./session-ask-link.ts";
 import type { BackendOpenContext, OpenedBackend, SessionBackend } from "./session-backend.ts";
 import { createSessionInteractionHandler, embedderToolDescriptor } from "./session-interaction.ts";
-import { removeSessionTmp, type SessionTmp, sessionTmpFor } from "./session-tmp-folder.ts";
+import { holdSessionTmp, releaseSessionTmp, type SessionTmp, sessionTmpFor } from "./session-tmp-folder.ts";
 import {
   buildSessionToolSupport,
   defaultProtectedPaths,
+  profileRunsCommands,
   providerAdmits,
   resolveSessionLauncher,
   SESSION_STAGE,
@@ -136,7 +137,7 @@ async function resolveSessionProviders(
 async function openNative(
   resolved: ResolvedNativeOptions,
   ctx: BackendOpenContext,
-  tmp: SessionTmp,
+  tmp?: SessionTmp,
 ): Promise<OpenedBackend> {
   const raw = resolved.raw;
   if (ctx.resume !== undefined && raw.carryHistoryAcrossModels !== true)
@@ -301,9 +302,12 @@ async function openNative(
   };
 }
 
-/** nax#3262: the session's temp folder lives exactly as long as the opened backend. */
+/** nax#3262: the opened backend holds the session's temp folder, and gives it up on close or a failed open. */
 async function openWithTmp(resolved: ResolvedNativeOptions, ctx: BackendOpenContext): Promise<OpenedBackend> {
+  if (!profileRunsCommands(ctx.profile)) return openNative(resolved, ctx);
   const tmp = sessionTmpFor(ctx.sessionId);
+  const release = () => releaseSessionTmp(tmp, resolved.raw.keepTmpUntilExit === true);
+  holdSessionTmp(tmp);
   try {
     const opened = await openNative(resolved, ctx, tmp);
     return {
@@ -312,12 +316,12 @@ async function openWithTmp(resolved: ResolvedNativeOptions, ctx: BackendOpenCont
         try {
           await opened.close();
         } finally {
-          await removeSessionTmp(tmp);
+          await release();
         }
       },
     };
   } catch (err) {
-    await removeSessionTmp(tmp);
+    await release();
     throw err;
   }
 }

@@ -5,12 +5,12 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type AgentSession, createAgentSession, nativeBackend } from "@nathapp/nax-agent";
 import { _sessionSandboxDeps } from "#src/coding-tools/coding-tool-sandbox";
 import { DEFAULT_SANDBOX_CONFIG, type SandboxConfig } from "#src/config/schemas-sandbox";
-import { _sessionTmpCleanupDeps, sessionTmpFor } from "#src/session/session-tmp-folder";
+import { _sessionTmpCleanupDeps, removeSessionTmpFoldersNow, sessionTmpFor } from "#src/session/session-tmp-folder";
 import { MODEL, resetScriptedProvider, sessionOptions } from "#test/helpers/agent-session";
 import {
   cleanupTempDir,
@@ -29,13 +29,17 @@ function makeTestDir(): string {
   return dir;
 }
 
-async function openSession(sessionId: string, sandbox: SandboxConfig = DEFAULT_SANDBOX_CONFIG): Promise<AgentSession> {
+async function openSession(
+  sessionId: string,
+  sandbox: SandboxConfig = DEFAULT_SANDBOX_CONFIG,
+  extra: { readonly keepTmpUntilExit?: boolean } = {},
+): Promise<AgentSession> {
   const session = await createAgentSession(
     sessionOptions({
       sessionId,
       profile: "full",
       workdir: makeTestDir(),
-      backend: nativeBackend({ model: MODEL, bashApproval: "raw", sandbox }),
+      backend: nativeBackend({ model: MODEL, bashApproval: "raw", sandbox, ...extra }),
     }),
   );
   sessions.push(session);
@@ -108,6 +112,47 @@ describe("temp confinement of a native session", () => {
     _sessionSandboxDeps.probe = async () => ({ available: false, reason: "no srt" });
     const root = await leaveFile("tmp-failed");
     await expect(openSession("tmp-failed")).rejects.toThrow("needs a usable sandbox");
+    expect(existsSync(root)).toBe(false);
+  });
+
+  test("closing one of two sessions with the same id keeps the folder for the other", async () => {
+    stubSessionSandboxDeps(_sessionSandboxDeps);
+    const first = await openSession("tmp-same-id");
+    const second = await openSession("tmp-same-id");
+    const root = await leaveFile("tmp-same-id");
+    await first.close();
+    expect(existsSync(root)).toBe(true);
+    await second.close();
+    expect(existsSync(root)).toBe(false);
+  });
+
+  test("a failed open keeps the folder of the live session with that id", async () => {
+    stubSessionSandboxDeps(_sessionSandboxDeps);
+    await openSession("tmp-live");
+    const root = await leaveFile("tmp-live");
+    _sessionSandboxDeps.probe = async () => ({ available: false, reason: "no srt" });
+    await expect(openSession("tmp-live")).rejects.toThrow("needs a usable sandbox");
+    expect(existsSync(root)).toBe(true);
+  });
+
+  test("keepTmpUntilExit keeps the folder past the close, for a reopen and for background commands", async () => {
+    stubSessionSandboxDeps(_sessionSandboxDeps);
+    const session = await openSession("tmp-kept", DEFAULT_SANDBOX_CONFIG, { keepTmpUntilExit: true });
+    const root = await leaveFile("tmp-kept");
+    await session.close();
+    expect(existsSync(root)).toBe(true);
+    removeSessionTmpFoldersNow();
+    expect(existsSync(root)).toBe(false);
+  });
+
+  test("removes a read-only tree, such as a Go module cache", async () => {
+    stubSessionSandboxDeps(_sessionSandboxDeps);
+    const session = await openSession("tmp-readonly");
+    const { root, dir } = sessionTmpFor("tmp-readonly");
+    await mkdir(join(dir, "mod"), { recursive: true });
+    await writeFile(join(dir, "mod", "a.go"), "x");
+    await chmod(join(dir, "mod"), 0o555);
+    await session.close();
     expect(existsSync(root)).toBe(false);
   });
 

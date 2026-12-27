@@ -73,9 +73,11 @@ and every path in it is literal and realpath-resolved.
 | **Network** | unrestricted unless `network.allowedDomains` is set, except for local (unix) sockets: macOS refuses those at or below an unreadable path, Linux refuses all of them |
 
 **Sessions outside `nax run`.** `nax chat`, each of its subagents, `nax agents run` and programs that open a session with
-`createAgentSession` have no run. Each session gets a temp root of its own under the same parent, `/tmp/nax/session-<id>`,
-with `$TMPDIR` inside it. nax removes it when the session closes; a resumed chat gets the same path again, empty. What a
-killed process leaves is removed by the sweep of a later `nax run`, after 48 hours.
+`createAgentSession` have no run. Each session of the native agent gets a temp root of its own under the same parent,
+`/tmp/nax/session-<16 hex characters>`, with `$TMPDIR` inside it. nax removes it when the session closes. `nax chat` keeps
+it, and those of its subagents, until nax exits, because background commands and a model switch outlive a session. A chat
+resumed later gets a new, empty folder. What a killed process leaves is removed by the sweep of a later `nax run`, after
+48 hours without a change. Agents over ACP bring their own shell and get no such folder.
 
 **Links.** nax follows a link to a writable folder only where commands normally cannot make one. An `allowWrite` entry may
 pass through a link that sits directly in `/` or in your home folder (`/tmp`, `~/data`), and not when commands may write

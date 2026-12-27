@@ -240,6 +240,8 @@ async function sessionOptions(
       ...gatewayOption(request.config),
       bashApproval: meta.bashApproval,
       allowUnsandboxed: true,
+      // A model or mode switch reopens the session, and background commands outlive it.
+      keepTmpUntilExit: true,
       allowUnsandboxedCommands: true,
       todo: true,
       carryHistoryAcrossModels: true,

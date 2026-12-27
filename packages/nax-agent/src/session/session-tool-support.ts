@@ -107,6 +107,11 @@ export interface ResolvedSessionLauncher {
   readonly sandbox: SandboxState;
 }
 
+/** The profiles whose sessions run commands, and so need a sandbox and a temp folder. */
+export function profileRunsCommands(profile: AgentSessionProfile): boolean {
+  return profile === "full" || profile === "ask" || profile === "review";
+}
+
 /**
  * The sandbox floor (spec 6.3): "ask", "full" and "review" need a usable sandbox,
  * unless the session explicitly allows running without one — under `gated` (every
@@ -115,7 +120,7 @@ export interface ResolvedSessionLauncher {
  * what its commands actually run under.
  */
 export async function resolveSessionLauncher(args: SessionLauncherArgs): Promise<ResolvedSessionLauncher> {
-  if (args.profile !== "full" && args.profile !== "ask" && args.profile !== "review") {
+  if (!profileRunsCommands(args.profile)) {
     return { launcher: undefined, sandbox: { kind: "disabled" } };
   }
   const launcher = await resolveSessionSandbox({

@@ -359,6 +359,23 @@ describe("createCodingToolRuntime — the temp-confinement input (US-004)", () =
     expect(calls).toEqual([{ command: "ls", cwd: "/repo/proj", tempConfined: true }]);
   });
 
+  // nax#3262: the temp-only exemption trusts the sandbox, which an escaped command leaves.
+  test("tempConfined is not forwarded for a command that runs outside the sandbox", async () => {
+    const { tool } = bashStub();
+    const { guard, calls } = guardRecorder(NOT_FLAGGED);
+    const runtime = createCodingToolRuntime({
+      policy: compileToolPolicy([{ tool: BASH_TOOL_NAME, patterns: ["*"] }], "/repo/proj"),
+      extraTools: [tool],
+      commandShadow: shadowWithGuard(guard),
+      tempConfined: true,
+      unsandboxed: { enabled: true, bashApproval: "raw" },
+    });
+
+    await runtime.callTool("Bash", { command: "ls", unsandboxed: true, unsandboxedReason: "test" });
+
+    expect(calls).toEqual([{ command: "ls", cwd: "/repo/proj", tempConfined: false }]);
+  });
+
   test("AC10: an omitted tempConfined option reads as false", async () => {
     const { tool } = bashStub();
     const { guard, calls } = guardRecorder(NOT_FLAGGED);
