@@ -49,6 +49,11 @@ export interface NativeBackendOptions {
   /** Partial sandbox input, validated here and default-filled at posture resolution. */
   readonly sandbox?: z.input<typeof SandboxConfigSchema>;
   readonly allowUnsandboxed?: boolean;
+  /**
+   * Keep the session's temp folder (`TMPDIR`) until the process exits instead of removing it on close. For a host
+   * that closes and reopens a session, or whose background commands outlive it.
+   */
+  readonly keepTmpUntilExit?: boolean;
   /** Narrow the declared tools to these names (built-in names, `<provider>__<tool>`, or `<provider>__*`); scratchpad tools are always kept. */
   readonly allowedTools?: readonly string[];
   /**
@@ -168,6 +173,7 @@ const OptionsSchema = z.strictObject({
   denyRules: z.array(z.string().min(1)).optional(),
   sandbox: SandboxConfigSchema.optional(),
   allowUnsandboxed: z.boolean().optional(),
+  keepTmpUntilExit: z.boolean().optional(),
   allowedTools: z.array(z.string().min(1)).optional(),
   allowUnsandboxedCommands: z.boolean().optional(),
   carryHistoryAcrossModels: z.boolean().optional(),

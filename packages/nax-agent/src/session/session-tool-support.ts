@@ -23,6 +23,7 @@ import { renderProviderInstructions } from "#src/tools/provider-instructions";
 import type { CodingToolName, ToolGrant } from "#src/tools/types";
 import { AgentSessionError } from "./agent-session-errors.ts";
 import type { AgentSessionProfile, WebExposurePort } from "./agent-session-types.ts";
+import type { SessionTmp } from "./session-tmp-folder.ts";
 
 /** The pipeline stage the facade's tool calls and asks carry. */
 export const SESSION_STAGE = "session";
@@ -96,12 +97,19 @@ export interface SessionLauncherArgs {
   readonly allowUnsandboxed: boolean;
   readonly config?: SandboxConfig;
   readonly webExposure?: WebExposurePort;
+  /** nax#3262: the session's own temp folder; ABSENT leaves the shared temp folders writable. */
+  readonly tmp?: SessionTmp;
 }
 
 /** What the floor decided: the launcher to run under (if any), and the state to report. */
 export interface ResolvedSessionLauncher {
   readonly launcher: CommandLauncher | undefined;
   readonly sandbox: SandboxState;
+}
+
+/** The profiles whose sessions run commands, and so need a sandbox and a temp folder. */
+export function profileRunsCommands(profile: AgentSessionProfile): boolean {
+  return profile === "full" || profile === "ask" || profile === "review";
 }
 
 /**
@@ -112,7 +120,7 @@ export interface ResolvedSessionLauncher {
  * what its commands actually run under.
  */
 export async function resolveSessionLauncher(args: SessionLauncherArgs): Promise<ResolvedSessionLauncher> {
-  if (args.profile !== "full" && args.profile !== "ask" && args.profile !== "review") {
+  if (!profileRunsCommands(args.profile)) {
     return { launcher: undefined, sandbox: { kind: "disabled" } };
   }
   const launcher = await resolveSessionSandbox({
@@ -122,6 +130,7 @@ export async function resolveSessionLauncher(args: SessionLauncherArgs): Promise
     protectedPaths: args.protectedPaths,
     ownedPaths: EMPTY_OWNED_PATHS_POLICY,
     webExposure: args.webExposure,
+    ...(args.tmp !== undefined ? { tmpDir: args.tmp.dir, runTmpRoot: args.tmp.root } : {}),
   });
   if (launcher.state.kind === "available") return { launcher, sandbox: launcher.state };
   if (args.allowUnsandboxed) return { launcher: undefined, sandbox: launcher.state };

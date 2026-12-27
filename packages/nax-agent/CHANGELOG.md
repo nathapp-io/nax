@@ -4,6 +4,20 @@ All notable changes to `@nathapp/nax-agent` are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While the version is `0.x`, a minor
 release may change the public API.
 
+## [Unreleased]
+
+### Changed
+
+- The native backend confines the temp writes of a sandboxed session (`ask`, `full`, `review`) to a folder of its own,
+  `/tmp/nax/session-<hex>`, where `TMPDIR` points, and removes it when the last session with that id closes. Before, its commands could
+  write anywhere in `/tmp` although `allowSharedTmp` was off. As in `nax run`, macOS's per-user temp folder stays writable. A tool that writes to a fixed
+  path in `/tmp` needs `filesystem.allowSharedTmp: true` (#3262).
+- The command-safety guard no longer exempts a temp-only command that runs outside the sandbox.
+
+### Added
+
+- `nativeBackend({ keepTmpUntilExit: true })` keeps that folder until the process exits.
+
 ## [0.96.26] - 2026-12-27
 
 ### Changed

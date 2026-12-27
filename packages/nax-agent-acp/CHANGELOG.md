@@ -3,6 +3,11 @@
 All notable changes to `@nathapp/nax-agent-acp` are recorded here. Versions move in
 step with `@nathapp/nax-agent`.
 
+## [Unreleased]
+
+- Sandboxed commands of the server's sessions can no longer write anywhere in `/tmp`: each session has a temp folder of
+  its own, where `TMPDIR` points. See `@nathapp/nax-agent`.
+
 ## [0.96.26] - 2026-12-27
 
 - On macOS, Claude's sandboxed commands cannot remove a write root or put a link in its place. A write root
