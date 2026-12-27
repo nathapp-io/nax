@@ -316,7 +316,8 @@ describe("resolveSessionSandbox", () => {
   });
 
   test("a write root left out because of a link is named once, also when the link comes later", async () => {
-    stubSessionSandboxDeps(_sessionSandboxDeps);
+    // Without `/tmp`: on Linux it holds both folders, so the link would lose nothing.
+    stubSessionSandboxDeps(_sessionSandboxDeps, { tempRoots: [] });
     const outside = makeTempDir("session-sbx-outside-");
     try {
       const config = { ...enabled, filesystem: { ...enabled.filesystem, allowWrite: ["build"] } };
