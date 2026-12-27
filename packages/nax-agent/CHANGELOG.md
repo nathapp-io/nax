@@ -4,6 +4,20 @@ All notable changes to `@nathapp/nax-agent` are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While the version is `0.x`, a minor
 release may change the public API.
 
+## [0.96.24] - 2026-12-27
+
+### Changed
+
+- An adapter failure sets `authReadFailed` for any credential that could not be read or was refused,
+  not only the gateway key (#3249).
+
+### Fixed
+
+- When a command or git call is aborted or times out, a child process that was being started at that
+  moment is now stopped too. It could keep running before (#3251).
+- A git call's time limit and abort now also cover its output. A process that git left holding the
+  output open could hang the call after git had exited; the call now ends as timed out (#3256).
+
 ## [0.96.23] - 2026-12-26
 
 ### Added
