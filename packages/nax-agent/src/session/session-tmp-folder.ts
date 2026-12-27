@@ -14,6 +14,7 @@ import { getSafeLogger } from "#src/infra/index";
 import { runTmpRoot, sessionTmpDirUnder } from "#src/sandbox/index";
 
 export const _sessionTmpCleanupDeps = {
+  root: (name: string): string => runTmpRoot(name),
   remove: (path: string): Promise<void> => rm(path, { recursive: true, force: true }),
 };
 
@@ -40,7 +41,7 @@ let exitHooked = false;
  */
 export function sessionTmpFor(sessionId: string): SessionTmp {
   const digest = createHash("sha256").update(`${PROCESS_TOKEN}:${sessionId}`).digest("hex").slice(0, 16);
-  const root = runTmpRoot(`session-${digest}`);
+  const root = _sessionTmpCleanupDeps.root(`session-${digest}`);
   return { root, dir: sessionTmpDirUnder(root, "s") };
 }
 

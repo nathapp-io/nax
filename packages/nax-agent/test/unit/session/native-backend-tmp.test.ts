@@ -3,7 +3,7 @@
  * writes to a folder of its own, like the sessions of `nax run`, and removes
  * that folder when it closes or fails to open.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -79,6 +79,12 @@ describe("temp confinement of a native session", () => {
   withDepsRestore(_sessionSandboxDeps);
   withDepsRestore(_sessionTmpCleanupDeps);
   withSessionSandboxSeam(_sessionSandboxDeps);
+
+  // CI runs this suite inside nax's sandbox, which refuses the real parent under `/tmp`.
+  beforeEach(() => {
+    const parent = makeTestDir();
+    _sessionTmpCleanupDeps.root = (name) => join(parent, name);
+  });
 
   test("grants the session's own folder instead of the shared temp folders", async () => {
     const seam = stubSessionSandboxDeps(_sessionSandboxDeps);
