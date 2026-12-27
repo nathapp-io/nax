@@ -72,6 +72,11 @@ and every path in it is literal and realpath-resolved.
 | **Unreadable** | `~/.ssh`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.git-credentials`, `~/.config/gh`, `~/.config/glab-cli`, `~/Library/Application Support/glab-cli`, `~/.gnupg`, `~/.kube`, the SSH agent's socket (`SSH_AUTH_SOCK`), nax's own `credentials*` files; `filesystem.denyRead` |
 | **Network** | unrestricted unless `network.allowedDomains` is set, except for local (unix) sockets: macOS refuses those at or below an unreadable path, Linux refuses all of them |
 
+**Sessions outside `nax run`.** `nax chat`, each of its subagents, `nax agents run` and programs that open a session with
+`createAgentSession` have no run. Each session gets a temp root of its own under the same parent, `/tmp/nax/session-<id>`,
+with `$TMPDIR` inside it. nax removes it when the session closes; a resumed chat gets the same path again, empty. What a
+killed process leaves is removed by the sweep of a later `nax run`, after 48 hours.
+
 **Links.** nax follows a link to a writable folder only where commands normally cannot make one. An `allowWrite` entry may
 pass through a link that sits directly in `/` or in your home folder (`/tmp`, `~/data`), and not when commands may write
 there. Any other entry reached through a link is left out with a warning in the log: name the folder the link leads to.

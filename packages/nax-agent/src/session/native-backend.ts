@@ -29,6 +29,7 @@ import { effectiveBashApproval, nativePostureRules } from "./native-posture-rule
 import { createSessionAskLink, createSessionAskResolver } from "./session-ask-link.ts";
 import type { BackendOpenContext, OpenedBackend, SessionBackend } from "./session-backend.ts";
 import { createSessionInteractionHandler, embedderToolDescriptor } from "./session-interaction.ts";
+import { removeSessionTmp, type SessionTmp, sessionTmpFor } from "./session-tmp-folder.ts";
 import {
   buildSessionToolSupport,
   defaultProtectedPaths,
@@ -132,7 +133,11 @@ async function resolveSessionProviders(
   );
 }
 
-async function openNative(resolved: ResolvedNativeOptions, ctx: BackendOpenContext): Promise<OpenedBackend> {
+async function openNative(
+  resolved: ResolvedNativeOptions,
+  ctx: BackendOpenContext,
+  tmp: SessionTmp,
+): Promise<OpenedBackend> {
   const raw = resolved.raw;
   if (ctx.resume !== undefined && raw.carryHistoryAcrossModels !== true)
     checkResumeModel(ctx.resume.doc, ctx.sessionId, raw.model);
@@ -154,6 +159,7 @@ async function openNative(resolved: ResolvedNativeOptions, ctx: BackendOpenConte
     allowUnsandboxed,
     config: posture.sandbox,
     webExposure: raw.hostPorts?.webExposure,
+    tmp,
   });
   const bashApproval = effectiveBashApproval(profileMode, posture.askWhenSandboxDown, sandbox.kind);
   const tentative = raw.todo === true && ctx.profile !== "none";
@@ -295,10 +301,31 @@ async function openNative(resolved: ResolvedNativeOptions, ctx: BackendOpenConte
   };
 }
 
+/** nax#3262: the session's temp folder lives exactly as long as the opened backend. */
+async function openWithTmp(resolved: ResolvedNativeOptions, ctx: BackendOpenContext): Promise<OpenedBackend> {
+  const tmp = sessionTmpFor(ctx.sessionId);
+  try {
+    const opened = await openNative(resolved, ctx, tmp);
+    return {
+      ...opened,
+      close: async () => {
+        try {
+          await opened.close();
+        } finally {
+          await removeSessionTmp(tmp);
+        }
+      },
+    };
+  } catch (err) {
+    await removeSessionTmp(tmp);
+    throw err;
+  }
+}
+
 export function nativeBackend(options: NativeBackendOptions): SessionBackend {
   const resolved = parseNativeBackendOptions(options);
   return {
     kind: NATIVE_BACKEND_KIND,
-    open: (ctx) => openNative(resolved, ctx),
+    open: (ctx) => openWithTmp(resolved, ctx),
   };
 }
