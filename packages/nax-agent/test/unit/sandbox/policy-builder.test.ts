@@ -329,18 +329,54 @@ describe("buildSandboxPolicy", () => {
   test("config extras: ~ expands, relative allowWrite resolves against the root", () => {
     const config: SandboxConfig = {
       ...DEFAULT_SANDBOX_CONFIG,
-      filesystem: { allowWrite: ["~/.cache/custom", "build-out"], denyRead: ["~/secrets"], allowSharedTmp: false },
+      filesystem: {
+        allowWrite: ["~/tool/custom", "../build-out", "in-root"],
+        denyRead: ["~/secrets"],
+        allowSharedTmp: false,
+      },
     };
     const policy = buildSandboxPolicy(input({ config }));
-    expect(policy.writeRoots).toContain(join(home, ".cache", "custom"));
-    expect(policy.writeRoots).toContain(join(root, "build-out"));
+    expect(policy.writeRoots).toContain(join(home, "tool", "custom"));
+    expect(policy.writeRoots).toContain(join(base, "build-out"));
+    expect(policy.writeRoots).not.toContain(join(root, "in-root"));
     expect(policy.denyRead).toContain(join(home, "secrets"));
+  });
+
+  test("macOS: what is unreadable outside the root is write-denied, unless it holds a write root", () => {
+    const config: SandboxConfig = {
+      ...DEFAULT_SANDBOX_CONFIG,
+      filesystem: { allowWrite: [], denyRead: ["~/private", "~/go", "hidden"], allowSharedTmp: false },
+    };
+    const mac = buildSandboxPolicy(input({ config, platform: "darwin" }));
+    expect(mac.denyWrite).toContain(join(home, "private"));
+    expect(mac.denyWrite).toContain(join(base, "gnax", "credentials"));
+    expect(mac.denyWrite).not.toContain(join(home, "go"));
+    expect(mac.denyWrite).not.toContain(join(root, "hidden"));
+    expect(buildSandboxPolicy(input({ config })).denyWrite).not.toContain(join(home, "private"));
+  });
+
+  test("a worktree session does not follow a link that the main checkout's session left in .git", () => {
+    const commonDir = join(base, "main", ".git");
+    const gitDir = join(commonDir, "worktrees", "w");
+    const outside = join(base, "outside");
+    for (const dir of [gitDir, join(commonDir, "objects"), outside]) mkdirSync(dir, { recursive: true });
+    symlinkSync(outside, join(commonDir, "lfs"));
+    const { writeRoots } = buildSandboxPolicy(input({ git: { kind: "worktree", gitDir, commonDir } }));
+    expect(writeRoots).toContain(gitDir);
+    expect(writeRoots).toContain(join(commonDir, "objects"));
+    expect(writeRoots).not.toContain(outside);
+    const moved = buildSandboxPolicy(input({ git: { kind: "worktree", gitDir: outside, commonDir } }));
+    expect(moved.writeRoots).not.toContain(outside);
   });
 
   test("F1: config extras are pinned glob-free too", () => {
     const config: SandboxConfig = {
       ...DEFAULT_SANDBOX_CONFIG,
-      filesystem: { allowWrite: ["~/.cache/custom", "build-out"], denyRead: ["~/secrets"], allowSharedTmp: false },
+      filesystem: {
+        allowWrite: ["~/tool/custom", "../build-out", "in-root"],
+        denyRead: ["~/secrets"],
+        allowSharedTmp: false,
+      },
     };
     const policy = buildSandboxPolicy(input({ config }));
     for (const p of [...policy.denyWrite, ...policy.denyRead, ...policy.writeRoots]) expect(p).not.toMatch(GLOB);

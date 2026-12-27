@@ -4,6 +4,21 @@ All notable changes to `@nathapp/nax-agent` are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While the version is `0.x`, a minor
 release may change the public API.
 
+## [Unreleased]
+
+### Changed
+
+- The sandbox follows a link on the way to a write root only where commands normally cannot make one. An
+  `allowWrite` entry may pass through a link directly in `/` or in the home folder, and a worktree's shared
+  git folders may not be links. A warning lists what was left out: name the folder the link leads to.
+- On macOS, as on Linux, a command cannot remove or replace a write root itself, the built-in caches
+  included, nor replace an `allowWrite` file by a rename. It can still change everything inside a folder.
+- On macOS a command cannot write to what it may not read outside the session root.
+
+### Added
+
+- `sandboxWriteRoots`: the write roots of a policy input, and the ones left out.
+
 ## [0.96.25] - 2026-12-27
 
 ### Changed

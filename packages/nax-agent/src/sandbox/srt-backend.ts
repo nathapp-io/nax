@@ -8,12 +8,12 @@
  * concurrent roots isolated). The returned `env` of wrapWithSandboxArgv is
  * process.env itself and is DISCARDED here (spec F6).
  */
-import { mkdir } from "node:fs/promises";
+import { lstat, mkdir } from "node:fs/promises";
 import { errorMessage } from "#src/infra/errors";
-import { getSafeLogger } from "#src/infra/index";
+import { getSafeLogger, NaxError } from "#src/infra/index";
 import { realOrRaw } from "#src/internal/realpath";
 import type { SandboxConfig } from "../config/schemas-sandbox.ts";
-import { SRT_MACOS_TMPDIR } from "./defaults.ts";
+import { SRT_MACOS_TMPDIR, SRT_MACOS_TMPDIR_DENIES } from "./defaults.ts";
 import { rootMandatoryDenyGlobs } from "./mandatory-deny-globs.ts";
 import { createMaskBindings } from "./mask-bindings.ts";
 import { ensurePlaceholderExcludes } from "./placeholder-excludes.ts";
@@ -22,6 +22,7 @@ import { candidatePaths } from "./placeholder-paths.ts";
 import { sweepStalePlaceholders } from "./placeholder-sweep.ts";
 import type { ResolvedMaskedEnv, SandboxBackend, SandboxPolicy, SandboxWrapRequest } from "./types.ts";
 import { denyUnixSockets } from "./unix-socket-denies.ts";
+import { pinWriteRoots } from "./write-root-pins.ts";
 
 type SrtModule = typeof import("@anthropic-ai/sandbox-runtime");
 type SrtRuntimeConfig = Parameters<SrtModule["SandboxManager"]["initialize"]>[0];
@@ -52,6 +53,7 @@ export const _srtBackendDeps = {
   load: (): Promise<SrtModuleSlice> => import("@anthropic-ai/sandbox-runtime"),
   platform: (): NodeJS.Platform => process.platform,
   mkdir,
+  isLink: async (path: string): Promise<boolean> => (await lstat(path).catch(() => null))?.isSymbolicLink() ?? false,
   sweep: sweepStalePlaceholders,
   /**
    * US-007: hide the shell-startup placeholders srt holds from a repository's
@@ -252,6 +254,16 @@ async function linuxStep(message: string, step: () => Promise<void>): Promise<vo
   }
 }
 
+/** srt always lets commands write in this folder, wherever it is, so it must be a real one. */
+async function prepareMacTmpdir(): Promise<void> {
+  await _srtBackendDeps.mkdir(SRT_MACOS_TMPDIR, { recursive: true });
+  if (!(await _srtBackendDeps.isLink(SRT_MACOS_TMPDIR))) return;
+  throw new NaxError(`[sandbox] ${SRT_MACOS_TMPDIR} is a link; remove it to use the sandbox`, "SANDBOX_TMPDIR_LINK", {
+    stage: "sandbox",
+    path: SRT_MACOS_TMPDIR,
+  });
+}
+
 /** US-004 and US-007: the placeholder work that only a Linux start-up does. */
 async function runLinuxStartupSteps(): Promise<void> {
   await linuxStep("placeholder sweep initialization failed", () => _srtBackendDeps.sweep());
@@ -401,7 +413,7 @@ export function createSrtBackend(
       let mod: SrtModuleSlice | undefined;
       try {
         mod = await _srtBackendDeps.load();
-        if (_srtBackendDeps.platform() === "darwin") await _srtBackendDeps.mkdir(SRT_MACOS_TMPDIR, { recursive: true });
+        if (_srtBackendDeps.platform() === "darwin") await prepareMacTmpdir();
         if (_srtBackendDeps.platform() === "linux") await runLinuxStartupSteps();
         await mod.SandboxManager.initialize(runtimeConfig);
         loaded = mod;
@@ -456,7 +468,10 @@ export function createSrtBackend(
             commandId: req.commandId,
           });
         const { argv } = await inMaskedEnvWindow(windowed, wrapCall);
-        return _srtBackendDeps.platform() === "darwin" ? denyUnixSockets(argv, req.policy.denyRead) : argv;
+        if (_srtBackendDeps.platform() !== "darwin") return argv;
+        // srt adds its own temp folder to the roots, in both spellings.
+        const roots = [...new Set([...req.policy.writeRoots, ...SRT_MACOS_TMPDIR_DENIES])];
+        return pinWriteRoots(denyUnixSockets(argv, req.policy.denyRead), roots);
       } catch (error) {
         wrapFinished();
         prunePlaceholderCandidates();

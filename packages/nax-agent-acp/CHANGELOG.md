@@ -3,6 +3,11 @@
 All notable changes to `@nathapp/nax-agent-acp` are recorded here. Versions move in
 step with `@nathapp/nax-agent`.
 
+## [Unreleased]
+
+- On macOS, Claude's sandboxed commands cannot remove a write root or put a link in its place. A write root
+  that does not exist yet is not created by a command, as on Linux.
+
 ## [0.96.25] - 2026-12-27
 
 - No changes in this package. Released in lockstep with the other nax packages.

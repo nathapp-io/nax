@@ -8,7 +8,7 @@
  */
 import { isAbsolute, join, resolve } from "node:path";
 import { NaxError } from "#src/infra/index";
-import { realOrRaw } from "#src/internal/realpath";
+import { isInside, realOrRaw, resolveWithLinks } from "#src/internal/realpath";
 import { SANDBOX_GLOB_CHARS, type SandboxConfig } from "../config/schemas-sandbox.ts";
 import type { OwnedPathsPolicy } from "../tools/owned-paths.ts";
 import { CLAUDE_SETTINGS_FILES } from "./claude-settings.ts";
@@ -26,6 +26,7 @@ import { isLiteralPath } from "./literal-path.ts";
 import { effectiveAllowLocalBinding } from "./network.ts";
 import type { GitLayout } from "./policy-inputs.ts";
 import type { SandboxPolicy } from "./types.ts";
+import { settleWriteRoots, type WriteRoots } from "./write-roots.ts";
 
 export interface SandboxPolicyInput {
   readonly root: string;
@@ -96,9 +97,12 @@ function expandHome(p: string, home: string): string {
   return p.startsWith("~/") ? join(home, p.slice(2)) : p;
 }
 
-/** Throws on a glob: a Linux backend would drop it silently (F1), so fail closed instead. */
 function literal(paths: readonly string[]): string[] {
-  const resolved = [...new Set(paths.map((p) => realOrRaw(p)))];
+  return requireLiteral([...new Set(paths.map((p) => realOrRaw(p)))]);
+}
+
+/** Throws on a glob: a Linux backend would drop it silently (F1), so fail closed instead. */
+function requireLiteral(resolved: string[]): string[] {
   const glob = resolved.find((p) => SANDBOX_GLOB_CHARS.test(p));
   if (glob !== undefined) {
     throw new NaxError(`[sandbox] policy path is not literal (glob character): ${glob}`, "SANDBOX_POLICY_NOT_LITERAL", {
@@ -149,7 +153,9 @@ function gitDenies(root: string, git: GitLayout): string[] {
  */
 function worktreeGitWriteRoots(git: GitLayout): string[] {
   if (git.kind !== "worktree") return [];
-  return [git.gitDir, ...WORKTREE_COMMON_WRITE_DIRS.map((dir) => join(git.commonDir, dir))];
+  // Git keeps a worktree's admin dir below the common dir; one that resolves elsewhere was replaced.
+  const own = isInside(git.commonDir, git.gitDir) ? [git.gitDir] : [];
+  return [...own, ...WORKTREE_COMMON_WRITE_DIRS.map((dir) => join(git.commonDir, dir))];
 }
 
 /**
@@ -179,7 +185,8 @@ function projectStateDenies(input: SandboxPolicyInput): string[] {
     .map((name) => join(root, projectStateDir, name));
 }
 
-export function buildSandboxPolicy(input: SandboxPolicyInput): SandboxPolicy {
+/** The write roots one command gets, and the ones left out because a link leads to them (write-roots.ts). */
+export function sandboxWriteRoots(input: SandboxPolicyInput): WriteRoots {
   const { root, home, config } = input;
   const darwin = input.platform === "darwin";
   // #2301: a CONFINED session does not need srt's forced TMPDIR. srt always
@@ -215,16 +222,48 @@ export function buildSandboxPolicy(input: SandboxPolicyInput): SandboxPolicy {
   // Left open on purpose — on bwrap a literal deny becomes a bind mount, a
   // different mechanism that needs its own check before a deny is added there.
   const confined = input.confined === true;
-  const writeRoots = literal([
-    root,
+  const realRoot = realOrRaw(root);
+  const realHome = realOrRaw(home);
+  const builtin = [
     ...worktreeGitWriteRoots(input.git),
     ...input.tempRoots,
     ...(darwin ? [...(confined ? [] : [SRT_MACOS_TMPDIR]), join(home, MACOS_CACHE_WRITE_ROOT)] : []),
     ...BUILTIN_CACHE_WRITE_ROOTS.map((rel) => join(home, rel)),
-    ...config.filesystem.allowWrite.map((p) => {
-      const expanded = expandHome(p, home);
-      return isAbsolute(expanded) ? expanded : resolve(root, expanded);
-    }),
+  ];
+  // Checked as written: a glob is refused even where another root covers it.
+  const configured = requireLiteral(
+    config.filesystem.allowWrite.map((p) => resolve(realRoot, expandHome(p, realHome))),
+  );
+  const settled = settleWriteRoots({
+    root: realRoot,
+    home: realHome,
+    homeLinks: resolveWithLinks(home).links,
+    builtin,
+    // A session in the main checkout may write nearly all of it.
+    shared: input.git.kind === "worktree" ? [realOrRaw(input.git.commonDir)] : [],
+    configured,
+    // Linux masks a read-denied folder with a mount; a root inside it needs its own mount back.
+    masked: darwin ? [] : userReadDenies(input),
+  });
+  // Not resolved again: a second look could follow a link that the first did not see.
+  requireLiteral([...settled.roots]);
+  return settled;
+}
+
+function userReadDenies({ root, home, config }: SandboxPolicyInput): string[] {
+  return config.filesystem.denyRead.map((p) => resolve(root, expandHome(p, home)));
+}
+
+export function buildSandboxPolicy(input: SandboxPolicyInput): SandboxPolicy {
+  const { root, home, config } = input;
+  const darwin = input.platform === "darwin";
+  const confined = input.confined === true;
+  const writeRoots = sandboxWriteRoots(input).roots;
+  const denyRead = literal([
+    ...BUILTIN_CREDENTIAL_READ_DENIES.map((rel) => join(home, rel)),
+    ...input.credentialFiles,
+    ...sshAgentDenies(input.sshAgentSocket),
+    ...userReadDenies(input),
   ]);
   const denyWrite = literal([
     ...projectStateDenies(input),
@@ -256,12 +295,12 @@ export function buildSandboxPolicy(input: SandboxPolicyInput): SandboxPolicy {
     ...[...SRT_MANDATORY_DENY_FILES, ...SRT_MANDATORY_DENY_DIRS].map((rel) => join(root, rel)),
     ...(input.nestedMandatoryDenies ?? []),
     ...(darwin && confined ? SRT_MACOS_TMPDIR_DENIES : []),
-  ]);
-  const denyRead = literal([
-    ...BUILTIN_CREDENTIAL_READ_DENIES.map((rel) => join(home, rel)),
-    ...input.credentialFiles,
-    ...sshAgentDenies(input.sshAgentSocket),
-    ...config.filesystem.denyRead.map((p) => resolve(root, expandHome(p, home))),
+    // What a command may not read outside its root it may not replace either. Linux
+    // mounts over a read-denied path, so a write never reaches it there. A denied
+    // folder that holds a write root stays out: the deny would close that root too.
+    ...(darwin
+      ? denyRead.filter((path) => !isInside(root, path) && !writeRoots.some((folder) => isInside(path, folder)))
+      : []),
   ]);
   const allowed = config.network.allowedDomains;
   // Resolve the config default before constructing a true-or-absent policy.

@@ -20,7 +20,7 @@ export {
   unsandboxedNextStepLine,
   unsandboxedSentence,
 } from "./messages.ts";
-export { buildSandboxPolicy, type SandboxPolicyInput } from "./policy-builder.ts";
+export { buildSandboxPolicy, type SandboxPolicyInput, sandboxWriteRoots } from "./policy-builder.ts";
 export {
   _policyInputDeps,
   defaultTempRoots,

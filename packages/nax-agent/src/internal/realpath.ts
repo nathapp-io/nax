@@ -36,9 +36,9 @@ const segmentsOf = (path: string): string[] => path.split(sep).filter((seg) => s
  * kernel does: after any symlink earlier in the path has been followed. A
  * link target is therefore never collapsed as a string -- `evil/../x` with
  * `evil` pointing outside the root names a location outside the root, not
- * `<root>/x`. Returns null on a cycle.
+ * `<root>/x`. Returns null on a cycle. Each link followed is added to `links`.
  */
-function walkSegments(abs: string): string | null {
+function walkSegments(abs: string, links: string[] = []): string | null {
   const root = parse(abs).root;
   const queue = segmentsOf(abs.slice(root.length));
   let base = root;
@@ -53,9 +53,13 @@ function walkSegments(abs: string): string | null {
     const target = linkText(next);
     if (target === null) {
       // Canonicalise when it exists; keep the plain spelling for a missing segment.
-      base = existingRealpath(next) ?? next;
+      const canonical = existingRealpath(next) ?? next;
+      // It became a link between the two reads.
+      if (!isSpellingOf(canonical, next)) links.push(next);
+      base = canonical;
       continue;
     }
+    links.push(next);
     hops += 1;
     if (hops > MAX_LINK_HOPS) return null;
     const targetRoot = isAbsolute(target) ? parse(target).root : "";
@@ -63,6 +67,12 @@ function walkSegments(abs: string): string | null {
     queue.unshift(...segmentsOf(target.slice(targetRoot.length)));
   }
   return base;
+}
+
+/** The same entry of the same folder, whatever its case or Unicode form. */
+function isSpellingOf(canonical: string, path: string): boolean {
+  const plain = (p: string): string => p.normalize("NFC").toLowerCase();
+  return plain(canonical) === plain(path);
 }
 
 function existingRealpath(path: string): string | null {
@@ -98,6 +108,20 @@ export function realOrRaw(p: string): string {
     return walkSegments(abs) ?? abs;
   } catch {
     return abs;
+  }
+}
+
+/**
+ * `realOrRaw(p)` and where each symlink followed on the way sits, from ONE walk: a
+ * path that changes meanwhile cannot give a target without the link that led to it.
+ * Never throws; `path` is null when the walk could not finish.
+ */
+export function resolveWithLinks(p: string): { readonly path: string | null; readonly links: readonly string[] } {
+  const links: string[] = [];
+  try {
+    return { path: walkSegments(resolve(p), links), links };
+  } catch {
+    return { path: null, links };
   }
 }
 
