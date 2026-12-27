@@ -6,7 +6,17 @@ release may change the public API.
 
 ## [0.96.24] - 2026-12-27
 
-- No changes in this package. Released in lockstep with the other nax packages.
+### Changed
+
+- An adapter failure sets `authReadFailed` for any credential that could not be read or was refused,
+  not only the gateway key (#3249).
+
+### Fixed
+
+- When a command or git call is aborted or times out, a child process that was being started at that
+  moment is now stopped too. It could keep running before (#3251).
+- A git call's time limit and abort now also cover its output. A process that git left holding the
+  output open could hang the call after git had exited; the call now ends as timed out (#3256).
 
 ## [0.96.23] - 2026-12-26
 
