@@ -2,10 +2,17 @@
  * Unit tests for checks-warnings.ts — the non-blocking warning checks.
  */
 
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanupTempDir, type DeepPartial, makeNaxConfig, makeTempDir, withTempDir } from "@test/helpers";
+import {
+  cleanupTempDir,
+  type DeepPartial,
+  makeNaxConfig,
+  makeTempDir,
+  withDepsRestore,
+  withTempDir,
+} from "@test/helpers";
 import type { NaxConfig } from "@/config/types";
 import {
   _checkDiskSpaceDeps,
@@ -278,30 +285,21 @@ describe("parseDiskSpaceOutput (US-005 AC6)", () => {
   });
 });
 
-describe("checkDiskSpace (US-005 AC6 — spawn seam)", () => {
-  test("delegates parsing of the spawned df output to parseDiskSpaceOutput", async () => {
-    const origSpawn = _checkDiskSpaceDeps.spawn;
-    const origGetStdout = _checkDiskSpaceDeps.getStdout;
-    const origGetExitCode = _checkDiskSpaceDeps.getExitCode;
+describe("checkDiskSpace (US-005 AC6)", () => {
+  withDepsRestore(_checkDiskSpaceDeps);
 
-    _checkDiskSpaceDeps.spawn = mock(() => ({
-      stdout: new ReadableStream<Uint8Array>(),
-      exited: Promise.resolve(0),
-    })) as typeof _checkDiskSpaceDeps.spawn;
-    _checkDiskSpaceDeps.getExitCode = mock(async () => 0) as typeof _checkDiskSpaceDeps.getExitCode;
-    _checkDiskSpaceDeps.getStdout = mock(async () =>
-      ["Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted", "/dev/disk1s1 short"].join("\n"),
-    ) as typeof _checkDiskSpaceDeps.getStdout;
+  test("delegates parsing of the df output to parseDiskSpaceOutput", async () => {
+    _checkDiskSpaceDeps.runDf = async () => ({
+      exitCode: 0,
+      stdout: ["Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted", "/dev/disk1s1 short"].join(
+        "\n",
+      ),
+      stderr: "",
+    });
 
-    try {
-      const result = await checkDiskSpace();
-      expect(result.passed).toBe(false);
-      expect(result.message).not.toContain("NaN");
-      expect(result.message.toLowerCase()).toMatch(/parse|unable|could not/);
-    } finally {
-      _checkDiskSpaceDeps.spawn = origSpawn;
-      _checkDiskSpaceDeps.getStdout = origGetStdout;
-      _checkDiskSpaceDeps.getExitCode = origGetExitCode;
-    }
+    const result = await checkDiskSpace();
+    expect(result.passed).toBe(false);
+    expect(result.message).not.toContain("NaN");
+    expect(result.message.toLowerCase()).toMatch(/parse|unable|could not/);
   });
 });

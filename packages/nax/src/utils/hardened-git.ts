@@ -25,6 +25,7 @@ export interface HardenedGitResult {
  */
 export async function runHardenedGit(args: readonly string[], cwd: string): Promise<HardenedGitResult> {
   const timeoutMs = _hardenedGitDeps.timeoutMs;
+  // spawn-deadline: killed by the timer below
   const proc = _hardenedGitDeps.spawn(hardenedGitArgv(["git", ...args]), {
     cwd,
     // Replacement refs a reviewer plants must not rewrite what the guard reads.
@@ -35,8 +36,13 @@ export async function runHardenedGit(args: readonly string[], cwd: string): Prom
   // `setTimeout` rather than `Bun.sleep` because the timer must be cancelled
   // once git exits (forbidden-patterns exception: cancellable kill race).
   let timedOut = false;
+  let expire: () => void = () => {};
+  const expired = new Promise<void>((resolve) => {
+    expire = resolve;
+  });
   const timer = setTimeout(() => {
     timedOut = true;
+    expire();
     try {
       proc.kill("SIGKILL");
     } catch {
@@ -46,6 +52,8 @@ export async function runHardenedGit(args: readonly string[], cwd: string): Prom
   const stdoutText = new Response(proc.stdout).text().catch(() => "");
   const stderrText = new Response(proc.stderr).text().catch(() => "");
   const exitCode = await proc.exited;
+  // A process git left behind can hold the pipes open, so the output is under the deadline too (#3255).
+  const output = await Promise.race([Promise.all([stdoutText, stderrText]), expired]);
   clearTimeout(timer);
   if (timedOut)
     return {
@@ -54,6 +62,6 @@ export async function runHardenedGit(args: readonly string[], cwd: string): Prom
       exitCode: HARDENED_GIT_TIMEOUT_EXIT,
       timedOut: true,
     };
-  const [stdout, stderr] = await Promise.all([stdoutText, stderrText]);
+  const [stdout, stderr] = output ?? ["", ""];
   return { stdout, stderr, exitCode };
 }

@@ -7,6 +7,7 @@
 
 import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { localCommandTimeoutMs, type RunCappedResult, runCapped } from "@/quality";
 import { PROJECT_FEATURES_DIR } from "../config";
 import type { ProjectProfile } from "../config/runtime-types";
 import type { PrecheckConfig } from "../config/selectors";
@@ -39,17 +40,11 @@ export async function checkClaudeMdExists(workdir: string): Promise<Check> {
   };
 }
 
-/** Injectable dependencies for `checkDiskSpace` — swap in tests to drive
- *  `parseDiskSpaceOutput` without spawning real `df` processes. */
+/** Injectable dependency for `checkDiskSpace` — swap in tests to drive
+ *  `parseDiskSpaceOutput` without running a real `df`. */
 export const _checkDiskSpaceDeps = {
-  spawn: (cmd: string[], opts: { stdout: "pipe"; stderr: "pipe" }) =>
-    // nax-git-env-allow: generic _deps spawn seam; its only caller passes the ["df", "-k", "."] argv
-    Bun.spawn(cmd, opts) as unknown as {
-      stdout: ReadableStream<Uint8Array>;
-      exited: Promise<number>;
-    },
-  getStdout: async (proc: { stdout: ReadableStream<Uint8Array> }) => new Response(proc.stdout).text(),
-  getExitCode: async (proc: { exited: Promise<number> }) => proc.exited,
+  runDf: (): Promise<RunCappedResult> =>
+    runCapped(["df", "-k", "."], { timeoutMs: localCommandTimeoutMs(), label: "precheck" }),
 };
 
 /**
@@ -137,15 +132,7 @@ export const parseDiskSpaceWarning = parseDiskSpaceOutput;
  * Check if disk space is above 1GB.
  */
 export async function checkDiskSpace(): Promise<Check> {
-  const proc = _checkDiskSpaceDeps.spawn(["df", "-k", "."], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  const [output, exitCode] = await Promise.all([
-    _checkDiskSpaceDeps.getStdout(proc),
-    _checkDiskSpaceDeps.getExitCode(proc),
-  ]);
+  const { exitCode, stdout: output } = await _checkDiskSpaceDeps.runDf();
 
   if (exitCode !== 0) {
     return {

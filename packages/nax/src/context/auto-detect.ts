@@ -6,6 +6,7 @@
  */
 
 import { errorMessage, gitSpawnEnv, hardenedGitArgv } from "@nathapp/nax-agent/internal";
+import { localCommandTimeoutMs, runCapped } from "@/quality";
 import { getLogger } from "../logger";
 import { DEFAULT_TEST_FILE_PATTERNS, isTestFileByPatterns } from "../test-runners";
 
@@ -148,19 +149,16 @@ export async function autoDetectContextFiles(options: AutoDetectOptions): Promis
   ];
 
   try {
-    const proc = Bun.spawn(hardenedGitArgv(["git", ...grepArgs]), {
+    // nax-git-env-allow: hardened env passed to runCapped
+    const { exitCode, stdout, stderr } = await runCapped(hardenedGitArgv(["git", ...grepArgs]), {
       cwd: workdir,
       env: gitSpawnEnv(),
-      stdout: "pipe",
-      stderr: "pipe",
+      timeoutMs: localCommandTimeoutMs(),
+      label: "auto-detect",
     });
-
-    const stdout = await new Response(proc.stdout).text();
-    const exitCode = await proc.exited;
 
     // git grep returns 1 when no matches found (not an error)
     if (exitCode !== 0 && exitCode !== 1) {
-      const stderr = await new Response(proc.stderr).text();
       logger.warn("auto-detect", "git grep failed", { exitCode, stderr: stderr.trim() });
       return [];
     }

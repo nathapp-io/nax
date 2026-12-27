@@ -76,6 +76,7 @@ interface SpawnOptions {
   stderr: number;
 }
 export const _jobRunnerDeps = {
+  // spawn-deadline: chat jobs run until they finish or are cancelled
   // nax-git-env-allow: launches the nax CLI, not git; Git subprocesses harden their own environment.
   spawn: (argv: readonly string[], options: SpawnOptions): OwnedChild => Bun.spawn([...argv], options),
   kill: (pid: number, signal: NodeJS.Signals): boolean => process.kill(pid, signal),
@@ -147,6 +148,7 @@ class DetachedJobs implements ChatJobs {
     _jobRunnerDeps.mkdir(jobsDir(this.options.outputDir), { recursive: true });
     const fd = _jobRunnerDeps.openLog(logPath);
     try {
+      // spawn-deadline: chat jobs run until they finish or are cancelled
       // nax-git-env-allow: request.argv invokes nax plan/run/bot, not git.
       return _jobRunnerDeps.spawn(request.argv, {
         cwd: request.cwd ?? this.options.repoRoot,
@@ -182,6 +184,7 @@ class DetachedJobs implements ChatJobs {
     const prepared = await this.prepareAsks(request, id);
     let child: OwnedChild;
     try {
+      // spawn-deadline: chat jobs run until they finish or are cancelled
       // nax-git-env-allow: forwards a nax CLI job to the detached-launch helper, not git.
       child = this.spawn({ ...request, argv: prepared.argv }, logPath, prepared.secret);
     } catch (cause) {

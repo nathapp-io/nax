@@ -22,9 +22,9 @@ import {
   _forgeKind,
   hasOpenPr as _hasOpenPr,
   openPr as _openDraft,
-  runCapped,
 } from "@/forge";
 import type { IPostRunAction, NaxPlugin, PluginLogger, PostRunActionResult, PostRunContext } from "@/plugins/types";
+import { runCapped } from "@/quality";
 import { isPublishableBranch } from "@/utils/git";
 import { buildBody, buildTitle, type PrBodyContext } from "./pr-body";
 import type { AutoPrConfig, AutoPrDeps } from "./types";

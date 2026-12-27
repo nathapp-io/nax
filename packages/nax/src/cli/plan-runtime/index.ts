@@ -93,6 +93,7 @@ export const _planDeps = {
     const result = Bun.spawnSync(cmd, opts ? { cwd: opts.cwd, ...(opts.env ? { env: opts.env } : {}) } : {});
     return { stdout: result.stdout as Buffer, exitCode: result.exitCode };
   },
+  // spawn-deadline: mkdir -p returns at once
   mkdirp: (path: string): Promise<void> => Bun.spawn(["mkdir", "-p", path]).exited.then(() => {}),
   existsSync: (path: string): boolean => existsSync(path),
   discoverWorkspacePackages: (repoRoot: string): Promise<string[]> => discoverWorkspacePackages(repoRoot),

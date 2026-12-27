@@ -9,6 +9,7 @@
 import { existsSync } from "node:fs";
 import { gitSpawnEnv } from "@nathapp/nax-agent/internal";
 import { pipelineEventBus } from "@/pipeline/event-bus";
+import { localCommandTimeoutMs, runCapped } from "@/quality";
 import { spawn } from "@/utils/bun-deps";
 import type { NaxConfig } from "../config";
 import type { LoadedHooksConfig } from "../hooks";
@@ -38,6 +39,8 @@ import { appendProgress } from "./progress";
 /** Injectable deps for testability */
 export const _resultHandlerDeps = {
   spawn,
+  /** Cap for `git worktree remove`: deleting a large node_modules is slow, not stuck. */
+  worktreeRemoveMs: 300_000,
   existsSync,
   savePrdProgress,
   worktreeManager: new WorktreeManager(),
@@ -76,24 +79,15 @@ async function removeWorktreeDirectory(
   const logger = getSafeLogger();
   const worktreePath = storyWorktreePath(projectRoot, worktreeId);
   try {
-    const proc = _resultHandlerDeps.spawn(["git", "worktree", "remove", worktreePath, "--force"], {
+    // nax-git-env-allow: hardened env passed to runCapped
+    const { exitCode, stderr } = await runCapped(["git", "worktree", "remove", worktreePath, "--force"], {
       cwd: projectRoot,
       env: gitSpawnEnv(),
-      stdout: "pipe",
-      stderr: "pipe",
+      timeoutMs: _resultHandlerDeps.worktreeRemoveMs,
+      label: "worktree",
+      // nax-git-env-allow: argv and env come from the runCapped call above
+      spawn: (cmd, opts) => _resultHandlerDeps.spawn(cmd, opts),
     });
-    // BUG-12: drain both streams concurrently with the exit so a git error
-    // emitting >64KB cannot block the child on a full pipe buffer, and so
-    // non-zero exits are observable instead of invisible.
-    // BUG-3: bind all three tuple elements — the previous `const [exitCode,
-    // stderr]` aliased the second tuple element (stdout) to `stderr` and
-    // silently dropped the real stderr, so genuine git errors were invisible
-    // while stdout (usually empty) got logged as "stderr".
-    const [exitCode, _stdout, stderr] = await Promise.all([
-      proc.exited,
-      new Response(proc.stdout).text().catch(() => ""),
-      new Response(proc.stderr).text().catch(() => ""),
-    ] as const);
     if (exitCode !== 0) {
       logger?.warn("worktree", "Failed to remove worktree directory (non-fatal)", {
         worktreeId,
@@ -137,17 +131,15 @@ async function recordNaxOrphanOwnership(
   const orphanRef = naxOrphanRefName(worktreeId);
   const sourceBranch = `refs/heads/${storyBranchName(worktreeId)}`;
   try {
-    const proc = _resultHandlerDeps.spawn(["git", "update-ref", orphanRef, sourceBranch], {
+    // nax-git-env-allow: hardened env passed to runCapped
+    const { exitCode, stderr } = await runCapped(["git", "update-ref", orphanRef, sourceBranch], {
       cwd: projectRoot,
       env: gitSpawnEnv(),
-      stdout: "pipe",
-      stderr: "pipe",
+      timeoutMs: localCommandTimeoutMs(),
+      label: "worktree",
+      // nax-git-env-allow: argv and env come from the runCapped call above
+      spawn: (cmd, opts) => _resultHandlerDeps.spawn(cmd, opts),
     });
-    const [exitCode, _stdout, stderr] = await Promise.all([
-      proc.exited,
-      new Response(proc.stdout).text().catch(() => ""),
-      new Response(proc.stderr).text().catch(() => ""),
-    ] as const);
     if (exitCode !== 0) {
       logger?.warn("worktree", "Failed to record nax orphan ownership ref (non-fatal)", {
         worktreeId,

@@ -12,9 +12,9 @@
  */
 
 import { gitSpawnEnv, hardenedGitArgv } from "@nathapp/nax-agent/internal";
+import { runCapped } from "@/quality";
 import { injectedForgeIdentity } from "./identity";
 import { resolveExplicitForgeKind } from "./kind";
-import { runCapped } from "./run-capped";
 import type { ForgeDeps } from "./types";
 
 /** Default wall-clock cap for any one subprocess (BUG-8). */

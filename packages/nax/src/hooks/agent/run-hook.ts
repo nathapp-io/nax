@@ -384,6 +384,7 @@ async function spawnHook(
 function spawnHookProcess(argv: string[], payload: Readonly<Record<string, unknown>>, cwd: string) {
   // detached: the hook leads its own process group, so the deadline's
   // killProcessGroup(-pid) reaches every process it started.
+  // spawn-deadline: collectOutput enforces the hook's timeout
   // nax-git-env-allow: not git: agent hook argv (hooks.json agent.<Event>.command)
   return Bun.spawn(argv, {
     cwd,

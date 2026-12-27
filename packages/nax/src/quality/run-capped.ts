@@ -1,13 +1,12 @@
 /**
- * One subprocess under a wall-clock cap (#3252), shared by the forge runner and
- * the auto-PR plugin's. `git push`, `gh` and `glab` run in a run's completion
- * phase, so a wedged one must not hold the run past its timeout: the group gets
- * SIGTERM, then SIGKILL after a grace period, and output that never reaches EOF
- * is abandoned.
+ * One subprocess under a wall-clock cap (#3252, #3255): the default way for nax
+ * to run a command to completion. A wedged command must not hold a run past its
+ * timeout, so its group gets SIGTERM, then SIGKILL after a grace period, and
+ * output that never reaches EOF is abandoned.
  */
 
 import { killProcessGroup } from "@nathapp/nax-agent/internal";
-import { type CommandLifecycleDeps, reapSurvivingGroup } from "@/quality";
+import { type CommandLifecycleDeps, reapSurvivingGroup } from "./runner-lifecycle";
 
 /** Injectable seam; each value is read at call time. */
 export const _runCappedDeps = {
@@ -16,21 +15,53 @@ export const _runCappedDeps = {
   killGraceMs: 5_000,
   /** How long output may keep draining once a timed-out command has been stopped. */
   drainMs: 2_000,
+  /** Cap for a quick local command: a `git` read, a `--version` probe, `df`, `tar`. */
+  localCommandMs: 60_000,
 };
 
+/** The cap for a quick local command, generous enough for `git status` on a cold, large repository. */
+export function localCommandTimeoutMs(): number {
+  return _runCappedDeps.localCommandMs;
+}
+
+/** What {@link runCapped} reads off a spawned process. */
+export interface CappedProcess {
+  readonly pid: number;
+  readonly stdout: ReadableStream<Uint8Array>;
+  readonly stderr: ReadableStream<Uint8Array>;
+  readonly exited: Promise<number>;
+}
+
+export interface CappedSpawnOptions {
+  cwd?: string;
+  env?: Record<string, string | undefined>;
+  stdout: "pipe";
+  stderr: "pipe";
+  detached: true;
+}
+
 export interface RunCappedOptions {
-  readonly cwd: string;
-  /** The complete child environment; callers harden it for git. */
-  readonly env: Record<string, string | undefined>;
+  readonly cwd?: string;
+  /** The complete child environment; callers harden it for git. Absent inherits nax's own. */
+  readonly env?: Record<string, string | undefined>;
   readonly timeoutMs: number;
+  /**
+   * Done when the command itself exits, even if something it started still holds
+   * its output, which may then be cut short. For probes that read only the exit code.
+   */
+  readonly untilExit?: true;
   /** Names the caller in the timeout note, e.g. `forge`. */
   readonly label: string;
+  /** The caller's injectable spawn; defaults to `Bun.spawn`. */
+  readonly spawn?: (argv: string[], opts: CappedSpawnOptions) => CappedProcess;
 }
 
 export interface RunCappedResult {
   exitCode: number;
   stdout: string;
   stderr: string;
+  /** Present only when the command was stopped at the cap. */
+  timedOut?: true;
 }
 
 interface Capture {
@@ -118,11 +149,23 @@ async function stopGroup(pid: number, exited: Promise<number>, hasExited: () => 
   return true;
 }
 
+// spawn-deadline: runCapped is the bound
+// nax-git-env-allow: git callers pass gitSpawnEnv and hardenedGitArgv
+const defaultSpawn = (argv: string[], opts: CappedSpawnOptions): CappedProcess => Bun.spawn(argv, opts);
+
 export async function runCapped(argv: string[], opts: RunCappedOptions): Promise<RunCappedResult> {
   // detached (ORPHAN-1): setsid() makes this pid the process-group leader, so the
   // group kills reach what the command started, not only the direct child.
-  // nax-git-env-allow: both callers pass gitSpawnEnv and hardenedGitArgv
-  const proc = Bun.spawn(argv, { cwd: opts.cwd, env: opts.env, stdout: "pipe", stderr: "pipe", detached: true });
+  const spawn = opts.spawn ?? defaultSpawn;
+  // spawn-deadline: runCapped is the bound
+  // nax-git-env-allow: git callers pass gitSpawnEnv and hardenedGitArgv
+  const proc = spawn(argv, {
+    ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
+    env: opts.env ?? process.env,
+    stdout: "pipe",
+    stderr: "pipe",
+    detached: true,
+  });
   trackUntilExit(proc.pid);
   let leaderExited = false;
   const exited = proc.exited.then((code) => {
@@ -132,8 +175,13 @@ export async function runCapped(argv: string[], opts: RunCappedOptions): Promise
   const stdout = capture(proc.stdout);
   const stderr = capture(proc.stderr);
 
-  if (await settledWithin(Promise.all([exited, stdout.done, stderr.done]), opts.timeoutMs)) {
+  const finished = opts.untilExit ? exited : Promise.all([exited, stdout.done, stderr.done]);
+  if (await settledWithin(finished, opts.timeoutMs)) {
     inFlight.delete(proc.pid);
+    if (opts.untilExit) {
+      stdout.cancel();
+      stderr.cancel();
+    }
     return { exitCode: await exited, stdout: stdout.text(), stderr: stderr.text() };
   }
 
@@ -147,5 +195,6 @@ export async function runCapped(argv: string[], opts: RunCappedOptions): Promise
     exitCode: exitCode === 0 ? 124 : exitCode,
     stdout: stdout.text(),
     stderr: `${stderr.text()}\n[${opts.label}] command killed after ${opts.timeoutMs}ms timeout`,
+    timedOut: true,
   };
 }

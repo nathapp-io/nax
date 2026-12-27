@@ -9,6 +9,7 @@ export interface WriteSetupConfigResult {
 export const _writeSetupDeps = {
   writeFile: (path: string, content: string): Promise<void> => Bun.write(path, content).then(() => {}),
   mkdir: async (path: string): Promise<void> => {
+    // spawn-deadline: mkdir -p returns at once
     const proc = Bun.spawn(["mkdir", "-p", path]);
     await proc.exited;
   },

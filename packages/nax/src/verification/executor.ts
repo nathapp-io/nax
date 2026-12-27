@@ -148,6 +148,7 @@ export async function executeWithTimeout(
   // ours, which the cleanup lane must respect.
   let leaderExited = false;
 
+  // spawn-deadline: the verification timeout
   // nax-git-env-allow: not git: test command via /bin/sh
   const proc = _executorDeps.spawn([shell, "-c", command], {
     stdout: "pipe",

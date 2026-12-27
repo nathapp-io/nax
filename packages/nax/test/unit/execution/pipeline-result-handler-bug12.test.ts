@@ -39,6 +39,7 @@ import * as loggerModule from "@/logger";
 import type { PipelineRunResult } from "@/pipeline";
 import { PluginRegistry } from "@/plugins";
 import { loadPRD, type UserStory } from "@/prd";
+import { _runCappedDeps } from "@/quality/run-capped";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -169,6 +170,37 @@ describe("handlePipelineFailure — worktree removal drains streams (BUG-12)", (
       ),
     ]);
   });
+
+  test("#3255: a git that hangs does not hold the failure path", async () => {
+    const original = { ..._runCappedDeps };
+    const originalRemoveMs = _resultHandlerDeps.worktreeRemoveMs;
+    _resultHandlerDeps.worktreeRemoveMs = 200;
+    Object.assign(_runCappedDeps, { localCommandMs: 200, killGraceMs: 200, drainMs: 200 });
+    const story = makeStory({ id: "US-hang", status: "pending", passes: false, attempts: 2 });
+    const ctx = makeCtx(story, {
+      config: {
+        ...DEFAULT_CONFIG,
+        execution: {
+          ...DEFAULT_CONFIG.execution,
+          rectification: { ...DEFAULT_CONFIG.execution.rectification, maxAttemptsTotal: 1 },
+        },
+      },
+    });
+    let calls = 0;
+    _resultHandlerDeps.spawn = ((_cmd: string[], opts: Parameters<typeof Bun.spawn>[1]) => {
+      calls += 1;
+      return Bun.spawn(["sleep", "6"], opts);
+    }) as typeof _resultHandlerDeps.spawn;
+    try {
+      const started = Date.now();
+      await handlePipelineFailure(ctx, failResult);
+      expect(calls).toBeGreaterThan(0);
+      expect(Date.now() - started).toBeLessThan(4_000);
+    } finally {
+      Object.assign(_runCappedDeps, original);
+      _resultHandlerDeps.worktreeRemoveMs = originalRemoveMs;
+    }
+  }, 20_000);
 
   test("logs a warning when git worktree remove exits non-zero", async () => {
     const logger = makeLogger();

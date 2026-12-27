@@ -119,7 +119,12 @@ export async function gitWithTimeout(
    *   exist (Windows: `process.kill(-pid)` fails with a non-ESRCH error that
    *   the group kill reports as sent) and which keeps `proc.killed` true.
    */
+  let markStopped: () => void = () => {};
+  const stopped = new Promise<void>((resolve) => {
+    markStopped = resolve;
+  });
   const kill = (): void => {
+    markStopped();
     try {
       _gitDeps.killProcessGroup(proc.pid, "SIGKILL", { singleProcessFallback: false });
     } catch {
@@ -155,6 +160,9 @@ export async function gitWithTimeout(
   const stderrPromise = drain(proc.stderr);
 
   const exitCode = await proc.exited;
+  // The deadline and the abort stay armed until the output has ended too: a
+  // process git left behind can hold the pipes open after git exits (#3255).
+  const output = await Promise.race([Promise.all([stdoutPromise, stderrPromise]), stopped]);
   clearTimeout(timerId);
   signal?.removeEventListener("abort", onAbort);
   if (timedOut || signal?.aborted) await sweepKilledGroup(proc.pid, _gitDeps.killProcessGroup);
@@ -174,6 +182,6 @@ export async function gitWithTimeout(
     return { stdout: "", stderr: "", exitCode: 1, aborted: true };
   }
 
-  const [stdout, stderr] = await Promise.all([stdoutPromise, stderrPromise]);
+  const [stdout, stderr] = output ?? ["", ""];
   return { stdout, stderr, exitCode };
 }

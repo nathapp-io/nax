@@ -243,6 +243,7 @@ export class PidRegistry {
   private async listDescendantProcesses(rootPid: number): Promise<ProcessIdentity[]> {
     const logger = getSafeLogger();
     try {
+      // spawn-deadline: boundedProcRead
       const proc = _pidRegistryDeps.spawn(["ps", "-eo", "pid=,ppid=,lstart="], {
         stdout: "pipe",
         stderr: "pipe",
@@ -302,6 +303,7 @@ export class PidRegistry {
     if (!Number.isInteger(pid) || pid <= 1) return null;
 
     try {
+      // spawn-deadline: boundedProcRead
       const proc = _pidRegistryDeps.spawn(["ps", "-o", "ppid=,lstart=", "-p", String(pid)], {
         stdout: "pipe",
         stderr: "pipe",
@@ -366,6 +368,7 @@ export class PidRegistry {
       // and the explicit single-PID (non-group) signaling bound the worst case
       // to "we signal a recycled, unrelated process" rather than "we slaughter
       // an entire process group containing the user's desktop session."
+      // spawn-deadline: awaitProcExit
       const checkProc = _pidRegistryDeps.spawn(["kill", "-0", String(pid)], {
         stdout: "pipe",
         stderr: "pipe",
@@ -377,6 +380,7 @@ export class PidRegistry {
         return;
       }
 
+      // spawn-deadline: awaitProcExit
       const killProc = _pidRegistryDeps.spawn(["kill", `-${signal}`, String(pid)], {
         stdout: "pipe",
         stderr: "pipe",

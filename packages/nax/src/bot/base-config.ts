@@ -5,17 +5,8 @@ import { errorMessage, gitSpawnEnv } from "@nathapp/nax-agent/internal";
 import { loadConfig, type NaxConfig } from "@/config";
 import { NaxError } from "@/errors";
 import { getSafeLogger } from "@/logger";
+import { localCommandTimeoutMs, runCapped } from "@/quality";
 import { botGit } from "./git";
-
-async function runCommand(argv: string[], cwd: string): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  const proc = Bun.spawn(argv, { cwd, env: gitSpawnEnv(), stdout: "pipe", stderr: "pipe" });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-}
 
 async function removeTar(tar: string): Promise<void> {
   try {
@@ -30,7 +21,12 @@ export const _baseConfigDeps = {
   runGit: botGit,
   async extractTar(tar: string, dest: string): Promise<void> {
     try {
-      const result = await runCommand(["tar", "-xf", tar, "-C", dest], dest);
+      const result = await runCapped(["tar", "-xf", tar, "-C", dest], {
+        cwd: dest,
+        env: gitSpawnEnv(),
+        timeoutMs: localCommandTimeoutMs(),
+        label: "bot",
+      });
       if (result.exitCode !== 0) {
         throw new NaxError(`[bot] Failed to extract base config: ${result.stderr}`, "BOT_BASE_CONFIG_READ_FAILED", {
           stage: "bot",
