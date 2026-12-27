@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import {
   _launcherDeps,
@@ -315,6 +315,36 @@ describe("resolveSessionSandbox", () => {
     });
   });
 
+  test("a write root left out because of a link is named once, also when the link comes later", async () => {
+    // Without `/tmp`: on Linux it holds both folders, so the link would lose nothing.
+    stubSessionSandboxDeps(_sessionSandboxDeps, { tempRoots: [] });
+    const outside = makeTempDir("session-sbx-outside-");
+    try {
+      const config = { ...enabled, filesystem: { ...enabled.filesystem, allowWrite: ["build"] } };
+      await withWarnSpy(async (warn) => {
+        const launcher = await resolveSessionSandbox({
+          config,
+          root,
+          needsLauncher: true,
+          storyId: "US-1",
+          protectedPaths: testProtectedPaths(),
+          ownedPaths: EMPTY_OWNED_PATHS_POLICY,
+        });
+        const warnings = () => warn.mock.calls.filter(([scope]) => scope === "sandbox");
+        expect(warnings()).toEqual([]);
+        symlinkSync(outside, join(root, "build"));
+        await launcher.policyAt?.(root);
+        await launcher.policyAt?.(root);
+        const warned = warnings();
+        expect(warned).toHaveLength(1);
+        expect(String(warned[0]?.[1])).toContain("execution.sandbox.filesystem.allowWrite");
+        expect(warned[0]?.[2]).toEqual({ storyId: "US-1", paths: [join(realOrRaw(root), "build")] });
+      });
+    } finally {
+      cleanupTempDir(outside);
+    }
+  });
+
   test("US-006 AC-17: repeated host-capability resolves warn exactly once with the probe reason", async () => {
     _sessionSandboxDeps.backendFor = () => makeFakeSandboxBackend();
     _sessionSandboxDeps.probe = async () => ({ available: false, reason: "no bwrap" });
@@ -600,7 +630,8 @@ describe("resolveSessionSandbox — US-002 confined run temp roots", () => {
     await launcher.run(launchRequest());
 
     const policy = wrappedPolicy(seam);
-    expect(policy.writeRoots).toContain(realOrRaw("/tmp/claude"));
+    // `/tmp` is granted here, and it covers `/tmp/claude`.
+    expect(policy.writeRoots).toContain(realOrRaw("/tmp"));
     expect(policy.denyWrite).not.toContain(realOrRaw("/tmp/claude"));
   });
 

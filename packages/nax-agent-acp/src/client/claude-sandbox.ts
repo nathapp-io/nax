@@ -6,7 +6,23 @@
  * permission layer answers Claude's network requests (permissions.ts) — unless
  * the policy carries the loopback grant alone (#2538), which still needs sending.
  */
+import { join } from "node:path";
 import type { SandboxNetworkPolicy, SandboxPolicy } from "@nathapp/nax-agent";
+
+/**
+ * macOS: a name under each write root that no command may create. srt then also
+ * refuses to remove, rename or create the folders above it, the root included, so a
+ * command cannot put a link in a root's place. nax's own launcher pins its roots in
+ * the profile (nax-agent, write-root-pins.ts); Claude builds its own profile. An
+ * absent root cannot be created this way, as on Linux.
+ */
+const ROOT_PIN = ".nax-sandbox-root";
+
+export const _claudeSandboxDeps = { platform: (): NodeJS.Platform => process.platform };
+
+function rootPins(writeRoots: readonly string[]): string[] {
+  return _claudeSandboxDeps.platform() === "darwin" ? writeRoots.map((root) => join(root, ROOT_PIN)) : [];
+}
 
 /**
  * nax#2538: the SDK's `network` option, sent when the policy says anything about
@@ -31,7 +47,7 @@ export function claudeSandboxOptions(policy: SandboxPolicy): Readonly<Record<str
     autoAllowBashIfSandboxed: true,
     filesystem: {
       allowWrite: [...policy.writeRoots],
-      denyWrite: [...policy.denyWrite],
+      denyWrite: [...policy.denyWrite, ...rootPins(policy.writeRoots)],
       denyRead: [...policy.denyRead],
     },
     ...networkOption(policy.network),

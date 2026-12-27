@@ -14,7 +14,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { DEFAULT_SANDBOX_CONFIG } from "#src/config/schemas-sandbox";
-import { realOrRaw } from "#src/internal/realpath";
+import { isInside, realOrRaw } from "#src/internal/realpath";
 import type { AgentSpawnOptions, AgentSpawnResult } from "#src/runtime/index";
 import { SRT_MACOS_TMPDIR_PRIVATE_SPELLING } from "#src/sandbox/defaults";
 import type { ProbeResult, SandboxBackend, SandboxWrapRequest } from "#src/sandbox/index";
@@ -184,7 +184,8 @@ describe("confinedTestPolicy", () => {
     const home = makeTempDir("nax-confined-home-");
     try {
       const policy = await confinedTestPolicy({ repoRoot, runTmpRoot, home, platform: "linux" });
-      expect(policy.writeRoots).toContain(realOrRaw(runTmpRoot));
+      // By name, or covered by the host's temp dir, which holds it here.
+      expect(policy.writeRoots.some((folder) => isInside(folder, runTmpRoot))).toBe(true);
     } finally {
       cleanupTempDir(repoRoot);
       cleanupTempDir(runTmpRoot);

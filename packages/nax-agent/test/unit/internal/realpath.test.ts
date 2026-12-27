@@ -10,7 +10,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, realpathSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { isInside, realOrRaw } from "#src/internal/realpath";
+import { isInside, realOrRaw, resolveWithLinks } from "#src/internal/realpath";
 import { cleanupTempDir, makeTempDir } from "#test/helpers/index";
 
 const created: string[] = [];
@@ -139,5 +139,26 @@ describe("isInside", () => {
     mkdirSync(root);
 
     expect(isInside(root, join(dir, "elsewhere.ts"))).toBe(false);
+  });
+});
+
+describe("resolveWithLinks", () => {
+  test("gives the target, and each link on the way by where it sits", () => {
+    const dir = realOrRaw(makeDir());
+    mkdirSync(join(dir, "real"));
+    symlinkSync(join(dir, "real"), join(dir, "one"));
+    symlinkSync("one", join(dir, "two"));
+    expect(resolveWithLinks(join(dir, "two", "missing"))).toEqual({
+      path: join(dir, "real", "missing"),
+      links: [join(dir, "two"), join(dir, "one")],
+    });
+    expect(resolveWithLinks(join(dir, "real"))).toEqual({ path: join(dir, "real"), links: [] });
+  });
+
+  test("a cycle has no target", () => {
+    const dir = realOrRaw(makeDir());
+    symlinkSync("b", join(dir, "a"));
+    symlinkSync("a", join(dir, "b"));
+    expect(resolveWithLinks(join(dir, "a")).path).toBeNull();
   });
 });

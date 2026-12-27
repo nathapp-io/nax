@@ -26,7 +26,9 @@ import {
   resolveGitLayout,
   runTempRoots,
   type SandboxBackend,
+  type SandboxPolicyInput,
   sandboxBackendFor,
+  sandboxWriteRoots,
   strayCommonDirTripwire,
   warnSandboxUnavailableOnce,
 } from "#src/sandbox/index";
@@ -187,13 +189,13 @@ export async function resolveSessionSandbox(args: {
       "SSH_AUTH_SOCK holds a glob character; sandboxed commands can reach the SSH agent",
     );
   }
-  const policyFor = async (root: string, tmpDirInForce: boolean) => {
+  const policyInputFor = async (root: string, tmpDirInForce: boolean): Promise<SandboxPolicyInput> => {
     // US-005: the placeholder ledger directory, when this host keeps a ledger.
     // Read per build, like every other entry, and omitted entirely when there is
     // none (darwin, or a ledger this process could not create) -- no ledger, no
     // deny. The ledger has already created its 0700 directory by now.
     const placeholderLedgerDir = placeholderLedgerDirForPolicy();
-    return buildSandboxPolicy({
+    return {
       root,
       git,
       // Per build, like the .nax entries: a worktree added mid-run gets its denies too.
@@ -242,7 +244,14 @@ export async function resolveSessionSandbox(args: {
       confined: confined && tmpDirInForce,
       platform: _sessionSandboxDeps.platform(),
       config,
-    });
+    };
+  };
+  const warnLinked = linkedWriteRootWarner(args.storyId);
+  const policyFor = async (root: string, tmpDirInForce: boolean) => {
+    const input = await policyInputFor(root, tmpDirInForce);
+    const policy = buildSandboxPolicy(input);
+    warnLinked(sandboxWriteRoots(input).linked);
+    return policy;
   };
   // Review #17: literal() refuses a glob character in any policy path, and the
   // probe builds its own policy, so a repo path like `re[x]po` passed the probe
@@ -270,6 +279,21 @@ export async function resolveSessionSandbox(args: {
     ...(args.tmpDir !== undefined ? { tmpDir: args.tmpDir } : {}),
     ...maskedEnvOption,
   });
+}
+
+/** Says once per session which write roots were left out, so that the denial a command then meets has a cause. */
+function linkedWriteRootWarner(storyId: string | undefined): (linked: readonly string[]) => void {
+  let told: ReadonlySet<string> = new Set();
+  return (linked) => {
+    const paths = linked.filter((path) => !told.has(path));
+    if (paths.length === 0) return;
+    told = new Set([...told, ...paths]);
+    getSafeLogger()?.warn(
+      "sandbox",
+      "write roots reached through a link were left out: name the folder the link leads to in execution.sandbox.filesystem.allowWrite",
+      { storyId: storyId ?? "_dispatch", paths },
+    );
+  };
 }
 
 /** One-way process-wide swap. Failure leaves the session's per-call asks intact. */
