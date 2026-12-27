@@ -21,6 +21,7 @@ import { type PlaceholderLedger, placeholderLedger } from "./placeholder-ledger.
 import { candidatePaths } from "./placeholder-paths.ts";
 import { sweepStalePlaceholders } from "./placeholder-sweep.ts";
 import type { ResolvedMaskedEnv, SandboxBackend, SandboxPolicy, SandboxWrapRequest } from "./types.ts";
+import { denyUnixSockets } from "./unix-socket-denies.ts";
 
 type SrtModule = typeof import("@anthropic-ai/sandbox-runtime");
 type SrtRuntimeConfig = Parameters<SrtModule["SandboxManager"]["initialize"]>[0];
@@ -455,7 +456,7 @@ export function createSrtBackend(
             commandId: req.commandId,
           });
         const { argv } = await inMaskedEnvWindow(windowed, wrapCall);
-        return argv;
+        return _srtBackendDeps.platform() === "darwin" ? denyUnixSockets(argv, req.policy.denyRead) : argv;
       } catch (error) {
         wrapFinished();
         prunePlaceholderCandidates();

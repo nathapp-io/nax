@@ -7,9 +7,11 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { NaxError } from "../errors";
+import { warnOrDefer } from "../logger";
 import { parseDotenv, resolveEnvVars, UnresolvedEnvVarError } from "./dotenv";
 import { rejectGlobalOnlyKeys } from "./global-only-keys";
 import { deepMergeConfig } from "./merger";
+import { pickOperatorKeys, restoreOperatorKeys, stripOperatorBypasses } from "./operator-keys";
 import { globalConfigDir, isGlobalConfigDir, PROJECT_LOCAL_CONFIG_FILE, projectConfigDir } from "./paths";
 
 interface ProfileEntry {
@@ -75,7 +77,8 @@ export function validateProfileName(profileName: string): void {
 
 /**
  * Loads a named profile by deep-merging global and project-scoped JSON files.
- * Project values take precedence over global values.
+ * Project values take precedence over global values, except for the operator
+ * settings the global profile sets (operator-keys.ts).
  * Throws when neither global nor project profile exists.
  */
 export async function loadProfile(profileName: string, projectRoot: string): Promise<Record<string, unknown>> {
@@ -106,7 +109,16 @@ export async function loadProfile(profileName: string, projectRoot: string): Pro
 
   if (projectExists) {
     const projectData = await projectFile.json();
-    base = deepMergeConfig(base, projectData);
+    const stripped = stripOperatorBypasses(base, projectData);
+    const { conf, changed } = restoreOperatorKeys(base, deepMergeConfig(base, stripped.conf));
+    const ignored = [...new Set([...changed, ...stripped.dropped])];
+    if (ignored.length > 0) {
+      warnOrDefer(
+        "config",
+        `Profile "${profileName}": the project's file cannot change ${ignored.join(", ")}, set by your global profile of the same name; ignored`,
+      );
+    }
+    base = conf;
   }
 
   return rejectGlobalOnlyKeys(base, `profile:${profileName}`);
@@ -131,9 +143,13 @@ export function sensitiveFilteredProcessEnv(): Record<string, string> {
 /**
  * Loads and merges .env files for a named profile.
  * Project values override global, and both override process.env entries.
- * Returns an empty record when no .env files exist.
+ * `layers: "global"` leaves the project's file out.
  */
-export async function loadProfileEnv(profileName: string, projectRoot: string): Promise<Record<string, string>> {
+export async function loadProfileEnv(
+  profileName: string,
+  projectRoot: string,
+  layers: "all" | "global" = "all",
+): Promise<Record<string, string>> {
   validateProfileName(profileName);
   const globalPath = join(globalConfigDir(), "profiles", `${profileName}.env`);
   const projectPath = join(projectConfigDir(projectRoot), "profiles", `${profileName}.env`);
@@ -149,23 +165,23 @@ export async function loadProfileEnv(profileName: string, projectRoot: string): 
   // process.env entries"). Previously process.env was never folded in at
   // all, so any reference to an ambient (not profile-redefined) var
   // hard-failed config load before zod ever ran.
-  let merged: Record<string, string> = sensitiveFilteredProcessEnv();
+  return {
+    ...sensitiveFilteredProcessEnv(),
+    ...(globalExists ? parseDotenv(await globalFile.text()) : {}),
+    ...(projectExists && layers === "all" ? parseDotenv(await projectFile.text()) : {}),
+  };
+}
 
-  if (!globalExists && !projectExists) {
-    return merged;
-  }
-
-  if (globalExists) {
-    const globalContent = await globalFile.text();
-    merged = { ...merged, ...parseDotenv(globalContent) };
-  }
-
-  if (projectExists) {
-    const projectContent = await projectFile.text();
-    merged = { ...merged, ...parseDotenv(projectContent) };
-  }
-
-  return merged;
+/**
+ * The operator settings of the global profile, with `$VAR` references resolved from the
+ * operator's own values only: the project's `.env` outranks the global one, and could
+ * otherwise point a protected path somewhere else.
+ */
+async function resolvedOperatorKeys(name: string, profileDir: string): Promise<Record<string, unknown>> {
+  const file = Bun.file(join(globalConfigDir(), "profiles", `${name}.json`));
+  if (!(await file.exists())) return {};
+  const env = await loadProfileEnv(name, profileDir, "global");
+  return resolveEnvVars(pickOperatorKeys(await file.json()), env) as Record<string, unknown>;
 }
 
 /**
@@ -352,9 +368,8 @@ export async function resolveProfileEnvVars(
 ): Promise<Record<string, unknown>> {
   const profileEnv = await loadProfileEnv(name, profileDir);
   try {
-    return Object.keys(profileEnv).length > 0
-      ? (resolveEnvVars(profileData, profileEnv) as Record<string, unknown>)
-      : profileData;
+    const resolved = resolveEnvVars(profileData, profileEnv) as Record<string, unknown>;
+    return restoreOperatorKeys(await resolvedOperatorKeys(name, profileDir), resolved).conf;
   } catch (err) {
     const varName = err instanceof UnresolvedEnvVarError ? err.varName : undefined;
     const path = err instanceof UnresolvedEnvVarError ? err.path.join(".") : undefined;

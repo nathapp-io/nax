@@ -4,6 +4,7 @@ import { constants } from "node:fs";
 import { basename, dirname } from "node:path";
 import { NaxError } from "#src/infra/nax-error";
 import { runtimeSpawn } from "#src/runtime/index";
+import { neutralRuntimeArgv } from "./bun-self.ts";
 import { pinnedDirectoryWorker } from "./pinned-directory-worker.ts";
 
 interface Identity {
@@ -101,7 +102,7 @@ export async function withPinnedDirectory<T>(
     input: process.stdin, write: (text) => process.stdout.write(text),
     anchor: ${JSON.stringify(CWD_ANCHOR)}
   })`;
-  const child = runtimeSpawn([process.execPath, "-e", script], {
+  const child = runtimeSpawn([...neutralRuntimeArgv(), "-e", script], {
     cwd: input.path,
     stdin: "pipe",
     stdout: "pipe",

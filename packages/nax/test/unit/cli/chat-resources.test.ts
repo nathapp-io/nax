@@ -421,3 +421,8 @@ describe("chatCommand agent hooks (US-006)", () => {
     expect(resources?.pluginHandlers).toEqual(plugins);
   });
 });
+
+test("a chat job starts nax without the checkout's Bun settings", () => {
+  const entry = _chatCommandDeps.naxEntry();
+  expect(entry?.slice(0, 3)).toEqual([process.execPath, "--config=/dev/null", "--no-env-file"]);
+});
