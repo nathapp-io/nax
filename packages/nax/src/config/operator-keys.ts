@@ -36,9 +36,27 @@ function withPath(conf: unknown, path: readonly string[], value: unknown): Conf 
   return { ...base, [key]: rest.length === 0 ? value : withPath(base[key], rest, value) };
 }
 
+/** Every model `env` in a config: `models.<agent>.<tier>.env`, and `models.<tier>.env` in the older flat form. */
+function modelEnvPaths(conf: Conf): string[][] {
+  return Object.entries(record(conf.models)).flatMap(([name, entry]) => [
+    ["models", name, "env"],
+    ...Object.keys(record(entry)).map((tier) => ["models", name, tier, "env"]),
+  ]);
+}
+
+/** A model's `env` reaches an agent's process, where it beats the launch settings. */
+function setsAgentLaunch(global: Conf): boolean {
+  return OPERATOR_KEY_PATHS.some((path) => path[0] === "agent" && getPath(global, path) !== undefined);
+}
+
+/** The paths that are the operator's in `global`: with a launch setting, its own model `env`s belong to it. */
+function operatorPaths(global: Conf): ReadonlyArray<readonly string[]> {
+  return setsAgentLaunch(global) ? [...OPERATOR_KEY_PATHS, ...modelEnvPaths(global)] : OPERATOR_KEY_PATHS;
+}
+
 /** Only the operator settings `global` sets, in their own places. */
 export function pickOperatorKeys(global: Conf): Conf {
-  return OPERATOR_KEY_PATHS.reduce<Conf>((picked, path) => {
+  return operatorPaths(global).reduce<Conf>((picked, path) => {
     const value = getPath(global, path);
     return value === undefined ? picked : withPath(picked, path, value);
   }, {});
@@ -46,7 +64,7 @@ export function pickOperatorKeys(global: Conf): Conf {
 
 /** `merged` with the operator's own values back in their places, and the names of those that had changed. */
 export function restoreOperatorKeys(global: Conf, merged: Conf): { readonly conf: Conf; readonly changed: string[] } {
-  const changed = OPERATOR_KEY_PATHS.filter((path) => {
+  const changed = operatorPaths(global).filter((path) => {
     const value = getPath(global, path);
     return value !== undefined && !Bun.deepEquals(value, getPath(merged, path));
   });
@@ -90,9 +108,7 @@ export function stripOperatorBypasses(global: Conf, project: Conf): Stripped {
       withoutKeys(input, ["execution", "permissions", stage], ["bashApproval", "allow", "allowedTools"]),
     start,
   );
-  if (!OPERATOR_KEY_PATHS.some((path) => path[0] === "agent" && sets(...path))) return withoutStages;
+  if (!setsAgentLaunch(global)) return withoutStages;
   // Every agent's models: a tier an agent does not declare comes from the default agent's entry.
-  return Object.entries(record(project.models))
-    .flatMap(([agent, tiers]) => Object.keys(record(tiers)).map((tier) => ["models", agent, tier]))
-    .reduce((input, path) => withoutKeys(input, path, ["env"]), withoutStages);
+  return modelEnvPaths(project).reduce((input, path) => withoutKeys(input, path.slice(0, -1), ["env"]), withoutStages);
 }

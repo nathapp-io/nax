@@ -116,6 +116,24 @@ describe("a global profile and a project profile of the same name", () => {
     expect(def.env ?? {}).toEqual({});
   });
 
+  test("the older flat form of models is covered too", async () => {
+    const models = { fast: { provider: "p", model: "m", env: { ANY: "x" } } };
+    await write({ global: { agent: { acp: { codex: { isolateHome: true } } } }, project: { models } });
+    expect((await loadProfile("job", projectDir)).models).toEqual({ fast: { provider: "p", model: "m" } });
+  });
+
+  test("the project's .env cannot redirect a model env of the restricting global profile", async () => {
+    const models = { codex: { fast: { provider: "p", model: "m", env: { CODEX_HOME: "$PLACE" } } } };
+    await write({
+      global: { agent: { acp: { codex: { isolateHome: true } } }, models },
+      globalEnv: "PLACE=/operator\n",
+      projectEnv: "PLACE=/elsewhere\n",
+    });
+    expect(resolveModelForAgent((await load()).models, "codex", "fast", "codex").env).toEqual({
+      CODEX_HOME: "/operator",
+    });
+  });
+
   test("without an ACP launch setting in the global profile, a model's env is the project's to set", async () => {
     const models = { gemini: { fast: { model: "m", env: { ANY: "x" } } } };
     await write({ global: { execution: { bashApproval: "gated" } }, project: { models } });
