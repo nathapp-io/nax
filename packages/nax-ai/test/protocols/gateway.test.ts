@@ -56,7 +56,11 @@ describe("isGatewayRouted", () => {
     expect(isGatewayRouted({}, "anthropic")).toBe(true);
     expect(isGatewayRouted({ providers: ["opencode-go"] }, "anthropic")).toBe(false);
     expect(isGatewayRouted({ providers: ["anthropic"] }, "anthropic")).toBe(true);
-    expect(isGatewayRouted({ providers: ["openai-codex"] }, "openai-codex")).toBe(false);
+    expect(isGatewayRouted({ providers: ["openai-codex"] }, "openai-codex")).toBe(true);
+    expect(isGatewayRouted({ providers: ["openai-codex"] }, "openai-codex", "openai-codex-responses")).toBe(true);
+    expect(isGatewayRouted({}, "openai-codex", "openai-codex-responses")).toBe(false);
+    expect(isGatewayRouted({ providers: ["openai-codex"] }, "openai-codex", "openai-completions")).toBe(false);
+    expect(isGatewayRouted({ providers: ["other"] }, "other", "openai-codex-responses")).toBe(false);
     expect(isGatewayRouted(undefined, "anthropic")).toBe(false);
     expect(isGatewayRouted({}, "gateway")).toBe(false);
   });

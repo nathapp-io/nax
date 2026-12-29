@@ -24,7 +24,8 @@ import type {
   Usage as PiUsage,
   SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
-import { envApiKeyAuth, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { envApiKeyAuth, getSupportedThinkingLevels, normalizeContext } from "@earendil-works/pi-ai";
+import { openAICodexResponsesApi } from "@earendil-works/pi-ai/api/openai-codex-responses.lazy";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { createProvider } from "@earendil-works/pi-ai/models";
@@ -1435,7 +1436,10 @@ export function createPiDeps(
       const userAgent = clientUserAgent(options.clientApp);
       assertValidUserAgent(userAgent);
       const mergedHeaders = mergeRequestHeaders(requestHeaders, auth.headers);
-      const stream = streamSimple ?? models.streamSimple.bind(models);
+      const codexRouted = gatewayKey !== undefined && model.provider === "openai-codex";
+      const stream: StreamSimple = streamSimple ?? (codexRouted
+        ? openAICodexResponsesApi().streamSimple as unknown as StreamSimple
+        : models.streamSimple.bind(models));
       // Routed: the model keeps its real base URL (pi derives body behaviour from
       // it) apart from a trailing slash, which keeps api.openai.com/v1 from being
       // read as a ChatGPT sign-in; declared credential headers are dropped.
@@ -1448,16 +1452,19 @@ export function createPiDeps(
             }
           : model;
       const fetchFn = observeErrorResponses(onResponse);
-      yield* stream(wireModel, context, {
+      yield* stream(wireModel, (codexRouted ? normalizeContext(context) : context) as Parameters<StreamSimple>[1], {
         // Construction-time first, so a per-request option could still override
         // it later without this line having to move.
-        transport: options.transport ?? DEFAULT_TRANSPORT,
+        transport: codexRouted ? "sse" : options.transport ?? DEFAULT_TRANSPORT,
         // Below `options_` like `transport`. Nothing sets a per-request
         // identity today; one would replace this object whole, not field by
         // field.
         ...(userAgent !== undefined ? { identity: { userAgent: { custom: userAgent } } } : {}),
         ...options_,
-        ...(auth.apiKey !== undefined ? { apiKey: auth.apiKey } : {}),
+        ...(codexRouted ? { transport: "sse" as const } : {}),
+        ...(codexRouted
+          ? { apiKey: `placeholder.${btoa(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "gateway" } }))}.placeholder` }
+          : auth.apiKey !== undefined ? { apiKey: auth.apiKey } : {}),
         // Merged, not overwritten. Spreading auth.headers alone discarded any
         // per-request headers wholesale, so a request header would have been
         // silently dropped for every credentialed provider — which is every

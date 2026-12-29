@@ -31,8 +31,13 @@ export function isGatewayRouted(
   protocol?: string,
 ): boolean {
   if (gateway === undefined) return false;
-  if (protocol === "openai-codex-responses") return false;
-  if (provider === "openai-codex" || provider === GATEWAY_PROVIDER_ID) return false;
+  if (protocol === "openai-codex-responses" && provider !== "openai-codex") return false;
+  if (provider === "openai-codex") {
+    return protocol !== undefined && protocol !== "openai-codex-responses"
+      ? false
+      : gateway.providers?.includes(provider) ?? false;
+  }
+  if (provider === GATEWAY_PROVIDER_ID) return false;
   return gateway.providers === undefined || gateway.providers.includes(provider);
 }
 
@@ -83,6 +88,10 @@ export function gatewayFetch(gateway: GatewayOptions, provider: string, key: str
       if (CREDENTIAL_HEADERS.has(name.toLowerCase()) && !carriesGatewayKey(headers.get(name) ?? "", key)) {
         headers.delete(name);
       }
+    }
+    if (provider === "openai-codex") {
+      headers.set("authorization", `Bearer ${key}`);
+      headers.delete("chatgpt-account-id");
     }
     const nextInit: RequestInit = { ...(init ?? {}), headers, redirect: "manual" };
     if (original !== undefined) {
