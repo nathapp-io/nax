@@ -1,8 +1,8 @@
 /**
  * Gateway precheck (US-011).
  *
- * `checkModelResolution` gains the gateway's own warnings — no gateway key, a
- * key lookup that threw, and `providers` naming `openai-codex` — and drops the
+ * `checkModelResolution` gains the gateway's own warnings — no gateway key
+ * and a key lookup that threw — and drops the
  * direct-destination warnings for providers the gateway routes: their host is
  * never contacted and their credential is never sent.
  *
@@ -75,7 +75,9 @@ describe("checkModelResolution — gateway key warnings", () => {
   test("AC-1: with a gateway and no gateway key, a warning names the gateway key", async () => {
     _gatewayCheckDeps.hasGatewayKey = async () => false;
 
-    const checks = await checkModelResolution({ agent: { native: { gateway } } });
+    const checks = await checkModelResolution({
+      agent: { native: { gateway: { ...gateway, providers: ["openai-codex"] } } },
+    });
 
     const warning = checks.find((check) => check.tier === "warning" && check.message.includes("gateway key"));
     expect(warning).toBeDefined();
@@ -107,16 +109,14 @@ describe("checkModelResolution — gateway key warnings", () => {
 });
 
 describe("checkModelResolution — gateway provider list", () => {
-  test("AC-5: providers listing openai-codex yields a warning naming openai-codex", async () => {
+  test("AC-5: providers listing openai-codex yields no warning naming openai-codex", async () => {
     _gatewayCheckDeps.hasGatewayKey = async () => true;
 
     const checks = await checkModelResolution({
       agent: { native: { gateway: { ...gateway, providers: ["openai-codex"] } } },
     });
 
-    const warning = checks.find((check) => check.tier === "warning" && check.message.includes("openai-codex"));
-    expect(warning).toBeDefined();
-    expect(warning?.passed).toBe(false);
+    expect(checks.filter((check) => check.message.includes("openai-codex"))).toEqual([]);
   });
 });
 

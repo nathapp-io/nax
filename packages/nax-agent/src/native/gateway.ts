@@ -50,14 +50,16 @@ export interface GatewayRouting {
 
 /**
  * The routing of a request for `model`, or undefined when it is not routed:
- * its provider is routed and its protocol is not `openai-codex-responses`.
+ * exactly when `isGatewayRouted(gateway, model.provider, model.protocol)` is
+ * false. A Codex model (provider `openai-codex`, protocol
+ * `openai-codex-responses`) is routed only when the gateway's `providers`
+ * lists `openai-codex`.
  */
 export function gatewayRouting(
   gateway: NativeGatewayOptions | undefined,
   model: { readonly provider: string; readonly protocol?: string },
 ): GatewayRouting | undefined {
-  if (gateway === undefined || !isGatewayRouted(gateway, model.provider)) return undefined;
-  if (model.protocol === "openai-codex-responses") return undefined;
+  if (gateway === undefined || !isGatewayRouted(gateway, model.provider, model.protocol)) return undefined;
   return { keyEnv: gateway.keyEnv ?? DEFAULT_GATEWAY_KEY_ENV, credentialId: GATEWAY_CREDENTIAL_ID };
 }
 
