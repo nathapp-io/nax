@@ -7,6 +7,7 @@ import { createGatewayOutage, type DirectFallback } from "../../src/protocols/di
 import type { GatewayOptions } from "../../src/protocols/gateway.ts";
 import { defaultProtocols } from "../../src/protocols/pi-protocols.ts";
 import { defaultProviders } from "../../src/providers/pi-catalog.ts";
+import type { CredentialStore } from "../../src/types.ts";
 
 const GW = "http://127.0.0.1:8060";
 const KEY = "gateway-secret";
@@ -36,11 +37,11 @@ function setup(
     answer?: (url: string) => Response;
   } = {},
 ) {
-  const seen: { url: string; authorization: string | null }[] = [];
+  const seen: { url: string; authorization: string | null; headers: Headers }[] = [];
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-    seen.push({ url, authorization: headers.get("authorization") });
+    seen.push({ url, authorization: headers.get("authorization"), headers });
     if (options.answer) return options.answer(url);
     if (url.startsWith(GW)) throw Object.assign(new TypeError("refused"), { code: "ECONNREFUSED" });
     return new Response("provider response", { status: 200 });
@@ -282,5 +283,87 @@ describe("classify direct gateway fallback", () => {
     );
     expect((await c.classify(MODEL, request)).status).toBe("error");
     expect(seen).toHaveLength(1);
+  });
+
+  it("B1 sends no header copied from the credential's scoped environment", async () => {
+    const { seen } = setup({ fallback: fallback() });
+    const c = createClassifier(
+      {
+        gateway: { url: GW, key: async () => KEY, directFallback: fallback() },
+        credentials: createMemoryCredentialStore({
+          openrouter: {
+            kind: "api-key",
+            key: PROVIDER_KEY,
+            env: { UNRELATED_SECRET: "leak-me", OPENROUTER_API_KEY: "also-not-a-header" },
+          },
+        }),
+      },
+      fetchClassify(),
+    );
+    const result = await c.classify(MODEL, request);
+    expect(result.status).toBe("answered");
+    const providerCall = seen.find((call) => call.url === PROVIDER_URL);
+    expect(providerCall?.authorization).toBe(`Bearer ${PROVIDER_KEY}`);
+    expect(providerCall?.headers.has("unrelated_secret")).toBe(false);
+    for (const [, value] of providerCall?.headers ?? []) {
+      expect(value).not.toContain("leak-me");
+      expect(value).not.toContain("also-not-a-header");
+    }
+  });
+
+  it("B3 tries the gateway before touching a throwing provider credential store", async () => {
+    const { seen } = setup({ fallback: fallback(), answer: () => new Response("gateway ok", { status: 200 }) });
+    const base = createMemoryCredentialStore();
+    const credentials: CredentialStore = {
+      read: async () => {
+        throw new Error("store unavailable");
+      },
+      modify: (provider, fn) => base.modify(provider, fn),
+      delete: (provider) => base.delete(provider),
+    };
+    const c = createClassifier(
+      { gateway: { url: GW, key: async () => KEY, directFallback: fallback() }, credentials },
+      fetchClassify(),
+    );
+    const result = await c.classify(MODEL, request);
+    expect(result.status).toBe("answered");
+    expect(seen.map((call) => call.url)).toEqual([`${GW}/p/openrouter/api/v1/chat/completions`]);
+  });
+
+  it("B3 lets a healthy gateway answer even when the provider key is the gateway key", async () => {
+    const { seen } = setup({ fallback: fallback(), answer: () => new Response("gateway ok", { status: 200 }) });
+    const c = createClassifier(
+      {
+        gateway: { url: GW, key: async () => KEY, directFallback: fallback() },
+        credentials: createMemoryCredentialStore({ openrouter: { kind: "api-key", key: KEY } }),
+      },
+      fetchClassify(),
+    );
+    const result = await c.classify(MODEL, request);
+    expect(result.status).toBe("answered");
+    expect(seen.map((call) => call.url)).toEqual([`${GW}/p/openrouter/api/v1/chat/completions`]);
+  });
+
+  it("B4 adds gateway context when a direct response fails validation after a 200", async () => {
+    const { seen } = setup({
+      fallback: fallback(),
+      answer: (url) => {
+        if (url.startsWith(GW)) throw Object.assign(new TypeError("refused"), { code: "ECONNREFUSED" });
+        return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+      },
+    });
+    // No stubbed pi classify: this runs the real classifier transport, whose
+    // parsing failure happens after the provider answered, outside the wrapper.
+    const c = createClassifier({
+      gateway: { url: GW, key: async () => KEY, directFallback: fallback() },
+      credentials: createMemoryCredentialStore({ openrouter: { kind: "api-key", key: PROVIDER_KEY } }),
+    });
+    const result = await c.classify(MODEL, request);
+    expect(result.status).toBe("error");
+    expect(result.status === "error" && result.message).toContain("gateway could not be reached");
+    expect(result.status === "error" && result.message).toContain("System One API returned an unexpected response");
+    expect(seen).toHaveLength(2);
+    expect(seen[0]?.url).toContain(GW);
+    expect(seen[1]?.url).toBe("https://openrouter.ai/api/v1/systemone");
   });
 });

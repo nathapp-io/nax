@@ -1516,7 +1516,14 @@ export function createPiDeps(
             : options_?.headers !== undefined
               ? { headers: {} }
               : {}),
-          onResponse: (response) => onResponse({ status: response.status, headers: response.headers }),
+          onResponse: (response) => {
+            const observed: PiResponse = { status: response.status, headers: response.headers };
+            // Per-trip reader as well as the request-wide one: a direct trip
+            // needs its own error status to classify its own failure, and the
+            // request-wide slot is only ever written by whichever trip ran.
+            call.observe?.(observed);
+            onResponse(observed);
+          },
           // pi-ai calls the hook above only for a response it went on to consume,
           // so an HTTP error never reached it: the failure arrived as a message
           // with the status embedded and no headers at all, and finding 8's
@@ -1545,10 +1552,10 @@ export function createPiDeps(
        */
       const directRequest = async function* (fallback: DirectFallback): AsyncIterable<AssistantMessageEvent> {
         fallback.onDirect?.(model.provider);
+        let auth: ResolvedAuth | undefined;
         // Never let the gateway credential escape to a provider when the
         // provider's own credential resolves to the same value.
         if (gatewayKey !== undefined) {
-          let auth: ResolvedAuth;
           try {
             auth = await resolver.resolve({ provider: model.provider, model: model.id });
           } catch (cause) {
@@ -1557,36 +1564,18 @@ export function createPiDeps(
           if (auth.apiKey === gatewayKey) {
             throw new DirectFallbackFailure("The provider credential matches the gateway credential.");
           }
-          for await (const event of wire({
-            ...(fallback.gatewayHeaders !== undefined ? { dropHeaders: fallback.gatewayHeaders } : {}),
-            auth,
-          })) {
-            if (event.type === "error") {
-              const message = event.error.errorMessage ?? "direct provider request failed";
-              const credentialFailure =
-                /^(401|402|403)(:| )/.test(message) ||
-                /no api key for provider|provider is not configured/i.test(message);
-              yield credentialFailure
-                ? { ...event, error: { ...event.error, errorMessage: `gateway could not be reached: ${message}` } }
-                : event;
-            } else yield event;
-          }
-          return;
         }
-        for await (const event of wire(
-          fallback.gatewayHeaders !== undefined ? { dropHeaders: fallback.gatewayHeaders } : {},
-        )) {
-          if (event.type === "error") {
-            yield {
-              ...event,
-              error: {
-                ...event.error,
-                errorMessage: `gateway could not be reached: ${event.error.errorMessage ?? "direct provider request failed"}`,
-              },
-            };
-          } else {
-            yield event;
-          }
+        // This trip's own error response, so its error event is classified from
+        // the status the provider answered with.
+        let observed: PiResponse | undefined;
+        for await (const event of wire({
+          ...(fallback.gatewayHeaders !== undefined ? { dropHeaders: fallback.gatewayHeaders } : {}),
+          ...(auth !== undefined ? { auth } : {}),
+          observe: (response) => {
+            observed = response;
+          },
+        })) {
+          yield directErrorEvent(event, observed);
         }
       };
 
@@ -1673,6 +1662,32 @@ interface WireCall {
   readonly dropHeaders?: readonly string[];
   /** Credential already resolved while checking it is not the gateway key. */
   readonly auth?: ResolvedAuth;
+  /** Receives this trip's own response once the wire reports it. */
+  readonly observe?: (response: PiResponse) => void;
+}
+
+/**
+ * A direct request's error, reported as the gateway outage it stands in for
+ * when the failure is nax's own credential.
+ *
+ * The kind comes from the message-aware classifier reading the status the
+ * provider answered with, never from the message's spelling: provider error
+ * text varies by protocol (a Codex 401 arrives as "bad key", with the status
+ * only on the response), and a message a regex misses would leave the failure
+ * filed as `auth` — which retires the provider for the run instead of reading
+ * as the temporary outage it stands in for.
+ *
+ * Every other failure keeps what it would have for an unrouted request, status
+ * and retry-after included: a 429 without quota wording stays a rate limit, a
+ * 400 stays a bad request.
+ */
+function directErrorEvent(event: AssistantMessageEvent, observed: PiResponse | undefined): AssistantMessageEvent {
+  if (event.type !== "error") return event;
+  const message = event.error.errorMessage ?? "direct provider request failed";
+  const status = observed?.status ?? statusFromSdkMessage(message);
+  const kind = classifyProviderError(status, message);
+  if (kind !== "auth" && kind !== "quota") return event;
+  return { ...event, error: { ...event.error, errorMessage: `gateway could not be reached: ${message}` } };
 }
 
 /** A credential-side failure of the direct request, mapped to the outage. */
