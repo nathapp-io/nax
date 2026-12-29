@@ -167,7 +167,7 @@ describe("StaticRulesProvider — US-003 per-stage rules budget derivation", () 
     _staticRulesDeps.globInDir = () => [];
     const provider = new StaticRulesProvider();
     let result: Awaited<ReturnType<typeof provider.fetch>> | undefined;
-    expect(async () => {
+    await expect(async () => {
       result = await provider.fetch(BASE_REQUEST);
     }).not.toThrow();
     assertDefined(result, "fetch() result");
