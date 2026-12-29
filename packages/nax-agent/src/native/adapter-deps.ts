@@ -7,7 +7,7 @@
 import type { AuthStamp } from "#src/session/session-types";
 import { anyAmbientCredential, listStoredProviders } from "./auth.ts";
 import { authSourceIsExec, type GuardedCredentialStore, servedAuth } from "./credentials/index.ts";
-import { gatewayAuthFields } from "./request-auth.ts";
+import { gatewayAuthFields, requestWentDirect } from "./request-auth.ts";
 
 export function isProtocolStreamError(err: unknown): err is { protocolError: { kind: string; message: string } } {
   return typeof err === "object" && err !== null && "protocolError" in err;
@@ -54,9 +54,13 @@ export const _adapterDeps = {
  * ratchet; it reads the `_adapterDeps` seam so a unit test can pin the stamp
  * without assembling a real store. With `store`, it reads only that store.
  * Routed requests instead use the identity captured by their own gateway key read.
+ *
+ * US-004: a routed request whose last trip went direct (the gateway was known
+ * unreachable, or refused the connection) was served by the provider's own
+ * credential, so it is stamped exactly as an unrouted request is.
  */
 export function authFields(provider: string, store?: GuardedCredentialStore, routed = false): { auth?: AuthStamp } {
-  if (routed) return gatewayAuthFields();
+  if (routed && !requestWentDirect()) return gatewayAuthFields();
   const auth = store === undefined ? _adapterDeps.servedAuth(provider) : store.servedAuth(provider);
   return auth === undefined ? {} : { auth };
 }

@@ -361,6 +361,8 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
     "Environment-variable name holding the gateway key when no stored credential exists (default: NAX_GATEWAY_KEY). Never store the secret value here.",
   "agent.native.gateway.tagHeader":
     "Optional request header carrying the feature/story tag, so gateway traffic can be attributed. Must be an HTTP header token and not a credential header name.",
+  "agent.native.gateway.fallback":
+    'When the gateway cannot be reached, "direct" sends routed requests to the provider with nax’s own credential. A rejected gateway key or reached gateway limit never falls back.',
   "agent.native.catalogOverrides":
     "Native only. Explicit catalog entries for model ids newer than the bundled pi-ai snapshot, plus optional provider-wide baseUrl/headers.",
   "agent.native.catalogOverrides.baseUrl":

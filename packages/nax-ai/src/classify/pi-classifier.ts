@@ -12,8 +12,10 @@ import type {
   ClassifierResult as PiClassifierResult,
 } from "@earendil-works/pi-ai";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
-import { toPiCredentialStore } from "../auth/pi-auth.ts";
+import { createPiAuthResolver, toPiCredentialStore } from "../auth/pi-auth.ts";
+import type { ResolvedAuth } from "../auth/resolver.ts";
 import { clientUserAgent } from "../protocols/client-app.ts";
+import { dropGatewayHeaders, isConnectFailure } from "../protocols/direct-fallback.ts";
 import {
   dropCredentialHeaders,
   GATEWAY_PROVIDER_ID,
@@ -72,6 +74,7 @@ export function createClassifier(options?: ClassifierOptions, piClassify?: PiCla
     options?.credentials === undefined
       ? builtinModels()
       : builtinModels({ credentials: toPiCredentialStore(options.credentials) });
+  const resolver = createPiAuthResolver(models);
   const run: PiClassify = piClassify ?? ((m, c, o) => models.classify(m, c, o));
 
   return {
@@ -117,19 +120,104 @@ export function createClassifier(options?: ClassifierOptions, piClassify?: PiCla
           ? { images: request.images.map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mimeType })) }
           : {}),
       } as ClassifierContext;
+      const fallback = gateway?.directFallback;
+      /**
+       * Whether this call was sent direct. Every failure it leaves is reported
+       * as the outage it stands in for — including a failure that happens after
+       * the provider answered, which never reaches the fetch wrapper below.
+       */
+      let wentDirect = false;
+      /**
+       * nax's own credential for the provider, resolved at most once and only
+       * once a direct request is actually about to be made. Resolving it up
+       * front would make a healthy gateway call depend on the local credential
+       * store: a store whose read throws must not fail a call the gateway was
+       * going to answer.
+       */
+      let providerAuth: Promise<ResolvedAuth> | undefined;
+      const directAuth = (): Promise<ResolvedAuth> => {
+        providerAuth ??= resolver.resolve({ provider: model.provider, model: model.id });
+        return providerAuth;
+      };
+      const baseFetch = globalThis.fetch;
+      const routedFetch =
+        gateway !== undefined && gatewayKey !== undefined
+          ? gatewayFetch(gateway, model.provider, gatewayKey, baseFetch)
+          : undefined;
+      const requestFetch: typeof fetch | undefined =
+        routedFetch === undefined
+          ? undefined
+          : ((async (input, init) => {
+              const direct = async () => {
+                wentDirect = true;
+                // The one place the provider's own credential is read, and the
+                // one place the gateway credential could escape to a provider:
+                // the established resolver's resolved authentication, never the
+                // credential's scoped `env` (a substitution input, not a header).
+                const auth = await directAuth();
+                if (gatewayKey !== undefined && auth.apiKey === gatewayKey) {
+                  throw new Error("The provider credential matches the gateway credential.");
+                }
+                if (auth.apiKey === undefined && auth.headers === undefined) {
+                  throw new Error("No provider credential is available for direct fallback.");
+                }
+                const original = input instanceof Request ? input : undefined;
+                const headers = new Headers(init?.headers ?? original?.headers);
+                headers.delete("authorization");
+                for (const [name, value] of Object.entries(auth.headers ?? {})) headers.set(name, value);
+                if (auth.apiKey !== undefined) headers.set("authorization", `Bearer ${auth.apiKey}`);
+                const clean = dropGatewayHeaders(Object.fromEntries(headers.entries()), fallback?.gatewayHeaders);
+                const url = original?.url ?? (input instanceof URL ? input.href : String(input));
+                fallback?.onDirect?.(model.provider);
+                const response = await baseFetch(url, {
+                  ...(init ?? {}),
+                  headers: clean,
+                  ...(original !== undefined
+                    ? { method: original.method, body: original.body, signal: original.signal }
+                    : {}),
+                });
+                if (!response.ok) {
+                  throw new Error(`direct provider request failed: ${await response.clone().text()}`);
+                }
+                return response;
+              };
+              const goDirect = async () => {
+                try {
+                  return await direct();
+                } catch (directError) {
+                  throw new Error(
+                    `gateway could not be reached; ${
+                      directError instanceof Error ? directError.message : String(directError)
+                    }`,
+                    { cause: directError },
+                  );
+                }
+              };
+              if (fallback?.outage.active()) return goDirect();
+              try {
+                return await Promise.resolve(routedFetch(input, init));
+              } catch (error) {
+                if (request.signal?.aborted || !isConnectFailure(error) || fallback === undefined) throw error;
+                fallback.outage.unreachable(model.provider);
+                return goDirect();
+              }
+            }) as typeof fetch);
       const piOptions: PiClassifierOptions = {
         maxRetries: 0,
         ...(request.signal !== undefined ? { signal: request.signal } : {}),
         ...(identity !== undefined ? { identity } : {}),
         ...(gateway !== undefined && gatewayKey !== undefined
-          ? { apiKey: gatewayKey, fetch: gatewayFetch(gateway, model.provider, gatewayKey) }
+          ? { apiKey: gatewayKey, ...(requestFetch !== undefined ? { fetch: requestFetch } : {}) }
           : {}),
       };
       try {
         const result = await run(routedModel, context, piOptions);
         if (result.stopReason === "aborted") return { status: "aborted" };
         if (result.stopReason === "error") {
-          return { status: "error", message: result.errorMessage ?? "Classification failed." };
+          return {
+            status: "error",
+            message: withOutageContext(wentDirect, result.errorMessage ?? "Classification failed."),
+          };
         }
         return {
           status: "answered",
@@ -140,8 +228,23 @@ export function createClassifier(options?: ClassifierOptions, piClassify?: PiCla
         // An aborted caller gets the same answer whether pi-ai returned
         // stopReason "aborted" or a classify function threw on the way out.
         if (request.signal?.aborted) return { status: "aborted" };
-        return { status: "error", message: err instanceof Error ? err.message : String(err) };
+        const message = err instanceof Error ? err.message : String(err);
+        return { status: "error", message: withOutageContext(wentDirect, message) };
       }
     },
   };
+}
+
+/**
+ * Names the outage a direct call's failure stands in for.
+ *
+ * Applied at the classify boundary as well as inside the fetch wrapper,
+ * because a direct request can fail after the provider answered — a body that
+ * does not parse, a verdict that fails validation — and that failure never
+ * passes through the wrapper. A message that already carries the context keeps
+ * its own wording, so the wrapper's message is not prefixed twice.
+ */
+function withOutageContext(wentDirect: boolean, message: string): string {
+  if (!wentDirect || message.includes("gateway could not be reached")) return message;
+  return `gateway could not be reached; ${message}`;
 }

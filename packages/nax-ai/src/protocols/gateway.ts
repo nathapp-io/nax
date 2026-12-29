@@ -4,12 +4,19 @@
  * Generic: knows nothing of nax config or credential store layout.
  */
 
+import { type DirectFallback, isConnectFailure } from "./direct-fallback.ts";
+
 export interface GatewayOptions {
   readonly url: string;
   /** Absent means every provider. */
   readonly providers?: readonly string[];
   /** The gateway key; undefined or "" means none is available. */
   readonly key: () => Promise<string | undefined>;
+  /**
+   * Sends a routed request straight to its provider when the gateway cannot be
+   * reached. Absent means no direct request is ever made.
+   */
+  readonly directFallback?: DirectFallback;
 }
 
 /** The provider id reserved for the gateway credential; never routed. */
@@ -102,5 +109,51 @@ export function gatewayFetch(gateway: GatewayOptions, provider: string, key: str
       );
     }
     return inner(target, nextInit);
+  }) as FetchFn;
+}
+
+/** One request's gateway calls, and how many of them never connected. */
+export interface GatewayProbe {
+  /** Gateway calls this request made. */
+  calls: number;
+  /** Of those, how many failed before a connection was made. */
+  connectFailures: number;
+}
+
+/**
+ * `gatewayFetch` plus the two facts a fallback decision needs.
+ *
+ * The connect failure has to be caught HERE, in the fetch nax-ai hands to pi:
+ * pi turns a thrown fetch error into an error stream event that holds only a
+ * message, and the code is the one thing that separates a refused connection
+ * (nothing was sent, so the request may be repeated elsewhere) from a reset one
+ * (the gateway may have acted on it). Once the event arrives, the difference is
+ * gone.
+ *
+ * Every connect failure records the outage, including one on a request that
+ * itself may never go direct: pi calls fetch more than once inside one request
+ * (its anthropic-messages adapter resends without strict tools), and the
+ * gateway was just as unreachable for the second call as for the first.
+ */
+export function probedGatewayFetch(input: {
+  readonly gateway: GatewayOptions;
+  readonly provider: string;
+  readonly key: string;
+  readonly base: FetchFn;
+  readonly probe: GatewayProbe;
+}): FetchFn {
+  const inner = gatewayFetch(input.gateway, input.provider, input.key, input.base);
+  const outage = input.gateway.directFallback?.outage;
+  return (async (request: Parameters<FetchFn>[0], init?: Parameters<FetchFn>[1]) => {
+    input.probe.calls += 1;
+    try {
+      return await inner(request, init);
+    } catch (error) {
+      if (isConnectFailure(error)) {
+        input.probe.connectFailures += 1;
+        outage?.unreachable(input.provider);
+      }
+      throw error;
+    }
   }) as FetchFn;
 }

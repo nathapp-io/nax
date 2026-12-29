@@ -48,6 +48,7 @@ import type {
 import type { CredentialStore, StopReason } from "../types.ts";
 import { toTokenUsage, totalTokens } from "../usage.ts";
 import { clientUserAgent, vendorAppHeaders } from "./client-app.ts";
+import { type DirectFallback, dropGatewayHeaders } from "./direct-fallback.ts";
 import { observeErrorResponses } from "./error-response-fetch.ts";
 import {
   AuthResolutionError,
@@ -60,8 +61,10 @@ import {
 import {
   dropCredentialHeaders,
   GATEWAY_PROVIDER_ID,
-  gatewayFetch,
+  type GatewayOptions,
+  type GatewayProbe,
   isGatewayRouted,
+  probedGatewayFetch,
   reservedGatewayProviderMessage,
 } from "./gateway.ts";
 import type { PiProtocolOptions } from "./pi-protocols.ts";
@@ -629,8 +632,11 @@ export function createPiProtocol(name: string, deps: PiDeps): Protocol {
             }
 
             case "error": {
-              const status = observed?.status ?? statusFromSdkMessage(event.error.errorMessage);
-              const retryAfter = parseRetryAfter(observed?.headers);
+              const directFailure = event.error.errorMessage?.startsWith("gateway could not be reached: ") === true;
+              const status = directFailure
+                ? undefined
+                : (observed?.status ?? statusFromSdkMessage(event.error.errorMessage));
+              const retryAfter = directFailure ? undefined : parseRetryAfter(observed?.headers);
               const usage = toTokenUsage(event.error.usage);
               // Held blocks go out first, and with their thinking_end values:
               // a failed stream never delivered a terminal item, so there is
@@ -650,7 +656,7 @@ export function createPiProtocol(name: string, deps: PiDeps): Protocol {
                   // The status alone cannot separate an overflow from a
                   // malformed request; the upstream message can, and it is
                   // already here.
-                  kind: classifyProviderError(status, upstreamMessage),
+                  kind: directFailure ? "overloaded" : classifyProviderError(status, upstreamMessage),
                   message: upstreamMessage ?? `Upstream stream ended: ${event.reason}.`,
                   ...(status !== undefined ? { status } : {}),
                   ...(retryAfter !== undefined ? { retryAfter } : {}),
@@ -682,7 +688,12 @@ export function createPiProtocol(name: string, deps: PiDeps): Protocol {
         if (req.signal?.aborted) throw cause;
         yield* flushThinking();
         if (malformedToolArgs !== undefined) yield malformedToolArgs;
-        else yield { type: "error", error: classifyThrown(cause) };
+        else if (cause instanceof DirectFallbackFailure) {
+          yield {
+            type: "error",
+            error: { kind: "overloaded", message: `gateway could not be reached: ${cause.message}` },
+          };
+        } else yield { type: "error", error: classifyThrown(cause) };
       }
     },
   };
@@ -1379,117 +1390,305 @@ export function createPiDeps(
       if (gateway !== undefined && model.provider === GATEWAY_PROVIDER_ID) {
         throw new AuthResolutionError(model.provider, new Error(reservedGatewayProviderMessage()));
       }
-      const routed = gateway !== undefined && isGatewayRouted(gateway, model.provider, model.api);
-      let gatewayKey: string | undefined;
-      if (gateway !== undefined && routed) {
-        try {
-          gatewayKey = await gateway.key();
-        } catch (err) {
-          throw new AuthResolutionError(model.provider, err);
-        }
-        if (gatewayKey === undefined || gatewayKey === "") {
-          throw new AuthResolutionError(
-            model.provider,
-            new Error("No gateway key is available for the gateway-routed provider."),
-          );
-        }
-      }
-      // Resolve through nax-ai's own port, not through Models' internal path,
-      // so the seam a native backend will use is exercised in production
-      // rather than merely exported. A routed request never reads the
-      // provider's own credential.
-      const auth: ResolvedAuth =
-        gatewayKey !== undefined
-          ? { apiKey: gatewayKey }
-          : await resolver.resolve({ provider: model.provider, model: model.id });
-      // The vendor header goes under the caller's own headers, so an explicit
-      // one still wins; auth stays last and wins over both. Left undefined when
-      // there is nothing on the request side, so mergeRequestHeaders can return
-      // undefined and the option stays absent rather than being set to `{}`.
-      const requestHeaders = withoutEmpty({
-        // Both vendor maps sit beneath the caller's own headers, so an explicit
-        // spelling still wins. They cannot collide with each other: one names a
-        // session, the other an application.
-        ...vendorAppHeaders(model.provider, options.clientApp),
-        ...vendorSessionHeaders(model.provider, options_?.sessionId),
-        ...(options_?.headers !== undefined
-          ? gatewayKey !== undefined
-            ? dropCredentialHeaders(options_.headers)
-            : options_.headers
-          : {}),
-      });
-      // Validated here rather than only at the client boundary: this is where
-      // headers reach the wire, and a protocol-direct caller never passes
-      // through the client. The vendor header is included because it is added
-      // after that earlier check.
-      assertValidHeaders(requestHeaders);
-      // Separately, and not covered by the line above: the header check only
-      // sees the id once vendorSessionHeaders has embedded it, which happens
-      // for opencode alone. Every other provider carries it in options.sessionId
-      // and pi-ai turns it into x-session-id / session_id / x-client-request-id
-      // / x-session-affinity — so without this the id is unchecked precisely
-      // where it does the most work.
-      assertValidSessionId(options_?.sessionId);
-      // pi-ai fills `User-Agent` with its own product name unless handed a
-      // replacement, and it takes one through `identity`, not through headers,
-      // so the value bypasses the map checked above and is checked here.
-      const userAgent = clientUserAgent(options.clientApp);
-      assertValidUserAgent(userAgent);
-      const mergedHeaders = mergeRequestHeaders(requestHeaders, auth.headers);
-      const codexRouted = gatewayKey !== undefined && model.provider === "openai-codex";
-      const stream: StreamSimple =
-        streamSimple ??
-        (codexRouted
-          ? (openAICodexResponsesApi().streamSimple as unknown as StreamSimple)
-          : models.streamSimple.bind(models));
-      // Routed: the model keeps its real base URL (pi derives body behaviour from
-      // it) apart from a trailing slash, which keeps api.openai.com/v1 from being
-      // read as a ChatGPT sign-in; declared credential headers are dropped.
-      const wireModel: Model<Api> =
-        gatewayKey !== undefined
-          ? {
-              ...model,
-              ...(model.baseUrl === "https://api.openai.com/v1" ? { baseUrl: `${model.baseUrl}/` } : {}),
-              ...(model.headers !== undefined ? { headers: dropCredentialHeaders(model.headers) } : {}),
-            }
-          : model;
-      const fetchFn = observeErrorResponses(onResponse);
-      yield* stream(wireModel, (codexRouted ? normalizeContext(context) : context) as Parameters<StreamSimple>[1], {
-        // Construction-time first, so a per-request option could still override
-        // it later without this line having to move.
-        transport: codexRouted ? "sse" : (options.transport ?? DEFAULT_TRANSPORT),
-        // Below `options_` like `transport`. Nothing sets a per-request
-        // identity today; one would replace this object whole, not field by
-        // field.
-        ...(userAgent !== undefined ? { identity: { userAgent: { custom: userAgent } } } : {}),
-        ...options_,
-        ...(codexRouted ? { transport: "sse" as const } : {}),
-        ...(codexRouted
-          ? {
-              apiKey: `placeholder.${btoa(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "gateway" } }))}.placeholder`,
-            }
-          : auth.apiKey !== undefined
-            ? { apiKey: auth.apiKey }
+      // Narrowed to the gateway this request would actually go to, so every
+      // later step can reach its options without re-testing the routing rule.
+      const routedGateway =
+        gateway !== undefined && isGatewayRouted(gateway, model.provider, model.api) ? gateway : undefined;
+      // Read before anything consults the outage state: a request with no
+      // usable gateway key fails as it always has, in or out of a window, and
+      // never becomes a direct request.
+      const gatewayKey = routedGateway === undefined ? undefined : await readGatewayKey(routedGateway, model.provider);
+      const direct = routedGateway?.directFallback;
+
+      /**
+       * One trip to the wire: through the gateway, or straight to the provider.
+       * Every field the two differ in is decided here, so a direct request is
+       * an unrouted one — the provider's own URL and nax-ai's own credential
+       * for it, and the declared and caller headers an unrouted request carries,
+       * less the ones `call.dropHeaders` holds back.
+       */
+      const wire = async function* (call: WireCall): AsyncIterable<AssistantMessageEvent> {
+        const routedKey = call.gateway?.key;
+        // Resolve through nax-ai's own port, not through Models' internal path,
+        // so the seam a native backend will use is exercised in production
+        // rather than merely exported. A routed request never reads the
+        // provider's own credential.
+        const auth: ResolvedAuth =
+          routedKey !== undefined
+            ? { apiKey: routedKey }
+            : (call.auth ?? (await resolver.resolve({ provider: model.provider, model: model.id })));
+        // The vendor header goes under the caller's own headers, so an explicit
+        // one still wins; auth stays last and wins over both. Left undefined when
+        // there is nothing on the request side, so mergeRequestHeaders can return
+        // undefined and the option stays absent rather than being set to `{}`.
+        const requestHeaders = withoutEmpty({
+          // Both vendor maps sit beneath the caller's own headers, so an explicit
+          // spelling still wins. They cannot collide with each other: one names a
+          // session, the other an application.
+          ...vendorAppHeaders(model.provider, options.clientApp),
+          ...vendorSessionHeaders(model.provider, options_?.sessionId),
+          ...(options_?.headers !== undefined
+            ? routedKey !== undefined
+              ? dropCredentialHeaders(options_.headers)
+              : options_.headers
             : {}),
-        // Merged, not overwritten. Spreading auth.headers alone discarded any
-        // per-request headers wholesale, so a request header would have been
-        // silently dropped for every credentialed provider — which is every
-        // provider that actually needs one.
-        ...(mergedHeaders !== undefined ? { headers: mergedHeaders } : {}),
-        onResponse: (response) => onResponse({ status: response.status, headers: response.headers }),
-        // pi-ai calls the hook above only for a response it went on to consume,
-        // so an HTTP error never reached it: the failure arrived as a message
-        // with the status embedded and no headers at all, and finding 8's
-        // `Retry-After: 41` was dropped. Watching fetch is the only place the
-        // error response is visible, and reporting it through the same callback
-        // means the existing `error` case needs no second source to consult.
-        // pi-ai's own retry, when it succeeds, still overwrites what a failed
-        // attempt recorded — its response is the later, real one.
-        fetch:
-          gateway !== undefined && gatewayKey !== undefined
-            ? gatewayFetch(gateway, model.provider, gatewayKey, fetchFn)
-            : fetchFn,
-      });
+        });
+        // Validated here rather than only at the client boundary: this is where
+        // headers reach the wire, and a protocol-direct caller never passes
+        // through the client. The vendor header is included because it is added
+        // after that earlier check.
+        assertValidHeaders(requestHeaders);
+        // Separately, and not covered by the line above: the header check only
+        // sees the id once vendorSessionHeaders has embedded it, which happens
+        // for opencode alone. Every other provider carries it in options.sessionId
+        // and pi-ai turns it into x-session-id / session_id / x-client-request-id
+        // / x-session-affinity — so without this the id is unchecked precisely
+        // where it does the most work.
+        assertValidSessionId(options_?.sessionId);
+        // pi-ai fills `User-Agent` with its own product name unless handed a
+        // replacement, and it takes one through `identity`, not through headers,
+        // so the value bypasses the map checked above and is checked here.
+        const userAgent = clientUserAgent(options.clientApp);
+        assertValidUserAgent(userAgent);
+        const merged = mergeRequestHeaders(requestHeaders, auth.headers);
+        // The gateway-only names are dropped here, after the merge, because the
+        // map that reaches the provider is not the caller's alone: a resolved
+        // credential can add a header the caller never wrote, and a vendor map
+        // can carry one — so filtering the caller's map would leave the same name
+        // arriving from another source.
+        const mergedHeaders =
+          call.dropHeaders === undefined || merged === undefined
+            ? merged
+            : dropGatewayHeaders(merged, call.dropHeaders);
+        const codexRouted = routedKey !== undefined && model.provider === "openai-codex";
+        const stream: StreamSimple =
+          streamSimple ??
+          (codexRouted
+            ? (openAICodexResponsesApi().streamSimple as unknown as StreamSimple)
+            : models.streamSimple.bind(models));
+        // Routed: the model keeps its real base URL (pi derives body behaviour from
+        // it) apart from a trailing slash, which keeps api.openai.com/v1 from being
+        // read as a ChatGPT sign-in; declared credential headers are dropped.
+        // Direct: the declared headers stay as the provider declared them, less
+        // the names a caller reserved for the gateway — those belong to no
+        // provider, whichever source wrote them.
+        const wireModel: Model<Api> =
+          routedKey !== undefined
+            ? {
+                ...model,
+                ...(model.baseUrl === "https://api.openai.com/v1" ? { baseUrl: `${model.baseUrl}/` } : {}),
+                ...(model.headers !== undefined ? { headers: dropCredentialHeaders(model.headers) } : {}),
+              }
+            : call.dropHeaders !== undefined && model.headers !== undefined
+              ? { ...model, headers: dropGatewayHeaders(model.headers, call.dropHeaders) }
+              : model;
+        const fetchFn = observeErrorResponses(onResponse);
+        yield* stream(wireModel, (codexRouted ? normalizeContext(context) : context) as Parameters<StreamSimple>[1], {
+          // Construction-time first, so a per-request option could still override
+          // it later without this line having to move.
+          transport: codexRouted ? "sse" : (options.transport ?? DEFAULT_TRANSPORT),
+          // Below `options_` like `transport`. Nothing sets a per-request
+          // identity today; one would replace this object whole, not field by
+          // field.
+          ...(userAgent !== undefined ? { identity: { userAgent: { custom: userAgent } } } : {}),
+          ...options_,
+          ...(codexRouted ? { transport: "sse" as const } : {}),
+          ...(codexRouted
+            ? {
+                apiKey: `placeholder.${btoa(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "gateway" } }))}.placeholder`,
+              }
+            : auth.apiKey !== undefined
+              ? { apiKey: auth.apiKey }
+              : {}),
+          // Merged, not overwritten. Spreading auth.headers alone discarded any
+          // per-request headers wholesale, so a request header would have been
+          // silently dropped for every credentialed provider — which is every
+          // provider that actually needs one.
+          //
+          // `{}` rather than omission when nothing survived the merge: `...options_`
+          // above already put the caller's raw headers on this object, so
+          // omitting the key would send every name that was just dropped —
+          // a credential header on a routed request, a gateway-only header on a
+          // direct one. Nothing to send stays absent only when the caller sent
+          // nothing.
+          ...(mergedHeaders !== undefined
+            ? { headers: mergedHeaders }
+            : options_?.headers !== undefined
+              ? { headers: {} }
+              : {}),
+          onResponse: (response) => {
+            const observed: PiResponse = { status: response.status, headers: response.headers };
+            // Per-trip reader as well as the request-wide one: a direct trip
+            // needs its own error status to classify its own failure, and the
+            // request-wide slot is only ever written by whichever trip ran.
+            call.observe?.(observed);
+            onResponse(observed);
+          },
+          // pi-ai calls the hook above only for a response it went on to consume,
+          // so an HTTP error never reached it: the failure arrived as a message
+          // with the status embedded and no headers at all, and finding 8's
+          // `Retry-After: 41` was dropped. Watching fetch is the only place the
+          // error response is visible, and reporting it through the same callback
+          // means the existing `error` case needs no second source to consult.
+          // pi-ai's own retry, when it succeeds, still overwrites what a failed
+          // attempt recorded — its response is the later, real one.
+          fetch:
+            call.gateway !== undefined
+              ? probedGatewayFetch({
+                  gateway: call.gateway.options,
+                  provider: model.provider,
+                  key: call.gateway.key,
+                  base: fetchFn,
+                  probe: call.gateway.probe,
+                })
+              : fetchFn,
+        });
+      };
+
+      /**
+       * The fallback's own trip: reported first, while the request is still
+       * about to be made, and with the gateway's own headers stripped so a tag
+       * written for the gateway does not reach a provider.
+       */
+      const directRequest = async function* (fallback: DirectFallback): AsyncIterable<AssistantMessageEvent> {
+        fallback.onDirect?.(model.provider);
+        let auth: ResolvedAuth | undefined;
+        // Never let the gateway credential escape to a provider when the
+        // provider's own credential resolves to the same value.
+        if (gatewayKey !== undefined) {
+          try {
+            auth = await resolver.resolve({ provider: model.provider, model: model.id });
+          } catch (cause) {
+            throw new DirectFallbackFailure(cause instanceof Error ? cause.message : String(cause));
+          }
+          if (auth.apiKey === gatewayKey) {
+            throw new DirectFallbackFailure("The provider credential matches the gateway credential.");
+          }
+        }
+        // This trip's own error response, so its error event is classified from
+        // the status the provider answered with.
+        let observed: PiResponse | undefined;
+        for await (const event of wire({
+          ...(fallback.gatewayHeaders !== undefined ? { dropHeaders: fallback.gatewayHeaders } : {}),
+          ...(auth !== undefined ? { auth } : {}),
+          observe: (response) => {
+            observed = response;
+          },
+        })) {
+          yield directErrorEvent(event, observed);
+        }
+      };
+
+      // Not routed, or no gateway at all: an ordinary request, and the one case
+      // with nowhere else to go.
+      if (routedGateway === undefined || gatewayKey === undefined) {
+        yield* wire({});
+        return;
+      }
+      // A window means the gateway is known unreachable, so it is not called:
+      // calling it would only delay a request that is going to the provider.
+      if (direct?.outage.active()) {
+        yield* directRequest(direct);
+        return;
+      }
+      const probe: GatewayProbe = { calls: 0, connectFailures: 0 };
+      let unreachable = false;
+      for await (const event of wire({ gateway: { options: routedGateway, key: gatewayKey, probe } })) {
+        // Only a gateway that never answered hands the request on. Any answer —
+        // 401, 429, 503 — is final for this request, and so is a connect failure
+        // on a later call of a request pi already had answered (its
+        // anthropic-messages resend), which is why every call must have failed.
+        // The gateway attempt's own error is not passed on when we do move.
+        if (event.type === "error" && direct !== undefined && gatewayNeverReached(probe, options_?.signal?.aborted)) {
+          unreachable = true;
+          break;
+        }
+        yield event;
+      }
+      if (!unreachable || direct === undefined) return;
+      // At once, with no delay and no transport retry: the retry would be spent
+      // re-asking a gateway already known to be down.
+      yield* directRequest(direct);
     },
   };
 }
+
+/**
+ * Reads the gateway key, failing as an auth error when there is none.
+ *
+ * A store that throws keeps its own error as the cause, as this path always
+ * has: the operator sees what actually went wrong rather than a generic
+ * "no gateway key".
+ */
+async function readGatewayKey(gateway: GatewayOptions, provider: string): Promise<string> {
+  let key: string | undefined;
+  try {
+    key = await gateway.key();
+  } catch (err) {
+    throw new AuthResolutionError(provider, err);
+  }
+  if (key === undefined || key === "") {
+    throw new AuthResolutionError(provider, new Error("No gateway key is available for the gateway-routed provider."));
+  }
+  return key;
+}
+
+/**
+ * Whether a gateway attempt ended with the gateway never reached.
+ *
+ * `calls > 0` is load-bearing: pi can end a stream with an error before it ever
+ * calls fetch (a model it cannot resolve, a missing key), and 0 = 0 would
+ * otherwise read as "every call failed to connect". The caller's own abort is
+ * excluded here rather than by the caller: an aborted request is finished, and
+ * must not start a second one against the provider.
+ */
+function gatewayNeverReached(probe: GatewayProbe, aborted: boolean | undefined): boolean {
+  return aborted !== true && probe.calls > 0 && probe.connectFailures === probe.calls;
+}
+
+/** The gateway attempt of one routed request, its key already read. */
+interface GatewayAttempt {
+  readonly options: GatewayOptions;
+  readonly key: string;
+  /** Counts this attempt's gateway calls, so an unreachable gateway is visible. */
+  readonly probe: GatewayProbe;
+}
+
+/** One trip to the wire: through the gateway, or direct to the provider. */
+interface WireCall {
+  /** Absent sends the request direct. */
+  readonly gateway?: GatewayAttempt;
+  /** Caller header names that must not reach a provider. */
+  readonly dropHeaders?: readonly string[];
+  /** Credential already resolved while checking it is not the gateway key. */
+  readonly auth?: ResolvedAuth;
+  /** Receives this trip's own response once the wire reports it. */
+  readonly observe?: (response: PiResponse) => void;
+}
+
+/**
+ * A direct request's error, reported as the gateway outage it stands in for
+ * when the failure is nax's own credential.
+ *
+ * The kind comes from the message-aware classifier reading the status the
+ * provider answered with, never from the message's spelling: provider error
+ * text varies by protocol (a Codex 401 arrives as "bad key", with the status
+ * only on the response), and a message a regex misses would leave the failure
+ * filed as `auth` — which retires the provider for the run instead of reading
+ * as the temporary outage it stands in for.
+ *
+ * Every other failure keeps what it would have for an unrouted request, status
+ * and retry-after included: a 429 without quota wording stays a rate limit, a
+ * 400 stays a bad request.
+ */
+function directErrorEvent(event: AssistantMessageEvent, observed: PiResponse | undefined): AssistantMessageEvent {
+  if (event.type !== "error") return event;
+  const message = event.error.errorMessage ?? "direct provider request failed";
+  const status = observed?.status ?? statusFromSdkMessage(message);
+  const kind = classifyProviderError(status, message);
+  if (kind !== "auth" && kind !== "quota") return event;
+  return { ...event, error: { ...event.error, errorMessage: `gateway could not be reached: ${message}` } };
+}
+
+/** A credential-side failure of the direct request, mapped to the outage. */
+class DirectFallbackFailure extends Error {}

@@ -33,6 +33,8 @@ export const NativeGatewaySchema = z
     url: z.string(),
     allowInsecureHttp: z.boolean().optional(),
     providers: z.array(z.string().min(1)).min(1).optional(),
+    /** `"direct"` sends a routed request to its provider when the gateway cannot be reached. */
+    fallback: z.literal("direct").optional(),
     keyEnv: z
       .string()
       .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be a valid environment variable name")

@@ -184,7 +184,7 @@ The `agent` block is the canonical source of truth for agent selection and avail
 }
 ```
 
-The gateway authenticates with the credential id `gateway` (`nax auth import`) or the `NAX_GATEWAY_KEY` environment variable; routed requests use that key instead of the provider's local credential. Keep the gateway URL on HTTPS except for loopback.
+The gateway authenticates with the credential id `gateway` (`nax auth import`) or the `NAX_GATEWAY_KEY` environment variable; routed requests use that key instead of the provider's local credential. Keep the gateway URL on HTTPS except for loopback. Set `fallback: "direct"` to send a routed request to its provider when the gateway cannot be reached; a rejected gateway key or a reached gateway limit never triggers direct fallback. Direct requests need nax's own credential for each provider, and the gateway does not count them.
 
 **Scope — what this controls.** Only the *availability* retry layer (auth / 429 / service down). Transport retries (broken socket, stale session) stay on the same agent inside the adapter. Agent-internal retries (a stalled stream or a 502/503 inside one call) stay on the same agent too, in the spawned agent process on ACP and in the native turn loop on native — see `agent.acp.promptRetries` and `agent.native.transportRetry` above. Payload-shape retries (JSON parse fail) stay on the same agent inside the caller. See [Agents — How fallback works](agents.md#how-fallback-works) for the full split.
 
