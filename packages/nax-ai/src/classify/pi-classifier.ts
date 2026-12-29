@@ -162,11 +162,14 @@ export function createClassifier(options?: ClassifierOptions, piClassify?: PiCla
                   throw new Error("No provider credential is available for direct fallback.");
                 }
                 const original = input instanceof Request ? input : undefined;
-                const headers = new Headers(init?.headers ?? original?.headers);
-                headers.delete("authorization");
+                // Every credential header goes, not only the one pi uses today: whichever
+                // of them it filled holds the gateway key.
+                const incoming = new Headers(init?.headers ?? original?.headers);
+                const headers = new Headers(dropCredentialHeaders(Object.fromEntries(incoming.entries())));
                 for (const [name, value] of Object.entries(auth.headers ?? {})) headers.set(name, value);
                 if (auth.apiKey !== undefined) headers.set("authorization", `Bearer ${auth.apiKey}`);
                 const clean = dropGatewayHeaders(Object.fromEntries(headers.entries()), fallback?.gatewayHeaders);
+                assertNoGatewayKey(clean, gatewayKey);
                 const url = original?.url ?? (input instanceof URL ? input.href : String(input));
                 fallback?.onDirect?.(model.provider);
                 const response = await baseFetch(url, {
@@ -233,6 +236,15 @@ export function createClassifier(options?: ClassifierOptions, piClassify?: PiCla
       }
     },
   };
+}
+
+/** Refuses a direct request that would hand the gateway key to a provider. Names the header, never its value. */
+function assertNoGatewayKey(headers: Readonly<Record<string, string>>, gatewayKey: string | undefined): void {
+  if (gatewayKey === undefined) return;
+  const carrier = Object.keys(headers).find((name) => headers[name]?.includes(gatewayKey));
+  if (carrier !== undefined) {
+    throw new Error(`The "${carrier}" header carries the gateway credential; the direct request was not sent.`);
+  }
 }
 
 /**

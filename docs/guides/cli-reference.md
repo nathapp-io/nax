@@ -952,7 +952,7 @@ nax agents -d <path> run <agent> --task "..."        # --dir belongs to the pare
 
 Nobody is attached to the run, so every approval ask is denied and every question goes unanswered; each is recorded in `deniedAsks` (and, without `--json`, printed to stderr as `[agents run] denied <tool>: …` or `[agents run] unanswered question: …`). A native agent whose file declares no `tools:` line gets read-only tools only; an agent that declares `tools:` gets what it names, guarded by `execution.permissions`. The run attaches no memory, catalog MCP servers, job tools or subagents.
 
-`status` is `completed`, `failed`, `cancelled` (SIGINT/SIGTERM) or `timeout`. Without `--json`, a completed run prints its final text on stdout; any other status prints the error text on stderr.
+`status` is `completed`, `failed`, `cancelled` (SIGINT/SIGTERM) or `timeout`. Without `--json`, a completed run prints its final text on stdout; any other status prints the error text on stderr. Warnings raised during the run also go to stderr, for example when an unreachable gateway makes requests go direct; stdout holds only the result.
 
 Exit codes: `0` completed, `1` any other run status, `2` a usage, trust or config error before the run starts (for example an untrusted project, an unknown agent, or `--timeout` that is not a positive whole number). The project must already be trusted; the command never prompts.
 
