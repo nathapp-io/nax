@@ -3,6 +3,10 @@
 All notable changes to `@nathapp/nax-agent-acp` are recorded here. Versions move in
 step with `@nathapp/nax-agent`.
 
+## [0.96.29-canary.1] - 2026-12-29
+
+- The server's native sessions follow `agent.native.gateway.fallback: "direct"` too. See `@nathapp/nax-agent`.
+
 ## [0.96.28] - 2026-12-29
 
 - With a gateway set, the server's native sessions send `openai-codex` requests to it too, unless `providers` is set
