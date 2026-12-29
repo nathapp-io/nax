@@ -191,7 +191,16 @@ export function createClassifier(options?: ClassifierOptions, piClassify?: PiCla
                   );
                 return response;
               };
-              if (fallback?.outage.active()) return direct();
+              if (fallback?.outage.active()) {
+                try {
+                  return await direct();
+                } catch (directError) {
+                  throw new Error(
+                    `gateway could not be reached; direct provider request failed: ${directError instanceof Error ? directError.message : String(directError)}`,
+                    { cause: directError },
+                  );
+                }
+              }
               try {
                 return await Promise.resolve(routedFetch(input, init));
               } catch (error) {

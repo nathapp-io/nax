@@ -253,6 +253,24 @@ describe("classify direct gateway fallback", () => {
     expect(seen[0]?.authorization).toBe(`Bearer ${KEY}`);
   });
 
+  it("adds gateway-unreachable context when active-outage direct fallback has no credential", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "");
+    const outage = createGatewayOutage();
+    outage.unreachable("openrouter");
+    const { seen } = setup({ fallback: fallback(outage), providerKey: "" });
+    const c = createClassifier(
+      {
+        gateway: { url: GW, key: async () => KEY, directFallback: fallback(outage) },
+        credentials: createMemoryCredentialStore(),
+      },
+      fetchClassify(),
+    );
+    const result = await c.classify(MODEL, request);
+    expect(result.status).toBe("error");
+    expect(result.status === "error" && result.message).toContain("gateway could not be reached");
+    expect(seen).toHaveLength(0);
+  });
+
   it("AC-9 does not fall back unless opted in", async () => {
     const { seen } = setup();
     const c = createClassifier(
