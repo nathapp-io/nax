@@ -3,7 +3,7 @@
   "feature": "native-gateway-direct-fallback",
   "branchName": "feat/native-gateway-direct-fallback",
   "createdAt": "2026-12-29T11:05:30.283Z",
-  "updatedAt": "2026-12-29T12:15:48.605Z",
+  "updatedAt": "2026-12-29T12:29:24.490Z",
   "userStories": [
     {
       "id": "US-001",
@@ -411,14 +411,17 @@
       "dependencies": [
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "simple",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 4 criteria -> simple (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 4 criteria -> simple (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "simple",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "packages/nax/src/cli/config-descriptions.ts",
@@ -476,7 +479,8 @@
         },
         "costUsd": 0.000031227000000000004,
         "decidedAt": "2026-12-29T11:11:47.939Z"
-      }
+      },
+      "storyGitRef": "4aaf519200920d94b644bd114bf6b88835370d39"
     }
   ],
   "outOfScope": [
