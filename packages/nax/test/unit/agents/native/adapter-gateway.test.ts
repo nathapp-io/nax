@@ -22,6 +22,25 @@ import type { ResolvedCompleteOptions } from "@/agents/types";
 import { SessionManager } from "@/session/manager";
 
 const GW = "http://127.0.0.1:8060";
+const PROVIDER = "gw-probe";
+const PROVIDER_URL = "http://127.0.0.1:9/v1";
+const PROVIDER_MODEL = "gw-probe-model";
+const PROVIDER_OVERRIDE = {
+  provider: PROVIDER,
+  baseUrl: PROVIDER_URL,
+  authEnv: "DIRECT_GATEWAY_TEST_KEY",
+  models: [
+    {
+      id: PROVIDER_MODEL,
+      protocol: "openai-completions" as const,
+      contextWindow: 1000,
+      maxTokens: 100,
+      supportsTools: true,
+      thinkingLevels: ["off" as const],
+      pricing: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+    },
+  ],
+};
 const TAG_HEADER = "x-request-tag";
 const anthropicModel = (await defaultProviders()).find((p) => p.id === "anthropic")?.models[0]?.id ?? "missing";
 const MODEL_DEF = { provider: "anthropic", model: `anthropic/${anthropicModel}`, env: {} };
@@ -33,7 +52,7 @@ interface Seen {
 }
 const REAL_BUILD = _clientDeps.build;
 const realFetch = globalThis.fetch;
-const ENV_KEYS = ["NAX_GATEWAY_KEY", "ANTHROPIC_API_KEY"] as const;
+const ENV_KEYS = ["NAX_GATEWAY_KEY", "ANTHROPIC_API_KEY", "DIRECT_GATEWAY_TEST_KEY"] as const;
 const envBackup = new Map<string, string | undefined>();
 let seen: Seen[];
 let dir: string;
@@ -88,9 +107,16 @@ function completeOptions(extra: { featureName?: string; storyId?: string } = {})
 }
 
 describe("gateway on the native adapter from the registry", () => {
-  test('AC-3: fallback direct completes with the provider reply when the gateway refuses', async () => {
+  test("AC-3: fallback direct completes with the provider reply when the gateway refuses", async () => {
+    process.env.DIRECT_GATEWAY_TEST_KEY = "direct-provider-key";
+    const modelDef = { provider: PROVIDER, model: `${PROVIDER}/${PROVIDER_MODEL}`, env: {} };
     const config = makeNaxConfig({
-      agent: { native: { gateway: { url: GW, fallback: "direct" } } },
+      agent: {
+        native: {
+          gateway: { url: GW, fallback: "direct" },
+          catalogOverrides: [PROVIDER_OVERRIDE],
+        },
+      },
     });
     const adapter = createAgentRegistry(config).getAgent("native");
     if (adapter === undefined) throw new Error("native adapter missing");
@@ -100,23 +126,20 @@ describe("gateway on the native adapter from the registry", () => {
       if (url.startsWith(GW)) throw Object.assign(new TypeError("fetch failed"), { code: "ECONNREFUSED" });
       return new Response(
         [
-          `data: ${JSON.stringify({ type: "message_start", message: { id: "m1", type: "message", role: "assistant", model: anthropicModel, content: [], usage: { input_tokens: 1, output_tokens: 0 } } })}\n\n`,
-          `data: ${JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } })}\n\n`,
-          `data: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "provider-reply" } })}\n\n`,
-          `data: ${JSON.stringify({ type: "content_block_stop", index: 0 })}\n\n`,
-          `data: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } })}\n\n`,
-          `data: ${JSON.stringify({ type: "message_stop" })}\n\n`,
+          `data: ${JSON.stringify({ id: "chatcmpl-test", object: "chat.completion.chunk", created: 0, model: PROVIDER_MODEL, choices: [{ index: 0, delta: { role: "assistant", content: "provider-reply" }, finish_reason: null }] })}\n\n`,
+          `data: ${JSON.stringify({ id: "chatcmpl-test", object: "chat.completion.chunk", created: 0, model: PROVIDER_MODEL, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })}\n\n`,
+          "data: [DONE]\n\n",
         ].join(""),
         { status: 200, headers: { "content-type": "text/event-stream" } },
       );
     });
 
-    const result = await adapter.complete("hi", completeOptions());
+    const result = await adapter.complete("hi", { ...completeOptions(), modelDef });
 
     expect(result.output).toContain("provider-reply");
     expect(seen).toHaveLength(2);
     expect(seen[0]?.url.startsWith(GW)).toBe(true);
-    expect(seen[1]?.url.startsWith("https://api.anthropic.com/")).toBe(true);
+    expect(seen[1]?.url.startsWith(PROVIDER_URL)).toBe(true);
   });
   test("AC-1: a routed complete request goes to the gateway", async () => {
     await native()
