@@ -92,7 +92,7 @@ export interface SandboxPolicyInput {
   readonly config: SandboxConfig;
 }
 
-function expandHome(p: string, home: string): string {
+export function expandHome(p: string, home: string): string {
   if (p === "~") return home;
   return p.startsWith("~/") ? join(home, p.slice(2)) : p;
 }

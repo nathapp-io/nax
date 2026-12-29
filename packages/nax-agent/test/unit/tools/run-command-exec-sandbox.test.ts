@@ -209,7 +209,7 @@ describe("US-006 — the darwin ps note in the RunCommand description", () => {
 describe("US-008 — RunCommand's argv branch offers unsandboxed", () => {
   const DECLARED = new Map([["test", "bun test"]]);
   const UNSANDBOXED_ARGV_SENTENCE =
-    'Set "unsandboxed": true with an "unsandboxedReason" only when the argv needs the network, a local socket or a device the sandbox blocks.';
+    'Set "unsandboxed": true with an "unsandboxedReason" only when the argv needs the network, a local socket, a device or a login file of its own (such as ~/.kube) that the sandbox blocks, never for nax credentials.';
 
   /** The Exec option, with the launcher left to the caller. */
   const exec = (extra: Partial<RunCommandExecOptions> = {}): RunCommandExecOptions => ({
@@ -297,7 +297,9 @@ describe("US-008 — RunCommand's argv branch offers unsandboxed", () => {
   test("AC-6: the opt-in description ends with the argv-worded escape sentence", () => {
     const description = tool({ exec: exec({ unsandboxedCommands: true }) }).description;
     expect(
-      description.endsWith("only when the argv needs the network, a local socket or a device the sandbox blocks."),
+      description.endsWith(
+        "only when the argv needs the network, a local socket, a device or a login file of its own (such as ~/.kube) that the sandbox blocks, never for nax credentials.",
+      ),
     ).toBe(true);
     expect(description.endsWith(UNSANDBOXED_ARGV_SENTENCE)).toBe(true);
   });

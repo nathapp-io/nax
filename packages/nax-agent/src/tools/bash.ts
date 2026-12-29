@@ -367,7 +367,7 @@ async function launchIntercepted({
  * description when the option is off, which keeps those byte-identical.
  */
 const UNSANDBOXED_ARGUMENT_SENTENCE =
-  'Set "unsandboxed": true with an "unsandboxedReason" only when the command needs the network, a local socket or a device the sandbox blocks.';
+  'Set "unsandboxed": true with an "unsandboxedReason" only when the command needs the network, a local socket, a device or a login file of its own (such as ~/.kube) that the sandbox blocks, never for nax credentials.';
 
 /**
  * US-003: the description with the opt-in sentence appended.

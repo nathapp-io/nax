@@ -28,7 +28,7 @@ export function buildChatInstructions(input: ChatInstructionsInput): string {
   const sections = [
     "You are an interactive coding agent working in this repository with the person.",
     `## Permission mode\n\n${chatPermissionParagraph(input.mode)}`,
-    "## Commands outside the sandbox\n\nSet `unsandboxed: true` with an `unsandboxedReason` only when a command needs the network, the Docker socket, a local port or a device the sandbox blocks.",
+    "## Commands outside the sandbox\n\nSet `unsandboxed: true` with an `unsandboxedReason` only when a command needs the network, the Docker socket, a local port, a device or a login file of its own (such as ~/.kube) that the sandbox blocks, never for nax credentials.",
   ];
   const rules = buildRulesIndexSection({ entries: input.rulesIndex, shownAutomatically: true });
   if (rules) sections.push(rules);

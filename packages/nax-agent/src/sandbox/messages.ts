@@ -107,12 +107,17 @@ export function socketDenialHintLine(): string {
   return "note: this command ran in the nax sandbox; the sandbox blocks local sockets such as /var/run/docker.sock.";
 }
 
+/** The writable roots have nothing to do with a credential file the sandbox keeps unreadable. */
+export function credentialDenialHintLine(path: string): string {
+  return `note: this command ran in the nax sandbox; the sandbox blocks access to the credentials in ${path}.`;
+}
+
 /** US-2890: states where a FAILED wrapped command ran, so the model never has to guess. */
 export const SANDBOX_STATUS_LINE = "[nax] this command ran INSIDE the sandbox (unsandboxed was not requested).";
 
 const NEXT_STEP_OFFERED =
-  "[nax] If this needs the network, a local socket or a device, re-run with `unsandboxed: true` and an " +
-  "`unsandboxedReason`; the user may be asked to approve.";
+  "[nax] If this needs the network, a local socket, a device or a tool's own credential file, re-run with " +
+  "`unsandboxed: true` and an `unsandboxedReason`; the user may be asked to approve.";
 
 const NEXT_STEP_NOT_OFFERED =
   "[nax] This session cannot run commands outside the sandbox. Ask the user to run it, or to enable " +

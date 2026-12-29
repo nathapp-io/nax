@@ -8,6 +8,7 @@ export {
   SANDBOXED_ENV,
 } from "./launcher.ts";
 export {
+  credentialDenialHintLine,
   denialHintLine,
   LIKELY_NETWORK_DENIAL,
   LIKELY_SANDBOX_DENIAL,

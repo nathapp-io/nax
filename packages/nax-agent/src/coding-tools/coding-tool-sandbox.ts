@@ -275,6 +275,7 @@ export async function resolveSessionSandbox(args: {
     state: { kind: "available", backend: backend.name, network, ...(confined ? { sharedTmp: false } : {}) },
     backend,
     policyFor,
+    userDenyRead: config.filesystem.denyRead,
     ...(afterWrapped !== undefined ? { afterWrapped } : {}),
     ...(args.tmpDir !== undefined ? { tmpDir: args.tmpDir } : {}),
     ...maskedEnvOption,

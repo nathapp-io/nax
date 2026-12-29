@@ -11,13 +11,16 @@
  */
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
+import { homedir } from "node:os";
 import { errorMessage } from "#src/infra/errors";
 import { getSafeLogger, NaxError } from "#src/infra/index";
 import { runArgv } from "#src/internal/argv-exec";
 import type { SecretSource } from "#src/native/credentials/secret-source";
 import type { MaskedEnvEntry } from "../config/schemas-sandbox.ts";
 import { quoteArgvForShell } from "./argv-quote.ts";
+import { credentialDenial } from "./credential-denial.ts";
 import {
+  credentialDenialHintLine,
   denialHintLine,
   LIKELY_NETWORK_DENIAL,
   LIKELY_SANDBOX_DENIAL,
@@ -66,6 +69,7 @@ export interface MaskedEnvPlan {
 
 export const _launcherDeps = {
   runArgv,
+  homedir: (): string => homedir(),
   newCommandId: (): string => randomUUID(),
   mkdir: (path: string): Promise<void> => mkdir(path, { recursive: true }).then(() => undefined),
   /**
@@ -108,6 +112,8 @@ export interface CommandLauncherOptions {
    * plan no launch records `sandbox.maskedEnv` and no environment is altered.
    */
   readonly maskedEnv?: MaskedEnvPlan;
+  /** `filesystem.denyRead` as configured: a denial there never gets the escape as its next step. */
+  readonly userDenyRead?: readonly string[];
 }
 
 /** One plan entry's resolution before the backend has wrapped the command. */
@@ -351,6 +357,7 @@ interface LaunchEnv {
   readonly tmpDir?: string;
   readonly sharedTmp: boolean;
   readonly network: "open" | readonly string[];
+  readonly userDenyRead: readonly string[];
 }
 
 async function runUnwrapped(
@@ -380,18 +387,25 @@ async function runUnwrapped(
 }
 
 /**
- * Which hint a denied stderr gets. Network and socket refusals are what
- * `unsandboxed` can fix; a write denial (or any other EPERM, `kill 1` among
- * them) is not, so it gets the hint but no next step.
+ * Which hint a denied stderr gets. Network, socket and credential-file refusals
+ * are what `unsandboxed` can fix; a write denial (or any other EPERM, `kill 1`
+ * among them) is not, so it gets the hint but no next step.
  */
 function denialHint(
   stderr: string,
   policy: SandboxPolicy,
   env: LaunchEnv,
+  root: string,
 ): { readonly line: string; readonly escapable: boolean } {
   if (LIKELY_NETWORK_DENIAL.test(stderr)) return { line: networkDenialHintLine(env.network), escapable: true };
   if (LIKELY_SOCKET_DENIAL.test(stderr)) return { line: socketDenialHintLine(), escapable: true };
-  return { line: denialHintLine(policy.writeRoots, env.sharedTmp), escapable: false };
+  const writeHint = denialHintLine(policy.writeRoots, env.sharedTmp);
+  const home = _launcherDeps.homedir();
+  const credential = credentialDenial({ stderr, home, root, userDenyRead: env.userDenyRead });
+  if (credential === undefined) return { line: writeHint, escapable: false };
+  const line = credentialDenialHintLine(credential.path);
+  // Another denial may be the real failure, and the escape would let that write out.
+  return credential.only ? { line, escapable: true } : { line: `${line}\n${writeHint}`, escapable: false };
 }
 
 async function runWrapped(
@@ -455,12 +469,12 @@ async function runWrapped(
     });
     const failed = result.exitCode !== 0;
     const denied = failed && LIKELY_SANDBOX_DENIAL.test(result.stderr);
-    const hint = denied ? denialHint(result.stderr, policy, env) : undefined;
+    const hint = denied ? denialHint(result.stderr, policy, env, req.root) : undefined;
     const violations = backend.annotate(commandId, result.stderr);
     const extra = [
       ...(hint !== undefined ? [hint.line] : []),
       // A failed wrapped command always says where it ran; the next step is
-      // added only for a denial the escape can fix (network, local socket).
+      // added only for a denial the escape can fix (network, local socket, credentials).
       ...(failed ? [SANDBOX_STATUS_LINE] : []),
       ...(hint?.escapable === true ? [unsandboxedNextStepLine(req.unsandboxedOffered === true)] : []),
       ...(violations !== "" ? [violations] : []),
@@ -491,6 +505,7 @@ export function createCommandLauncher(opts: CommandLauncherOptions): CommandLaun
     // shared-temp session's hint must not contradict the policy it runs under.
     sharedTmp: state.kind !== "available" || state.sharedTmp !== false,
     network: state.kind === "available" ? state.network : "open",
+    userDenyRead: opts.userDenyRead ?? [],
   };
   /** US-004: names already warned about on this launcher. */
   const warnedMaskedNames = new Set<string>();

@@ -4,6 +4,14 @@ All notable changes to `@nathapp/nax-agent` are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While the version is `0.x`, a minor
 release may change the public API.
 
+## [Unreleased]
+
+### Changed
+
+- A sandboxed command refused a built-in credential path such as `~/.kube` now gets a note naming that path and the
+  `unsandboxed` next step. Before, the note listed the writable folders, which cannot fix a blocked read. A path that `filesystem.denyRead` also covers does not get the next step. On Linux the
+  sandbox hides the path instead of refusing it, so no note appears there.
+
 ## [0.96.29-canary.1] - 2026-12-29
 
 ### Added

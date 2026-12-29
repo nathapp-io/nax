@@ -1044,6 +1044,7 @@ createTurnAccumulator
 createWebExposure
 createWebExposureGuard
 createWebToolProvider
+credentialDenialHintLine
 credentialFaultCode
 credentialFilePath
 credentialPathTest

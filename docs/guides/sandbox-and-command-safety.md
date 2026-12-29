@@ -114,7 +114,9 @@ checks are re-run on every call.
 `~/.kube` are unreadable, so `kubectl`, `az` and GPG signing fail in a wrapped command. They are
 not blocked by a rule — the process simply cannot read the credential. In `nax chat` such a
 command can still run: the model asks for it unsandboxed, the ask names that fact, and approving
-it runs that one command outside the sandbox.
+it runs that one command outside the sandbox. On macOS, when the error names the path, the failed
+command's output names it too and gives this next step; not for a path that `filesystem.denyRead` also covers.
+On Linux the path looks missing or empty instead, so no such note appears.
 
 Every command the sandbox wraps runs with `NAX_SANDBOXED=1` in its environment (an unwrapped
 command, with the sandbox disabled or unavailable, does not). It tells a test suite it is
@@ -126,7 +128,7 @@ The file tools (Write, Edit, Delete, GitCommit) apply the same `.nax/` rule in-p
 
 The agent is told all of this in the tool description, and a wrapped command whose stderr
 looks like a sandbox denial (`Operation not permitted`, `Read-only file system`) gets a note
-naming the writable roots.
+naming the writable roots, or the credential path when that is what was refused.
 
 ### Git guards
 
