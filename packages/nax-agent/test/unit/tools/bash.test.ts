@@ -421,7 +421,7 @@ describe("US-002 raw-mode Bash description: the whole-filesystem find refusal", 
  */
 describe("US-003 — the unsandboxedCommands option on the Bash tool", () => {
   const UNSANDBOXED_SENTENCE =
-    'Set "unsandboxed": true with an "unsandboxedReason" only when the command needs the network, a local socket or a device the sandbox blocks.';
+    'Set "unsandboxed": true with an "unsandboxedReason" only when the command needs the network, a local socket, a device or a login file of its own (such as ~/.kube) that the sandbox blocks, never for nax credentials.';
 
   test("AC-1: with the option absent the schema declares exactly command, timeoutMs and description", () => {
     const tool = createBashTool({ shell: "/bin/sh" });

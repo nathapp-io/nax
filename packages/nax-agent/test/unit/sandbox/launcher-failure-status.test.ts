@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdirSync, realpathSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
 import {
+  _launcherDeps,
   createCommandLauncher,
+  credentialDenialHintLine,
   networkDenialHintLine,
   SANDBOX_STATUS_LINE,
   type SandboxPolicy,
@@ -18,11 +22,16 @@ afterEach(() => cleanupTempDir(root));
 const policy = (r: string): SandboxPolicy => ({ writeRoots: [r], denyWrite: [], denyRead: [], network: {} });
 const available = { kind: "available", backend: "srt", network: "open" } as const;
 
-async function runFailing(command: string, extra: { unsandboxedOffered?: boolean; unwrapped?: true } = {}) {
+async function runFailing(
+  command: string,
+  extra: { unsandboxedOffered?: boolean; unwrapped?: true } = {},
+  userDenyRead: readonly string[] = [],
+) {
   const launcher = createCommandLauncher({
     state: available,
     backend: makeFakeSandboxBackend("enforce"),
     policyFor: async (r) => policy(r),
+    userDenyRead,
   });
   return launcher.run({
     spec: { kind: "shell", shell: "/bin/sh", command },
@@ -120,5 +129,93 @@ describe("failed wrapped command status (#2890)", () => {
     const r = await runFailing("echo 'x: operation not permitted' >&2; exit 1", { unwrapped: true });
     expect(r.sandbox.wrapped).toBe(false);
     expect(r.stderr).not.toContain("INSIDE the sandbox");
+  });
+});
+
+describe("a denied credential folder", () => {
+  const HOME = "/Users/dev";
+  const realHomedir = _launcherDeps.homedir;
+  beforeEach(() => {
+    _launcherDeps.homedir = () => HOME;
+  });
+  afterEach(() => {
+    _launcherDeps.homedir = realHomedir;
+  });
+
+  const KUBECTL =
+    `error: error loading config file "${HOME}/.kube/config": ` + `open ${HOME}/.kube/config: operation not permitted`;
+
+  test.each([
+    { line: KUBECTL, path: `${HOME}/.kube` },
+    { line: `cat: ${HOME}/.npmrc: Operation not permitted`, path: `${HOME}/.npmrc` },
+    { line: `ls: ${HOME}/.ssh: Operation not permitted`, path: `${HOME}/.ssh` },
+  ])("names $path and the next step, not the writable roots", async ({ line, path }) => {
+    const r = await runFailing(`echo '${line}' >&2; exit 1`, { unsandboxedOffered: true });
+    expect(r.stderr).toContain(credentialDenialHintLine(path));
+    expect(r.stderr).toContain(unsandboxedNextStepLine(true));
+    expect(r.stderr).not.toContain("writable roots");
+    expect(r.sandbox.denialHint).toBe(true);
+  });
+
+  test("a session without the escape is told so", async () => {
+    const r = await runFailing(`echo '${KUBECTL}' >&2; exit 1`);
+    expect(r.stderr).toContain(unsandboxedNextStepLine(false));
+    expect(r.stderr).not.toContain("unsandboxed: true");
+  });
+
+  test.each([
+    `cat: ${HOME}/.kube-old/config: Operation not permitted`,
+    `cat: ${HOME}/.npmrc.bak: Operation not permitted`,
+    `cat: /backup${HOME}/.kube/config: Operation not permitted`,
+    `cat: ${HOME}/.nax/credentials.json: Operation not permitted`,
+  ])("'%s' is not a built-in credential folder", async (line) => {
+    const r = await runFailing(`echo '${line}' >&2; exit 1`, { unsandboxedOffered: true });
+    expect(r.stderr).toContain("writable roots");
+    expect(r.stderr).not.toContain("unsandboxed: true");
+  });
+
+  test("a credential path on another line than the denial does not count", async () => {
+    const r = await runFailing(
+      `echo 'using ${HOME}/.kube/config' >&2; echo 'touch: /x: Operation not permitted' >&2; exit 1`,
+      { unsandboxedOffered: true },
+    );
+    expect(r.stderr).toContain("writable roots");
+    expect(r.stderr).not.toContain("unsandboxed: true");
+  });
+
+  test.each([["~/.kube"], [`${HOME}/.kube/config`], ["~"]])(
+    "a user denyRead of %s keeps the escape out of the note",
+    async (entry) => {
+      const r = await runFailing(`echo '${KUBECTL}' >&2; exit 1`, { unsandboxedOffered: true }, [entry]);
+      expect(r.stderr).toContain("writable roots");
+      expect(r.stderr).not.toContain("unsandboxed: true");
+    },
+  );
+
+  test("an unrelated user denyRead changes nothing", async () => {
+    const r = await runFailing(`echo '${KUBECTL}' >&2; exit 1`, { unsandboxedOffered: true }, ["~/.kube-old"]);
+    expect(r.stderr).toContain(unsandboxedNextStepLine(true));
+  });
+
+  test("a write denial beside a credential warning keeps both notes and offers no escape", async () => {
+    const r = await runFailing(
+      `echo 'WARNING: open ${HOME}/.docker/config.json: operation not permitted' >&2; ` +
+        "echo 'touch: /opt/x: Operation not permitted' >&2; exit 1",
+      { unsandboxedOffered: true },
+    );
+    expect(r.stderr).toContain(credentialDenialHintLine(`${HOME}/.docker/config.json`));
+    expect(r.stderr).toContain("writable roots");
+    expect(r.stderr).not.toContain("unsandboxed: true");
+  });
+
+  test("a linked credential folder is recognised by the path it leads to", async () => {
+    const home = realpathSync(root);
+    mkdirSync(join(home, "dotfiles/kube"), { recursive: true });
+    symlinkSync(join(home, "dotfiles/kube"), join(home, ".kube"));
+    _launcherDeps.homedir = () => home;
+    const line = `open ${home}/dotfiles/kube/config: operation not permitted`;
+    const r = await runFailing(`echo '${line}' >&2; exit 1`, { unsandboxedOffered: true });
+    expect(r.stderr).toContain(credentialDenialHintLine(join(home, ".kube")));
+    expect(r.stderr).toContain(unsandboxedNextStepLine(true));
   });
 });

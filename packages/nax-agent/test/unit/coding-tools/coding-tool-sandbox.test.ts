@@ -474,6 +474,23 @@ describe("resolveSessionSandbox — US-002 confined run temp roots", () => {
     return call.policy;
   }
 
+  const DENY_READ_CASES: { denyRead: string[]; offered: boolean }[] = [
+    { denyRead: [], offered: true },
+    { denyRead: ["~/.kube"], offered: false },
+  ];
+  test.each(DENY_READ_CASES)("denyRead $denyRead: a ~/.kube denial offers the escape: $offered", async (row) => {
+    stubSessionSandboxDeps(_sessionSandboxDeps);
+    const stderr = "open /Users/dev/.kube/config: operation not permitted";
+    _launcherDeps.homedir = () => "/Users/dev";
+    _launcherDeps.runArgv = async () => ({ exitCode: 1, stdout: "", stderr, timedOut: false });
+    const config = { ...enabled, filesystem: { ...enabled.filesystem, denyRead: row.denyRead } };
+    const launcher = await resolveSessionSandbox({ ...confinedArgs(), config });
+
+    const result = await launcher.run({ ...launchRequest(), unsandboxedOffered: true });
+
+    expect(result.stderr.includes("unsandboxed: true")).toBe(row.offered);
+  });
+
   test("US-002 AC7: the confined launcher is available and its temp roots are not shared", async () => {
     stubSessionSandboxDeps(_sessionSandboxDeps);
 

@@ -66,7 +66,7 @@ function declaredHostNote(launcher: CommandLauncher | undefined): string {
  * rejects.
  */
 const UNSANDBOXED_ARGV_SENTENCE =
-  'Set "unsandboxed": true with an "unsandboxedReason" only when the argv needs the network, a local socket or a device the sandbox blocks.';
+  'Set "unsandboxed": true with an "unsandboxedReason" only when the argv needs the network, a local socket, a device or a login file of its own (such as ~/.kube) that the sandbox blocks, never for nax credentials.';
 
 /**
  * US-008: the description with the opt-in sentence appended, or the description

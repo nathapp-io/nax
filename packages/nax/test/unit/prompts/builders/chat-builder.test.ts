@@ -81,7 +81,7 @@ describe("buildChatInstructions", () => {
   });
   test("AC-16: native guarded and full instructions keep their exact text", () => {
     const commands =
-      "## Commands outside the sandbox\n\nSet `unsandboxed: true` with an `unsandboxedReason` only when a command needs the network, the Docker socket, a local port or a device the sandbox blocks.";
+      "## Commands outside the sandbox\n\nSet `unsandboxed: true` with an `unsandboxedReason` only when a command needs the network, the Docker socket, a local port, a device or a login file of its own (such as ~/.kube) that the sandbox blocks, never for nax credentials.";
     const intro = "You are an interactive coding agent working in this repository with the person.";
     const rules = prompts.buildRulesIndexSection({ entries: [rule], shownAutomatically: true });
     const withRules = (mode: "guarded" | "full") => prompts.buildChatInstructions({ mode, rulesIndex: [rule] });

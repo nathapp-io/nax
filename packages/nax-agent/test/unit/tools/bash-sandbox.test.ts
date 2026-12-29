@@ -29,7 +29,7 @@ describe("Bash through the launcher", () => {
   // description variant rather than just `raw`. Off is indistinguishable from
   // absent; on appends exactly one sentence and changes nothing else.
   const UNSANDBOXED_SENTENCE =
-    'Set "unsandboxed": true with an "unsandboxedReason" only when the command needs the network, a local socket or a device the sandbox blocks.';
+    'Set "unsandboxed": true with an "unsandboxedReason" only when the command needs the network, a local socket, a device or a login file of its own (such as ~/.kube) that the sandbox blocks, never for nax credentials.';
   const descriptionCases: Array<{ label: string; make: () => BashToolOptions }> = [
     { label: "gated without a launcher", make: () => ({ bashApproval: "gated", patterns: ["bun *"] }) },
     {
