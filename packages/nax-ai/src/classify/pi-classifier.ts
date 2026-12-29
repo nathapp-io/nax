@@ -14,6 +14,7 @@ import type {
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { toPiCredentialStore } from "../auth/pi-auth.ts";
 import { clientUserAgent } from "../protocols/client-app.ts";
+import { dropGatewayHeaders, isConnectFailure } from "../protocols/direct-fallback.ts";
 import {
   dropCredentialHeaders,
   GATEWAY_PROVIDER_ID,
@@ -117,12 +118,81 @@ export function createClassifier(options?: ClassifierOptions, piClassify?: PiCla
           ? { images: request.images.map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mimeType })) }
           : {}),
       } as ClassifierContext;
+      const fallback = gateway?.directFallback;
+      let stored: Awaited<ReturnType<NonNullable<ClassifierOptions["credentials"]>["read"]>>;
+      try {
+        stored = fallback !== undefined ? await options?.credentials?.read(model.provider) : undefined;
+      } catch (error) {
+        return { status: "error", message: error instanceof Error ? error.message : String(error) };
+      }
+      const providerKey =
+        stored?.kind === "api-key"
+          ? stored.key.startsWith("$")
+            ? (stored.env?.[stored.key.slice(1)] ?? process.env[stored.key.slice(1)])
+            : stored.key
+          : stored?.kind === "oauth"
+            ? stored.access
+            : undefined;
+      if (fallback !== undefined && gatewayKey !== undefined && providerKey === gatewayKey) {
+        return {
+          status: "error",
+          message: "The gateway could not be reached and the provider credential is the gateway key.",
+        };
+      }
+      const baseFetch = globalThis.fetch;
+      const routedFetch =
+        gateway !== undefined && gatewayKey !== undefined
+          ? gatewayFetch(gateway, model.provider, gatewayKey, baseFetch)
+          : undefined;
+      const requestFetch: typeof fetch | undefined =
+        routedFetch === undefined
+          ? undefined
+          : ((async (input, init) => {
+              const direct = async () => {
+                const original = input instanceof Request ? input : undefined;
+                const headers = new Headers(init?.headers ?? original?.headers);
+                for (const [name, value] of Object.entries(stored?.kind === "api-key" ? (stored.env ?? {}) : {})) {
+                  if (name.toLowerCase() !== "authorization") headers.set(name, value);
+                }
+                if (providerKey !== undefined) headers.set("authorization", `Bearer ${providerKey}`);
+                const clean = dropGatewayHeaders(Object.fromEntries(headers.entries()), fallback?.gatewayHeaders);
+                const url = original?.url ?? (input instanceof URL ? input.href : String(input));
+                fallback?.onDirect?.(model.provider);
+                const response = await baseFetch(url, {
+                  ...(init ?? {}),
+                  headers: clean,
+                  ...(original !== undefined
+                    ? { method: original.method, body: original.body, signal: original.signal }
+                    : {}),
+                });
+                if (!response.ok)
+                  throw new Error(
+                    `gateway could not be reached; direct provider request failed: ${await response.clone().text()}`,
+                  );
+                return response;
+              };
+              if (fallback?.outage.active()) return direct();
+              try {
+                return await Promise.resolve(routedFetch(input, init));
+              } catch (error) {
+                if (request.signal?.aborted || !isConnectFailure(error) || fallback === undefined) throw error;
+                fallback.outage.unreachable(model.provider);
+                try {
+                  return await direct();
+                } catch (directError) {
+                  throw new Error(
+                    `gateway could not be reached; direct provider request failed: ${directError instanceof Error ? directError.message : String(directError)}`,
+                    { cause: directError },
+                  );
+                }
+              }
+            }) as typeof fetch);
       const piOptions: PiClassifierOptions = {
         maxRetries: 0,
         ...(request.signal !== undefined ? { signal: request.signal } : {}),
         ...(identity !== undefined ? { identity } : {}),
         ...(gateway !== undefined && gatewayKey !== undefined
-          ? { apiKey: gatewayKey, fetch: gatewayFetch(gateway, model.provider, gatewayKey) }
+          ? { apiKey: gatewayKey, ...(requestFetch !== undefined ? { fetch: requestFetch } : {}) }
           : {}),
       };
       try {
