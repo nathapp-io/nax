@@ -5,7 +5,7 @@ step with `@nathapp/nax-agent`.
 
 ## [0.96.29-canary.1] - 2026-12-29
 
-- No changes in this package. Released in lockstep with the other nax packages.
+- The server's native sessions follow `agent.native.gateway.fallback: "direct"` too. See `@nathapp/nax-agent`.
 
 ## [0.96.28] - 2026-12-29
 

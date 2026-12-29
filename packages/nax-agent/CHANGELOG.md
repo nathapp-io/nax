@@ -6,7 +6,14 @@ release may change the public API.
 
 ## [0.96.29-canary.1] - 2026-12-29
 
-- No changes in this package. Released in lockstep with the other nax packages.
+### Added
+
+- `agent.native.gateway.fallback: "direct"` sends a routed request to its provider when the gateway cannot be reached
+  (#3271). Off by default. Only a failure to connect (connection refused, or a host name that does not resolve) counts:
+  any answer from the gateway, a rejected key or a reached limit included, stays final, and so do a reset connection, a
+  TLS error and a timeout.
+- After such a failure, routed requests of the process go direct for 60 seconds, with one warning. Direct requests use
+  nax's own credential for the provider, do not carry the gateway key or `tagHeader`, and are not counted by the gateway.
 
 ## [0.96.28] - 2026-12-29
 
