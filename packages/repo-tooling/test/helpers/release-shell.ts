@@ -59,7 +59,10 @@ case "$1" in
     if [ -n "$NPM_VIEW_EMPTY" ]; then exit 0; fi
     echo "\\"\${NPM_VIEW_VERSION:-0.84.0}\\""
     ;;
-  publish) exit "\${NPM_PUBLISH_EXIT:-0}" ;;
+  stage)
+    if [ -n "$NPM_NO_STAGE" ]; then exit 1; fi
+    if [ "$2" = publish ]; then exit "\${NPM_PUBLISH_EXIT:-0}"; fi
+    ;;
   *) exit 1 ;;
 esac
 `;

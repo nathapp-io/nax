@@ -1,7 +1,8 @@
-name: Publish one nax package
+name: Stage one nax package
 description: >-
-  Runs one lockstep package's gates and publishes it to npm with provenance.
-  A version already on npm is skipped, so a failed release is resumed by re-running it.
+  Runs one lockstep package's gates and stages it on npm with provenance. It is on npm
+  only once a maintainer approves the stage (RELEASING.md). A version already on npm is
+  skipped; a stage that waits for approval is not on npm yet and cannot be staged twice.
 inputs:
   name:
     description: npm package name, e.g. "@nathapp/nax-ai"
@@ -41,6 +42,7 @@ runs:
             throw new Error("Trusted publishing requires npm >=11.5.1; found " + v);
           }
         '
+        npm stage --help >/dev/null || { echo "::error::this npm cannot stage packages"; exit 1; }
 
     - name: Validate version
       shell: bash
@@ -118,46 +120,10 @@ runs:
             ;;
         esac
 
-    # The previous job published the dependency seconds ago; the registry can lag.
-    # 32 tries x 15s (~8 min): the lag reached ~4-5 min on v0.89.0 and v0.91.8-canary.5,
-    # which beat the old 8-try (~2 min) wait and failed the release.
-    - name: Dependencies are on npm
-      if: steps.published.outputs.skip != 'true'
-      shell: bash
-      working-directory: ${{ inputs.dir }}
-      env:
-        NAME: ${{ inputs.name }}
-      run: |
-        case "$NAME" in
-          @nathapp/nax|@nathapp/nax-agent)
-            DEP="@nathapp/nax-ai@$(node -p "require('./package.json').dependencies['@nathapp/nax-ai']")"
-            ;;
-          @nathapp/nax-agent-acp)
-            RANGE=$(node -p "require('./.publish/package.json').peerDependencies?.['@nathapp/nax-agent'] ?? ''")
-            PEER="${RANGE#^}"
-            if [ -z "$PEER" ] || [ "$PEER" = "$RANGE" ]; then
-              echo "::error::staged manifest has no ^X.Y.Z @nathapp/nax-agent peer range"
-              exit 1
-            fi
-            DEP="@nathapp/nax-agent@$PEER"
-            ;;
-          *)
-            exit 0
-            ;;
-        esac
-        for _ in $(seq 1 32); do
-          if [ -n "$(npm view "$DEP" version 2>/dev/null || true)" ]; then
-            echo "$DEP is on npm"
-            exit 0
-          fi
-          sleep "${RETRY_DELAY:-15}"
-        done
-        echo "::error::$DEP is not on npm"
-        exit 1
-
-    # Trusted publishing over OIDC: no token. npm matches this job's workflow
+    # Staged, never published directly: the token can stage but not approve, so a
+    # person approves each stage with 2FA. Trusted publishing over OIDC: no token. npm matches this job's workflow
     # file (release.yml) and environment (npm) against each package's settings.
-    - name: Publish to npm
+    - name: Stage on npm
       if: steps.published.outputs.skip != 'true'
       shell: bash
       working-directory: ${{ inputs.dir }}
@@ -176,9 +142,9 @@ runs:
               pkg.publishConfig = { ...pkg.publishConfig, tag: process.env.NPM_TAG };
               fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + "\n");
             '
-            npm publish ./.publish/ --access public --tag "$NPM_TAG" --provenance
+            npm stage publish ./.publish/ --access public --tag "$NPM_TAG" --provenance
             ;;
           *)
-            npm publish --access public --tag "$NPM_TAG" --provenance
+            npm stage publish --access public --tag "$NPM_TAG" --provenance
             ;;
         esac
