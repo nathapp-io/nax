@@ -166,7 +166,9 @@ const gatewayConfig = () => makeNaxConfig({ agent: { default: "native", native: 
 const codexGatewayConfig = () =>
   makeNaxConfig({
     agent: { default: "native", native: { gateway: { url: GATEWAY_URL, providers: ["openai-codex"] } } },
-    models: { native: { fast: "openai-codex/gpt-5.4", balanced: "openai-codex/gpt-5.4", powerful: "openai-codex/gpt-5.4" } },
+    models: {
+      native: { fast: "openai-codex/gpt-5.4", balanced: "openai-codex/gpt-5.4", powerful: "openai-codex/gpt-5.4" },
+    },
   });
 
 /**
