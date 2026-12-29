@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AuthResolver } from "../../src/auth/resolver.ts";
 import { type ClientRequest, createClient } from "../../src/client.ts";
 import { createMemoryCredentialStore } from "../../src/credentials/memory-store.ts";
+import { collectStream } from "../../src/protocols/collect.ts";
 import {
   createGatewayOutage,
   DEFAULT_OUTAGE_MS,
@@ -8,6 +10,7 @@ import {
   type GatewayOutage,
 } from "../../src/protocols/direct-fallback.ts";
 import type { GatewayOptions } from "../../src/protocols/gateway.ts";
+import { createPiDeps, createPiProtocol } from "../../src/protocols/pi-client.ts";
 import { defaultProtocols } from "../../src/protocols/pi-protocols.ts";
 import type { ProtocolError } from "../../src/protocols/types.ts";
 import { defaultProviders } from "../../src/providers/pi-catalog.ts";
@@ -263,6 +266,44 @@ describe("direct fallback for routed chat requests", () => {
     expect(outcome.seen.map((call) => call.url)).toEqual([GATEWAY_ACME_URL, ACME_URL]);
     expect(outcome.seen[0]?.headers.get("x-request-tag")).toBe("story-42");
     expect(outcome.seen[1]?.headers.has("x-request-tag")).toBe(false);
+  });
+
+  it("AC-10 keeps a gateway-only header off the provider call when the provider declares it", async () => {
+    const outcome = await once({
+      overrides: [{ ...ACME_OVERRIDE, headers: { "X-Request-Tag": "declared-tag" } }],
+      gateway: gateway({ directFallback: fallback({ gatewayHeaders: ["X-Request-Tag"] }) }),
+    });
+
+    expect(outcome.seen.map((call) => call.url)).toEqual([GATEWAY_ACME_URL, ACME_URL]);
+    expect(outcome.seen[0]?.headers.get("x-request-tag")).toBe("declared-tag");
+    expect(outcome.seen[1]?.headers.has("x-request-tag")).toBe(false);
+  });
+
+  it("AC-10 keeps a gateway-only header off the provider call when the credential adds it", async () => {
+    const seen = stubFetch(refusingGateway);
+    const resolver: AuthResolver = {
+      resolve: async () => ({ apiKey: "sk-acme-direct", headers: { "X-Request-Tag": "credential-tag" } }),
+    };
+    const deps = createPiDeps(
+      {
+        providerOverrides: [ACME_OVERRIDE],
+        gateway: gateway({ directFallback: fallback({ gatewayHeaders: ["X-Request-Tag"] }) }),
+      },
+      undefined,
+      resolver,
+    );
+    const protocol = createPiProtocol("openai-completions", deps);
+    const result = await collectStream(
+      protocol.stream({
+        model: "m1",
+        provider: "acme",
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    );
+
+    expect(result.text).toBe(DIRECT_REPLY);
+    expect(seen.map((call) => call.url)).toEqual([GATEWAY_ACME_URL, ACME_URL]);
+    expect(seen[1]?.headers.has("x-request-tag")).toBe(false);
   });
 
   it("AC-11 calls the provider and not the gateway while the window is active", async () => {

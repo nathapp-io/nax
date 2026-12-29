@@ -1422,7 +1422,7 @@ export function createPiDeps(
           ...(options_?.headers !== undefined
             ? routedKey !== undefined
               ? dropCredentialHeaders(options_.headers)
-              : dropGatewayHeaders(options_.headers, call.dropHeaders)
+              : options_.headers
             : {}),
         });
         // Validated here rather than only at the client boundary: this is where
@@ -1442,7 +1442,16 @@ export function createPiDeps(
         // so the value bypasses the map checked above and is checked here.
         const userAgent = clientUserAgent(options.clientApp);
         assertValidUserAgent(userAgent);
-        const mergedHeaders = mergeRequestHeaders(requestHeaders, auth.headers);
+        const merged = mergeRequestHeaders(requestHeaders, auth.headers);
+        // The gateway-only names are dropped here, after the merge, because the
+        // map that reaches the provider is not the caller's alone: a resolved
+        // credential can add a header the caller never wrote, and a vendor map
+        // can carry one — so filtering the caller's map would leave the same name
+        // arriving from another source.
+        const mergedHeaders =
+          call.dropHeaders === undefined || merged === undefined
+            ? merged
+            : dropGatewayHeaders(merged, call.dropHeaders);
         const codexRouted = routedKey !== undefined && model.provider === "openai-codex";
         const stream: StreamSimple =
           streamSimple ??
@@ -1452,6 +1461,9 @@ export function createPiDeps(
         // Routed: the model keeps its real base URL (pi derives body behaviour from
         // it) apart from a trailing slash, which keeps api.openai.com/v1 from being
         // read as a ChatGPT sign-in; declared credential headers are dropped.
+        // Direct: the declared headers stay as the provider declared them, less
+        // the names a caller reserved for the gateway — those belong to no
+        // provider, whichever source wrote them.
         const wireModel: Model<Api> =
           routedKey !== undefined
             ? {
@@ -1459,7 +1471,9 @@ export function createPiDeps(
                 ...(model.baseUrl === "https://api.openai.com/v1" ? { baseUrl: `${model.baseUrl}/` } : {}),
                 ...(model.headers !== undefined ? { headers: dropCredentialHeaders(model.headers) } : {}),
               }
-            : model;
+            : call.dropHeaders !== undefined && model.headers !== undefined
+              ? { ...model, headers: dropGatewayHeaders(model.headers, call.dropHeaders) }
+              : model;
         const fetchFn = observeErrorResponses(onResponse);
         yield* stream(wireModel, (codexRouted ? normalizeContext(context) : context) as Parameters<StreamSimple>[1], {
           // Construction-time first, so a per-request option could still override
