@@ -51,9 +51,7 @@ export interface GatewayRouting {
 /**
  * The routing of a request for `model`, or undefined when it is not routed:
  * exactly when `isGatewayRouted(gateway, model.provider, model.protocol)` is
- * false. A Codex model (provider `openai-codex`, protocol
- * `openai-codex-responses`) is routed only when the gateway's `providers`
- * lists `openai-codex`.
+ * false.
  */
 export function gatewayRouting(
   gateway: NativeGatewayOptions | undefined,

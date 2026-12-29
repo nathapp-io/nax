@@ -259,7 +259,7 @@ describe("gateway routing of chat requests", () => {
   const codexJwt = `h.${Buffer.from(
     JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acct" } }),
   ).toString("base64url")}.s`;
-  it("AC-15 openai-codex goes to its own URL with no providers list", async () => {
+  it("AC-15 openai-codex goes to its own URL when providers does not list it", async () => {
     const seen = stubFetch();
     const probe = await defaultProviders();
     const model = probe.find((p) => p.id === "openai-codex")?.models[0]?.id;
@@ -267,7 +267,7 @@ describe("gateway routing of chat requests", () => {
     await run({
       provider: "openai-codex",
       model,
-      gateway: gateway(),
+      gateway: gateway({ providers: ["anthropic"] }),
       credentials: createMemoryCredentialStore({
         "openai-codex": { kind: "oauth", access: codexJwt, refresh: "r", expires: Date.now() + 3_600_000 },
       }),

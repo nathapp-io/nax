@@ -42,7 +42,7 @@ describe("gateway provider segment", () => {
 });
 
 describe("isGatewayRouted protocol", () => {
-  test("openai-codex-responses is never routed", () => {
+  test("openai-codex-responses is not routed for another provider", () => {
     expect(isGatewayRouted({}, "other", "openai-codex-responses")).toBe(false);
     expect(isGatewayRouted({}, "other", "openai-completions")).toBe(true);
   });

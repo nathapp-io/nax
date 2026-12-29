@@ -6,7 +6,7 @@
 
 export interface GatewayOptions {
   readonly url: string;
-  /** Absent means every provider except `openai-codex`. */
+  /** Absent means every provider. */
   readonly providers?: readonly string[];
   /** The gateway key; undefined or "" means none is available. */
   readonly key: () => Promise<string | undefined>;
@@ -25,18 +25,14 @@ const CREDENTIAL_HEADERS = new Set([
   "cookie",
 ]);
 
+/** The ChatGPT Codex protocol is routed for `openai-codex` only, and that provider with no other protocol. */
 export function isGatewayRouted(
   gateway: { readonly providers?: readonly string[] } | undefined,
   provider: string,
   protocol?: string,
 ): boolean {
   if (gateway === undefined) return false;
-  if (protocol === "openai-codex-responses" && provider !== "openai-codex") return false;
-  if (provider === "openai-codex") {
-    return protocol !== undefined && protocol !== "openai-codex-responses"
-      ? false
-      : (gateway.providers?.includes(provider) ?? false);
-  }
+  if (protocol !== undefined && (protocol === "openai-codex-responses") !== (provider === "openai-codex")) return false;
   if (provider === GATEWAY_PROVIDER_ID) return false;
   return gateway.providers === undefined || gateway.providers.includes(provider);
 }
