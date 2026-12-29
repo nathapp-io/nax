@@ -72,7 +72,23 @@ describe("agent.native.gateway — schema and loading", () => {
     expect(withGateway.agent.native?.gateway).toEqual(gateway);
   });
 
-  test("AC-2: loadConfig returns the global gateway object under config.agent.native.gateway", async () => {
+  test("AC-1: global fallback direct loads into the merged config", async () => {
+    await writeGlobal({ agent: { native: { gateway: { url: GATEWAY_URL, fallback: "direct" } } } });
+
+    const config = await loadConfig(dir);
+
+    expect(config.agent?.native?.gateway?.fallback).toBe("direct");
+  });
+
+  test("AC-2: a project gateway fallback is refused", async () => {
+    await writeProject({ agent: { native: { gateway: { url: GATEWAY_URL, fallback: "direct" } } } });
+
+    const err = await rejection(() => loadConfig(dir));
+
+    expect(err.code).toBe("GATEWAY_CONFIG_NOT_GLOBAL");
+  });
+
+  test("AC: loadConfig returns the global gateway object under config.agent.native.gateway", async () => {
     const gateway = { url: GATEWAY_URL, providers: ["anthropic"] };
     await writeGlobal({ agent: { native: { gateway } } });
 
@@ -197,6 +213,10 @@ describe("agent.native.gateway — FIELD_DESCRIPTIONS", () => {
     expect(description).toBeString();
     expect(description).toContain("nax auth import");
     expect(description).toContain("NAX_GATEWAY_KEY");
+  });
+
+  test('AC-4: fallback description explains what happens when it "cannot be reached"', () => {
+    expect(FIELD_DESCRIPTIONS["agent.native.gateway.fallback"]).toContain("cannot be reached");
   });
 
   test("AC-14: every gateway field has its own description", () => {
