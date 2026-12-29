@@ -72,6 +72,6 @@ Rules:
 
 ## Releases
 
-Lockstep: `@nathapp/nax-ai`, `@nathapp/nax-agent`, `@nathapp/nax-agent-acp` and `@nathapp/nax` always share one version. From the repo root, `bun run release <patch|minor|major|canary|promote|X.Y.Z>` bumps all four (and nax/nax-agent's exact `@nathapp/nax-ai` pin) in one PR; `bun run release tag` pushes `vX.Y.Z`, and `release.yml` publishes in order nax-ai → nax-agent → nax-agent-acp → nax, skipping any version already on npm.
+Lockstep: `@nathapp/nax-ai`, `@nathapp/nax-agent`, `@nathapp/nax-agent-acp` and `@nathapp/nax` always share one version. From the repo root, `bun run release <patch|minor|major|canary|promote|X.Y.Z>` bumps all four (and nax/nax-agent's exact `@nathapp/nax-ai` pin) in one PR; `bun run release tag` pushes `vX.Y.Z`, and `release.yml` stages them on npm in order nax-ai → nax-agent → nax-agent-acp → nax, skipping any version already on npm. A maintainer then approves the stages with 2FA.
 `check:lockstep` fails a commit whose versions or nax-ai pins disagree. Never bump one package alone.
 Releases are maintainer-initiated only. See `RELEASING.md`.

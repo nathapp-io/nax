@@ -180,17 +180,18 @@ export async function checkModelResolution(config: unknown): Promise<Check[]> {
   // US-011: a provider the gateway routes never contacts its own host and never
   // sends its own credential — the request goes to the gateway with the gateway
   // key — so neither the redirect warning nor the catalog-endpoints warnings
-  // apply to it.
+  // apply to it. Unless `fallback: "direct"` is set: then it does, while the
+  // gateway cannot be reached, and the warnings say so.
   const directOverrides = catalogOverrides.filter((override) => !isGatewayRouted(gateway, override.provider));
-  for (const override of directOverrides) {
-    if (override.baseUrl === undefined) continue;
-    checks.push({
-      name: "model-resolution",
-      tier: "warning",
-      passed: false,
-      message: `[model-resolution] agent.native.catalogOverrides redirects provider "${override.provider}" to ${override.baseUrl} — every model of that provider, including ones from the bundled catalog, will be requested there and the stored "${override.provider}" credential will be sent with them. Remove the baseUrl if you did not intend this.`,
-    });
-  }
+  const fallbackOverrides =
+    gateway?.fallback === "direct" ? catalogOverrides.filter((o) => isGatewayRouted(gateway, o.provider)) : [];
+  checks.push(...directDestinationWarnings(directOverrides));
+  checks.push(
+    ...directDestinationWarnings(fallbackOverrides).map((check) => ({
+      ...check,
+      message: `${check.message} This applies only when the gateway cannot be reached (agent.native.gateway.fallback).`,
+    })),
+  );
 
   // Catalog-rejection warnings — single message each, gathered from every site that hit it.
   if (anyNativeError) {
@@ -202,7 +203,6 @@ export async function checkModelResolution(config: unknown): Promise<Check[]> {
       message: `Native catalog resolver rejected the bundled snapshot — every configured native id is treated as unverified until the catalog is back. Configure missing ids under agent.native.catalogOverrides. Sample unresolved ids: ${sample}.`,
     });
   }
-  checks.push(...checkCatalogEndpoints(directOverrides, _modelResolutionDeps.env));
   checks.push(...(await checkGateway(gateway)));
   if (checks.length === 0) {
     return [{ name: "model-resolution", tier: "blocker", passed: true, message: "All configured model ids resolve" }];
@@ -238,4 +238,19 @@ function describeDroppedOverrides(entry: ModelsTierEntry): string {
   if (entry.hasPricing) parts.push("pricing");
   if (entry.hasContextWindow) parts.push("contextWindow");
   return parts.join("/");
+}
+
+/** What an operator should know about each override whose own host a request can reach. */
+function directDestinationWarnings(overrides: readonly ProviderCatalogOverride[]): Check[] {
+  const checks: Check[] = [];
+  for (const override of overrides) {
+    if (override.baseUrl === undefined) continue;
+    checks.push({
+      name: "model-resolution",
+      tier: "warning",
+      passed: false,
+      message: `[model-resolution] agent.native.catalogOverrides redirects provider "${override.provider}" to ${override.baseUrl} — every model of that provider, including ones from the bundled catalog, will be requested there and the stored "${override.provider}" credential will be sent with them. Remove the baseUrl if you did not intend this.`,
+    });
+  }
+  return [...checks, ...checkCatalogEndpoints(overrides, _modelResolutionDeps.env)];
 }

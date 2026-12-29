@@ -24,6 +24,10 @@
  * with the gateway key, so the probe is asked with the gateway and a routed
  * provider's own stored entry does not satisfy it. Those entries name the
  * gateway key variable instead of suggesting `nax auth login`.
+ *
+ * With `gateway.fallback: "direct"` a routed provider's own credential is read
+ * after all, once the gateway cannot be reached. `checkGatewayFallbackCredentials`
+ * warns about the ones that have none; the run itself can still go ahead.
  */
 
 import {
@@ -35,11 +39,13 @@ import {
   providersWithoutCredentials,
 } from "@nathapp/nax-agent";
 import { resolveDefaultAgent } from "../agents";
+import type { ProviderCatalogOverride } from "../config/schema-types";
 import type { PrecheckConfig } from "../config/selectors";
 import { NaxError } from "../errors";
 import type { Check } from "./types";
 
 const CHECK_NAME = "native-credentials";
+const FALLBACK_CHECK_NAME = "gateway-fallback";
 
 /** Test seam. */
 export const _nativeCredentialDeps = { providersWithoutCredentials, nativeTierProviders };
@@ -78,11 +84,14 @@ function withGatewayKeyEnv(
   return { provider, tiers, gatewayKeyEnv: gateway.keyEnv ?? DEFAULT_GATEWAY_KEY_ENV };
 }
 
+/** "deepseek (models.native.fast, models.native.powerful)" */
+function describeUse(provider: string, tiers: readonly string[]): string {
+  return `${provider} (${tiers.map((tier) => `models.native.${tier}`).join(", ")})`;
+}
+
 /** One actionable sentence naming each missing provider, its tiers, and the fixes. */
 export function describeMissingNativeCredentials(missing: readonly MissingNativeCredential[]): string {
-  const uses = missing
-    .map(({ provider, tiers }) => `${provider} (${tiers.map((tier) => `models.native.${tier}`).join(", ")})`)
-    .join("; ");
+  const uses = missing.map(({ provider, tiers }) => describeUse(provider, tiers)).join("; ");
   const fixes = missing.map(describeFix).join(" ");
   return (
     `The default native agent needs a credential for ${uses}, but none is stored or in the environment. ` +
@@ -139,5 +148,50 @@ export async function checkNativeCredentials(config: PrecheckConfig): Promise<Ch
     // propagates.
     if (!(error instanceof NaxError)) throw error;
     return { name: CHECK_NAME, tier: "blocker", passed: false, message: describeCredentialFault(error) };
+  }
+}
+
+function fallbackWarning(message: string): Check {
+  return { name: FALLBACK_CHECK_NAME, tier: "warning", passed: false, message: `[${FALLBACK_CHECK_NAME}] ${message}` };
+}
+
+/**
+ * Overrides that bring their own auth (`authEnv`, `headers`) or name a host that may need none.
+ * One that only adds model ids still needs the provider's ordinary credential.
+ */
+function providersWithOwnAuthOrHost(overrides: readonly ProviderCatalogOverride[]): Set<string> {
+  const own = overrides.filter((o) => o.authEnv !== undefined || o.headers !== undefined || o.baseUrl !== undefined);
+  return new Set(own.map((override) => override.provider));
+}
+
+/**
+ * Routed providers a direct fallback request could not authenticate. A warning:
+ * nothing is wrong while the gateway answers.
+ */
+export async function checkGatewayFallbackCredentials(config: PrecheckConfig): Promise<Check[]> {
+  const native = config.agent?.native;
+  const gateway = native?.gateway;
+  if (gateway?.fallback !== "direct" || resolveDefaultAgent(config) !== NATIVE_AGENT) return [];
+  const selfReliant = providersWithOwnAuthOrHost(native?.catalogOverrides ?? []);
+  const byProvider = _nativeCredentialDeps.nativeTierProviders(config);
+  const routed = [...byProvider.keys()].filter((id) => isGatewayRouted(gateway, id) && !selfReliant.has(id));
+  if (routed.length === 0) return [];
+  try {
+    // Without the gateway argument: with it, the gateway key would count as the credential.
+    const missing = await _nativeCredentialDeps.providersWithoutCredentials(routed);
+    if (missing.length === 0) return [];
+    const uses = missing.map((provider) => describeUse(provider, byProvider.get(provider) ?? [])).join("; ");
+    const fixes = missing.map((provider) => describeFix({ provider, tiers: [] })).join(" ");
+    return [
+      fallbackWarning(
+        `agent.native.gateway.fallback is "direct", but there is no credential for ${uses}. ` +
+          `Requests to it will fail whenever the gateway cannot be reached. ${fixes}`,
+      ),
+    ];
+  } catch (error) {
+    if (!(error instanceof NaxError)) throw error;
+    return [
+      fallbackWarning(`The credentials a direct fallback needs could not be read (${error.code}): ${error.message}`),
+    ];
   }
 }
