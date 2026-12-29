@@ -1,0 +1,27 @@
+name: Repo checks
+
+# Separate from ci.yml, whose path filter skips changes that only touch docs.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  local-paths:
+    name: local paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+
+      # Needs no install: Node built-ins and git only.
+      - name: No machine-specific paths
+        run: bun packages/repo-tooling/scripts/check-no-local-paths.ts
