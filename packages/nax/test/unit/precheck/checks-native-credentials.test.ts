@@ -163,6 +163,11 @@ describe("findMissingNativeCredentials", () => {
 const GATEWAY_URL = "http://127.0.0.1:8060";
 
 const gatewayConfig = () => makeNaxConfig({ agent: { default: "native", native: { gateway: { url: GATEWAY_URL } } } });
+const codexGatewayConfig = () =>
+  makeNaxConfig({
+    agent: { default: "native", native: { gateway: { url: GATEWAY_URL, providers: ["openai-codex"] } } },
+    models: { native: { fast: "openai-codex/gpt-5.4", balanced: "openai-codex/gpt-5.4", powerful: "openai-codex/gpt-5.4" } },
+  });
 
 /**
  * Run `fn` against a fresh isolated global config dir, optionally holding a
@@ -210,6 +215,22 @@ describe("findMissingNativeCredentials with a gateway", () => {
   test("AC-10: with a gateway key no routed tier provider is reported missing", async () => {
     await withGatewayStore({ env: { NAX_GATEWAY_KEY: "gw-key" } }, async () => {
       expect(await findMissingNativeCredentials(gatewayConfig())).toEqual([]);
+    });
+  });
+
+  test("AC-6: listed Codex tier is satisfied by the gateway key", async () => {
+    await withGatewayStore({ env: { NAX_GATEWAY_KEY: "gw-key" } }, async () => {
+      const missing = await findMissingNativeCredentials(codexGatewayConfig());
+      expect(missing.some((entry) => entry.provider === "openai-codex")).toBe(false);
+    });
+  });
+
+  test("AC-7: stored Codex sign-in does not satisfy a routed request without gateway key", async () => {
+    await withGatewayStore({ providerId: "openai-codex", env: { NAX_GATEWAY_KEY: undefined } }, async () => {
+      const missing = await findMissingNativeCredentials(codexGatewayConfig());
+      const entry = missing.find((item) => item.provider === "openai-codex");
+      expect(entry).toBeDefined();
+      expect(entry?.gatewayKeyEnv).toBe("NAX_GATEWAY_KEY");
     });
   });
 });

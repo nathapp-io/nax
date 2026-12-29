@@ -3,24 +3,15 @@
  *
  * `agent.native.gateway` sends native provider requests to one host. Two facts
  * about the setting are worth a warning before a run bills anything: no gateway
- * key is available (every routed request would fail its auth check), and
- * `providers` lists `openai-codex` (never routed — its requests still go
- * direct, `isGatewayRouted` in `@nathapp/nax-agent`). A key lookup that throws
- * is a warning too, naming the error code: the report completes and the
- * operator still sees the fault.
+ * key is available (every routed request would fail its auth check). A key
+ * lookup that throws is also a warning, naming the error code so the operator
+ * still sees the fault without losing the report.
  */
 
 import { DEFAULT_GATEWAY_KEY_ENV, hasGatewayKey, type NativeGatewayOptions } from "@nathapp/nax-agent";
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import { NaxError } from "@/errors";
 import type { Check } from "./types";
-
-/** The provider id the gateway never routes: its own protocol is not proxied. */
-const UNROUTED_PROVIDER = "openai-codex";
-
-const UNROUTED_PROVIDER_MESSAGE =
-  `agent.native.gateway.providers lists "${UNROUTED_PROVIDER}", which is never routed through the gateway — ` +
-  `its requests still go directly to the provider with its own credential.`;
 
 const CHECK_NAME = "gateway";
 
@@ -36,7 +27,6 @@ export async function checkGateway(gateway: NativeGatewayOptions | undefined): P
   const checks: Check[] = [];
   const keyMessage = await gatewayKeyWarning(gateway);
   if (keyMessage !== undefined) checks.push(warning(keyMessage));
-  if (gateway.providers?.includes(UNROUTED_PROVIDER) === true) checks.push(warning(UNROUTED_PROVIDER_MESSAGE));
   return checks;
 }
 

@@ -169,6 +169,23 @@ The `agent` block is the canonical source of truth for agent selection and avail
 | `agent.native.transportRetry.baseDelayMs` | `2000` | Native only. Equal-jitter exponential backoff base, capped by the turn's remaining budget. |
 | `agent.native.catalogOverrides` | `[]` | Native only. Explicit catalog entries for model ids newer than the bundled pi-ai snapshot. Provider-scoped; each entry is a **complete** record — `id`, `protocol`, `contextWindow`, optional `maxTokens`, `supportsTools`, `thinkingLevels`, and `pricing` in nax-ai's `input`/`output`/`cacheRead`/`cacheWrite` per-1M vocabulary. An entry may also carry provider-wide `baseUrl` and `headers` (nax#2019) — see the warning below. Applied below every pin route (tier entries, literal `{agent, model}` pins, fallback rungs). The client is built once per process, so keep one list. See [nax-ai surface](../architecture/nax-ai-surface.md#context-window). |
 
+**Native gateway.** `agent.native.gateway` routes selected native-provider requests through one gateway. The `openai-codex` provider is opt-in and is routed only when listed; the gateway must have a ChatGPT sign-in for those requests. Once `providers` is set, it is an allowlist: list every provider you want routed, not just the one you are adding. If omitted, all providers except `openai-codex` are routed.
+
+```json
+{
+  "agent": {
+    "native": {
+      "gateway": {
+        "url": "https://gateway.example",
+        "providers": ["anthropic", "openai-codex"]
+      }
+    }
+  }
+}
+```
+
+The gateway authenticates with the credential id `gateway` (`nax auth import`) or the `NAX_GATEWAY_KEY` environment variable; routed requests use that key instead of the provider's local credential. Keep the gateway URL on HTTPS except for loopback.
+
 **Scope — what this controls.** Only the *availability* retry layer (auth / 429 / service down). Transport retries (broken socket, stale session) stay on the same agent inside the adapter. Agent-internal retries (a stalled stream or a 502/503 inside one call) stay on the same agent too, in the spawned agent process on ACP and in the native turn loop on native — see `agent.acp.promptRetries` and `agent.native.transportRetry` above. Payload-shape retries (JSON parse fail) stay on the same agent inside the caller. See [Agents — How fallback works](agents.md#how-fallback-works) for the full split.
 
 **codex launch settings (US-002).** codex is the one ACP agent whose `full`

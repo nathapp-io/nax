@@ -55,6 +55,10 @@ afterEach(() => {
 });
 
 describe("collectAuthList with a gateway", () => {
+  test("AC-2: gateway provider description documents opt-in Codex routing", async () => {
+    const { FIELD_DESCRIPTIONS } = await import("@/cli/config-descriptions");
+    expect(FIELD_DESCRIPTIONS["agent.native.gateway.providers"]).toContain("openai-codex is routed only when listed");
+  });
   test("AC-1/AC-2/AC-3: url, providers and keyAvailable", async () => {
     writeConfig(gw({ providers: ["anthropic"] }));
     await storeKey("gateway", "k");
@@ -97,6 +101,22 @@ describe("collectAuthList with a gateway", () => {
     process.env.NAX_GATEWAY_KEY = SENTINEL;
     const row = (await collectAuthList(["anthropic"])).providers[0];
     expect(row?.available).toBe(true);
+  });
+
+  test("AC-4: listed Codex provider is routed and available with the gateway key", async () => {
+    writeConfig(gw({ providers: ["openai-codex"] }));
+    process.env.NAX_GATEWAY_KEY = SENTINEL;
+    const row = (await collectAuthList(["openai-codex"])).providers.find((p) => p.providerId === "openai-codex");
+    expect(row?.routed).toBe(true);
+    expect(row?.available).toBe(true);
+  });
+
+  test("AC-5: Codex is not routed when providers is omitted", async () => {
+    writeConfig(gw());
+    process.env.NAX_GATEWAY_KEY = SENTINEL;
+    const row = (await collectAuthList(["openai-codex"])).providers.find((p) => p.providerId === "openai-codex");
+    expect(row).toBeDefined();
+    expect(row && "routed" in row).toBe(false);
   });
 
   test("AC-11: a provider that is not routed has no routed property", async () => {
