@@ -7,7 +7,7 @@
  *     Bumps nax-ai, nax-agent, nax-agent-acp and nax to one version, pins
  *     @nathapp/nax-ai to it, dates the changelogs, refreshes bun.lock, opens a PR.
  *   bun run release [--dry-run] tag
- *     On clean main, pushes vX.Y.Z; .github/workflows/release.yml then publishes
+ *     On clean main, pushes vX.Y.Z; .github/workflows/release.yml then stages
  *     all four packages in dependency order.
  *
  * PR-first: pushing the tag is always a separately confirmed action. See RELEASING.md.
@@ -222,12 +222,16 @@ async function tagRelease(dryRun: boolean): Promise<void> {
   const tag = `v${version}`;
   const head = git("rev-parse", "HEAD");
   localTagAtHead(tag, head);
-  console.log(`${tag}: publishes ${NAMES} at ${version} under ${distTagsFor(version).join(" + ")}`);
+  console.log(`${tag}: stages ${NAMES} at ${version} under ${distTagsFor(version).join(" + ")}`);
   if (dryRun) {
     console.log("Dry run; no tag created or pushed.");
     return;
   }
-  if (!(await confirm(`Push ${tag}? This publishes all four packages to npm.`))) {
+  if (
+    !(await confirm(
+      `Push ${tag}? This stages all four packages on npm; they are published once you approve the stages.`,
+    ))
+  ) {
     console.log("Aborted.");
     return;
   }

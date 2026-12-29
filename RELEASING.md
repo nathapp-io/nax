@@ -2,7 +2,8 @@
 
 The four published packages share one version and release together:
 `@nathapp/nax-ai`, `@nathapp/nax-agent`, `@nathapp/nax-agent-acp` and `@nathapp/nax`.
-One PR bumps them all and one `vX.Y.Z` tag publishes them all. Releases are
+One PR bumps them all and one `vX.Y.Z` tag stages them all on npm, where a
+maintainer approves them. Releases are
 maintainer-initiated only, and every tag push needs its own approval.
 
 ## Prepare
@@ -46,21 +47,41 @@ existing local tag instead of refusing it.
 
 1. `resolve`: validates the tag and runs `check-lockstep.ts --expect=<version>`.
 2. One job per package, in dependency order: nax-ai, nax-agent, nax-agent-acp, nax.
-   Each runs the package's gates, waits until the packages it depends on are
-   visible on npm (up to ~8 minutes; registry lag has reached ~5), and publishes
-   with provenance. A version already on npm is
-   skipped, so a failed run is resumed by re-running it (or by dispatching the
-   workflow with the tag).
+   Each runs the package's gates and stages the package with provenance
+   (`npm stage publish`). A version already on npm is skipped. A stage that waits
+   for approval is not on npm, and the same version cannot be staged twice: after a
+   failure re-run only the failed jobs, or approve or reject the pending stages
+   before dispatching the workflow with the tag.
 3. `github-release`: one GitHub Release for the tag. Its body is the nax-agent and
    nax-agent-acp changelog sections followed by generated notes. Stable releases
    notify Telegram.
 
 Stable versions publish under `latest` and `-canary.N` versions under `canary`.
 
+## Approve the npm stages
+
+CI's OIDC token can stage but never approve. Once the four package jobs are green, a
+maintainer logged in to npm with 2FA approves the stages, dependencies first:
+
+```sh
+npm stage list @nathapp/nax-ai          # then nax-agent, nax-agent-acp, nax
+npm stage view <stage-id>               # optional: version, tag, provenance
+npm stage approve <stage-id>            # once per package
+```
+
+The order matters: nax and nax-agent pin the exact nax-ai version, and nax-agent-acp
+names the nax-agent one, so an install fails while a dependency is not approved yet. npm
+can take some minutes to show an approved version. The GitHub Release and the Telegram
+message do not wait for the approval, so approve soon after the run.
+
+To drop a bad release, `npm stage reject <stage-id>` for each package: nothing of it was
+published.
+
 ## Trusted publishing
 
 Every package publishes through npm trusted publishing (OIDC), with no token. Each
-package's npm settings must list this trusted publisher:
+package's npm settings must list this trusted publisher, allowed to stage only (no
+direct publish):
 
 | Field | Value |
 |---|---|

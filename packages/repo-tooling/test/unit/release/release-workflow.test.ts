@@ -168,71 +168,38 @@ describe("publish-package action", () => {
       expect(result.calls).toEqual(AGENT_GATES.slice(0, 3));
     }));
 
-  test("nax-ai waits for nothing", () =>
-    withShell((shell) => {
-      const result = shell.run("Dependencies are on npm", { NAME: "@nathapp/nax-ai" });
-      expect(result.status).toBe(0);
-      expect(result.calls).toEqual([]);
-    }));
+  test("no job waits for a package to appear on npm: a staged one is not there before its approval", () => {
+    const polls = publishAction.runs.steps.filter((step) => step.id !== "published" && step.run?.includes("npm view"));
+    expect(polls).toEqual([]);
+  });
 
-  test.each(["@nathapp/nax", "@nathapp/nax-agent"])("%s waits for its exact nax-ai pin", (name) =>
-    withShell((shell) => {
-      const result = shell.run("Dependencies are on npm", { NAME: name });
-      expect(result.status).toBe(0);
-      expect(result.calls).toEqual(["npm view @nathapp/nax-ai@0.84.0 version"]);
-    }),
-  );
-
-  test("nax-agent-acp waits for the nax-agent version its staged peer names", () =>
-    withShell(
-      (shell) => {
-        const result = shell.run("Dependencies are on npm", { NAME: "@nathapp/nax-agent-acp" });
-        expect(result.status).toBe(0);
-        expect(result.calls).toEqual(["npm view @nathapp/nax-agent@0.84.0 version"]);
-      },
-      { manifest: { version: "0.84.0", peerDependencies: { "@nathapp/nax-agent": "^0.84.0" } } },
-    ));
-
-  test("a staged acp manifest without a caret peer fails without asking npm", () =>
-    withShell(
-      (shell) => {
-        const result = shell.run("Dependencies are on npm", { NAME: "@nathapp/nax-agent-acp" });
-        expect(result.status).not.toBe(0);
-        expect(result.calls).toEqual([]);
-      },
-      { manifest: { version: "0.84.0" } },
-    ));
-
-  test("retries while the registry lags, then fails", () =>
-    withShell((shell) => {
-      const result = shell.run("Dependencies are on npm", { NPM_VIEW_EMPTY: "1", RETRY_DELAY: "0" });
-      expect(result.status).not.toBe(0);
-      expect(result.calls).toHaveLength(32);
-    }));
+  test("nothing is published directly", () => {
+    for (const step of allSteps()) expect(step.run ?? "").not.toMatch(/npm publish/);
+  });
 
   test.each(["@nathapp/nax-agent", "@nathapp/nax-agent-acp"])(
-    "%s publishes its staged .publish/ with the dist-tag in the manifest too",
+    "%s stages .publish/ with the dist-tag in the manifest too",
     (name) =>
       withShell((shell) => {
-        const result = shell.run("Publish to npm", { NAME: name, NPM_TAG: "canary" });
+        const result = shell.run("Stage on npm", { NAME: name, NPM_TAG: "canary" });
         expect(result.status).toBe(0);
-        expect(result.calls).toEqual(["npm publish ./.publish/ --access public --tag canary --provenance"]);
+        expect(result.calls).toEqual(["npm stage publish ./.publish/ --access public --tag canary --provenance"]);
         const staged = JSON.parse(readFileSync(join(shell.dir, ".publish/package.json"), "utf8"));
         expect(staged.publishConfig.tag).toBe("canary");
       }),
   );
 
-  test.each(["@nathapp/nax-ai", "@nathapp/nax"])("%s publishes its package directory", (name) =>
+  test.each(["@nathapp/nax-ai", "@nathapp/nax"])("%s stages its package directory", (name) =>
     withShell((shell) => {
-      const result = shell.run("Publish to npm", { NAME: name });
+      const result = shell.run("Stage on npm", { NAME: name });
       expect(result.status).toBe(0);
-      expect(result.calls).toEqual(["npm publish --access public --tag latest --provenance"]);
+      expect(result.calls).toEqual(["npm stage publish --access public --tag latest --provenance"]);
     }),
   );
 
   test("a failed upload fails the job", () =>
     withShell((shell) => {
-      expect(shell.run("Publish to npm", { NPM_PUBLISH_EXIT: "1" }).status).not.toBe(0);
+      expect(shell.run("Stage on npm", { NPM_PUBLISH_EXIT: "1" }).status).not.toBe(0);
     }));
 
   test("the package version must equal the tag's version", () =>
@@ -245,6 +212,11 @@ describe("publish-package action", () => {
     withShell((shell) => {
       expect(shell.run("Validate npm version", { NPM_VERSION: "11.5.0" }).status).not.toBe(0);
       expect(shell.run("Validate npm version", { NPM_VERSION: "11.5.1" }).status).toBe(0);
+    }));
+
+  test("requires an npm that can stage", () =>
+    withShell((shell) => {
+      expect(shell.run("Validate npm version", { NPM_NO_STAGE: "1" }).status).not.toBe(0);
     }));
 });
 
@@ -264,6 +236,16 @@ describe("GitHub release", () => {
       const result = shell.run("Extract release notes");
       expect(result.status).toBe(0);
       expect(readFileSync(join(shell.dir, "release-notes.md"), "utf8")).toBe("## @nathapp/nax-agent\n\n- Login.\n\n");
+    }));
+
+  test("the run says how to approve each stage, in publish order", () =>
+    withShell((shell) => {
+      const result = shell.run("Say what is left to approve", { GITHUB_STEP_SUMMARY: join(shell.dir, "summary.md") });
+      expect(result.status).toBe(0);
+      const summary = readFileSync(join(shell.dir, "summary.md"), "utf8");
+      const listed = [...summary.matchAll(/npm stage list (\S+)/g)].map((match) => match[1]);
+      expect(listed).toEqual(LOCKSTEP_PACKAGES.map((p) => p.name));
+      expect(summary).toContain("npm stage approve");
     }));
 
   test("one GitHub Release carries the notes plus generated notes", () => {
