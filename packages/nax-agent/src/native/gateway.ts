@@ -56,8 +56,7 @@ export function gatewayRouting(
   gateway: NativeGatewayOptions | undefined,
   model: { readonly provider: string; readonly protocol?: string },
 ): GatewayRouting | undefined {
-  if (gateway === undefined || !isGatewayRouted(gateway, model.provider)) return undefined;
-  if (model.protocol === "openai-codex-responses") return undefined;
+  if (gateway === undefined || !isGatewayRouted(gateway, model.provider, model.protocol)) return undefined;
   return { keyEnv: gateway.keyEnv ?? DEFAULT_GATEWAY_KEY_ENV, credentialId: GATEWAY_CREDENTIAL_ID };
 }
 
