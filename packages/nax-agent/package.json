@@ -58,7 +58,7 @@
     "vitest": "4.1.12"
   },
   "license": "MIT",
-  "author": "William Khoo",
+  "author": "nathapp",
   "homepage": "https://github.com/nathapp-io/nax/tree/main/packages/nax-agent",
   "bugs": {
     "url": "https://github.com/nathapp-io/nax/issues"

@@ -114,7 +114,7 @@
     "@nathapp/nax-test-kit": "workspace:*"
   },
   "license": "MIT",
-  "author": "William Khoo",
+  "author": "nathapp",
   "keywords": [
     "ai",
     "agent",
