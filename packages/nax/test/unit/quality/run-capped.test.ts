@@ -92,7 +92,7 @@ describe("runCapped", () => {
       await Bun.write(
         join(dir, "host.ts"),
         `import { runCapped } from ${JSON.stringify(source)};
-        void runCapped(["sh", "-c", "echo $$ > child; exec sleep 30"], { cwd: ${JSON.stringify(dir)}, env: process.env, timeoutMs: 60_000, label: "t" });
+        void runCapped(["sh", "-c", "echo $$ > child.tmp && mv child.tmp child; exec sleep 30"], { cwd: ${JSON.stringify(dir)}, env: process.env, timeoutMs: 60_000, label: "t" });
         while (!(await Bun.file(${JSON.stringify(join(dir, "child"))}).exists())) await Bun.sleep(10);
         process.exit(130);`,
       );
