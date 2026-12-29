@@ -2,7 +2,7 @@
 
 **Status:** Accepted (implemented; `runInSession` primitive refined by [ADR-013](./ADR-013-session-manager-agent-manager-hierarchy.md))
 **Date:** 2026-04-18 (revised 2026-04-23)
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Refines:** [ADR-008](./ADR-008-session-lifecycle.md) — policy retained, primitive replaced (see §Mapping)
 **Extended by:** [ADR-013](./ADR-013-session-manager-agent-manager-hierarchy.md) — introduces `ISessionRunner` and threads `AgentManager` through `runInSession`
 

@@ -242,8 +242,8 @@ describe("runner.run() — US-005 AC-8 auto-generated runId", () => {
     // Two distinct workdirs — different parent dirs, same basename. This
     // is exactly the worktree-of-one-project shape the feature exists to
     // distinguish.
-    const workdirA = "/Users/william/worktrees/parent-a/repo";
-    const workdirB = "/Users/william/worktrees/parent-b/repo";
+    const workdirA = "/Users/user/worktrees/parent-a/repo";
+    const workdirB = "/Users/user/worktrees/parent-b/repo";
 
     // Pin "now" to the same instant on both calls so the runner must
     // diverge on the workdir hash, not the timestamp. The runner reads

@@ -2,7 +2,7 @@
 
 **Status:** Accepted  
 **Date:** 2026-04-16  
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 
 ---
 

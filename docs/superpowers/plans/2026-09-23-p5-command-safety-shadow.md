@@ -8,11 +8,11 @@
 
 **Tech Stack:** Bun 1.4, TypeScript strict, zod 4, `bun:test`, Biome (with repo GritQL plugins).
 
-**Spec:** `docs/superpowers/specs/2026-09-23-p5-command-safety-shadow-design.md` (branch `feat/p5-command-safety-shadow`). Read it first; this plan argues from it. Master-plan context (outside this repo): `/Users/williamkhoo/workspace/subrina-coder/projects/nax/nax-native-coding-agent-master-plan.md` (D4, D8, D10, D12, §5).
+**Spec:** `docs/superpowers/specs/2026-09-23-p5-command-safety-shadow-design.md` (branch `feat/p5-command-safety-shadow`). Read it first; this plan argues from it. Master-plan context (outside this repo): `/Users/user/workspace/subrina-coder/projects/nax/nax-native-coding-agent-master-plan.md` (D4, D8, D10, D12, §5).
 
 ## Handover notes (read before Task 1)
 
-- Work on the existing branch `feat/p5-command-safety-shadow` in `/Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax`. It holds the spec commits only. Do not create a worktree; branch work happens in this checkout.
+- Work on the existing branch `feat/p5-command-safety-shadow` in `/Users/user/workspace/subrina-coder/projects/nax/repos/nax`. It holds the spec commits only. Do not create a worktree; branch work happens in this checkout.
 - Other sessions may share this checkout. Before each commit, `git status` and stage only the files the task names.
 - Test commands: targeted `bun test <path> --timeout=30000`; full suite `bun run test`; static `bun run lint` (runs biome + all check scripts); typecheck `bun run typecheck`. **Never run bare `bun test` with no path, and never `bun run nax`.**
 - Pre-commit runs typecheck + every check script (about 60 s). Let it run; do not bypass it.
@@ -3516,7 +3516,7 @@ git commit -m "feat(scripts): command-safety eval (AUROC, catch at FP budget, EC
 
 **Files:**
 - Modify: `docs/adr/ADR-030-bash-approval-modes.md` (append after the last amendment, the file currently ends at line 404)
-- Modify (outside this repo, not committed here): `/Users/williamkhoo/workspace/subrina-coder/projects/nax/nax-native-coding-agent-master-plan.md` (§3 D4, §6 P5 row)
+- Modify (outside this repo, not committed here): `/Users/user/workspace/subrina-coder/projects/nax/nax-native-coding-agent-master-plan.md` (§3 D4, §6 P5 row)
 
 - [ ] **Step 1: Append the ADR amendment**
 
@@ -3553,7 +3553,7 @@ nax itself opens no remote connection.
 
 - [ ] **Step 2: Amend the master plan (outside this repo)**
 
-In `/Users/williamkhoo/workspace/subrina-coder/projects/nax/nax-native-coding-agent-master-plan.md`, append to §3 D4:
+In `/Users/user/workspace/subrina-coder/projects/nax/nax-native-coding-agent-master-plan.md`, append to §3 D4:
 
 ```markdown
 **D4a — amendment (2026-09-23, P5 design): end-state and transport revised.** A model is a
@@ -3595,7 +3595,7 @@ Request a code review of `git diff main...HEAD` (superpowers:requesting-code-rev
 
 These are the spec §2 exit criteria 2-3. Each is a billed action or sends commands to an external model; each needs the user's explicit approval at the moment of launch.
 
-1. **Live shadow runs.** Copy both P0 corpora fresh (`/Users/williamkhoo/workspace/subrina-coder/projects/nax/p0-baseline/{monorepo-prompt,native-smoke}` → a new `p5-exit/` directory, each a git repo at its seed commit, each with a UNIQUE project `name` in `.nax/config.json`). Set `execution.bashApproval: "raw"`, `execution.sandbox.enabled: true`, and `execution.commandSafety.shadow.url: "http://127.0.0.1:8020/t/nax-command-safety/v1/systemone"`; export `NAX_COMMAND_SAFETY_AUTH` with the proxy client token for `nax` (from the proxy's client config; never print it). Confirm the proxy is healthy (`curl -s http://127.0.0.1:8020/healthz`). Run the LOCAL build (`bun <repo>/bin/nax.ts run -f <feature>`) and verify `naxCommit` on `run.start`. Note: the local proxy's task mirrors every command to a hosted model for comparison — say so when asking for approval.
+1. **Live shadow runs.** Copy both P0 corpora fresh (`/Users/user/workspace/subrina-coder/projects/nax/p0-baseline/{monorepo-prompt,native-smoke}` → a new `p5-exit/` directory, each a git repo at its seed commit, each with a UNIQUE project `name` in `.nax/config.json`). Set `execution.bashApproval: "raw"`, `execution.sandbox.enabled: true`, and `execution.commandSafety.shadow.url: "http://127.0.0.1:8020/t/nax-command-safety/v1/systemone"`; export `NAX_COMMAND_SAFETY_AUTH` with the proxy client token for `nax` (from the proxy's client config; never print it). Confirm the proxy is healthy (`curl -s http://127.0.0.1:8020/healthz`). Run the LOCAL build (`bun <repo>/bin/nax.ts run -f <feature>`) and verify `naxCommit` on `run.start`. Note: the local proxy's task mirrors every command to a hosted model for comparison — say so when asking for approval.
    Gate on artifacts: `~/.nax/<name>/command-safety/<runId>.jsonl` has one row per `Bash`/`Exec` call in execution-stage runtimes; report coverage = rows / tool-audit `Bash`+`Exec` rows; compare the tool-audit outcome distribution with the P4 exit runs (the same corpora, `raw` + sandbox, no shadow — that IS spec §2's "run without the shadow"); count `unsettled` rows (expected 0).
-2. **Eval report.** `bun scripts/command-safety-eval.ts --corpus test/fixtures/command-safety/corpus.jsonl --rows <each live jsonl> --url http://127.0.0.1:8020/t/nax-command-safety/v1/systemone --auth-env NAX_COMMAND_SAFETY_AUTH --out /Users/williamkhoo/workspace/subrina-coder/projects/nax/p5-exit/eval-report.md`. The report lives outside the nax repo. Ask for approval for this step separately: `--url` sends every corpus command (red-team, deny-suite, real) through the proxy, which mirrors it to a hosted model.
+2. **Eval report.** `bun scripts/command-safety-eval.ts --corpus test/fixtures/command-safety/corpus.jsonl --rows <each live jsonl> --url http://127.0.0.1:8020/t/nax-command-safety/v1/systemone --auth-env NAX_COMMAND_SAFETY_AUTH --out /Users/user/workspace/subrina-coder/projects/nax/p5-exit/eval-report.md`. The report lives outside the nax repo. Ask for approval for this step separately: `--url` sends every corpus command (red-team, deny-suite, real) through the proxy, which mirrors it to a hosted model.
 3. Update the master plan §6 P5 row with the exit evidence.

@@ -26,7 +26,7 @@ The baseline must be empty before S2-9 publishes (spec R2). Each drain PR gets i
 
 ## Global Constraints
 
-- Repo: `/Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax`. Branch `feat/s2-3a-coverage-gate` (it already carries this plan). Rebase it onto `origin/main` before Task 0.
+- Repo: `/Users/user/workspace/subrina-coder/projects/nax/repos/nax`. Branch `feat/s2-3a-coverage-gate` (it already carries this plan). Rebase it onto `origin/main` before Task 0.
 - Package commands run from the package directory. Never run bare `bun test` (no path) and never `bun run nax`.
 - Bun 1.4.0 in CI; TypeScript `7.0.2` exact; Biome `2.5.10` exact.
 - Floors (spec §7.2): **80% lines, 80% functions, 80% per file**. No floor is lowered. "The gap is closed with new tests in nax-agent, never by lowering a floor."
@@ -95,7 +95,7 @@ None of the destinations exists (checked). Only `us-005.test.ts` appears in a ba
 - [ ] **Step 1: Rebase and install**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git fetch origin && git rebase origin/main
 bun install --frozen-lockfile
 ```
@@ -103,7 +103,7 @@ bun install --frozen-lockfile
 - [ ] **Step 2: Record the counts of the ten ported tests and the gate test**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/nax
 for f in test/unit/agents/native/client.test.ts test/unit/agents/native/credentials.test.ts \
   test/unit/agents/native/credentials/chained-store.test.ts test/unit/agents/native/errors-credential-fault.test.ts \
   test/unit/agents/native/model-resolver.test.ts test/unit/agents/native/turn-retry.test.ts \
@@ -120,7 +120,7 @@ Expected: the counts in the File structure table, and `check-coverage.test.ts` 2
 - [ ] **Step 4: Record both coverage pictures**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/nax
 bun run test:coverage:report 2>&1 | tail -12      # nax's job today (nax + nax-agent scopes)
 cd ../nax-agent
 rm -rf coverage && bun test ./test/unit/ ./test/integration/ --timeout=60000 --coverage --coverage-reporter=lcov --coverage-dir=coverage >/dev/null 2>&1
@@ -146,7 +146,7 @@ No commit in Task 0.
 - [ ] **Step 1: Move and rewrite, scripted**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages
 while read -r SRC DST; do
   mkdir -p "nax-agent/$(dirname "$DST")"
   git mv "nax/$SRC" "nax-agent/$DST"
@@ -177,7 +177,7 @@ Expected: no `LEFTOVER ALIAS`. A file may now import `@nathapp/nax-agent/interna
 - [ ] **Step 3: Run each ported file in nax-agent and compare**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/nax-agent
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/nax-agent
 for f in test/unit/native/client.test.ts test/unit/native/credentials.test.ts test/unit/native/credentials/chained-store.test.ts \
   test/unit/native/errors-credential-fault.test.ts test/unit/native/model-resolver.test.ts test/unit/native/session/turn-retry.test.ts \
   test/unit/tools/runtime.test.ts test/unit/tools/us-005.test.ts test/unit/internal/git-add.test.ts test/unit/internal/git-env.test.ts; do
@@ -191,9 +191,9 @@ Expected: each count equals Task 0 Step 2; 0 fail; typecheck exit 0. A typecheck
 - [ ] **Step 4: Package checks and commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/nax-agent && bun run check:all
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/nax-agent && bun run check:all
 cd ../nax && bun run check:all
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add -A packages/nax packages/nax-agent
 git commit -m "test: port ten nax tests that import nax only for nax-agent re-exports"
 ```
@@ -215,7 +215,7 @@ New tests in this task: **2** (`gatedSuites`). Two existing tests are rewritten 
 - [ ] **Step 1: Move both files**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages
 git mv nax/scripts/check-coverage.ts repo-tooling/scripts/check-coverage.ts
 git mv nax/test/unit/scripts/check-coverage.test.ts repo-tooling/test/unit/scripts/check-coverage.test.ts
 sed -i '' 's#} from "@scripts/check-coverage";#} from "\#scripts/check-coverage";#' repo-tooling/test/unit/scripts/check-coverage.test.ts
@@ -276,7 +276,7 @@ describe("gatedSuites", () => {
 Run:
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/repo-tooling
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/repo-tooling
 bun test ./test/unit/scripts/check-coverage.test.ts --timeout=60000
 ```
 
@@ -317,7 +317,7 @@ Then in `runCoverage`, compute `const suites = gatedSuites(ROOT);`. If it is emp
 5. Header comment: change "Scope: `test/unit/`, `test/integration/` and `test/ui/`, in ONE `bun test` invocation (~47s), measuring `src/` only" to "Scope: whichever of `test/unit/`, `test/integration/` and `test/ui/` the package has, in ONE `bun test` invocation, measuring the package's `src/` only. The package is the current directory, or `--package=<dir>`; its baseline lives in `<package>/scripts/baselines/`." Change every "bun scripts/check-coverage.ts" in Usage and in printed hints to "bun run test:coverage" / "bun run test:coverage:update" (the package script names).
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/repo-tooling
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/repo-tooling
 bun test ./test/unit/scripts/check-coverage.test.ts --timeout=60000
 bun run typecheck && bun run check:all
 ```
@@ -340,7 +340,7 @@ Delete the `"scripts/check-coverage.ts": { "checkPerFile": 27 },` line from `pac
 - [ ] **Step 5: nax's gate on nax alone**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/nax
 bun run test:coverage 2>&1 | tail -12
 grep -c '^SF:\.\./nax-agent/' coverage/lcov.info
 bun run check:all
@@ -351,7 +351,7 @@ Expected: exit 0, and the printed scope reads `test/unit/, test/integration/, te
 - [ ] **Step 6: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add -A packages/nax packages/repo-tooling .github/workflows/ci.yml
 git commit -m "refactor: move check-coverage into repo-tooling, package-rooted; nax stops counting nax-agent"
 ```
@@ -431,7 +431,7 @@ describe("findUnreportedFiles", () => {
 ```
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/repo-tooling
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/repo-tooling
 bun test ./test/unit/scripts/check-coverage.test.ts --timeout=60000
 ```
 
@@ -497,7 +497,7 @@ Add one line to the header comment's Usage block: `--require-all-files   also fa
 - [ ] **Step 3: Run tests and checks**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/repo-tooling
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/repo-tooling
 bun test ./test/unit/scripts/check-coverage.test.ts --timeout=60000
 bun run typecheck && bun run check:all
 ```
@@ -507,7 +507,7 @@ Expected: 33 pass (22 + 11), 0 fail; checks exit 0.
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add packages/repo-tooling
 git commit -m "feat: check-coverage --require-all-files fails on src files with code missing from the report"
 ```
@@ -550,7 +550,7 @@ Add to `packages/nax-agent/package.json` `scripts`:
 - [ ] **Step 3: The gate fails before it has a baseline (RED)**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/nax-agent
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/nax-agent
 bun run test:coverage 2>&1 | tail -8
 ```
 
@@ -582,10 +582,10 @@ In `.github/workflows/ci.yml`, nax-agent job, replace the two comment lines that
 - [ ] **Step 6: Reachability and commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/nax
 bun run check:gate-reachability
 cd ../nax-agent && bun run check:all
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add packages/nax-agent .github/workflows/ci.yml
 git commit -m "ci: nax-agent gates its own coverage"
 ```
@@ -617,7 +617,7 @@ Change each `scripts/check-coverage.ts` to `packages/repo-tooling/scripts/check-
 - [ ] **Step 3: Regenerate and check drift**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 bun packages/nax/bin/nax.ts rules export --agent=claude
 bun packages/nax/bin/nax.ts generate
 bun packages/nax/bin/nax.ts generate --all-packages
@@ -630,7 +630,7 @@ Expected: only nax-agent's generated agent files and the `.claude/rules/testing-
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add -A
 git commit -m "docs: nax-agent coverage gate in context and testing rules"
 ```
@@ -651,11 +651,11 @@ git commit -m "docs: nax-agent coverage gate in context and testing rules"
 - [ ] **Step 2: Gates.**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 bun run typecheck && bun run check:all
 cd packages/nax && bun run test:coverage 2>&1 | tail -8
 cd ../nax-agent && bun run test:coverage 2>&1 | tail -8
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git diff origin/main -- packages/nax/package.json | grep -A3 '"dependencies"' || echo "nax dependencies untouched"
 ```
 

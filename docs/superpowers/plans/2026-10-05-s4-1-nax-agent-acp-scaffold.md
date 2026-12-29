@@ -594,7 +594,7 @@ git commit -m "feat(tooling): package-boundary rule for nax-agent-acp"
     "vitest": "4.1.9"
   },
   "license": "MIT",
-  "author": "William Khoo",
+  "author": "nathapp",
   "homepage": "https://github.com/nathapp-io/nax/tree/main/packages/nax-agent-acp",
   "bugs": {
     "url": "https://github.com/nathapp-io/nax/issues"
@@ -1124,7 +1124,7 @@ const source = {
   private: true,
   description: "ACP backend.",
   license: "MIT",
-  author: "William Khoo",
+  author: "nathapp",
   homepage: "https://github.com/nathapp-io/nax/tree/main/packages/nax-agent-acp",
   bugs: { url: "https://github.com/nathapp-io/nax/issues" },
   keywords: ["acp"],

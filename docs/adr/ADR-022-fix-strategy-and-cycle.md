@@ -3,7 +3,7 @@
 **Status:** Accepted
 **Date:** 2026-05-02
 **Accepted:** 2026-05-04
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Builds on:** ADR-021 (Finding Type SSOT)
 **Related:** ADR-006 (Acceptance Retry Loop Restructure — superseded in part by phase 4 of this ADR)
 

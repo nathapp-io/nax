@@ -1,6 +1,6 @@
 # Spec Review (Phase 9 only) - chat-workflow-flow
-**Spec:** /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/.nax/features/chat-workflow-flow/spec.md
-**PRD:** /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/.nax/features/chat-workflow-flow/prd.json
+**Spec:** /Users/user/workspace/subrina-coder/projects/nax/repos/nax/.nax/features/chat-workflow-flow/spec.md
+**PRD:** /Users/user/workspace/subrina-coder/projects/nax/repos/nax/.nax/features/chat-workflow-flow/prd.json
 **Reviewed against:** nax monorepo at 5049ac897
 **Date:** 2026-11-15
 **Phases run:** 1 of 9 (--phase 9: phases 1-8 skipped by request)

@@ -2,7 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-01
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Builds on:** ADR-025 (Agent Routing and Cross-Agent Escalation), ADR-012 (Agent Manager Ownership)
 **Amends:** the AgentManager fallback map from ADR-012 / ADR-013 (§6), and ADR-025 §4's profile↔rung binding (§7)
 **Related:** [Nax Native LLM Harness](https://claude.ai/code/artifact/3f52e26b-9614-411f-ba38-31dd6393f804) (feasibility analysis, the "why"), `@nathapp/nax-ai@0.1.4`, #374 (scoped permissions, blocked on Phase C)

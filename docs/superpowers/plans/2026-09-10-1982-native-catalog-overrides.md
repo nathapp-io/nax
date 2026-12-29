@@ -26,7 +26,7 @@
 - **Pricing vocabulary:** the catalog override uses nax-ai's catalog names — `input`, `output`, `cacheRead`, `cacheWrite`, per 1M tokens. The existing `ModelDef.pricing` (`inputPer1M`, …) stays the cost-math override. Do not mix them.
 - **Scope:** `models` only. No `baseUrl`, no `headers` (credential-redirection risk from project-level config, and not needed for #1982), no `pricing.tiers`. `.strict()` rejects all three loudly; add them later as separate, deliberate work if ever needed.
 - The nax-ai client is **built once per process**; the first override set wins. A second, different set must throw `NaxError` (never silently reuse the first).
-- Conventional commits, one task per commit. Run commands from the worktree root: `/Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/.worktrees/feat-1982-catalog-overrides`.
+- Conventional commits, one task per commit. Run commands from the worktree root: `/Users/user/workspace/subrina-coder/projects/nax/repos/nax/.worktrees/feat-1982-catalog-overrides`.
 
 ## File Structure
 

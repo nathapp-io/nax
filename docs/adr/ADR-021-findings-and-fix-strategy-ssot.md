@@ -3,7 +3,7 @@
 **Status:** Accepted
 **Date:** 2026-05-02
 **Accepted:** 2026-05-04
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Supersedes:** —
 **Related:** ADR-022 (Fix Strategy + Cycle Orchestration — companion ADR built on this type)
 

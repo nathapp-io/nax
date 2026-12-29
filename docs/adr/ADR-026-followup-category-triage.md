@@ -2,7 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-06-17
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Builds on:** ADR-024 (Non-Blocking Adversarial Fix)
 **Related:** #986 (structural-counterfactual / `BLOCKING_CATEGORIES` telemetry), ADR-021 (Finding Type SSOT), ADR-022 (Fix Strategy + Cycle)
 **Implementation:** `SPEC-nonblocking-fix-category-triage.md`

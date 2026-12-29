@@ -2,7 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-22
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Builds on:** ADR-029 (Phase C scope and constraints), ADR-028 (native sessions and the pull-tool loop)
 **Amends:** ADR-029 §3 — see the 2026-09-22 amendment appended to that section
 **Design:** `docs/superpowers/specs/2026-09-22-bash-approval-modes-design.md`

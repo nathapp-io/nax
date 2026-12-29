@@ -2,7 +2,7 @@
 
 **Status:** Proposed
 **Date:** 2026-04-28
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Supersedes:** ADR-018 §3 (the "middleware envelope wraps `runAs`" claim — middleware moves to the concrete dispatch boundary)
 **Amends:**
 - ADR-018 §4 (`Operation` contract gains optional `verify` / `recover` hooks)

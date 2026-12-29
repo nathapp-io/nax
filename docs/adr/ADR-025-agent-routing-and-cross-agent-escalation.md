@@ -2,7 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-06-12
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Branch:** `worktree-feat+agent-routing-amendment`
 **Supersedes:** `docs/plans/2026-06-11-agent-routing-design.md` §2, §4, §6, Goal 2's "wrong agent is non-recoverable" premise, and its Open Questions 1 & 2
 **Source plans:**

@@ -2,7 +2,7 @@
 
 **Status:** Reviewing
 **Date:** 2026-04-24
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Supersedes:** ADR-017 (Incremental Consolidation)
 **Extends:** ADR-011 (SessionManager Ownership), ADR-012 (AgentManager Ownership), ADR-013 (SessionManager → AgentManager Hierarchy), ADR-009 (Test-File Pattern SSOT), ADR-008 (Session Lifecycle)
 **Preserves:** #596 (`SessionManager.runInSession` + `ISessionRunner` Phase 1 — foundation for per-session bookkeeping)

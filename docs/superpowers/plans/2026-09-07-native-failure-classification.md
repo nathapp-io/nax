@@ -13,8 +13,8 @@
 ## Global Constraints
 
 - **Two repos, strict order.** nax-ai lands and releases first; nax is inert until the pin moves. Do not start Task 5 before Task 4 completes.
-  - nax: `/Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax`, branch `feat/native-failure-classification` (already created, spec already committed).
-  - nax-ai: `/Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax-ai`, currently on `docs/pi-ai-migration-assessment`. **Branch off `main`, not off that branch.**
+  - nax: `/Users/user/workspace/subrina-coder/projects/nax/repos/nax`, branch `feat/native-failure-classification` (already created, spec already committed).
+  - nax-ai: `/Users/user/workspace/subrina-coder/projects/nax/repos/nax-ai`, currently on `docs/pi-ai-migration-assessment`. **Branch off `main`, not off that branch.**
 - **Branch directly. Do not create git worktrees** — a standing user rule in this project.
 - **File-size gate: `SRC_LIMIT = 600` lines, and no grandfathered file may grow.** `src/execution/post-run.ts` is at **598** and `src/operations/call.ts` at **590**. Task 8's post-run change must be net-negative. Check with `bun run check:file-sizes`.
 - **Never run `nax run`** without explicit approval at the launch moment. This plan never needs it.
@@ -60,7 +60,7 @@
 - [ ] **Step 1: Branch off main**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax-ai
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax-ai
 git checkout main && git pull --ff-only
 git checkout -b feat/classify-thrown-status
 git rev-parse --abbrev-ref HEAD   # expect: feat/classify-thrown-status
@@ -374,7 +374,7 @@ git commit -m "fix(retry): stop retrying a thrown fault that classifies as consu
 - [ ] **Step 1: Open the nax-ai PR and get it merged**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax-ai
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax-ai
 git push -u origin feat/classify-thrown-status
 gh pr create --fill
 ```
@@ -388,7 +388,7 @@ Do not invent a release command. Check `package.json` scripts and any `RELEASING
 - [ ] **Step 3: Bump the pin in nax and confirm the fix is in the installed dist**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 # update the @nathapp/nax-ai version in package.json to the newly released one, then:
 bun install
 grep -rn "thrownStatus" node_modules/@nathapp/nax-ai/dist/ | head -3
@@ -1042,7 +1042,7 @@ git commit -m "fix(execution): report the real rate-limit outcome instead of a h
 - [ ] **Step 1: Run the full suite, forcing past the turbo cache**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 bun run test --force
 ```
 

@@ -2,7 +2,7 @@
 
 **Status:** Design approved, not implemented
 **Date:** 2026-09-06
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Related:** ADR-029 (Phase C scope, sections 2 and 3), #374 (scoped tool allowlists), `src/tools/run-command.ts`, `src/worktree/dependencies.ts`, `docs/specs/SPEC-worktree-dependencies.md`
 
 ---

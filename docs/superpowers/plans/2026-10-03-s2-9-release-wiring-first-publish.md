@@ -8,7 +8,7 @@
 
 **Tech Stack:** Bun 1.4.0, TypeScript 7.0.2, Node 24 for release checks, npm >=11.5.1 for OIDC, GitHub Actions, existing bun:test and vitest 4.1.9 suites. No added dependencies.
 
-**Spec:** `docs/superpowers/specs/2026-10-02-s2-nax-agent-node-ready-publish-design.md` (§5.2, §8, §9 S2-9, §10). Arc decisions and status live only in `/Users/williamkhoo/workspace/subrina-coder/projects/nax/nax-agent-master-plan.md`; read D10, D17–D22 and §7.
+**Spec:** `docs/superpowers/specs/2026-10-02-s2-nax-agent-node-ready-publish-design.md` (§5.2, §8, §9 S2-9, §10). Arc decisions and status live only in `/Users/user/workspace/subrina-coder/projects/nax/nax-agent-master-plan.md`; read D10, D17–D22 and §7.
 
 ## Global Constraints
 

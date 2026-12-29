@@ -63,7 +63,7 @@ Expected: all three green. Record the test count. If anything fails on a clean `
 
 ```bash
 mkdir -p docs/superpowers/plans
-cp /private/tmp/claude-501/-Users-williamkhoo-workspace-subrina-coder-projects-nax-repos-nax/6fdf56f2-0ab4-4705-9c16-115d06114bbc/scratchpad/2026-09-09-fallback-swap-correctness.md docs/superpowers/plans/
+cp /private/tmp/claude-501/-Users-user-workspace-subrina-coder-projects-nax-repos-nax/6fdf56f2-0ab4-4705-9c16-115d06114bbc/scratchpad/2026-09-09-fallback-swap-correctness.md docs/superpowers/plans/
 git add docs/superpowers/plans/2026-09-09-fallback-swap-correctness.md
 git commit -m "docs: plan for fallback swap correctness (#1964, #1965, #1966, #1967)"
 ```

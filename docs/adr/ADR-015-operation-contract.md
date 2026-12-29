@@ -2,7 +2,7 @@
 
 **Status:** Reject
 **Date:** 2026-04-23
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Extends:** ADR-014 (RunScope & Middleware); ADR-013 (SessionManager → AgentManager Hierarchy); ADR-012 (AgentManager Ownership)
 **Followed-by:** ADR-016 (Prompt Composition & PackageView)
 **Depends-on:** ADR-014 must land first — `RunScope` and agent middleware are preconditions for this ADR.

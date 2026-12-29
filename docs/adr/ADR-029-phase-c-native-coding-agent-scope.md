@@ -2,7 +2,7 @@
 
 **Status:** Proposed — scope only
 **Date:** 2026-09-02
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Builds on:** ADR-027 (adapter-protocol split), ADR-028 (native sessions and the pull-tool loop)
 **Related:** #374 (scoped tool allowlists, PERM-002 Phase 2), the "Nax Native LLM Harness" feasibility analysis §9, §10, §11
 **Implementation:** Phase C1 (filesystem tools + read-only Git; Bash severed)

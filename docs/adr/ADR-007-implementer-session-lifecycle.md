@@ -2,7 +2,7 @@
 
 **Status:** Superseded by ADR-008  
 **Date:** 2026-04-12  
-**Author:** William Khoo, Claude  
+**Author:** nathapp, Claude  
 
 ---
 

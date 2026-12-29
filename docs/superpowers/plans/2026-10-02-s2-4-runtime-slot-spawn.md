@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Repo: `/Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax`. Branch `feat/s2-4-runtime-spawn` (it carries this plan). Rebase it onto `origin/main` before Task 0.
+- Repo: `/Users/user/workspace/subrina-coder/projects/nax/repos/nax`. Branch `feat/s2-4-runtime-spawn` (it carries this plan). Rebase it onto `origin/main` before Task 0.
 - Package commands run from the package directory. Never run bare `bun test` (no path) and never `bun run nax`.
 - Bun 1.4.0 in CI; TypeScript `7.0.2` exact; Biome `2.5.10` exact. Node floor `>= 22.19` (spec §1). Windows is unsupported, as for nax.
 - `packages/nax/package.json` **`dependencies` must stay byte-identical** to `main`.
@@ -83,7 +83,7 @@
 - [ ] **Step 4:** Record the CLI fingerprint:
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/nax
 bun bin/nax.ts --help | md5
 bun bin/nax.ts --version
 ```
@@ -91,7 +91,7 @@ bun bin/nax.ts --version
 - [ ] **Step 5:** Re-confirm the import inventory. Expected: **32 files**, with per-name counts `sleep 4, which 2, typedSpawn 6, cancellableDelay 9, SpawnOptions 6, SpawnResult 7, spawn 7`, and 13 files importing other `/internal` names alongside.
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/nax
 git grep -lE 'import (type )?\{[^}]*\b(spawn|typedSpawn|which|sleep|file|cancellableDelay|SpawnResult|SpawnOptions)\b[^}]*\} from "@nathapp/nax-agent/internal"' -- src test | wc -l
 ```
 
@@ -415,7 +415,7 @@ export const SPAWN_CASES: readonly RuntimeCase[] = [
 - [ ] **Step 5: Run the cases against Bun directly (they must pass as written)**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/test-kit
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/test-kit
 cat > /tmp/s2-4-bun-cases.ts <<'EOF'
 import { SPAWN_CASES } from "@nathapp/nax-test-kit/cases/spawn-cases";
 import type { CaseRuntime, CaseSpawnResult } from "@nathapp/nax-test-kit/cases/runtime-types";
@@ -433,7 +433,7 @@ Expected: `20/20`; typecheck and check:all exit 0.
 - [ ] **Step 6: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add packages/test-kit
 git commit -m "test: runner-neutral spawn behaviour cases in test-kit"
 ```
@@ -552,7 +552,7 @@ describe("agent runtime slot", () => {
 ```
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/nax-agent
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/nax-agent
 bun test ./test/unit/runtime/ --timeout=60000
 ```
 
@@ -811,7 +811,7 @@ export {
 - [ ] **Step 6: Run, check, commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/nax-agent
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/nax-agent
 bun test ./test/unit/runtime/ --timeout=60000
 bun run typecheck && bun run check:all
 ```
@@ -819,7 +819,7 @@ bun run typecheck && bun run check:all
 Expected: 28 pass, 0 fail; checks exit 0. `check-complexity` may flag `nodeSpawn` or `precheck`. If it does, split it, e.g. move the `stdin` adapter into `function pipedStdin(child): AgentSpawnStdin | undefined`. Do not baseline.
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add packages/nax-agent
 git commit -m "feat: nax-agent runtime slot with a Node child_process default"
 ```
@@ -886,7 +886,7 @@ describe("nax-agent's spawn seams resolve the runtime slot per call", () => {
 ```
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/nax-agent
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/nax-agent
 bun test ./test/unit/runtime/seam-delegation.test.ts --timeout=60000
 ```
 
@@ -935,7 +935,7 @@ and replace the `spawn:` property (with its two-line body and the `nax-git-env-a
 - [ ] **Step 3: Run nax-agent**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/nax-agent
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/nax-agent
 bun test ./test/unit/runtime/ --timeout=60000
 bun test ./test/unit/ --timeout=60000 2>&1 | tail -4
 bun test ./test/integration/ --timeout=60000 2>&1 | tail -4
@@ -951,7 +951,7 @@ Expected: runtime 32 pass. Unit = Task 0 + 28 + 4, 0 fail (every real git, `runA
 - `packages/nax/test/integration/tdd/_tdd-test-helpers.ts`: the `presentAsSpawn` overload's return type `typeof Bun.spawn` becomes `typeof Bun.spawn & typeof _gitDeps.spawn` (it is assigned to nax's Bun-typed seams and to `_gitDeps.spawn`).
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/nax
 bun run typecheck
 bun test ./test/unit/utils/git-auto-commit-block.test.ts ./test/unit/worktree/ ./test/integration/tdd/ --timeout=60000 2>&1 | tail -4
 bun run check:all
@@ -962,7 +962,7 @@ Expected: typecheck exit 0 (src and tests). Those tests pass at their Task 0 cou
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add packages/nax-agent packages/nax
 git commit -m "refactor: nax-agent's spawn seams go through the runtime slot"
 ```
@@ -981,7 +981,7 @@ git commit -m "refactor: nax-agent's spawn seams go through the runtime slot"
 - [ ] **Step 1: Move and drop the re-export**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages
 git mv nax-agent/src/internal/bun-deps.ts nax/src/utils/bun-deps.ts
 grep -n 'internal/bun-deps' nax-agent/src/internal.ts
 ```
@@ -991,7 +991,7 @@ Delete the line `export * from "#src/internal/bun-deps";` from `nax-agent/src/in
 - [ ] **Step 2: Rewrite the nax import sites, scripted**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/nax
 python3 - <<'EOF'
 import re, subprocess
 NAMES = {"spawn", "typedSpawn", "which", "sleep", "file", "cancellableDelay", "SpawnResult", "SpawnOptions"}
@@ -1033,7 +1033,7 @@ Remove the `"src/internal/bun-deps.ts": …` line from `packages/nax-agent/scrip
 - [ ] **Step 4: Run**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/nax-agent
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/nax-agent
 bun run typecheck && bun run check:all && bun test ./test/unit/ --timeout=60000 2>&1 | tail -3
 cd ../nax
 bun run typecheck && bun run check:all
@@ -1046,7 +1046,7 @@ Expected: everything exits 0. nax unit and integration equal Task 0 (no nax test
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add -A packages/nax packages/nax-agent
 git commit -m "refactor: move bun-deps from nax-agent to nax, unchanged"
 ```
@@ -1102,7 +1102,7 @@ describe("nax installs its Bun runtime", () => {
 ```
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/nax
 bun test ./test/unit/agent-runtime/ --timeout=60000
 ```
 
@@ -1145,7 +1145,7 @@ setAgentRuntime(bunAgentRuntime);
 - [ ] **Step 3: Run, check**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/nax
 bun test ./test/unit/agent-runtime/ --timeout=60000
 bun run typecheck && bun run check:all
 bun bin/nax.ts --help | md5
@@ -1157,7 +1157,7 @@ Expected: 22 pass; checks exit 0; the `--help` md5 and `--version` equal Task 0 
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add packages/nax
 git commit -m "feat: nax installs a Bun runtime into nax-agent's runtime slot"
 ```
@@ -1187,11 +1187,11 @@ git commit -m "feat: nax installs a Bun runtime into nax-agent's runtime slot"
 - [ ] **Step 3: Gates.**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 bun run typecheck && bun run check:all
 cd packages/nax && bun run test:coverage 2>&1 | tail -6 && bun run build 2>&1 | tail -2
 cd ../nax-agent && bun run test:coverage 2>&1 | tail -6
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git diff origin/main -- packages/nax/package.json | grep -A3 '"dependencies"' || echo "nax dependencies untouched"
 ```
 

@@ -18,7 +18,7 @@ and the header names the session. It is the first of three chat-polish features 
 
 Observed in a 120x36 tmux probe of `nax chat` v0.91.7-canary.6 (2026-10-28):
 
-- `/resume` listed `<skill name="superpowers:brainstorming" location="/Users/williamkhoo/.claude/plu`
+- `/resume` listed `<skill name="superpowers:brainstorming" location="/Users/user/.claude/plu`
   as a session title twice, because `writeTurnMeta` (`packages/nax/src/chat/turn-runner.ts`) titles
   a session from the first message SENT, and a `/skill` turn sends the expanded
   `buildSkillInvocationMessage` envelope.

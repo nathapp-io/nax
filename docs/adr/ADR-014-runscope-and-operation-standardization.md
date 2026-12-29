@@ -2,7 +2,7 @@
 
 **Status:** Reject — see ADR-018 (Runtime Layering) for the accepted design
 **Date:** 2026-04-23
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Extends:** ADR-013 (SessionManager → AgentManager Hierarchy); ADR-012 (AgentManager Ownership); ADR-011 (SessionManager Ownership); ADR-010 (Context Engine)
 **Related:** #523 (fallback state divergence across orphan AgentManagers — unblocked by this ADR)
 **Superseded-by:** ADR-018 (Runtime Layering with Session Runners)

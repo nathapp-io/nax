@@ -5,7 +5,7 @@
 **Date:** 2026-05-23
 
 > **Reconciliation note (2026-05-29):** The unification described here has shipped. Decision **D1** ("retain `regressionStage`") and the corresponding **AC-005c.3** (which required `regressionStage` in the post-cleanup `defaultPipeline`, 9 stages) were **overridden by issue #1116** after this spec was written. `regressionStage` is deleted; `defaultPipeline` is **8 stages** (`src/pipeline/stages/index.ts:32-41`); deferred post-run regression lives in `src/execution/lifecycle/run-regression.ts` as a lifecycle helper, not a pipeline stage. Treat D1/AC-005c.3 as historical. ADR-023 §5 + Open Question 3 reflect the as-built state. Remaining residual gaps are tracked in `docs/reports/2026-05-29-execution-unification-gap-audit.md` (#1146 for the `IReviewPlugin` regression).
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Supersedes (partial):**
 - [SPEC-story-orchestrator-consolidation.md](./SPEC-story-orchestrator-consolidation.md) — review-as-builder-phase portion (`addSemanticReview` / `addAdversarialReview` slots gated by `execution.inlineReview`)
 - [SPEC-rectification-unification.md](./SPEC-rectification-unification.md) — US-006a wiring + US-006b terminal cleanup

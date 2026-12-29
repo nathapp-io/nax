@@ -8,7 +8,7 @@
 
 ## Problem
 
-Current nax has a 3-step pipeline: `plan` → `analyze` → `run`. In practice, `plan` and `analyze` are unused — William writes PRD JSON manually. With ACP integration, we can make `plan` genuinely useful: read a spec, scan the codebase, decompose into stories, and output a ready-to-run `prd.json`.
+Current nax has a 3-step pipeline: `plan` → `analyze` → `run`. In practice, `plan` and `analyze` are unused — the maintainer writes PRD JSON manually. With ACP integration, we can make `plan` genuinely useful: read a spec, scan the codebase, decompose into stories, and output a ready-to-run `prd.json`.
 
 ## Commands
 

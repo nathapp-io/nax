@@ -2,7 +2,7 @@
 
 **Status:** Implemented (see Implementation Status below)
 **Date:** 2026-05-23
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Supersedes:** SPEC-story-orchestrator-consolidation §1 (review-as-builder-phase portion), SPEC-rectification-unification (US-006a/b/c rectification plan)
 **Related:** ADR-021 (Finding type SSOT), ADR-022 (Fix Strategy + Cycle), ADR-017 (Incremental Consolidation)
 **Implementation:** [SPEC-execution-unification.md](../specs/SPEC-execution-unification.md)

@@ -2,7 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-04-25
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Supersedes:** ADR-013 §Decision (the "SessionManager orchestrates AgentManager" hierarchy claim)
 **Amends:** ADR-018 §1 (drops `ISessionRunner` from Layer 3), §6 (the eventual 4-method adapter surface is reached jointly by ADR-019 + Wave 3 `plan`/`decompose` migration, not by ADR-018 alone)
 **Preserves:** ADR-018 §2 (`NaxRuntime`), §3 (`runAs` middleware envelope + permissions pre-chain), §4 (`Operation` + `callOp`), §5 (TDD/debate orchestrators as plain functions), §7 (`composeSections`)

@@ -1,7 +1,7 @@
 # Acceptance-Diagnose Adapter Extraction
 
 **Date:** 2026-05-04
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Related:** ADR-021 (Finding Type SSOT) — phase 8 follow-up
 **Scope:** Refactor only. No behaviour change.
 **Risk:** Low.
