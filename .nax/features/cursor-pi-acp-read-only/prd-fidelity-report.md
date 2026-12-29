@@ -2,7 +2,7 @@
 
 **Spec:** docs/specs/SPEC-cursor-pi-acp-read-only.md (af9f13786)
 **PRD:** .nax/features/cursor-pi-acp-read-only/prd.json (nax plan --profile cross-agent)
-**Reviewed against:** /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax at af9f13786
+**Reviewed against:** /Users/user/workspace/subrina-coder/projects/nax/repos/nax at af9f13786
 **Date:** 2026-10-17
 **Phases run:** 1 of 9 (Phase 9 only, by request; phases 1-8 passed in two earlier passes)
 **Verdict:** ready to run, with one major to patch first (US-001 AC 13 secret literal). No blockers.

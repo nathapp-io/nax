@@ -73,7 +73,7 @@ const source = {
   private: true,
   description: "nax's native coding agent.",
   license: "MIT",
-  author: "William Khoo",
+  author: "nathapp",
   homepage: "https://github.com/nathapp-io/nax/tree/main/packages/nax-agent",
   bugs: { url: "https://github.com/nathapp-io/nax/issues" },
   keywords: ["agent", "coding-agent", "llm", "sandbox", "tools"],
@@ -94,7 +94,7 @@ describe("buildStagedManifest", () => {
       version: "0.0.0",
       description: "nax's native coding agent.",
       license: "MIT",
-      author: "William Khoo",
+      author: "nathapp",
       homepage: "https://github.com/nathapp-io/nax/tree/main/packages/nax-agent",
       bugs: { url: "https://github.com/nathapp-io/nax/issues" },
       keywords: ["agent", "coding-agent", "llm", "sandbox", "tools"],
@@ -257,7 +257,7 @@ main();
 In `packages/nax-agent/package.json` add after `"license": "MIT"`:
 
 ```json
-  "author": "William Khoo",
+  "author": "nathapp",
   "homepage": "https://github.com/nathapp-io/nax/tree/main/packages/nax-agent",
   "bugs": { "url": "https://github.com/nathapp-io/nax/issues" },
   "keywords": ["agent", "coding-agent", "llm", "sandbox", "tools"]
@@ -823,7 +823,7 @@ git commit -m "ci: run the nax-agent Node contract suite on 22 and 24"
 ### Task 6: Close-out — gates, measurements, arc record
 
 **Files:**
-- Modify: `/Users/williamkhoo/workspace/subrina-coder/projects/nax/nax-agent-master-plan.md` (arc SSOT; not in this repo)
+- Modify: `/Users/user/workspace/subrina-coder/projects/nax/nax-agent-master-plan.md` (arc SSOT; not in this repo)
 
 **Interfaces:**
 - Consumes: every task above.
@@ -868,7 +868,7 @@ Expected: both exit 0. (The billed `nax run` smoke in spec §10.5 needs the user
 
 - [ ] **Step 3: Record the slice in the arc SSOT**
 
-Update `/Users/williamkhoo/workspace/subrina-coder/projects/nax/nax-agent-master-plan.md`:
+Update `/Users/user/workspace/subrina-coder/projects/nax/nax-agent-master-plan.md`:
 
 - §2 Decisions: add **D22** — S2-8 matrix is Ubuntu × Node `[22, 24]` (user 2026-10-03); the exact 22.19.0 floor stays covered by `nax-agent-glob-floor`; the pack-smoke stub client is injected via `/internal`'s `_clientDeps.build`; the consumer typecheck ignores third-party diagnostics (S2-7 `api-surface.ts` precedent).
 - §5 S2 row: append `**S2-8 PLAN WRITTEN 2026-10-03** ...` with the branch name and plan path; the execution line and PR go in after the PR merges.

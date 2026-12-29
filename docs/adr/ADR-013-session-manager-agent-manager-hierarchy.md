@@ -2,7 +2,7 @@
 
 **Status:** Accepted (Phases 1–5 complete; Phase 6 in progress — see addendum)
 **Date:** 2026-04-20 (Phase 6 addendum: 2026-04-21)
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Extends:** ADR-012 (AgentManager Ownership); ADR-011 (SessionManager Ownership)
 **Related:** #592 (auth error bypasses fallback due to adapter retry); #594 (SIGINT cascade); #596–#598 (ISessionRunner / runInSession foundation); #601 (tracking)
 **Issues:** Phase 1 #603 · Phase 2 #604 · Phase 3 #605 · AgentRegistry cleanup #602 · Phase 5 direct-call migration #606

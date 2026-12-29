@@ -1,7 +1,7 @@
 # Scoped Agent Permissions
 
 **Status:** Phase 1 — Planned
-**Author:** Nax Dev + William Khoo
+**Author:** Nax Dev + nathapp
 **Created:** 2026-03-16
 **Spec ID:** PERM-001
 

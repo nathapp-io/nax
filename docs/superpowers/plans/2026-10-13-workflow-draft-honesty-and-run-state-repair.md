@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Work on branch `fix/2496-2497-draft-honesty-run-state` in `/Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax`. Package commands run from `packages/nax`.
+- Work on branch `fix/2496-2497-draft-honesty-run-state` in `/Users/user/workspace/subrina-coder/projects/nax/repos/nax`. Package commands run from `packages/nax`.
 - Never run bare `bun test`. Scoped: `timeout 30 bun test <path> --timeout=5000`. Full: `bun run test`.
 - Bun-native APIs only in `src/` (`Bun.file`, `Bun.write`; `rename`/`mkdir`/`appendFile` from `node:fs/promises` are already used in `src/workflow/result.ts` and allowed). No `console.log`. Errors are `NaxError` with `stage` in context.
 - Source files: 600-line hard limit; `src/session/manager.ts` is grandfathered at 658 and MUST NOT grow (Task 9 shrinks it). `src/execution/runner-completion.ts` is at 578: net zero lines.

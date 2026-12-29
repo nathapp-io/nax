@@ -2,7 +2,7 @@
 
 **Status:** Proposed
 **Date:** 2026-09-02
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Builds on:** ADR-027 (Adapter-Protocol Split for the Native LLM Path)
 **Related:** ADR-029 (Phase C scope), `@nathapp/nax-ai@0.1.4`, the "Nax Native LLM Harness" feasibility analysis §9-§10
 **Design:** `docs/superpowers/specs/2026-09-02-native-sessions-phase-b-design.md`

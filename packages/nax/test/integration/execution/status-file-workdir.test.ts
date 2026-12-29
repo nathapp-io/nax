@@ -51,7 +51,7 @@ function makeRunState(overrides: Partial<RunStateSnapshot> = {}): RunStateSnapsh
 
 describe("buildStatusSnapshot — run.workdir propagation (US-005 AC-1)", () => {
   test("AC-1: snapshot.run.workdir equals state.workdir when provided", () => {
-    const workdir = "/Users/william/worktrees/repo-feat-a";
+    const workdir = "/Users/user/worktrees/repo-feat-a";
     const snapshot = buildStatusSnapshot(makeRunState({ workdir }));
 
     expect(snapshot.run.workdir).toBe(workdir);
@@ -69,7 +69,7 @@ describe("buildStatusSnapshot — run.workdir propagation (US-005 AC-1)", () => 
   test("AC-1: writeStatusFile round-trips snapshot.run.workdir unchanged", async () => {
     const dir = makeTempDir("nax-status-workdir-");
     try {
-      const workdir = "/Users/william/worktrees/repo-feat-a";
+      const workdir = "/Users/user/worktrees/repo-feat-a";
       const outPath = join(dir, "status.json");
       const snapshot = buildStatusSnapshot(makeRunState({ workdir }));
 

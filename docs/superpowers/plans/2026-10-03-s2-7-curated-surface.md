@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript 7.0.2 (`tsc`, plus `typescript/unstable/async` for the checker), Bun 1.4 workspaces and bun:test, Biome 2.5.10, GitHub Actions.
 
-**Spec:** `docs/superpowers/specs/2026-10-02-s2-nax-agent-node-ready-publish-design.md`: §1, §2 (R3, R6), §3 (Surface), §5.2, §5.3, §8, §9 (S2-7 row), §10.4. The arc SSOT is `/Users/williamkhoo/workspace/subrina-coder/projects/nax/nax-agent-master-plan.md` (rulings D17-D21; read-only for this plan). Read the spec sections before executing.
+**Spec:** `docs/superpowers/specs/2026-10-02-s2-nax-agent-node-ready-publish-design.md`: §1, §2 (R3, R6), §3 (Surface), §5.2, §5.3, §8, §9 (S2-7 row), §10.4. The arc SSOT is `/Users/user/workspace/subrina-coder/projects/nax/nax-agent-master-plan.md` (rulings D17-D21; read-only for this plan). Read the spec sections before executing.
 
 ## Global Constraints
 
@@ -770,14 +770,14 @@ Expected: the "exports no `_` name" test FAILS listing the 20 names; the slot te
 - [ ] **Step 2: Capture the before-snapshot**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
-WS=$(/Users/williamkhoo/.claude/plugins/cache/claude-plugins-official/superpowers/6.4.1/skills/subagent-driven-development/scripts/sdd-workspace docs/superpowers/plans/2026-10-03-s2-7-curated-surface.md)
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
+WS=$(/Users/user/.claude/plugins/cache/claude-plugins-official/superpowers/6.4.1/skills/subagent-driven-development/scripts/sdd-workspace docs/superpowers/plans/2026-10-03-s2-7-curated-surface.md)
 cat > "$WS/dump-surface.ts" <<'EOF'
-import { extractPackageSurface, renderSnapshot } from "/Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/repo-tooling/scripts/lib/api-surface";
+import { extractPackageSurface, renderSnapshot } from "/Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/repo-tooling/scripts/lib/api-surface";
 const dir = process.argv[2] ?? "";
 process.stdout.write(renderSnapshot("@nathapp/nax-agent", await extractPackageSurface(dir)));
 EOF
-(cd packages/repo-tooling && bun "$WS/dump-surface.ts" /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/nax-agent > "$WS/api-before.txt")
+(cd packages/repo-tooling && bun "$WS/dump-surface.ts" /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/nax-agent > "$WS/api-before.txt")
 awk '/^\[\.\]/{s=1;next} /^\[\.\/internal\]/{s=2;next} s==1&&NF{a++} s==2&&NF{b++} END{print a, b}' "$WS/api-before.txt"
 ```
 
@@ -900,8 +900,8 @@ Expected: all green; the previously failing "exports no `_` name" test now PASSE
 - [ ] **Step 5: Prove the surface is the old one minus the 20 seams, kinds intact**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
-(cd packages/repo-tooling && bun "$WS/dump-surface.ts" /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/nax-agent > "$WS/api-after.txt")
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
+(cd packages/repo-tooling && bun "$WS/dump-surface.ts" /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/nax-agent > "$WS/api-after.txt")
 diff "$WS/api-before.txt" "$WS/api-after.txt" | grep '^[<>]' | sort | uniq -c | awk '{print $2}' | sort | uniq -c
 diff "$WS/api-before.txt" "$WS/api-after.txt" | grep '^>' | wc -l          # expect 0 (nothing added, no kind flipped)
 diff "$WS/api-before.txt" "$WS/api-after.txt" | grep '^<' | sed 's/^< //' | sort | tr '\n' ' '
@@ -1107,7 +1107,7 @@ Edit `.nax/mono/packages/nax-agent/context.md`:
 Regenerate every output from the repo root with the local build (never hand-edit the generated files):
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 bun packages/nax/bin/nax.ts generate && bun packages/nax/bin/nax.ts generate --all-packages
 git status --short | head -20
 ```
@@ -1132,7 +1132,7 @@ git commit -m "docs: nax-agent README and CHANGELOG (0.1.0, unreleased); context
 - [ ] **Step 1: Root gates**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 bun run typecheck > "$WS/v-typecheck.txt" 2>&1; echo "typecheck $?"
 bun run check:all > "$WS/v-checkall.txt" 2>&1; echo "check:all $?"
 bun run build > "$WS/v-build.txt" 2>&1; echo "build $?"
@@ -1155,9 +1155,9 @@ Expected: nax-agent coverage gate green (80% lines and functions, per-file basel
 - [ ] **Step 3: nax is unchanged**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git diff main -- packages/nax/package.json | wc -l            # expect 0
-S=/private/tmp/claude-501/-Users-williamkhoo-workspace-subrina-coder-projects-nax/394c2b09-5f9e-43ff-8e0c-3469b14bdf43/scratchpad
+S=/private/tmp/claude-501/-Users-user-workspace-subrina-coder-projects-nax/394c2b09-5f9e-43ff-8e0c-3469b14bdf43/scratchpad
 cd packages/nax && bun build bin/nax.ts --outdir $S/cli/after --target bun --external "@nathapp/nax-ai" --external "@anthropic-ai/sandbox-runtime" --define 'GIT_COMMIT="x"' | tail -1
 $S/cli-md5.sh $S/cli/after/nax.js after
 diff $S/cli-before.txt $S/cli-after.txt && echo CLI-IDENTICAL
@@ -1172,7 +1172,7 @@ Expected: `package.json` diff 0 lines; `CLI-IDENTICAL` (the five md5 rows equal 
 
 ```bash
 BASE=$(git merge-base main HEAD)
-/Users/williamkhoo/.claude/plugins/cache/claude-plugins-official/superpowers/6.4.1/skills/subagent-driven-development/scripts/review-package docs/superpowers/plans/2026-10-03-s2-7-curated-surface.md "$BASE" HEAD
+/Users/user/.claude/plugins/cache/claude-plugins-official/superpowers/6.4.1/skills/subagent-driven-development/scripts/review-package docs/superpowers/plans/2026-10-03-s2-7-curated-surface.md "$BASE" HEAD
 ```
 
 Expected: it prints the package path. Do not dispatch a reviewer, delete the workspace or push: the parent session reviews.

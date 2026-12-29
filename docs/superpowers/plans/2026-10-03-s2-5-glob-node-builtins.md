@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript, Bun workspaces and bun:test, node:fs, node:fs/promises, node:crypto, node:assert/strict, GitHub Actions.
 
-**Spec:** `docs/superpowers/specs/2026-10-02-s2-nax-agent-node-ready-publish-design.md`, §§4.1–4.5, 7.3, 9 (S2–5 row). Arc SSOT: `/Users/williamkhoo/workspace/subrina-coder/projects/nax/nax-agent-master-plan.md`, D17–D21. Read both before execution.
+**Spec:** `docs/superpowers/specs/2026-10-02-s2-nax-agent-node-ready-publish-design.md`, §§4.1–4.5, 7.3, 9 (S2–5 row). Arc SSOT: `/Users/user/workspace/subrina-coder/projects/nax/nax-agent-master-plan.md`, D17–D21. Read both before execution.
 
 ## Global Constraints
 

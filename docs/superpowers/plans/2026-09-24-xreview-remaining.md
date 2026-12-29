@@ -1830,7 +1830,7 @@ git commit -m "docs: honest raw-screen wording, safety-key descriptions and guid
 ### Task 12: Close-out and full verification
 
 **Files:**
-- Modify (outside the repo, not committed on this branch): `/Users/williamkhoo/workspace/subrina-coder/projects/nax/nax-native-agent-cross-phase-review-p0-p5-2026-09-24.md` (status table), `/Users/williamkhoo/workspace/subrina-coder/projects/nax/nax-native-coding-agent-master-plan.md` (D18 wording)
+- Modify (outside the repo, not committed on this branch): `/Users/user/workspace/subrina-coder/projects/nax/nax-native-agent-cross-phase-review-p0-p5-2026-09-24.md` (status table), `/Users/user/workspace/subrina-coder/projects/nax/nax-native-coding-agent-master-plan.md` (D18 wording)
 
 - [ ] **Step 1: Full gates**
 

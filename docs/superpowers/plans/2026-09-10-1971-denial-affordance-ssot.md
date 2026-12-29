@@ -10,7 +10,7 @@
 
 **Spec:** No spec file — this is a bounded change designed in-chat against [nax#1971](https://github.com/nathapp-io/nax/issues/1971). The issue body is the requirements document; read it before Task 1.
 
-**Worktree:** `/Users/williamkhoo/workspace/subrina-coder/projects/nax/worktrees/1971-denial-affordance`, branch `fix/1971-denial-affordance-ssot`, based on `a0d3d06c0`. Run `bun install --frozen-lockfile` once before starting (already done at plan time).
+**Worktree:** `/Users/user/workspace/subrina-coder/projects/nax/worktrees/1971-denial-affordance`, branch `fix/1971-denial-affordance-ssot`, based on `a0d3d06c0`. Run `bun install --frozen-lockfile` once before starting (already done at plan time).
 
 ## Global Constraints
 

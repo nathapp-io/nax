@@ -46,7 +46,7 @@ The failure modes this plan's tests must pin (each line's test lives in the name
 - [ ] **Step 1: Create the branch**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git checkout main && git pull && git checkout -b fix/gate-tooling-integrity
 ```
 
@@ -832,7 +832,7 @@ git commit -m "test(nax): require every src file with code in the coverage repor
 - [ ] **Step 1: Repo-wide gates**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 bun run typecheck && bun run check:all
 ```
 

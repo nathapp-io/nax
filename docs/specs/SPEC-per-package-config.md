@@ -2,7 +2,7 @@
 
 **Status:** Implemented
 **Created:** 2026-03-18
-**Author:** Nax Dev (with William)
+**Author:** Nax Dev (with the maintainer)
 **Depends on:** v0.48.0
 
 ---

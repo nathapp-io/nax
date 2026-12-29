@@ -2,7 +2,7 @@
 
 **Status:** Reject — see ADR-018 (Runtime Layering) for the accepted design
 **Date:** 2026-04-23
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Extends:** ADR-015 (Operation Contract); ADR-014 (RunScope & Middleware); ADR-010 (Context Engine)
 **Superseded-by:** ADR-018 (Runtime Layering with Session Runners)
 **Depends-on:** ADR-014 and ADR-015 must land first.

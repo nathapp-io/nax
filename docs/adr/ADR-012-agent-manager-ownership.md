@@ -2,7 +2,7 @@
 
 **Status:** Proposed
 **Date:** 2026-04-18
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Related:** ADR-011 (SessionManager precedent); #474 (Phase 5.5 fallback); #523 (prompt-audit on SessionManager); #529 (AgentRunOptions cleanup); #518 (credential validation); #519 (fallback aggregates)
 
 ---

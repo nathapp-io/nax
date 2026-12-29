@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript 7.0.2 (`tsc` from the `typescript` package), Bun 1.4 workspaces and bun:test, Biome 2.5.10, GitHub Actions.
 
-**Spec:** `docs/superpowers/specs/2026-10-02-s2-nax-agent-node-ready-publish-design.md`: §5.1 (imports for Node ESM), §5.2 (build script and devDependencies), §9 (S2-6 row) and §10.5 (nax CLI unchanged). The arc SSOT is `/Users/williamkhoo/workspace/subrina-coder/projects/nax/nax-agent-master-plan.md`, rulings D17-D21. Read both before executing.
+**Spec:** `docs/superpowers/specs/2026-10-02-s2-nax-agent-node-ready-publish-design.md`: §5.1 (imports for Node ESM), §5.2 (build script and devDependencies), §9 (S2-6 row) and §10.5 (nax CLI unchanged). The arc SSOT is `/Users/user/workspace/subrina-coder/projects/nax/nax-agent-master-plan.md`, rulings D17-D21. Read both before executing.
 
 ## Global Constraints
 
@@ -78,7 +78,7 @@ All numbers come from a scratch APFS clone of main, codemodded end to end:
 - [ ] **Step 1: Confirm the defect and that the upstream side equals #2334's version**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 F=docs/superpowers/plans/2026-10-03-s2-5-glob-node-builtins.md
 grep -c '^<<<<<<< Updated upstream' "$F"    # expect 11
 awk '/^<<<<<<< /{m=1;next} /^=======$/{if(m==1){m=2;next}} /^>>>>>>> /{m=0;next} m!=2{print}' "$F" | diff - <(git show 7b84b9c34:"$F") && echo SAME

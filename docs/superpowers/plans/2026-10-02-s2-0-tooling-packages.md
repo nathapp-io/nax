@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Repo: `/Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax`. Work on branch `feat/s2-nax-agent-node-publish` (it already carries the spec and this plan). Rebase it onto `origin/main` before Task 1.
+- Repo: `/Users/user/workspace/subrina-coder/projects/nax/repos/nax`. Work on branch `feat/s2-nax-agent-node-publish` (it already carries the spec and this plan). Rebase it onto `origin/main` before Task 1.
 - Package commands run from the package directory. Never run bare `bun test` (no path) and never `bun run nax`.
 - Bun 1.4.0 in CI; TypeScript `7.0.2` exact; Biome `2.5.10` exact.
 - New package names: `@nathapp/nax-test-kit` and `@nathapp/nax-repo-tooling`. Both `"private": true`, `"version": "0.0.0"`, `"license": "MIT"`, `"type": "module"`.
@@ -75,7 +75,7 @@
 - [ ] **Step 1: Rebase and install**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git fetch origin && git rebase origin/main
 bun install --frozen-lockfile
 ```
@@ -370,7 +370,7 @@ If the file has other tests after these three, leave them unchanged. Then run `c
 - [ ] **Step 3: Move the helpers**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 mkdir -p packages/test-kit/src/bun
 for n in absent assert-defined deps fake-clock fs mock-fetch session-tmp-deps spawn temp timeout; do
   git mv "packages/nax-agent/test/helpers/$n.ts" "packages/test-kit/src/bun/$n.ts"
@@ -513,7 +513,7 @@ In `nax-agent-biome-parity.test.ts`, change the loop list to `["nax-agent", "tes
 - [ ] **Step 2: Move package-root and its test**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 mkdir -p packages/repo-tooling/scripts/lib packages/repo-tooling/test/unit/scripts
 git mv packages/nax/scripts/lib/package-root.ts packages/repo-tooling/scripts/lib/package-root.ts
 git mv packages/nax/test/unit/scripts/package-root.test.ts packages/repo-tooling/test/unit/scripts/package-root.test.ts
@@ -611,7 +611,7 @@ Expected: PASS for `gatePackageRoot` and `gateBaselinePath`. The `--package=` bl
 - [ ] **Step 1: Move the gate files**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 GATES="check-nax-error check-file-sizes check-complexity check-import-cycles check-test-as-unknown-as check-test-escape-hatches check-test-satellites check-no-control-bytes check-no-real-global-nax check-permission-mode-ssot check-feature-dir-ssot check-package-frame-derivation check-git-spawn-env check-sandbox-imports check-nax-ai-imports report-test-consolidation"
 for g in $GATES; do git mv "packages/nax/scripts/$g.ts" "packages/repo-tooling/scripts/$g.ts"; done
 for g in $GATES; do [ -f "packages/nax/test/unit/scripts/$g.test.ts" ] && git mv "packages/nax/test/unit/scripts/$g.test.ts" "packages/repo-tooling/test/unit/scripts/$g.test.ts"; done
@@ -695,7 +695,7 @@ nax-agent's `test/unit/tools/policy.test.ts:489` mentions `bun scripts/check-tes
 - [ ] **Step 6: Install and typecheck**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax && bun install
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax && bun install
 cd packages/repo-tooling && bun run typecheck
 cd ../nax && bun run typecheck
 cd ../nax-agent && bun run typecheck
@@ -734,7 +734,7 @@ Expected: no diff (same file counts, same OK lines, same exit). A diff in a coun
 - [ ] **Step 10: Commit (Tasks 3 and 4 together)**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add -A packages/repo-tooling packages/nax packages/nax-agent bun.lock
 git commit -m "refactor: move the shared check scripts into a private repo-tooling package
 
@@ -801,7 +801,7 @@ Expected: FAIL (`Cannot find module '#scripts/check-no-bun-apis'`).
 - [ ] **Step 2: Move and refactor the gate**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git mv packages/nax-ai/scripts/check-no-bun-apis.ts packages/repo-tooling/scripts/check-no-bun-apis.ts
 ```
 
@@ -885,7 +885,7 @@ Expected: tests PASS; nax-ai prints `check-no-bun-apis: clean`; lint green.
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add -A packages/repo-tooling packages/nax-ai
 git commit -m "refactor: move check-no-bun-apis into repo-tooling with --package"
 ```
@@ -1015,7 +1015,7 @@ Expected: tests PASS; the real gate prints `OK: all N check scripts are reachabl
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add packages/nax/scripts/check-gate-reachability.ts packages/nax/test/unit/scripts/check-gate-reachability.test.ts
 git commit -m "fix: check-gate-reachability covers repo-tooling's gates across packages"
 ```
@@ -1098,7 +1098,7 @@ Under Tooling, add:
 Then regenerate every generated file (root and all packages):
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 bun packages/nax/bin/nax.ts generate
 bun packages/nax/bin/nax.ts generate --all-packages
 git status --short | grep -E 'CLAUDE.md|AGENTS.md|GEMINI.md|codex.md'
@@ -1120,7 +1120,7 @@ For each hit that names the old file path, change it to `packages/repo-tooling/s
 - [ ] **Step 4: Full verification**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 bun run typecheck
 bun run check:all
 cd packages/nax && bun test test/unit/ --timeout=60000 2>&1 | tail -4 && bun test test/integration/ --timeout=60000 2>&1 | tail -4 && bun run build && bun run check:bundle-externals && bun run test:coverage 2>&1 | tail -6
@@ -1156,7 +1156,7 @@ Expected: `CLI-UNCHANGED`. If `config` differs only by a path or timestamp, note
 - [ ] **Step 6: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add -A .github/workflows/ci.yml .nax CLAUDE.md AGENTS.md GEMINI.md codex.md packages
 git commit -m "ci: tooling job for repo-tooling and test-kit; context and gate path citations"
 ```

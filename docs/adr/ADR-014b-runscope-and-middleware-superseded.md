@@ -4,7 +4,7 @@
 
 **Status:** Reject — see ADR-018 (Runtime Layering) for the accepted design
 **Date:** 2026-04-23
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Extends:** ADR-013 (SessionManager → AgentManager Hierarchy); ADR-012 (AgentManager Ownership); ADR-011 (SessionManager Ownership)
 **Superseded-by:** ADR-018 (Runtime Layering with Session Runners) — the `Operation<I,O,C>` contract and `PackageView`/`PackageRegistry` carried forward; `RunScope`, agent-middleware chain, and `src/control/` were not built
 **Also-superseded-by:** ADR-014-runscope-and-operation-standardization (the parallel draft filed the same day — see that file)

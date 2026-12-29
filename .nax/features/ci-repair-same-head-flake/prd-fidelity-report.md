@@ -1,7 +1,7 @@
 # Spec Review (PRD fidelity) - ci-repair-same-head-flake
 **Spec:** .nax/features/ci-repair-same-head-flake/spec.md
 **PRD:** .nax/features/ci-repair-same-head-flake/prd.json
-**Reviewed against:** /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax at 8e77f6692
+**Reviewed against:** /Users/user/workspace/subrina-coder/projects/nax/repos/nax at 8e77f6692
 **Date:** 2026-11-17
 **Phases run:** 1 of 9 (--phase 9: phases 1-8 skipped by request)
 **Verdict:** faithful (0 blockers, 0 majors, 2 minors)

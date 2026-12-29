@@ -8,7 +8,7 @@
 
 **Tech Stack:** Bun 1.4, TypeScript, `bun:test`, Zod; package `packages/nax`.
 
-**Spec:** koda repo `docs/superpowers/specs/2026-10-06-runner-interaction-probe-design.md` §1 ("nax contract") — absolute path `/Users/williamkhoo/workspace/subrina-coder/projects/koda/repos/koda/docs/superpowers/specs/2026-10-06-runner-interaction-probe-design.md`. The consumer is koda's runner (its own plan: koda `docs/superpowers/plans/2026-10-06-runner-interaction-probe.md`, Task 6 `parseInteraction`). Precedent for this kind of change: `docs/specs/SPEC-cli-json-output.md` (#2296) and `docs/specs/SPEC-sandbox-probe-json.md` (#2297).
+**Spec:** koda repo `docs/superpowers/specs/2026-10-06-runner-interaction-probe-design.md` §1 ("nax contract") — absolute path `/Users/user/workspace/subrina-coder/projects/koda/repos/koda/docs/superpowers/specs/2026-10-06-runner-interaction-probe-design.md`. The consumer is koda's runner (its own plan: koda `docs/superpowers/plans/2026-10-06-runner-interaction-probe.md`, Task 6 `parseInteraction`). Precedent for this kind of change: `docs/specs/SPEC-cli-json-output.md` (#2296) and `docs/specs/SPEC-sandbox-probe-json.md` (#2297).
 
 ## Global Constraints
 
@@ -516,7 +516,7 @@ Run (in a scratch dir, never inside a real project):
 SCRATCH=$(mktemp -d) && mkdir -p "$SCRATCH/g" && cd "$SCRATCH" \
   && printf '{"interaction":{"plugin":"telegram","config":{},"defaults":{"timeout":600000},"triggers":{}}}' > g/config.json \
   && env -u NAX_TELEGRAM_TOKEN -u TELEGRAM_BOT_TOKEN -u NAX_TELEGRAM_CHAT_ID NAX_GLOBAL_CONFIG_DIR="$SCRATCH/g" \
-     bun run --cwd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax/packages/nax dev config -d "$SCRATCH" --json < /dev/null; echo "exit=$?"
+     bun run --cwd /Users/user/workspace/subrina-coder/projects/nax/repos/nax/packages/nax dev config -d "$SCRATCH" --json < /dev/null; echo "exit=$?"
 ```
 Expected: one JSON document whose `interaction` is `{"plugin":"telegram","status":"failed","code":"TELEGRAM_NOT_CONFIGURED","message":"Telegram plugin requires botToken and chatId (env: ...)"}`, and `exit=0`. `< /dev/null` makes stdin a non-TTY, as under a service. If `bun run --cwd` is not supported by the installed Bun, `cd` into `packages/nax` and run `bun run dev config -d "$SCRATCH" --json < /dev/null` with the same env. Delete `$SCRATCH` afterwards.
 

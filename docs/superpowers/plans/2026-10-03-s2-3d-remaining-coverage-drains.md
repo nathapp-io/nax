@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Repo: `/Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax`. Branch `feat/s2-3d-remaining-drains` cut from `origin/main`. Package commands run from the package directory. Never run bare `bun test` (no path) and never `bun run nax`.
+- Repo: `/Users/user/workspace/subrina-coder/projects/nax/repos/nax`. Branch `feat/s2-3d-remaining-drains` cut from `origin/main`. Package commands run from the package directory. Never run bare `bun test` (no path) and never `bun run nax`.
 - Floors (spec §7.2): **80% lines, 80% functions, 80% per file. "The gap is closed with new tests in nax-agent, never by lowering a floor."** After this PR the baseline is EMPTY (`"byFile": {}`).
 - `packages/nax/package.json` **`dependencies` must stay byte-identical** to `main`. No `src/` file in any package is edited.
 - **No ported test is edited to make it pass.** A ported file changes only (a) its location, (b) import specifiers per Rule I, (c) the logger-capture tokens in Rule L. Every other line is byte-identical (`git diff -M` shows renames).
@@ -106,7 +106,7 @@ A test stays in nax when its subject is nax wiring or nax data, not the nax-agen
 - [ ] **Step 1: Branch, install, scratch directory**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git fetch origin && git switch -c feat/s2-3d-remaining-drains origin/main 2>/dev/null || git switch feat/s2-3d-remaining-drains
 git rebase origin/main
 bun install
@@ -615,7 +615,7 @@ git commit -m "test: S2-3d drains — config, cost estimate, command-spec, sessi
 - [ ] **Step 1: Create the file header and move the four describes with the helper**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 OUT=packages/nax-agent/test/unit/cost/usage-math.test.ts
 cat > "$OUT" <<'EOF'
 /**
@@ -669,7 +669,7 @@ Expected diff: nax-agent `ratchetAllow` +4 with one new `byFile` entry for `usag
 - [ ] **Step 5: Gate and commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 bun run check:all
 (cd packages/nax-agent && bun run test:coverage:list 2>&1 | tail -16)
 git add -A packages
@@ -730,7 +730,7 @@ cd ../.. && git add -A packages && git commit -m "test: S2-3d — port tool-mapp
 - [ ] **Step 1: Move**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 for f in payload-guard transform-context before-compaction external-handler; do
   git mv packages/nax/test/unit/agents/native/session/loop-events/$f.test.ts packages/nax-agent/test/unit/native/session/loop-events/$f.test.ts
 done

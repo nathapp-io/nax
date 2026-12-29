@@ -2,7 +2,7 @@
 
 **Status:** Accepted — implemented in `src/acceptance/` (retry loop, `fix-executor.ts`, `diagnosis.ts`)
 **Date:** 2026-04-10
-**Author:** William Khoo, Claude
+**Author:** nathapp, Claude
 **Implemented:** 2026-05 (v0.55+)
 
 ---

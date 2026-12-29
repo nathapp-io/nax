@@ -24,31 +24,31 @@ import { buildRunId } from "@/execution/run-id";
 describe("buildRunId — US-005 workdir-aware run ID", () => {
   test("AC-3: returns different identifiers for two workdirs that share a basename but differ in absolute path", () => {
     const now = new Date("2026-02-25T10:00:00.123Z");
-    const idA = buildRunId("/Users/william/worktrees/repo-feat-a", now);
-    const idB = buildRunId("/Users/william/worktrees/repo-feat-b", now);
+    const idA = buildRunId("/Users/user/worktrees/repo-feat-a", now);
+    const idB = buildRunId("/Users/user/worktrees/repo-feat-b", now);
     expect(idA).not.toBe(idB);
   });
 
   test("AC-3: also produces different IDs when only the parent directory differs", () => {
     const now = new Date("2026-02-25T10:00:00.123Z");
     // Same basename ("repo"), different parent dirs.
-    const idA = buildRunId("/Users/william/parentA/repo", now);
-    const idB = buildRunId("/Users/william/parentB/repo", now);
+    const idA = buildRunId("/Users/user/parentA/repo", now);
+    const idB = buildRunId("/Users/user/parentB/repo", now);
     expect(idA).not.toBe(idB);
   });
 
   test("AC-4: returns the same identifier for the same workdir and timestamp", () => {
     const now = new Date("2026-02-25T10:00:00.123Z");
-    const idA = buildRunId("/Users/william/worktrees/repo", now);
-    const idB = buildRunId("/Users/william/worktrees/repo", now);
+    const idA = buildRunId("/Users/user/worktrees/repo", now);
+    const idB = buildRunId("/Users/user/worktrees/repo", now);
     expect(idA).toBe(idB);
   });
 
   test("AC-4: returns the same identifier regardless of equivalent path forms", () => {
     const now = new Date("2026-02-25T10:00:00.123Z");
     // Trailing slashes / slashes that path.normalize would have folded.
-    const idA = buildRunId("/Users/william/worktrees/repo", now);
-    const idB = buildRunId("/Users/william/worktrees/repo/", now);
+    const idA = buildRunId("/Users/user/worktrees/repo", now);
+    const idB = buildRunId("/Users/user/worktrees/repo/", now);
     expect(idA).toBe(idB);
   });
 
@@ -72,13 +72,13 @@ describe("buildRunId — US-005 workdir-aware run ID", () => {
   });
 
   test("AC-6: identifier contains no path separator", () => {
-    const id = buildRunId("/Users/william/worktrees/repo", new Date("2026-02-25T10:00:00.123Z"));
+    const id = buildRunId("/Users/user/worktrees/repo", new Date("2026-02-25T10:00:00.123Z"));
     expect(id).not.toContain("/");
     expect(id).not.toContain("\\");
   });
 
   test("AC-6: identifier contains no character outside [A-Za-z0-9._-]", () => {
-    const id = buildRunId("/Users/william/worktrees/repo", new Date("2026-02-25T10:00:00.123Z"));
+    const id = buildRunId("/Users/user/worktrees/repo", new Date("2026-02-25T10:00:00.123Z"));
     expect(id).toMatch(/^[A-Za-z0-9._-]+$/);
   });
 

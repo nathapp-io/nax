@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Repo: `/Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax`. Branch `feat/s2-3c-tools-drains` cut from `origin/main`. Package commands run from the package directory. Never run bare `bun test` (no path) and never `bun run nax`.
+- Repo: `/Users/user/workspace/subrina-coder/projects/nax/repos/nax`. Branch `feat/s2-3c-tools-drains` cut from `origin/main`. Package commands run from the package directory. Never run bare `bun test` (no path) and never `bun run nax`.
 - Floors (spec §7.2): **80% lines, 80% functions, 80% per file. "The gap is closed with new tests in nax-agent, never by lowering a floor."** The baseline only shrinks; it must be empty before S2-9 publishes.
 - `packages/nax/package.json` **`dependencies` must stay byte-identical** to `main`.
 - **No ported test is edited to make it pass.** A ported test changes only (a) its location, (b) import specifiers per Rule I, (c) the policy-data tokens listed in Rule P. Every other line is byte-identical (`git diff -M` shows renames).
@@ -90,7 +90,7 @@ A stay keeps its describe scaffolding and imports in the residue file; the moved
 - [ ] **Step 1: Branch and install**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git fetch origin && git checkout -b feat/s2-3c-tools-drains origin/main
 bun install --frozen-lockfile
 ```
@@ -304,7 +304,7 @@ Expected: 10 pass; VERBATIM; checks exit 0; the baseline diff removes exactly `s
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add packages/nax-agent/test
 git commit -m "test: nax-agent policy fixture and sandbox helpers; drain deny-paths and protected-paths"
 ```
@@ -363,7 +363,7 @@ Expected: `src/sandbox/policy-inputs.ts` ≥ 80% (the port adds the worktree-lay
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add packages/nax-agent packages/nax
 git commit -m "test: port policy-inputs tests into nax-agent; drain the baseline entry"
 ```
@@ -396,7 +396,7 @@ Expected: nax-agent shows 71 minus the stay-count (Task 0's number); the nax res
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add packages/nax-agent packages/nax
 git commit -m "test: port package-manager tests into nax-agent; drain both baseline entries"
 ```
@@ -428,7 +428,7 @@ Expected: `src/tools/git.ts` rises (the postProcess paths 411-415 and the argv-b
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add packages/nax-agent packages/nax
 git commit -m "test: port git interception tests into nax-agent; keep the rtk postProcess test in nax"
 ```
@@ -454,7 +454,7 @@ git commit -m "test: port git interception tests into nax-agent; keep the rtk po
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add packages/nax-agent packages/nax
 git commit -m "test: port git tool tests into nax-agent; drain the git baseline entry"
 ```
@@ -480,7 +480,7 @@ git commit -m "test: port git tool tests into nax-agent; drain the git baseline 
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add packages/nax-agent packages/nax
 git commit -m "test: port git-commit tests into nax-agent; drain the baseline entry"
 ```
@@ -506,7 +506,7 @@ git commit -m "test: port git-commit tests into nax-agent; drain the baseline en
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add packages/nax-agent packages/nax
 git commit -m "test: port delete tool tests into nax-agent; drain the baseline entry"
 ```
@@ -540,7 +540,7 @@ Expected: the Task 0 triple (30 pass), 0 fail.
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add packages/nax-agent packages/nax
 git commit -m "test: port coding-tool-sandbox tests into nax-agent; drain the baseline entry"
 ```
@@ -559,7 +559,7 @@ git commit -m "test: port coding-tool-sandbox tests into nax-agent; drain the ba
 - [ ] **Step 2: Gates and baselines.**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 bun run typecheck && bun run check:all
 cd packages/nax-agent && bun run test:coverage 2>&1 | tail -8
 git show origin/main:packages/nax-agent/scripts/baselines/coverage-per-file-baseline.json | grep -c '": 0\.'

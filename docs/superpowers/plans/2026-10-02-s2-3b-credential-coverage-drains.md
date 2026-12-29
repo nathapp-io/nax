@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Repo: `/Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax`. Branch `feat/s2-3b-credential-drains` cut from `origin/main`. Package commands run from the package directory. Never run bare `bun test` (no path) and never `bun run nax`.
+- Repo: `/Users/user/workspace/subrina-coder/projects/nax/repos/nax`. Branch `feat/s2-3b-credential-drains` cut from `origin/main`. Package commands run from the package directory. Never run bare `bun test` (no path) and never `bun run nax`.
 - Floors (spec §7.2): **80% lines, 80% functions, 80% per file. "The gap is closed with new tests in nax-agent, never by lowering a floor."** The baseline only shrinks; it must be empty before S2-9 publishes.
 - `packages/nax/package.json` **`dependencies` must stay byte-identical** to `main`.
 - **No ported test is edited to make it pass.** A ported file changes only (a) its location, (b) import specifiers per the rewrite rules in each task, (c) the logger-capture tokens listed in Rule L. Every other line is byte-identical (`git diff -M` shows renames).
@@ -82,7 +82,7 @@ Each ported file captures log entries through nax's logger today. The mechanical
 - [ ] **Step 1: Branch and install**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git fetch origin && git checkout -b feat/s2-3b-credential-drains origin/main
 bun install --frozen-lockfile
 ```
@@ -199,7 +199,7 @@ Expected: `VERBATIM`; 2 pass; checks exit 0.
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add packages/nax-agent/test/helpers
 git commit -m "test: copy withTimerSpy from nax for nax-agent's helper barrel"
 ```
@@ -265,7 +265,7 @@ Expected: the diff removes `"src/native/credentials/fingerprint.ts"` and updates
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add packages/nax-agent packages/nax
 git commit -m "test: port fingerprint tests into nax-agent; drain the baseline entry"
 ```
@@ -305,7 +305,7 @@ Expected: `src/native/credentials/change-guard.ts` ≥ 80% — the `classify` ve
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add packages/nax-agent packages/nax
 git commit -m "test: port change-guard tests into nax-agent; drain the baseline entry"
 ```
@@ -347,7 +347,7 @@ Expected: `src/native/credentials/exec-source.ts` ≥ 80% (adds `outcomeOf` 104-
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add packages/nax-agent packages/nax
 git commit -m "test: port exec-source tests into nax-agent; drain exec-source and helper-process"
 ```
@@ -387,7 +387,7 @@ Expected: `src/native/auth.ts` ≥ 80% (adds `fromPiEntry` 146-161, `importPiCre
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add packages/nax-agent packages/nax
 git commit -m "test: port auth store-ops tests into nax-agent; drain the auth baseline entry"
 ```
@@ -548,7 +548,7 @@ Expected: `src/native/models.ts` and `src/infra/credentials-config.ts` gone from
 
 ```bash
 cd packages/nax-agent && bun run typecheck && bun run check:all
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 git add packages/nax-agent
 git commit -m "test: cover models error paths and the credentials-config slot; drain both entries"
 ```
@@ -567,7 +567,7 @@ git commit -m "test: cover models error paths and the credentials-config slot; d
 - [ ] **Step 2: Gates and baselines.**
 
 ```bash
-cd /Users/williamkhoo/workspace/subrina-coder/projects/nax/repos/nax
+cd /Users/user/workspace/subrina-coder/projects/nax/repos/nax
 bun run typecheck && bun run check:all
 cd packages/nax-agent && bun run test:coverage 2>&1 | tail -8
 git show origin/main:packages/nax-agent/scripts/baselines/coverage-per-file-baseline.json | grep -c '": 0\.' 
