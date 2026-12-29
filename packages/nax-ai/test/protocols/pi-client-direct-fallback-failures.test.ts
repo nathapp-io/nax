@@ -44,6 +44,7 @@ interface Setup {
   credentials?: CredentialStore;
   answer?: (url: string) => Response;
   providerKey?: string;
+  headers?: Readonly<Record<string, string>>;
 }
 async function run(setup: Setup = {}) {
   const seen: string[] = [];
@@ -64,7 +65,10 @@ async function run(setup: Setup = {}) {
   });
   try {
     return {
-      result: await client.complete(await client.model("acme", "m1"), { messages: [{ role: "user", content: "hi" }] }),
+      result: await client.complete(await client.model("acme", "m1"), {
+        messages: [{ role: "user", content: "hi" }],
+        ...(setup.headers !== undefined ? { headers: setup.headers } : {}),
+      }),
       seen,
     };
   } catch (caught) {
@@ -101,7 +105,14 @@ describe("direct fallback credential failures", () => {
   });
   it("AC-4 does not retry a rejected provider credential", async () => {
     const outcome = await run({ answer: () => response(401, "bad key") });
+    expect(errorOf(outcome.caught)?.kind).toBe("overloaded");
     expect(outcome.seen.filter((url) => url === PROVIDER_URL)).toHaveLength(1);
+  });
+  it("keeps direct request setup errors classified as bad-request", async () => {
+    const outcome = await run({ headers: { "invalid header": "value" } });
+    expect(outcome.caught).toBeInstanceOf(Error);
+    expect((outcome.caught as Error).name).toBe("ProtocolSetupError");
+    expect((outcome.caught as Error).message).toContain("Invalid header name");
   });
   it("AC-5 maps provider 402 to overloaded without retryAfter", async () => {
     const outcome = await run({ answer: () => response(402, "payment required", { "retry-after": "17" }) });

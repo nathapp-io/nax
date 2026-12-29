@@ -1548,27 +1548,28 @@ export function createPiDeps(
         // Never let the gateway credential escape to a provider when the
         // provider's own credential resolves to the same value.
         if (gatewayKey !== undefined) {
+          let auth: ResolvedAuth;
           try {
-            const auth = await resolver.resolve({ provider: model.provider, model: model.id });
-            if (auth.apiKey === gatewayKey) {
-              throw new DirectFallbackFailure("The provider credential matches the gateway credential.");
-            }
-            for await (const event of wire({
-              ...(fallback.gatewayHeaders !== undefined ? { dropHeaders: fallback.gatewayHeaders } : {}),
-              auth,
-            })) {
-              if (event.type === "error") {
-                const message = event.error.errorMessage ?? "direct provider request failed";
-                const credentialFailure =
-                  /^(401|402|403)(:| )/.test(message) ||
-                  /no api key for provider|provider is not configured/i.test(message);
-                yield credentialFailure
-                  ? { ...event, error: { ...event.error, errorMessage: `gateway could not be reached: ${message}` } }
-                  : event;
-              } else yield event;
-            }
+            auth = await resolver.resolve({ provider: model.provider, model: model.id });
           } catch (cause) {
             throw new DirectFallbackFailure(cause instanceof Error ? cause.message : String(cause));
+          }
+          if (auth.apiKey === gatewayKey) {
+            throw new DirectFallbackFailure("The provider credential matches the gateway credential.");
+          }
+          for await (const event of wire({
+            ...(fallback.gatewayHeaders !== undefined ? { dropHeaders: fallback.gatewayHeaders } : {}),
+            auth,
+          })) {
+            if (event.type === "error") {
+              const message = event.error.errorMessage ?? "direct provider request failed";
+              const credentialFailure =
+                /^(401|402|403)(:| )/.test(message) ||
+                /no api key for provider|provider is not configured/i.test(message);
+              yield credentialFailure
+                ? { ...event, error: { ...event.error, errorMessage: `gateway could not be reached: ${message}` } }
+                : event;
+            } else yield event;
           }
           return;
         }
