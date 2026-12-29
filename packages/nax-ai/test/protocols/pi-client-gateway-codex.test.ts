@@ -1,3 +1,4 @@
+import { zstdDecompressSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createClient } from "../../src/client.ts";
 import { createMemoryCredentialStore } from "../../src/credentials/memory-store.ts";
@@ -43,7 +44,7 @@ async function request(
   let completion: unknown;
   try {
     completion = await client.complete(model, {
-      ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
+      ...(options.systemPrompt ? { system: options.systemPrompt } : {}),
       messages: [{ role: "user", content: "hello" }],
       ...(options.sessionId ? { sessionId: options.sessionId } : {}),
       ...(options.tools ? { tools: options.tools } : {}),
@@ -122,6 +123,13 @@ describe("routed Codex gateway requests", () => {
     const routedBody = new Uint8Array(await routedRequest.clone().arrayBuffer());
     const directBody = new Uint8Array(await directRequest.clone().arrayBuffer());
     expect(routedBody).toEqual(directBody);
+    const decodedBody =
+      routedRequest.headers.get("content-encoding") === "zstd"
+        ? zstdDecompressSync(routedBody).toString("utf8")
+        : new TextDecoder().decode(routedBody);
+    expect(JSON.parse(decodedBody)).toMatchObject({
+      input: expect.arrayContaining([{ role: "developer", content: args.systemPrompt }]),
+    });
   });
 
   it("AC-8 preserves session-related request headers compared with direct Codex", async () => {
