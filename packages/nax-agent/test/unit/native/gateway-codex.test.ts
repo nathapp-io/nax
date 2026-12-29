@@ -130,10 +130,10 @@ describe("Codex gateway routing", () => {
     await adapter.closeSession(handle);
   });
 
-  test("AC-6: a gateway without providers does not route Codex", () => {
-    expect(
-      gatewayRouting({ url: GW }, { provider: "openai-codex", protocol: "openai-codex-responses" }),
-    ).toBeUndefined();
+  test("AC-6: a gateway without providers routes Codex; a list without it does not", () => {
+    const codexRequest = { provider: "openai-codex", protocol: "openai-codex-responses" };
+    expect(gatewayRouting({ url: GW }, codexRequest)).toBeDefined();
+    expect(gatewayRouting({ url: GW, providers: ["anthropic"] }, codexRequest)).toBeUndefined();
   });
 
   test("AC-7: nativeComplete sends Codex requests to the gateway endpoint", async () => {

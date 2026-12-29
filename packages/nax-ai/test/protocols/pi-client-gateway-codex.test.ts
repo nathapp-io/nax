@@ -94,6 +94,13 @@ function sseResponse(text: string) {
 }
 
 describe("routed Codex gateway requests", () => {
+  it("routes Codex when the gateway has no providers list", async () => {
+    const { seen } = await request({ url: GW, key: async () => KEY });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.url).toBe(`${GW}/p/openai-codex/backend-api/codex/responses`);
+    expect(seen[0]?.headers.get("authorization")).toBe(`Bearer ${KEY}`);
+  });
+
   it("AC-2/3/4/5 sends an empty-store request once with the gateway key only", async () => {
     const { seen } = await request({ url: GW, providers: ["openai-codex"], key: async () => KEY });
     expect(seen).toHaveLength(1);
@@ -181,8 +188,8 @@ describe("routed Codex gateway requests", () => {
     expect(completion).toMatchObject({ protocolError: { kind: "auth" } });
   });
 
-  it("AC-16 does not route Codex when providers is absent", async () => {
-    const { seen } = await request({ url: GW, key: async () => KEY }, directCredentials());
+  it("AC-16 does not route Codex when providers does not list it", async () => {
+    const { seen } = await request({ url: GW, providers: ["anthropic"], key: async () => KEY }, directCredentials());
     expect(seen).toHaveLength(1);
     expect(seen[0]?.url).toBe("https://chatgpt.com/backend-api/codex/responses");
   });

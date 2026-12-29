@@ -356,7 +356,7 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
   "agent.native.gateway.allowInsecureHttp":
     "Explicitly allow a remote plaintext http gateway. WARNING: sends the gateway key unencrypted; inert for https and loopback.",
   "agent.native.gateway.providers":
-    "Provider ids to route through the gateway. openai-codex is routed only when listed, and the gateway must hold a ChatGPT sign-in for it. Listing one provider means listing every provider you want routed. Omit to route every provider except openai-codex; the id `gateway` is reserved and never routed.",
+    "Provider ids to route through the gateway. Omit to route every provider, openai-codex included; the gateway must hold a ChatGPT sign-in for openai-codex. Listing one provider means listing every provider you want routed, the others go direct; the id `gateway` is reserved and never routed.",
   "agent.native.gateway.keyEnv":
     "Environment-variable name holding the gateway key when no stored credential exists (default: NAX_GATEWAY_KEY). Never store the secret value here.",
   "agent.native.gateway.tagHeader":
