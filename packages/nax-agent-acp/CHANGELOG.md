@@ -3,6 +3,10 @@
 All notable changes to `@nathapp/nax-agent-acp` are recorded here. Versions move in
 step with `@nathapp/nax-agent`.
 
+## [0.96.29-canary.2] - 2026-12-29
+
+- No changes in this package. Released in lockstep with the other nax packages.
+
 ## [0.96.29-canary.1] - 2026-12-29
 
 - The server's native sessions follow `agent.native.gateway.fallback: "direct"` too. See `@nathapp/nax-agent`.
