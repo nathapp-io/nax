@@ -3,6 +3,11 @@
 All notable changes to `@nathapp/nax-agent-acp` are recorded here. Versions move in
 step with `@nathapp/nax-agent`.
 
+## [0.96.28] - 2026-12-29
+
+- With a gateway set, the server's native sessions send `openai-codex` requests to it too, unless `providers` is set
+  without `openai-codex`. See `@nathapp/nax-agent`.
+
 ## [0.96.27] - 2026-12-28
 
 - Sandboxed commands of the server's sessions can no longer write anywhere in `/tmp`: each session has a temp folder of
