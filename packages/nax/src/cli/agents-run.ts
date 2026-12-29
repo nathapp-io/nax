@@ -19,6 +19,7 @@ import type { Command, CommanderError, Option } from "commander";
 import { agentNamed } from "@/chat";
 import { findProjectDir, loadConfig, type NaxConfig } from "@/config";
 import { NaxError } from "@/errors";
+import { getInitializedLogger, initLogger } from "@/logger";
 import { type AgentResource, loadResourceCatalog, type ResourceCatalog } from "@/resources";
 import { ensureProjectTrusted, normalizeTrustPath, resolveTrustRoot } from "@/trust";
 import { buildAgentsRunTaskInput } from "./agents-run-compose";
@@ -65,6 +66,10 @@ export const _agentsRunCommandDeps = {
   loadResourceCatalog,
   resolveAgentsRunTask,
   buildAgentsRunTaskInput,
+  /** Warnings of the run itself, on stderr: stdout is the agent's answer, or the `--json` object. */
+  startLogger: (): void => {
+    if (getInitializedLogger() === null) initLogger({ level: "warn", useChalk: false, consoleStream: "stderr" });
+  },
   runAgentTask,
   env: process.env,
   writeOut: (text: string): Promise<void> => writeText(process.stdout, text),
@@ -177,6 +182,8 @@ async function composeAndRun(
     modelOverride: options.model,
     timeoutSeconds: context.timeoutSeconds,
   });
+  // Only now: a failure before the run is one stderr line, which callers match on.
+  deps.startLogger();
   // The command owns the signal: it is the one SIGINT and SIGTERM abort, so it replaces whatever
   // the composed input carried.
   return await deps.runAgentTask({ ...input, signal: context.signal });

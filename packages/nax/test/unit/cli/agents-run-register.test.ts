@@ -9,7 +9,7 @@
  * that proves the production registration without opening a session, as `test/unit/cli/chat.test.ts`
  * AC-18 does for `nax chat`.
  */
-import { describe, expect, type Mock, mock, test } from "bun:test";
+import { describe, expect, type Mock, mock, spyOn, test } from "bun:test";
 import {
   assertDefined,
   firstCall,
@@ -31,6 +31,8 @@ import {
 } from "@/cli/agents-run";
 import type { AgentsRunResult, AgentsRunTaskInput } from "@/cli/agents-run-exec";
 import { agentsRunOutput } from "@/cli/agents-run-output";
+import { getInitializedLogger, resetLogger } from "@/logger";
+import { _resetDeferredWarnings } from "@/logger/logger";
 
 const WORK_DIR = "/work/project";
 const REPO_ROOT = "/repo";
@@ -101,6 +103,7 @@ function makeHarness(options: HarnessOptions = {}) {
     loadResourceCatalog: mock(async (_request: CatalogRequest) => catalog),
     resolveAgentsRunTask: mock(async (_request: TaskRequest): Promise<string> => TASK_INPUT.task),
     buildAgentsRunTaskInput: mock((_request: ComposeRequest): AgentsRunTaskInput => COMPOSED_INPUT),
+    startLogger: mock((): void => {}),
     runAgentTask: mock(async (input: AgentsRunTaskInput): Promise<AgentsRunResult> => {
       received = input;
       if (options.rejectWith !== undefined) throw options.rejectWith;
@@ -169,6 +172,48 @@ describe("agentsRunCommand: the run and its output", () => {
     expect(received?.signal).toBeInstanceOf(AbortSignal);
     expect(received?.signal).not.toBe(COMPOSED_SIGNAL);
     expect(received).toEqual({ ...COMPOSED_INPUT, signal: received?.signal });
+  });
+
+  test("starts the logger before the run, once", async () => {
+    const harness = makeHarness();
+    const order: string[] = [];
+    harness.deps.startLogger.mockImplementation(() => void order.push("logger"));
+    harness.deps.runAgentTask.mockImplementation(async () => {
+      order.push("run");
+      return COMPLETED;
+    });
+    await agentsRunCommand("spec-reviewer", options(), harness.deps);
+    expect(order).toEqual(["logger", "run"]);
+  });
+
+  test("a failure before the run never starts the logger", async () => {
+    const harness = makeHarness();
+    harness.deps.resolveAgentsRunTask.mockImplementation(async () => {
+      throw new Error("pass exactly one of --task or --task-file");
+    });
+    await agentsRunCommand("spec-reviewer", options(), harness.deps);
+    expect(harness.deps.startLogger).not.toHaveBeenCalled();
+    expect(harness.deps.writeErr.mock.calls).toEqual([["pass exactly one of --task or --task-file\n"]]);
+  });
+
+  test("the production logger sends warnings to stderr and nothing to stdout", () => {
+    resetLogger();
+    _resetDeferredWarnings();
+    const out = spyOn(console, "log").mockImplementation(() => {});
+    const err = spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      _agentsRunCommandDeps.startLogger();
+      _agentsRunCommandDeps.startLogger();
+      getInitializedLogger()?.warn("native-gateway", "gateway is unreachable");
+      getInitializedLogger()?.info("native-gateway", "quiet");
+      expect(out).not.toHaveBeenCalled();
+      expect(err).toHaveBeenCalledTimes(1);
+      expect(String(err.mock.calls[0]?.[0])).toContain("[native-gateway] gateway is unreachable");
+    } finally {
+      out.mockRestore();
+      err.mockRestore();
+      resetLogger();
+    }
   });
 
   test("AC-2: a rejected run writes its message and exits 2", async () => {

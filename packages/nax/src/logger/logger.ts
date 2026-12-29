@@ -108,6 +108,7 @@ export class Logger {
   private readonly useChalk: boolean;
   private readonly formatterMode?: VerbosityMode;
   private readonly suppressConsole: boolean;
+  private readonly consoleStream: "stdout" | "stderr";
   /** Tail of the async write chain — await this to know all writes have landed */
   private writeQueueTail: Promise<void> = Promise.resolve();
   /** Lines buffered since the last flush task ran — drained as one batched append */
@@ -127,6 +128,7 @@ export class Logger {
     this.useChalk = options.useChalk ?? true;
     this.formatterMode = options.formatterMode;
     this.suppressConsole = options.suppressConsole ?? false;
+    this.consoleStream = options.consoleStream ?? "stdout";
 
     // Ensure parent directory exists if file path provided
     if (this.filePath) {
@@ -214,7 +216,7 @@ export class Logger {
       }
 
       if (consoleOutput !== null) {
-        console.log(consoleOutput);
+        this.writeConsole(consoleOutput);
       }
     }
 
@@ -222,6 +224,11 @@ export class Logger {
     if (this.filePath) {
       this.writeToFile(entry);
     }
+  }
+
+  private writeConsole(text: string): void {
+    if (this.consoleStream === "stderr") process.stderr.write(`${text}\n`);
+    else console.log(text);
   }
 
   /**

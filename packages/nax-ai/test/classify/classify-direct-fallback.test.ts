@@ -72,6 +72,16 @@ function fetchClassify(): PiClassify {
   };
 }
 
+// A pi release may carry its key in any header; this one sends the headers a test names.
+function headerClassify(headersFor: (key: string) => Record<string, string>): PiClassify {
+  return async (_model, _context, options) => {
+    const fetcher = options.fetch ?? globalThis.fetch;
+    const response = await fetcher(PROVIDER_URL, { headers: headersFor(options.apiKey ?? "") });
+    if (!response.ok) throw new Error(await response.text());
+    return reply;
+  };
+}
+
 const MODEL = await createClassifier().model("openrouter", "typesafe/jev-1.14");
 
 describe("classify direct gateway fallback", () => {
@@ -365,5 +375,40 @@ describe("classify direct gateway fallback", () => {
     expect(seen).toHaveLength(2);
     expect(seen[0]?.url).toContain(GW);
     expect(seen[1]?.url).toBe("https://openrouter.ai/api/v1/systemone");
+  });
+
+  it.each(["x-api-key", "api-key", "x-goog-api-key", "cf-aig-authorization", "proxy-authorization", "cookie"])(
+    "keeps a gateway key pi placed in %s away from the provider",
+    async (name) => {
+      const { seen } = setup({ fallback: fallback() });
+      const c = createClassifier(
+        {
+          gateway: { url: GW, key: async () => KEY, directFallback: fallback() },
+          credentials: createMemoryCredentialStore({ openrouter: { kind: "api-key", key: PROVIDER_KEY } }),
+        },
+        headerClassify((key) => ({ [name]: key, "x-kept": "yes" })),
+      );
+      expect((await c.classify(MODEL, request)).status).toBe("answered");
+      expect(seen[1]?.url).toBe(PROVIDER_URL);
+      expect(seen[1]?.headers.get(name)).toBeNull();
+      expect(seen[1]?.authorization).toBe(`Bearer ${PROVIDER_KEY}`);
+      expect(seen[1]?.headers.get("x-kept")).toBe("yes");
+    },
+  );
+
+  it("refuses the direct request when an unlisted header carries the gateway key", async () => {
+    const { seen } = setup({ fallback: fallback() });
+    const c = createClassifier(
+      {
+        gateway: { url: GW, key: async () => KEY, directFallback: fallback() },
+        credentials: createMemoryCredentialStore({ openrouter: { kind: "api-key", key: PROVIDER_KEY } }),
+      },
+      headerClassify((key) => ({ "x-vendor-token": `Token ${key}` })),
+    );
+    const result = await c.classify(MODEL, request);
+    expect(result.status).toBe("error");
+    expect(result.status === "error" && result.message).toContain("x-vendor-token");
+    expect(result.status === "error" && result.message).not.toContain(KEY);
+    expect(seen.map((call) => call.url)).toEqual([`${GW}/p/openrouter/api/v1/chat/completions`]);
   });
 });

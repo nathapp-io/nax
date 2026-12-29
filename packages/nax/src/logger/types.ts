@@ -47,6 +47,8 @@ export interface LoggerOptions {
    * always leaves console output on.
    */
   suppressConsole?: boolean;
+  /** Where console output goes (default: stdout). "stderr" is for a command whose stdout is its result. */
+  consoleStream?: "stdout" | "stderr";
 }
 
 /**

@@ -68,6 +68,7 @@ function makeDeps() {
     loadResourceCatalog: mock(async (_request: CatalogRequest) => catalog),
     resolveAgentsRunTask: mock(async (_request: TaskRequest) => TASK_INPUT.task),
     buildAgentsRunTaskInput: mock((_request: ComposeRequest) => TASK_INPUT),
+    startLogger: mock(() => {}),
     runAgentTask: mock(async (_input: AgentsRunTaskInput) => RUN_RESULT),
     env: { NAX_AGENTS_RUN_TEST: "1" },
     writeOut: mock(async (_text: string) => {}),
