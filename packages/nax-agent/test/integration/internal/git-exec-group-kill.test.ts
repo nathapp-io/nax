@@ -111,7 +111,7 @@ describe("gitWithTimeout: aborting a real git kills its process group", () => {
 
     const controller = new AbortController();
     const result = gitWithTimeout(
-      ["-c", `alias.hang=!sh -c 'echo $$ > ${marker} && exec sleep 3003'`, "hang"],
+      ["-c", `alias.hang=!sh -c 'echo $$ > ${marker}.tmp && mv ${marker}.tmp ${marker} && exec sleep 3003'`, "hang"],
       dir,
       60_000,
       undefined,
