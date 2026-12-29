@@ -4,13 +4,19 @@ All notable changes to `@nathapp/nax-agent` are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While the version is `0.x`, a minor
 release may change the public API.
 
-## [Unreleased]
+## [0.96.29-canary.2] - 2026-12-29
 
 ### Changed
 
 - A sandboxed command refused a built-in credential path such as `~/.kube` now gets a note naming that path and the
   `unsandboxed` next step. Before, the note listed the writable folders, which cannot fix a blocked read. A path that `filesystem.denyRead` also covers does not get the next step. On Linux the
   sandbox hides the path instead of refusing it, so no note appears there.
+
+### Fixed
+
+- With `agent.native.gateway.fallback: "direct"`, a classify request sent straight to the provider drops every credential
+  header before the provider's own is added, not only `authorization`, and is refused if a header still holds the gateway
+  key (#3276). No bundled model was affected.
 
 ## [0.96.29-canary.1] - 2026-12-29
 
