@@ -17,7 +17,8 @@
     "test": "bun test ./test/unit/ --timeout=60000",
     "check:complexity": "bun scripts/check-complexity.ts",
     "check:complexity:update": "bun scripts/check-complexity.ts --update-baseline",
-    "check:all": "bun run --silent lint && bun run --silent check:complexity"
+    "check:local-paths": "bun scripts/check-no-local-paths.ts",
+    "check:all": "bun run --silent lint && bun run --silent check:complexity && bun run --silent check:local-paths"
   },
   "dependencies": {
     "typescript": "7.0.2"

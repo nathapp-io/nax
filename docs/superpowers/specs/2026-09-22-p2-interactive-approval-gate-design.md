@@ -299,7 +299,7 @@ Bash - approval required
 
   bun run test 2>&1 | tail -n 40
 
-runs in: /Users/wk/work/myapp     <- permitted root; the shell starts HERE,
+runs in: /Users/user/work/myapp     <- permitted root; the shell starts HERE,
                                      not in the story's package
 reason:  segment 2 (`tail`) matched no allow rule
 stage:   implementer
@@ -437,7 +437,7 @@ storage note below.
 { "entries": [
   { "stage": "implementer",
     "command": "bun run test 2>&1 | tail -n 40",
-    "root": "/Users/wk/work/myapp",
+    "root": "/Users/user/work/myapp",
     "origin": "escalate",
     "matchedRule": null,
     "approvedAt": "2026-09-22T10:31:04.000Z",
