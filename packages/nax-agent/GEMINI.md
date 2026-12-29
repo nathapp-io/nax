@@ -30,10 +30,10 @@ The workspace manifest remains `private: true` and resolves `.ts` source. The np
 library uses the generated `.publish/` manifest pointing at Node ESM `dist/`.
 nax keeps a workspace devDependency and bundles the same source; its
 `bun run check:bundle-externals` asserts the agent is inlined into `dist/nax.js`.
-Releases are lockstep with the other published nax packages (repo-root `RELEASING.md`); tags publish through OIDC with provenance.
+Releases are lockstep with the other published nax packages (repo-root `RELEASING.md`); a tag stages the packages through OIDC with provenance, and a maintainer approves them.
 
 `@nathapp/nax-agent-acp` peers on this package at the same version (S4 R10): the
-lockstep release bumps both, and the release workflow publishes it after this package.
+lockstep release bumps both, and the release workflow stages it after this package.
 Its only allowed import of nax-agent is the public entry `.`, so any symbol the ACP
 backend needs must be exported from `.`, never `./internal`.
 

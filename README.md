@@ -24,7 +24,7 @@ bun run release [--dry-run] <patch|minor|major|canary|promote|X.Y.Z>   # opens t
 bun run release [--dry-run] tag                                        # pushes vX.Y.Z after the PR merges
 ```
 
-**Releases are lockstep.** `@nathapp/nax-ai`, `@nathapp/nax-agent`, `@nathapp/nax-agent-acp` and `@nathapp/nax` share one version and publish together from one `vX.Y.Z` tag. Releases are maintainer-initiated. See [`RELEASING.md`](RELEASING.md).
+**Releases are lockstep.** `@nathapp/nax-ai`, `@nathapp/nax-agent`, `@nathapp/nax-agent-acp` and `@nathapp/nax` share one version and are staged on npm together from one `vX.Y.Z` tag; a maintainer approves the stages. Releases are maintainer-initiated. See [`RELEASING.md`](RELEASING.md).
 
 **Start here**
 

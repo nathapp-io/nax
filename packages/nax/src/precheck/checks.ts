@@ -39,6 +39,7 @@ export {
 // Native-credential precheck: the default native tier map's providers must have a credential.
 export {
   _nativeCredentialDeps,
+  checkGatewayFallbackCredentials,
   checkNativeCredentials,
   describeMissingNativeCredentials,
   findMissingNativeCredentials,
