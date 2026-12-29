@@ -632,8 +632,11 @@ export function createPiProtocol(name: string, deps: PiDeps): Protocol {
             }
 
             case "error": {
-              const status = observed?.status ?? statusFromSdkMessage(event.error.errorMessage);
-              const retryAfter = parseRetryAfter(observed?.headers);
+              const directFailure = event.error.errorMessage?.startsWith("gateway could not be reached: ") === true;
+              const status = directFailure
+                ? undefined
+                : (observed?.status ?? statusFromSdkMessage(event.error.errorMessage));
+              const retryAfter = directFailure ? undefined : parseRetryAfter(observed?.headers);
               const usage = toTokenUsage(event.error.usage);
               // Held blocks go out first, and with their thinking_end values:
               // a failed stream never delivered a terminal item, so there is
@@ -653,7 +656,7 @@ export function createPiProtocol(name: string, deps: PiDeps): Protocol {
                   // The status alone cannot separate an overflow from a
                   // malformed request; the upstream message can, and it is
                   // already here.
-                  kind: classifyProviderError(status, upstreamMessage),
+                  kind: directFailure ? "overloaded" : classifyProviderError(status, upstreamMessage),
                   message: upstreamMessage ?? `Upstream stream ended: ${event.reason}.`,
                   ...(status !== undefined ? { status } : {}),
                   ...(retryAfter !== undefined ? { retryAfter } : {}),
@@ -685,7 +688,12 @@ export function createPiProtocol(name: string, deps: PiDeps): Protocol {
         if (req.signal?.aborted) throw cause;
         yield* flushThinking();
         if (malformedToolArgs !== undefined) yield malformedToolArgs;
-        else yield { type: "error", error: classifyThrown(cause) };
+        else if (cause instanceof DirectFallbackFailure) {
+          yield {
+            type: "error",
+            error: { kind: "overloaded", message: `gateway could not be reached: ${cause.message}` },
+          };
+        } else yield { type: "error", error: classifyThrown(cause) };
       }
     },
   };
@@ -1408,7 +1416,7 @@ export function createPiDeps(
         const auth: ResolvedAuth =
           routedKey !== undefined
             ? { apiKey: routedKey }
-            : await resolver.resolve({ provider: model.provider, model: model.id });
+            : (call.auth ?? (await resolver.resolve({ provider: model.provider, model: model.id })));
         // The vendor header goes under the caller's own headers, so an explicit
         // one still wins; auth stays last and wins over both. Left undefined when
         // there is nothing on the request side, so mergeRequestHeaders can return
@@ -1537,7 +1545,48 @@ export function createPiDeps(
        */
       const directRequest = async function* (fallback: DirectFallback): AsyncIterable<AssistantMessageEvent> {
         fallback.onDirect?.(model.provider);
-        yield* wire(fallback.gatewayHeaders !== undefined ? { dropHeaders: fallback.gatewayHeaders } : {});
+        // Never let the gateway credential escape to a provider when the
+        // provider's own credential resolves to the same value.
+        if (gatewayKey !== undefined) {
+          try {
+            const auth = await resolver.resolve({ provider: model.provider, model: model.id });
+            if (auth.apiKey === gatewayKey) {
+              throw new DirectFallbackFailure("The provider credential matches the gateway credential.");
+            }
+            for await (const event of wire({
+              ...(fallback.gatewayHeaders !== undefined ? { dropHeaders: fallback.gatewayHeaders } : {}),
+              auth,
+            })) {
+              if (event.type === "error") {
+                const message = event.error.errorMessage ?? "direct provider request failed";
+                const credentialFailure =
+                  /^(401|402|403)(:| )/.test(message) ||
+                  /no api key for provider|provider is not configured/i.test(message);
+                yield credentialFailure
+                  ? { ...event, error: { ...event.error, errorMessage: `gateway could not be reached: ${message}` } }
+                  : event;
+              } else yield event;
+            }
+          } catch (cause) {
+            throw new DirectFallbackFailure(cause instanceof Error ? cause.message : String(cause));
+          }
+          return;
+        }
+        for await (const event of wire(
+          fallback.gatewayHeaders !== undefined ? { dropHeaders: fallback.gatewayHeaders } : {},
+        )) {
+          if (event.type === "error") {
+            yield {
+              ...event,
+              error: {
+                ...event.error,
+                errorMessage: `gateway could not be reached: ${event.error.errorMessage ?? "direct provider request failed"}`,
+              },
+            };
+          } else {
+            yield event;
+          }
+        }
       };
 
       // Not routed, or no gateway at all: an ordinary request, and the one case
@@ -1621,4 +1670,9 @@ interface WireCall {
   readonly gateway?: GatewayAttempt;
   /** Caller header names that must not reach a provider. */
   readonly dropHeaders?: readonly string[];
+  /** Credential already resolved while checking it is not the gateway key. */
+  readonly auth?: ResolvedAuth;
 }
+
+/** A credential-side failure of the direct request, mapped to the outage. */
+class DirectFallbackFailure extends Error {}
