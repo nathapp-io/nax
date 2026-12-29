@@ -35,7 +35,7 @@ export function isGatewayRouted(
   if (provider === "openai-codex") {
     return protocol !== undefined && protocol !== "openai-codex-responses"
       ? false
-      : gateway.providers?.includes(provider) ?? false;
+      : (gateway.providers?.includes(provider) ?? false);
   }
   if (provider === GATEWAY_PROVIDER_ID) return false;
   return gateway.providers === undefined || gateway.providers.includes(provider);

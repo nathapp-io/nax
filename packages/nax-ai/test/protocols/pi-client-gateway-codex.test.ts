@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createClient } from "../../src/client.ts";
 import { createMemoryCredentialStore } from "../../src/credentials/memory-store.ts";
+import type { GatewayOptions } from "../../src/protocols/gateway.ts";
 import { defaultProtocols } from "../../src/protocols/pi-protocols.ts";
 import { defaultProviders } from "../../src/providers/pi-catalog.ts";
-import type { GatewayOptions } from "../../src/protocols/gateway.ts";
 
 const GW = "https://gateway.example";
 const KEY = "gateway-secret";
@@ -17,7 +17,11 @@ async function request(gateway: GatewayOptions, credentials = createMemoryCreden
     return new Response("unauthorized", { status: 401 });
   });
   const providers = await defaultProviders();
-  const client = createClient({ providers, protocols: defaultProtocols({ gateway, credentials }), transportRetries: 0 });
+  const client = createClient({
+    providers,
+    protocols: defaultProtocols({ gateway, credentials }),
+    transportRetries: 0,
+  });
   const codex = providers.find((provider) => provider.id === "openai-codex");
   const model = await client.model("openai-codex", codex?.models[0]?.id ?? "missing");
   await client.complete(model, { messages: [{ role: "user", content: "hello" }] }).catch(() => undefined);
@@ -36,7 +40,9 @@ describe("routed Codex gateway requests", () => {
   it("does not route Codex when providers is absent", async () => {
     const seen = await request(
       { url: GW, key: async () => KEY },
-      createMemoryCredentialStore({ "openai-codex": { kind: "oauth", access: token, refresh: "r", expires: Date.now() + 3_600_000 } }),
+      createMemoryCredentialStore({
+        "openai-codex": { kind: "oauth", access: token, refresh: "r", expires: Date.now() + 3_600_000 },
+      }),
     );
     expect(seen).toHaveLength(1);
     expect(seen[0]?.url).toBe("https://chatgpt.com/backend-api/codex/responses");
