@@ -6,7 +6,13 @@ release may change the public API.
 
 ## [0.96.28] - 2026-12-29
 
-- No changes in this package. Released in lockstep with the other nax packages.
+### Changed
+
+- A gateway (`agent.native.gateway`) can carry ChatGPT Codex requests (#3244). Provider `openai-codex` is now routed
+  like any other: always when `providers` is not set, and otherwise when it is listed. Before, it always went direct. The
+  gateway must hold the ChatGPT sign-in; none is needed or read on the machine nax runs on. To keep Codex direct, list
+  the providers to route without `openai-codex`.
+- Routed Codex requests use the SSE transport, and never fall back to a direct call.
 
 ## [0.96.27] - 2026-12-28
 
