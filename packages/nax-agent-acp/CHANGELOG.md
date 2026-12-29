@@ -5,7 +5,8 @@ step with `@nathapp/nax-agent`.
 
 ## [0.96.29-canary.2] - 2026-12-29
 
-- No changes in this package. Released in lockstep with the other nax packages.
+- In the server's native sessions, a sandboxed command refused a built-in credential path such as `~/.kube` gets a note
+  naming that path. See `@nathapp/nax-agent`.
 
 ## [0.96.29-canary.1] - 2026-12-29
 
