@@ -9,7 +9,11 @@ interface ReadIdentity {
 const reads = new AsyncLocalStorage<ReadIdentity>();
 /** `unread` = the key read has not completed; it is what a read that throws leaves behind. */
 type GatewayAuthSource = "store" | "environment" | "unread";
-const requests = new AsyncLocalStorage<{ identity?: { source: GatewayAuthSource; auth?: AuthStamp } }>();
+const requests = new AsyncLocalStorage<{
+  identity?: { source: GatewayAuthSource; auth?: AuthStamp };
+  /** The last routed trip of this request went to the provider, not the gateway. */
+  direct?: boolean;
+}>();
 
 /** Called by the guard at the exact point a read's identity is accepted. */
 export function observeReadAuth(provider: string, auth: AuthStamp): void {
@@ -35,7 +39,27 @@ export function withRequestAuth<T>(request: () => Promise<T>): Promise<T> {
 /** Reset before a key read so a failed read cannot inherit an earlier round trip's stamp. */
 export function setGatewayAuth(source: GatewayAuthSource, auth?: AuthStamp): void {
   const request = requests.getStore();
-  if (request !== undefined) request.identity = { source, ...(auth === undefined ? {} : { auth }) };
+  if (request === undefined) return;
+  request.identity = { source, ...(auth === undefined ? {} : { auth }) };
+  // A key read opens a routed trip, so this request has not gone direct *yet*:
+  // the mark belongs to the last trip, never to an earlier round trip's.
+  request.direct = false;
+}
+
+/**
+ * Marks this request's last routed trip as a direct one — the gateway refused
+ * the connection, or its outage window was already open. Called from the
+ * gateway options `toGatewayOptions` hands nax-ai, inside the request context
+ * `withRequestAuth` opened, as `readGatewayKey` is.
+ */
+export function markDirectRequest(): void {
+  const request = requests.getStore();
+  if (request !== undefined) request.direct = true;
+}
+
+/** Whether the last routed trip of this request went straight to its provider. */
+export function requestWentDirect(): boolean {
+  return requests.getStore()?.direct === true;
 }
 
 /** Environment-backed requests deliberately have no stored-credential fingerprint. */

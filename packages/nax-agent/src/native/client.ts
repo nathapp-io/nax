@@ -196,10 +196,16 @@ let cachedOverrides: readonly ProviderCatalogOverride[] | undefined;
 /** Serialised override set the cached builds were created for. */
 let cachedOverridesKey: string | undefined;
 
-/** Identity of a gateway setting for the memo: `url`, `providers` and `keyEnv`. */
+/** Identity of a gateway setting for the memo: `url`, `providers`, `keyEnv`, `fallback` and `tagHeader`. */
 function gatewayMemoKey(gateway: NativeGatewayOptions | undefined): string {
   if (gateway === undefined) return "";
-  return JSON.stringify([gateway.url, gateway.providers ?? null, gateway.keyEnv ?? null]);
+  return JSON.stringify([
+    gateway.url,
+    gateway.providers ?? null,
+    gateway.keyEnv ?? null,
+    gateway.fallback ?? null,
+    gateway.tagHeader ?? null,
+  ]);
 }
 
 export async function getNativeClient(
