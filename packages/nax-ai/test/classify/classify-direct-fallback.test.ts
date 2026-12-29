@@ -23,7 +23,10 @@ const reply = {
   stopReason: "stop" as const,
 };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 function setup(
   options: {
@@ -217,6 +220,37 @@ describe("classify direct gateway fallback", () => {
     );
     expect(await c.classify(MODEL, { ...request, signal: controller.signal })).toEqual({ status: "aborted" });
     expect(seen).toHaveLength(1);
+  });
+
+  it("uses the ambient provider key for direct fallback when the store has no key", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "ambient-provider-key");
+    const { seen } = setup({ fallback: fallback(), providerKey: "" });
+    const c = createClassifier(
+      {
+        gateway: { url: GW, key: async () => KEY, directFallback: fallback() },
+        credentials: createMemoryCredentialStore(),
+      },
+      fetchClassify(),
+    );
+    await c.classify(MODEL, request);
+    expect(seen[1]?.authorization).toBe("Bearer ambient-provider-key");
+  });
+
+  it("does not send a direct request or gateway key when no provider credential exists", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "");
+    const { seen } = setup({ fallback: fallback(), providerKey: "" });
+    const c = createClassifier(
+      {
+        gateway: { url: GW, key: async () => KEY, directFallback: fallback() },
+        credentials: createMemoryCredentialStore(),
+      },
+      fetchClassify(),
+    );
+    const result = await c.classify(MODEL, request);
+    expect(result.status).toBe("error");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.url).toContain(GW);
+    expect(seen[0]?.authorization).toBe(`Bearer ${KEY}`);
   });
 
   it("AC-9 does not fall back unless opted in", async () => {

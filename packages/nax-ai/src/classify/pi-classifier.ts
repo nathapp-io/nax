@@ -125,14 +125,29 @@ export function createClassifier(options?: ClassifierOptions, piClassify?: PiCla
       } catch (error) {
         return { status: "error", message: error instanceof Error ? error.message : String(error) };
       }
-      const providerKey =
+      let providerAuthHeaders: Readonly<Record<string, string>> | undefined;
+      let providerKey =
         stored?.kind === "api-key"
           ? stored.key.startsWith("$")
             ? (stored.env?.[stored.key.slice(1)] ?? process.env[stored.key.slice(1)])
-            : stored.key
+            : stored.key || undefined
           : stored?.kind === "oauth"
             ? stored.access
             : undefined;
+      if (fallback !== undefined && providerKey === undefined) {
+        try {
+          const resolved = (await models.getAuth(model.provider))?.auth;
+          providerKey = resolved?.apiKey;
+          providerAuthHeaders =
+            resolved?.headers === undefined
+              ? undefined
+              : Object.fromEntries(
+                  Object.entries(resolved.headers).filter((entry): entry is [string, string] => entry[1] !== null),
+                );
+        } catch (error) {
+          return { status: "error", message: error instanceof Error ? error.message : String(error) };
+        }
+      }
       if (fallback !== undefined && gatewayKey !== undefined && providerKey === gatewayKey) {
         return {
           status: "error",
@@ -151,10 +166,15 @@ export function createClassifier(options?: ClassifierOptions, piClassify?: PiCla
               const direct = async () => {
                 const original = input instanceof Request ? input : undefined;
                 const headers = new Headers(init?.headers ?? original?.headers);
+                headers.delete("authorization");
                 for (const [name, value] of Object.entries(stored?.kind === "api-key" ? (stored.env ?? {}) : {})) {
                   if (name.toLowerCase() !== "authorization") headers.set(name, value);
                 }
+                for (const [name, value] of Object.entries(providerAuthHeaders ?? {})) headers.set(name, value);
                 if (providerKey !== undefined) headers.set("authorization", `Bearer ${providerKey}`);
+                if (providerKey === undefined && providerAuthHeaders === undefined) {
+                  throw new Error("No provider credential is available for direct fallback.");
+                }
                 const clean = dropGatewayHeaders(Object.fromEntries(headers.entries()), fallback?.gatewayHeaders);
                 const url = original?.url ?? (input instanceof URL ? input.href : String(input));
                 fallback?.onDirect?.(model.provider);
