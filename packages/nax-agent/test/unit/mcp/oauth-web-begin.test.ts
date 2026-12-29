@@ -38,7 +38,7 @@ test("AC-15: client_credentials rejects with begin_failed", async () => {
   await expectBeginFailure(mcp.beginMcpOAuthSignIn({ ...INPUT, oauth: { grant: "client_credentials" } }));
 });
 test("AC-16: client_credentials never calls fetch", async () => {
-  const spy = mock(fetch);
+  const spy = mock(async () => new Response());
   await expectBeginFailure(
     mcp.beginMcpOAuthSignIn({ ...INPUT, oauth: { grant: "client_credentials" }, fetch: Object.assign(spy, fetch) }),
   );

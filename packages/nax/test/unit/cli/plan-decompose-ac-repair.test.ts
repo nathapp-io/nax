@@ -176,7 +176,7 @@ describe("planDecomposeCommand — AC overflow repair loop (issue #227)", () => 
       }),
     );
 
-    expect(
+    await expect(
       planDecomposeCommand(
         tmpDir,
         makeNaxConfig({
