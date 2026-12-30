@@ -35,6 +35,7 @@ export {
   MAX_OUT_OF_SCOPE_ITEMS,
 } from "./out-of-scope-extract";
 export { _prdCommitDeps, commitPrdProgress, savePrdProgress } from "./progress-commit";
+export { relativizePrdPaths } from "./relative-paths";
 export { savePRD } from "./save";
 export type { PrdSecretShape } from "./secret-shapes";
 export { findPrdSecretShapes } from "./secret-shapes";
