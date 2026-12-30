@@ -180,6 +180,11 @@ async function coversSuite(
   }
 }
 
+function fullSuiteReason(selection: { scopeTestFallback?: boolean }): string {
+  const reason = selection.scopeTestFallback ? "Tests cannot be scoped" : "No mapped tests";
+  return `${reason} — falling back to full suite`;
+}
+
 export const verifyScopedOp: DeterministicOperation<
   VerifyScopedInput,
   VerifyScopedOutput,
@@ -301,9 +306,7 @@ export const verifyScopedOp: DeterministicOperation<
     }
 
     if (selection.isFullSuite && !selection.isMonorepoOrchestrator) {
-      logger.info("verify[scoped]", "No mapped tests — falling back to full suite", {
-        storyId: input.storyId,
-      });
+      logger.info("verify[scoped]", fullSuiteReason(selection), { storyId: input.storyId });
     } else if (selection.isMonorepoOrchestrator) {
       logger.info("verify[scoped]", "Monorepo orchestrator detected — delegating scoping to tool", {
         storyId: input.storyId,

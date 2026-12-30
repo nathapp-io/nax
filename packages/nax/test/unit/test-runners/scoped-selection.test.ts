@@ -39,6 +39,40 @@ describe("selectScopedTests", () => {
     expect(result.thresholdFallback).toBe(false);
   });
 
+  test.each([
+    ["a single cargo command", "cargo test --locked"],
+    ["a list with a cargo entry", ["cargo test --locked", "scripts/test-postgres.sh --locked"]],
+  ])("runs the full suite from the start for %s", async (_label, testCommand) => {
+    Object.assign(_scopedSelectionDeps, {
+      ...makeFakeDeps({ getChangedTestFiles: async () => ["/repo/src/a/tests.rs", "/repo/tests/b.rs"] }),
+      buildSmartTestCommand: originalDeps.buildSmartTestCommand,
+    });
+    const result = await selectScopedTests({ ...baseInput, testCommand });
+    expect(result.isFullSuite).toBe(true);
+    expect(result.effectiveCommand).toEqual(testCommand);
+    // Not deferred: the later full-suite gate may be turned off.
+    expect(result.thresholdFallback).toBe(true);
+  });
+
+  test("an empty testScoped is no template: the suite is not deferred", async () => {
+    Object.assign(_scopedSelectionDeps, {
+      ...makeFakeDeps({ getChangedTestFiles: async () => ["/repo/tests/b.rs"] }),
+      buildSmartTestCommand: originalDeps.buildSmartTestCommand,
+    });
+    const result = await selectScopedTests({ ...baseInput, testCommand: "cargo test", testScopedTemplate: "" });
+    expect(result.thresholdFallback).toBe(true);
+  });
+
+  test("scopes a command list when every entry takes files", async () => {
+    Object.assign(_scopedSelectionDeps, {
+      ...makeFakeDeps({ getChangedTestFiles: async () => ["test/a.test.ts"] }),
+      buildSmartTestCommand: originalDeps.buildSmartTestCommand,
+    });
+    const result = await selectScopedTests({ ...baseInput, testCommand: ["bun test test/", "./scripts/test.sh"] });
+    expect(result.isFullSuite).toBe(false);
+    expect(result.effectiveCommand).toEqual(["bun test 'test/a.test.ts'", "./scripts/test.sh 'test/a.test.ts'"]);
+  });
+
   test("monorepo orchestrator command bypasses smart runner", async () => {
     const fakeDeps = makeFakeDeps({
       getChangedNonTestFiles: async () => {

@@ -55,9 +55,11 @@ export function buildScopedCommand(
     const quotedFiles = testFiles.map((file) => `'${file.replaceAll("'", "'\\''")}'`);
     return replaceInCommandSpec(testScopedTemplate, "{{files}}", quotedFiles.join(" "));
   }
-  return typeof baseCommand === "string"
-    ? _scopedSelectionDeps.buildSmartTestCommand(testFiles, baseCommand)
-    : baseCommand.map((command) => _scopedSelectionDeps.buildSmartTestCommand(testFiles, command));
+  if (typeof baseCommand === "string") return _scopedSelectionDeps.buildSmartTestCommand(testFiles, baseCommand);
+  const scoped = baseCommand.map((command) => _scopedSelectionDeps.buildSmartTestCommand(testFiles, command));
+  // An entry that cannot be scoped runs its whole suite. Its passing tests would hide that another
+  // entry ran none, so the list is scoped as a whole or not at all.
+  return scoped.some((command, index) => command === baseCommand[index]) ? baseCommand : scoped;
 }
 
 export interface SelectScopedTestsInput {
@@ -109,8 +111,11 @@ export async function selectScopedTests(input: SelectScopedTestsInput): Promise<
 
   const scoped = (files: string[]): SelectScopedTestsResult => {
     const effectiveCommand = buildScopedCommand(files, input.testCommand, input.testScopedTemplate);
+    // Tests were mapped, but the command cannot be given files. The suite runs now: a skip would
+    // leave the story untested where the later full-suite gate is turned off.
+    const unscopable = !input.testScopedTemplate;
     return equalTestCommands(effectiveCommand, input.testCommand)
-      ? fullSuite()
+      ? fullSuite(unscopable ? { scopeTestFallback: true, thresholdFallback: true } : undefined)
       : { effectiveCommand, isFullSuite: false, thresholdFallback: false, isMonorepoOrchestrator };
   };
 
