@@ -789,7 +789,7 @@ Rust — `cargo check` is the fast compile-only pass, `clippy` is the separate l
 
 ### Scoped Test Command
 
-By default, nax runs scoped tests (per-story verification) by appending discovered test files to the `test` command. This can produce incorrect commands when the base command includes a directory path (e.g. `bun test test/`), since the path is not replaced — it is appended alongside it.
+By default, nax runs scoped tests (per-story verification) by giving the discovered test files to the `test` command: they replace its last path argument (`bun test test/`), or are appended when it has none. The program itself is never replaced.
 
 Use `testScoped` to define the exact scoped test command with a `{{files}}` placeholder:
 
@@ -798,10 +798,11 @@ Use `testScoped` to define the exact scoped test command with a `{{files}}` plac
 | Bun | `bun test test/ --timeout=60000` | `bun test --timeout=60000 {{files}}` |
 | Jest | `npx jest` | `npx jest -- {{files}}` |
 | pytest | `pytest tests/` | `pytest {{files}}` |
-| cargo | `cargo test` | `cargo test {{files}}` |
 | go | `go test ./...` | `go test {{files}}` |
 
-If `testScoped` is not configured, nax falls back to a heuristic that replaces the last path-like token in the `test` command. **Recommended:** always configure `testScoped` explicitly to avoid surprises.
+If `testScoped` is not configured, nax falls back to a heuristic that replaces the last path-like token in the `test` command. **Recommended:** always configure `testScoped` explicitly to avoid surprises, above all when `test` is a script of your own: one that ignores its arguments runs the whole suite as the scoped step, and again as the full-suite gate.
+
+`cargo test` takes a test name, not a file, so it has no `testScoped` with `{{files}}`. Leave it out: nax then runs the full suite in place of the scoped tests. The same holds for a `test` list with a cargo entry, for a pipeline, and for a chain in which another command than `cd`, `source`, `export` or `set` stands beside the runner.
 
 **TDD strategy options:** <a name="tdd-strategy-options"></a>
 

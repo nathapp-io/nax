@@ -18,6 +18,9 @@ import { getGitRoot, gitWithTimeout } from "../utils/git";
 import { filterNaxInternalPaths, type NaxIgnoreIndex, resolveNaxIgnorePatterns } from "../utils/path-filters";
 
 import { decodeChangedLines, keepUnderPrefix, projectPrefixUnderGitRoot, stripPrefix } from "./changed-paths";
+import { buildSmartTestCommand } from "./smart-test-command";
+
+export { buildSmartTestCommand };
 
 /**
  * Bun API wrappers — defined before functions to avoid circular type inference.
@@ -323,133 +326,6 @@ function buildTestCandidates(
 
   const sourceAbs = `${workdir}/${sourceFile}`;
   return [...new Set(candidates)].filter((c) => c !== sourceAbs);
-}
-
-/**
- * Build a scoped test command targeting specific test files.
- *
- * When `testFiles` is non-empty, replaces the last path-like argument in
- * `baseCommand` (a token containing `/`) with the specific test file paths
- * joined by spaces. If no path argument is found, appends the test files.
- *
- * When `testFiles` is empty, returns `baseCommand` unchanged (full-suite
- * fallback).
- *
- * @param testFiles   - Test file paths to scope the run to
- * @param baseCommand - Full test command (e.g. `"bun test test/"`)
- * @returns Scoped command string
- *
- * @example
- * ```typescript
- * buildSmartTestCommand(["test/unit/foo.test.ts"], "bun test test/")
- * // => "bun test test/unit/foo.test.ts"
- *
- * buildSmartTestCommand([], "bun test test/")
- * // => "bun test test/"
- * ```
- */
-// BUG-18/ENH-2: flags that take a path argument. A token immediately following one
-// of these (or a `--flag=<path>` combined form) is a flag's config path, not a
-// positional test-path argument, and must never be replaced by scoped test
-// files — doing so silently drops the flag's value (e.g. `--config
-// ./vitest.config.ts` -> `--config '<test files>'`). ENH-2: pnpm/turbo/nx
-// monorepo scoping flags (`--filter`, `--dir`, `-F`) were missing, silently
-// breaking scoped runs like `pnpm --filter ./packages/api test`.
-const PATH_TAKING_FLAGS = ["--config", "-c", "--project", "-p", "--filter", "--dir", "-F"];
-
-/**
- * VER-2: quote-aware split of a shell command line into tokens. Preserves
- * each token's raw text (quotes included) so `parts.join(" ")` reconstructs
- * an equivalent command; a plain `split(/\s+/)` breaks any argument
- * containing whitespace inside quotes (e.g. `"test dir/"`) into multiple
- * bogus parts.
- */
-function tokenizeCommand(command: string): string[] {
-  const tokens: string[] = [];
-  let current = "";
-  let quote: string | null = null;
-  for (const char of command.trim()) {
-    if (quote) {
-      current += char;
-      if (char === quote) quote = null;
-      continue;
-    }
-    if (char === '"' || char === "'") {
-      quote = char;
-      current += char;
-      continue;
-    }
-    if (/\s/.test(char)) {
-      if (current) {
-        tokens.push(current);
-        current = "";
-      }
-      continue;
-    }
-    current += char;
-  }
-  if (current) tokens.push(current);
-  return tokens;
-}
-
-/** Strips one layer of matching surrounding quotes, for content inspection only. */
-function unquote(token: string): string {
-  if (token.length >= 2 && (token[0] === '"' || token[0] === "'") && token[token.length - 1] === token[0]) {
-    return token.slice(1, -1);
-  }
-  return token;
-}
-
-// BUG-26 (D-18): interpreters whose first argument is a script path. The
-// smart-runner heuristic must NOT replace that script operand with scoped
-// test files — `node 'test/unit/foo.test.ts'` runs the wrong file. Falling
-// back to *append* runs a superset (the full suite plus the extra argument),
-// which is the fail-safe direction for a verification gate.
-const INTERPRETERS = ["node", "bun", "deno", "python", "python3", "ruby", "npx", "tsx", "ts-node"];
-
-export function buildSmartTestCommand(testFiles: string[], baseCommand: string): string {
-  if (testFiles.length === 0) {
-    return baseCommand;
-  }
-
-  const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
-  const quotedTestFiles = testFiles.map(shellQuote);
-
-  const parts = tokenizeCommand(baseCommand);
-
-  // Find the last token that looks like a path (contains '/') and is a
-  // genuinely positional argument — not the value of a path-taking flag.
-  let lastPathIndex = -1;
-  for (let i = parts.length - 1; i >= 0; i--) {
-    const bare = unquote(parts[i]);
-    if (!bare.includes("/")) continue;
-    const precededByPathFlag = i > 0 && PATH_TAKING_FLAGS.includes(unquote(parts[i - 1]));
-    const isCombinedFlagValue = PATH_TAKING_FLAGS.some((flag) => bare.startsWith(`${flag}=`));
-    if (precededByPathFlag || isCombinedFlagValue) continue;
-    lastPathIndex = i;
-    break;
-  }
-
-  // BUG-26 (D-18): if the last path candidate is an interpreter's script
-  // operand (e.g. `node ./scripts/run-tests.js`), replace-then-append would
-  // drop the script and run the wrong target. Fall back to append so the
-  // runner executes the script (which then chooses its own scope) with the
-  // extra argument as a hint — never the wrong file.
-  if (lastPathIndex === 1 && INTERPRETERS.includes(unquote(parts[0]))) {
-    return `${baseCommand} ${quotedTestFiles.join(" ")}`;
-  }
-
-  if (lastPathIndex === -1) {
-    // No path argument — append test files
-    return `${baseCommand} ${quotedTestFiles.join(" ")}`;
-  }
-
-  // Replace the last path argument with the specific test files,
-  // preserving any flags that appear after the path (e.g. --timeout=60000).
-  const beforePath = parts.slice(0, lastPathIndex);
-  const afterPath = parts.slice(lastPathIndex + 1);
-  const newParts = [...beforePath, ...quotedTestFiles, ...afterPath];
-  return newParts.join(" ");
 }
 
 /**

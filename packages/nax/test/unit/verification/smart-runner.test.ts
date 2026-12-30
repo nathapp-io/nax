@@ -152,6 +152,49 @@ describe("buildSmartTestCommand", () => {
     const result = buildSmartTestCommand(testFiles as string[], command);
     expect(result).toBe(expected);
   });
+
+  // The program of a command is not a path argument, even when it has a "/":
+  // replacing it would run a test file as a program.
+  test.each([
+    ["a script", "scripts/test.sh --locked", "scripts/test.sh --locked 'test/unit/foo.test.ts'"],
+    ["a quoted script", '"./my scripts/test.sh"', "\"./my scripts/test.sh\" 'test/unit/foo.test.ts'"],
+    ["a local binary", "./node_modules/.bin/jest", "./node_modules/.bin/jest 'test/unit/foo.test.ts'"],
+    ["a script with a path argument", "./scripts/test.sh test/", "./scripts/test.sh 'test/unit/foo.test.ts'"],
+    ["an environment prefix", "CONFIG=./a.json bun test", "CONFIG=./a.json bun test 'test/unit/foo.test.ts'"],
+    ["a script behind an environment prefix", "CI=1 ./test.sh", "CI=1 ./test.sh 'test/unit/foo.test.ts'"],
+    ["a script behind env", "env CI=1 ./test.sh", "env CI=1 ./test.sh 'test/unit/foo.test.ts'"],
+    ["a script behind timeout", "timeout 60 ./test.sh", "timeout 60 ./test.sh 'test/unit/foo.test.ts'"],
+    ["a script run by a shell", "bash scripts/test.sh", "bash scripts/test.sh 'test/unit/foo.test.ts'"],
+    ["the script of an interpreter", "CI=1 node ./run.js", "CI=1 node ./run.js 'test/unit/foo.test.ts'"],
+    ["the directory of cd", "cd a/b && ./test.sh", "cd a/b && ./test.sh 'test/unit/foo.test.ts'"],
+    [
+      "several setup commands",
+      "cd a && export X=./b && bun test test/",
+      "cd a && export X=./b && bun test 'test/unit/foo.test.ts'",
+    ],
+    ["another cargo command", "cargo xtask check", "cargo xtask check 'test/unit/foo.test.ts'"],
+  ])("keeps %s", (_label, command, expected) => {
+    expect(buildSmartTestCommand(["test/unit/foo.test.ts"], command)).toBe(expected);
+  });
+
+  test.each([
+    "cargo test --locked",
+    "cargo +nightly nextest run",
+    "RUST_BACKTRACE=1 cargo test --manifest-path crates/a/Cargo.toml",
+    "/usr/local/bin/cargo test",
+    "cd crates/a && cargo test",
+    "env RUST_LOG=debug cargo test",
+    "bun test test/ | tee out/log.txt",
+    "bun test test/ && rm -rf coverage",
+    "bun test && rm -rf ./tmp",
+    "bun test test/&&rm -rf coverage",
+    "bun test test/ ; exit $?",
+    "bun test test/;",
+    "docker compose up -d && bun test test/ && docker compose down",
+    "cargo build && bun test test/",
+  ])("leaves %s as it is, because only a lone runner can be given test files", (command) => {
+    expect(buildSmartTestCommand(["src/a/tests.rs"], command)).toBe(command);
+  });
 });
 
 // ---------------------------------------------------------------------------
