@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { makeLogger } from "@test/helpers";
 import { checkoutRefs } from "@/bot";
-import { _checkoutDeps, BOT_GIT_NETWORK_TIMEOUT_MS, botWorktreePath, preparePrCheckout } from "@/bot/checkout";
+import {
+  _checkoutDeps,
+  BOT_GIT_NETWORK_TIMEOUT_MS,
+  BOT_WORKTREE_REMOVE_TIMEOUT_MS,
+  botWorktreePath,
+  preparePrCheckout,
+} from "@/bot/checkout";
 import { NaxError } from "@/errors";
 import type { PrInfo, PrRef } from "@/forge";
 
@@ -49,6 +55,7 @@ beforeEach(() => {
   });
   _checkoutDeps.rmdir = mock(async () => {});
   _checkoutDeps.rm = mock(async () => {});
+  _checkoutDeps.reportError = mock(() => {});
 });
 afterEach(() => Object.assign(_checkoutDeps, original));
 
@@ -85,15 +92,15 @@ describe("preparePrCheckout", () => {
   test("US-003 AC-15/16: pinning failure removes worktree and allocated snapshot", async () => {
     const run = _checkoutDeps.runGit;
     const cause = new Error("pinning failed");
-    _checkoutDeps.runGit = async (argv, cwd) => {
+    _checkoutDeps.runGit = async (argv, cwd, timeoutMs) => {
       if (argv[0] === "ls-files") throw cause;
-      return run(argv, cwd);
+      return run(argv, cwd, timeoutMs);
     };
     await expect(preparePrCheckout({ ...input, pinBaseFiles: true })).rejects.toBe(cause);
     expect(calls).toContainEqual({
       argv: ["worktree", "remove", "--force", botWorktreePath("/r", 42, input.suffix)],
       cwd: "/r",
-      timeoutMs: undefined,
+      timeoutMs: BOT_WORKTREE_REMOVE_TIMEOUT_MS,
     });
     expect(_checkoutDeps.rm).toHaveBeenCalledWith("/snapshot");
     expectRefCleanup();
@@ -125,15 +132,15 @@ describe("preparePrCheckout", () => {
   });
   test("a failed worktree add still unwinds its registration", async () => {
     const run = _checkoutDeps.runGit;
-    _checkoutDeps.runGit = async (argv, cwd) => {
+    _checkoutDeps.runGit = async (argv, cwd, timeoutMs) => {
       if (argv[0] === "worktree" && argv[1] === "add") return { exitCode: 128, stdout: "", stderr: "partial add" };
-      return run(argv, cwd);
+      return run(argv, cwd, timeoutMs);
     };
     await expect(preparePrCheckout(input)).rejects.toThrow("partial add");
     expect(calls).toContainEqual({
       argv: ["worktree", "remove", "--force", botWorktreePath("/r", 42, input.suffix)],
       cwd: "/r",
-      timeoutMs: undefined,
+      timeoutMs: BOT_WORKTREE_REMOVE_TIMEOUT_MS,
     });
   });
   test("a timed out base path read fails instead of silently omitting rules", async () => {
@@ -191,7 +198,7 @@ describe("preparePrCheckout", () => {
     expect(calls).toContainEqual({
       argv: ["worktree", "remove", "--force", botWorktreePath("/r", 42, "ab12cd34")],
       cwd: "/r",
-      timeoutMs: undefined,
+      timeoutMs: BOT_WORKTREE_REMOVE_TIMEOUT_MS,
     });
     expect(_checkoutDeps.rm).toHaveBeenCalledWith("/snapshot");
     expectRefCleanup();
@@ -217,6 +224,41 @@ describe("dispose", () => {
       ["update-ref", "-d", refs.head],
       ["update-ref", "-d", refs.base],
     ]);
+  });
+  test("removing a worktree gets far longer than the default git time limit", async () => {
+    const checkout = await preparePrCheckout(input);
+    calls = [];
+    await checkout.dispose();
+    const removal = calls.find(({ argv }) => argv[0] === "worktree" && argv[1] === "remove");
+    expect(removal?.timeoutMs).toBe(BOT_WORKTREE_REMOVE_TIMEOUT_MS);
+    expect(BOT_WORKTREE_REMOVE_TIMEOUT_MS).toBeGreaterThanOrEqual(300_000);
+  });
+  test("a failed cleanup is reported on stderr, which outlives the run log", async () => {
+    const checkout = await preparePrCheckout(input);
+    const reported: string[] = [];
+    _checkoutDeps.reportError = (message) => {
+      reported.push(message);
+    };
+    const run = _checkoutDeps.runGit;
+    _checkoutDeps.runGit = async (argv, cwd) =>
+      argv[0] === "worktree" ? { exitCode: 137, stdout: "", stderr: "killed" } : run(argv, cwd);
+    await checkout.dispose();
+    expect(reported).toHaveLength(1);
+    expect(reported[0]).toContain(botWorktreePath("/r", 42, input.suffix));
+    expect(reported[0]).toContain("killed");
+  });
+  test("a removal cut off by the time limit says so", async () => {
+    const checkout = await preparePrCheckout(input);
+    const reported: string[] = [];
+    _checkoutDeps.reportError = (message) => {
+      reported.push(message);
+    };
+    const run = _checkoutDeps.runGit;
+    _checkoutDeps.runGit = async (argv, cwd) =>
+      argv[0] === "worktree" ? { exitCode: 1, stdout: "", stderr: "", timedOut: true } : run(argv, cwd);
+    await checkout.dispose();
+    expect(reported).toHaveLength(1);
+    expect(reported[0]).toContain("timed out");
   });
   test.each([false, true])("US-003 AC-17/18/19: deletes refs with retained=%s", async (retained) => {
     const checkout = await preparePrCheckout(input);

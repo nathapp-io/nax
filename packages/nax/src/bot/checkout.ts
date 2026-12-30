@@ -11,6 +11,8 @@ import { botGit } from "./git";
 import { BASE_PINNED_PATHS, isPinnedName } from "./path-policy";
 
 export const BOT_GIT_NETWORK_TIMEOUT_MS = 120_000;
+/** Deleting a large node_modules is slow, not stuck: the default git cap kills it halfway and leaves the folder. */
+export const BOT_WORKTREE_REMOVE_TIMEOUT_MS = 300_000;
 
 export const _checkoutDeps = {
   runGit: botGit,
@@ -24,6 +26,9 @@ export const _checkoutDeps = {
   rmdir: (path: string): Promise<void> => rmdir(path),
   mkdtemp: (): Promise<string> => mkdtemp(join(tmpdir(), "nax-bot-checkout-")),
   getLogger: getSafeLogger,
+  reportError: (message: string): void => {
+    process.stderr.write(`${message}\n`);
+  },
 };
 
 export interface CheckoutRefs {
@@ -59,7 +64,8 @@ export function botWorktreePath(repoRoot: string, n: number, suffix: string): st
 async function git(argv: string[], cwd: string, timeoutMs?: number): Promise<string> {
   const result = await _checkoutDeps.runGit(argv, cwd, timeoutMs);
   if (result.exitCode !== 0) {
-    throw new NaxError(`[bot] git ${argv[0]} failed: ${result.stderr}`, "BOT_CHECKOUT_FAILED", {
+    const detail = result.timedOut ? "timed out" : result.stderr;
+    throw new NaxError(`[bot] git ${argv[0]} failed: ${detail}`, "BOT_CHECKOUT_FAILED", {
       stage: "bot",
       cwd,
       argv,
@@ -153,7 +159,7 @@ export async function cleanupCheckout(input: {
     // Release refs before another checkout can reuse the exclusive reservation path.
     ...Object.values(input.refs ?? {}).map((ref) => () => git(["update-ref", "-d", ref], repoRoot)),
     ...(worktree && !input.skipWorktreeRemove
-      ? [() => git(["worktree", "remove", "--force", worktree], repoRoot)]
+      ? [() => git(["worktree", "remove", "--force", worktree], repoRoot, BOT_WORKTREE_REMOVE_TIMEOUT_MS)]
       : []),
     // Git may have failed before registering our exclusively reserved empty directory.
     ...(worktree && input.failedAdd ? [() => _checkoutDeps.rm(worktree)] : []),
@@ -168,6 +174,9 @@ export async function cleanupCheckout(input: {
         ...input,
         error: errorMessage(cause),
       });
+      // The run log is closed by now and the bot console is silent, so the warning alone reaches nobody.
+      const target = worktree ?? snapshotDir ?? repoRoot;
+      _checkoutDeps.reportError(`[bot] Checkout cleanup failed for ${target}: ${errorMessage(cause)}`);
     }
   }
 }
