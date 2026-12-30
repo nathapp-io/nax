@@ -380,7 +380,7 @@ If this is a greenfield project (empty or minimal codebase):
 - What are the key technical decisions (framework, patterns, conventions)?
 - What should be built first (dependency order)?
 
-Record ALL findings in the "analysis" field of the output JSON. This analysis is provided to every implementation agent as context — be thorough.
+Record ALL findings in the "analysis" field of the output JSON. This analysis is provided to every implementation agent as context — be thorough. Write every path relative to the repository root, never as an absolute path: other agents work in a different checkout.
 
 ${buildFileReadInstruction(proposers)}
 

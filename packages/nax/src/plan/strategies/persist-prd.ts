@@ -21,7 +21,11 @@
  * deliberately NOT safe to re-run over a PRD that has started executing, so the
  * scope is what stops them rather than a fixed-point property of each.
  */
-import { existsSync as defaultExistsSync, renameSync as defaultRenameSync } from "node:fs";
+import {
+  existsSync as defaultExistsSync,
+  realpathSync as defaultRealpathSync,
+  renameSync as defaultRenameSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import type { AgentRoutingConfig } from "@/config";
@@ -37,6 +41,7 @@ import {
   findPrdSecretShapes,
   findSpecStructureViolations,
   formatSpecStructureViolation,
+  relativizePrdPaths,
 } from "@/prd";
 import type { PRD } from "@/prd/types";
 import { finalizePrdRouting } from "./finalize-routing";
@@ -48,6 +53,7 @@ import type { PlanModeContext } from "./types";
  */
 export const _persistPrdDeps = {
   existsSync: (path: string): boolean => defaultExistsSync(path),
+  realpathSync: (path: string): string => defaultRealpathSync(path),
   /**
    * Moves a rejected draft aside (US-002). The structure check renames
    * `prd.json` to `prd.rejected.json` before refusing the plan, so the draft the
@@ -198,6 +204,31 @@ function enforceSpecStructure(prd: PRD, specContent: string, outputPath: string)
   );
 }
 
+/**
+ * The spellings of the checkout root a planner may quote: as nax was given it, and
+ * with links resolved, which is what an agent's shell reports. An unresolvable root
+ * leaves the first one; the rewrite is a clean-up, never a reason to lose a plan.
+ */
+function checkoutRoots(repoRoot: string): string[] {
+  try {
+    return [repoRoot, _persistPrdDeps.realpathSync(repoRoot)];
+  } catch {
+    return [repoRoot];
+  }
+}
+
+/** Store repo-relative paths in the PRD's prose (nax#3278); on a failure, keep the text as the planner wrote it. */
+function withRelativePaths(prd: PRD, args: PersistPrdArgs): PRD {
+  try {
+    return relativizePrdPaths(prd, checkoutRoots(args.repoRoot), args.scope);
+  } catch (err) {
+    getLogger().warn("plan", "checkout paths in the PRD text could not be made repo-relative", {
+      error: errorMessage(err),
+    });
+    return prd;
+  }
+}
+
 /** Count finalized assignments only; unknown ids without a default remain unassigned. */
 function logAgentProfileAssignment(prd: PRD, args: PersistPrdArgs): void {
   const routing = args.agentRouting;
@@ -274,11 +305,14 @@ export async function finalizeAndWritePrd(args: PersistPrdArgs): Promise<string>
   const structured =
     args.scope === undefined ? enforceSpecStructure(repaired, args.specContent, args.outputPath) : repaired;
 
+  // nax#3278: after fidelity, which matches PRD text against the spec's own wording.
+  const portable = withRelativePaths(structured, args);
+
   // nax#2067: decide each story's workdir and re-spell its declared paths into
   // the repo frame, while the repo is still in the state the planner described.
   // Degrades to the fidelity-repaired PRD rather than failing the plan: a PRD with
   // an underived workdir is the status quo, a lost plan is not.
-  let canonical = structured;
+  let canonical = portable;
   try {
     const packages = await _persistPrdDeps.discoverWorkspacePackages(args.repoRoot);
     // nax#2080: a scoped write turns DERIVATION off as well as narrowing the story
@@ -286,7 +320,7 @@ export async function finalizeAndWritePrd(args: PersistPrdArgs): Promise<string>
     // once earlier stories have created files a story that legitimately defaulted at
     // plan time would silently acquire a package. A sub-story inherits its parent's
     // workdir (ADR-025), so there is nothing for derivation to decide.
-    const result = canonicalizePrdWorkdirs(structured, args.repoRoot, packages, _persistPrdDeps.existsSync, {
+    const result = canonicalizePrdWorkdirs(portable, args.repoRoot, packages, _persistPrdDeps.existsSync, {
       only: args.scope,
       derive: args.scope === undefined,
     });
@@ -328,7 +362,7 @@ export async function finalizeAndWritePrd(args: PersistPrdArgs): Promise<string>
     getLogger().warn(
       "plan",
       "workdir canonicalization skipped: declared paths on already-stamped stories are unverified and are read as written downstream",
-      { error: errorMessage(err), storyIds: unverifiedStampedStoryIds(structured) },
+      { error: errorMessage(err), storyIds: unverifiedStampedStoryIds(portable) },
     );
   }
 

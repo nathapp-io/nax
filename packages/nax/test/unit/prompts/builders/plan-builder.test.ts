@@ -39,6 +39,12 @@ describe("PlanPromptBuilder.build — 3-step structure (ENH-006)", () => {
     expect(prompt).toContain("tdd-simple | three-session-tdd-lite | three-session-tdd | test-after");
   });
 
+  test("asks for paths relative to the repository root in the analysis (nax#3278)", () => {
+    expect(new PlanPromptBuilder().build(SPEC, CTX).taskContext).toContain(
+      "Write every path relative to the repository root",
+    );
+  });
+
   test.each(['"analysis"', '"contextFiles"'])("output schema includes %s field", (field) => {
     expect(fullPrompt(SPEC, CTX)).toContain(field);
   });
