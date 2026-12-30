@@ -69,6 +69,8 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
     "Level (1..3) recorded when the classifier is unavailable or not confident enough",
   "routing.classifier.floorFlags":
     'Classifier flags that lift an otherwise level-1 story to level 2: "novel_algorithm" (default) and/or "security_critical"; [] means no floor',
+  "routing.classifier.floorAcCount":
+    "A story with at least this many acceptance criteria never gets level 1 (it is lifted to level 2); unset means no such floor; fallback decisions are not affected",
   "routing.classifier.thresholds": "Difficulty score cut points that map the classifier score to a level",
   "routing.classifier.thresholds.level2At": "Difficulty score at or above which the decision is level 2",
   "routing.classifier.thresholds.level3At": "Difficulty score at or above which the decision is level 3",

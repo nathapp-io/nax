@@ -26,6 +26,14 @@ describe("story classifier configuration", () => {
     );
   });
 
+  test("floorAcCount is off unless set, and accepts only a positive whole number", () => {
+    expect(StoryClassifierConfigSchema.parse({}).floorAcCount).toBeUndefined();
+    expect(StoryClassifierConfigSchema.parse({ floorAcCount: 10 }).floorAcCount).toBe(10);
+    expect(StoryClassifierConfigSchema.safeParse({ floorAcCount: 0 }).success).toBe(false);
+    expect(StoryClassifierConfigSchema.safeParse({ floorAcCount: -3 }).success).toBe(false);
+    expect(StoryClassifierConfigSchema.safeParse({ floorAcCount: 2.5 }).success).toBe(false);
+  });
+
   test("root default config uses the novel_algorithm floor", () => {
     expect(DEFAULT_CONFIG.routing.classifier?.floorFlags).toEqual(["novel_algorithm"]);
   });

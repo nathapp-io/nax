@@ -99,6 +99,8 @@ export interface StoryRouterDecision {
 export interface ClassifierDecisionSettings {
   thresholds: { level2At: number; level3At: number };
   floorFlags: string[];
+  /** Absent when `routing.classifier.floorAcCount` is unset. */
+  floorAcCount?: number;
   minConfidence: number;
   fallbackLevel: 1 | 2 | 3;
   /** The configured model list in order (the answering model is `ClassifierDecision.model`). */
@@ -114,7 +116,7 @@ export interface ClassifierDecision {
   rung?: { tier: ModelTier; agent?: string; profileId?: string };
   confidence?: number;
   answers?: Record<string, number>;
-  override?: "ceiling" | "floor";
+  override?: "ceiling" | "floor" | "ac-floor";
   fallback?:
     | "no-model"
     | "provider"

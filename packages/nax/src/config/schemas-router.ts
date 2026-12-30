@@ -58,6 +58,14 @@ export const StoryClassifierConfigSchema = z
         message: "routing.classifier.floorFlags lists a flag twice",
       })
       .default([...DEFAULT_FLOOR_FLAGS]),
+    /**
+     * A story with at least this many acceptance criteria never gets level 1; it is lifted to level 2.
+     * Unset means no such floor. It acts on a confident answer only: a fallback decision records
+     * fallbackLevel as it is, and in apply mode such a story follows its normal routing. Run data:
+     * stories with 10 or more criteria that the classifier started on the fast tier failed their
+     * first spec check 37% of the time, against 9% on the balanced tier.
+     */
+    floorAcCount: z.number().int().min(1).optional(),
     /** Difficulty scale 0..3: at or above level2At picks level 2, at or above level3At picks level 3. */
     thresholds: z
       .object({
