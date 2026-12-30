@@ -79,6 +79,7 @@ describe("classifierStartingRung", () => {
   const changes: Array<[string, Partial<Classifier>]> = [
     ["thresholds", { thresholds: { level2At: 1.5, level3At: 2.5 } }],
     ["floor flags", { floorFlags: ["security_critical"] }],
+    ["acceptance-criteria floor", { floorAcCount: 10 }],
     ["model list", { model: ["m-a", "m-b"] }],
   ];
   test.each(changes)("changed %s returns undefined", (_name, change) => {

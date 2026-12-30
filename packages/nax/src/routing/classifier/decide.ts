@@ -16,7 +16,7 @@ export interface StoryAnswers {
   convention_heavy: number;
 }
 
-export type LevelOverride = "ceiling" | "floor" | null;
+export type LevelOverride = "ceiling" | "floor" | "ac-floor" | null;
 
 const FLAG_THRESHOLD = 0.5;
 /** The ceiling only applies to stories scored easier than this. */
@@ -55,10 +55,23 @@ export function clampAnswers(raw: Record<string, unknown>): StoryAnswers | undef
   return { difficulty: clamp(difficulty, 0, DIFFICULTY_MAX), ...(bools as Omit<StoryAnswers, "difficulty">) };
 }
 
+/** The story's size and the configured size floor; `floorAcCount` undefined means no size floor. */
+export interface StorySize {
+  acCount: number;
+  floorAcCount?: number;
+}
+
+/**
+ * @design The size floor runs last, so it also holds against the config_or_rename ceiling: a story
+ * with many acceptance criteria has a lot to get right whatever kind of change it is. It records
+ * its own override, "ac-floor", so run data can tell it from a flag floor. `size` is required so a
+ * caller cannot skip the floor by leaving it out.
+ */
 export function requiredLevel(
   a: StoryAnswers,
   t: { level2At: number; level3At: number },
   floorFlags: readonly FloorFlag[],
+  size: StorySize,
 ): { level: Level; override: LevelOverride } {
   const difficulty = clamp(a.difficulty, 0, DIFFICULTY_MAX);
   let level: Level = difficulty < t.level2At ? 1 : difficulty < t.level3At ? 2 : 3;
@@ -71,6 +84,10 @@ export function requiredLevel(
   if (level === 1 && floorFlags.some((flag) => a[flag] >= FLAG_THRESHOLD)) {
     level = 2;
     override = "floor";
+  }
+  if (level === 1 && size.floorAcCount !== undefined && size.acCount >= size.floorAcCount) {
+    level = 2;
+    override = "ac-floor";
   }
   return { level, override };
 }

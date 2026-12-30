@@ -45,17 +45,20 @@ type ClassifierConfig = NonNullable<NaxConfig["routing"]["classifier"]>;
 interface LevelChoice {
   level: Level;
   fallback?: Fallback;
-  override?: "ceiling" | "floor";
+  override?: "ceiling" | "floor" | "ac-floor";
   answers?: StoryAnswers;
   confidence?: number;
   preferTrait?: string;
 }
 
-function chooseLevel(result: StoryClassification, cc: ClassifierConfig): LevelChoice {
+function chooseLevel(result: StoryClassification, cc: ClassifierConfig, acCount: number): LevelChoice {
   if (result.status === "unavailable") return { level: cc.fallbackLevel, fallback: result.error };
   const kept = { answers: result.answers, confidence: result.confidence };
   if (result.confidence < cc.minConfidence) return { level: cc.fallbackLevel, fallback: "low-confidence", ...kept };
-  const req = requiredLevel(result.answers, cc.thresholds, cc.floorFlags);
+  const req = requiredLevel(result.answers, cc.thresholds, cc.floorFlags, {
+    acCount,
+    ...(cc.floorAcCount !== undefined ? { floorAcCount: cc.floorAcCount } : {}),
+  });
   return {
     level: req.level,
     ...(req.override ? { override: req.override } : {}),
@@ -83,13 +86,14 @@ function modeOf(cc: ClassifierConfig): ClassifierDecision["mode"] {
 
 function decide(
   mode: ClassifierDecision["mode"],
+  story: UserStory,
   result: StoryClassification,
   cc: ClassifierConfig,
   config: NaxConfig,
   decidedAt: string,
   spend: Spend,
 ): ClassifierDecision {
-  const choice = chooseLevel(result, cc);
+  const choice = chooseLevel(result, cc, story.acceptanceCriteria.length);
   const model = modelOf(result, cc);
   const { level, answers, confidence, override } = choice;
   const rung = pickRung(buildLadder(config), level, choice.preferTrait);
@@ -261,7 +265,7 @@ function planStories(
       ...(stored.usage ? { usage: stored.usage } : {}),
       ...(stored.costUsd !== undefined ? { costUsd: stored.costUsd } : {}),
     };
-    const decision = decide(decisionMode, result, cc, config, decidedAt, spend);
+    const decision = decide(decisionMode, story, result, cc, config, decidedAt, spend);
     decisions.set(story.id, decision);
     logger?.info("routing", "Classifier decision recomputed from stored answers", {
       storyId: story.id,
@@ -331,7 +335,7 @@ export async function classifyPendingStories(
       ...(result.usage ? { usage: result.usage } : {}),
       ...(costUsd !== undefined ? { costUsd } : {}),
     };
-    const decision = decide(decisionMode, result, cc, config, decidedAt, spend);
+    const decision = decide(decisionMode, story, result, cc, config, decidedAt, spend);
     decisions.set(story.id, decision);
     deps.onAsked?.(story, decision);
     logDecision(logger, story, decision, result, config);

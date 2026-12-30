@@ -12,6 +12,7 @@ export function decisionSettings(cc: ClassifierConfig): ClassifierDecisionSettin
   return {
     thresholds: { level2At: cc.thresholds.level2At, level3At: cc.thresholds.level3At },
     floorFlags: [...cc.floorFlags],
+    ...(cc.floorAcCount !== undefined ? { floorAcCount: cc.floorAcCount } : {}),
     minConfidence: cc.minConfidence,
     fallbackLevel: cc.fallbackLevel,
     models: [...modelList(cc.model)],
@@ -27,6 +28,7 @@ export function sameLevelSettings(a: ClassifierDecisionSettings, b: ClassifierDe
     a.thresholds.level2At === b.thresholds.level2At &&
     a.thresholds.level3At === b.thresholds.level3At &&
     sameList(a.floorFlags, b.floorFlags) &&
+    a.floorAcCount === b.floorAcCount &&
     a.minConfidence === b.minConfidence &&
     a.fallbackLevel === b.fallbackLevel
   );
