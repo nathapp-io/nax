@@ -68,7 +68,8 @@ export async function buildStoryEnv(
   const runDir = workflowRunDir(ctx.projectDir, feature, runId);
   const storyDir = workflowStoryDir(runDir, ctx.story.id);
   const workflow = resolveWorkflowConfig(ctx.rootConfig);
-  // nax#2550: an unreadable HEAD throws here, into the stage's catch, which closes the story gate-open.
+  // nax#2550: an unreadable HEAD throws here, into the stage's catch, which stops the run with
+  // the story still pending (nax#3288).
   // A story with no base would only fail later, in every diff and work check built on it.
   const base = ctx.storyGitRef ?? (await readHead(ctx.projectDir));
   // US-004 (gate-config-route): the story's step context lives in `current` so a config change can

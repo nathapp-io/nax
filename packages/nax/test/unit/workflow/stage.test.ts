@@ -10,23 +10,20 @@ import {
   makeTempDir,
   makeTestContext,
 } from "@test/helpers";
-import { _completionDeps, completionStage } from "@/pipeline/stages/completion";
 import { createNoOpCostAggregator } from "@/runtime/cost-aggregator";
 import type { SessionTurnDispatchEvent } from "@/runtime/dispatch-events";
 import { defaultWorkflowAdvisor } from "@/workflow/advisor";
 import { readinessReasons } from "@/workflow/approval";
 import { collectStoryRecords, summariseStories } from "@/workflow/feature-record";
 import { workflowFeatureDir, workflowRunDir } from "@/workflow/paths";
-import { newStoryRecord, readResult, upsertStoryRecord } from "@/workflow/result";
+import { loadPriorStory, newStoryRecord, readResult, upsertStoryRecord } from "@/workflow/result";
 import { _workflowStageDeps, workflowStage } from "@/workflow/stage";
 import type { StoryLoopEnv, StoryLoopOutcome } from "@/workflow/story-loop";
 
 const original = { ..._workflowStageDeps };
-const originalCompletion = { ..._completionDeps };
 const dirs: string[] = [];
 afterEach(async () => {
   Object.assign(_workflowStageDeps, original);
-  Object.assign(_completionDeps, originalCompletion);
   await Promise.all(dirs.map(cleanupTempDir));
   dirs.length = 0;
 });
@@ -126,6 +123,10 @@ function wire(
   return () => disposed;
 }
 
+function setupStop(error: string) {
+  return { action: "pause" as const, reason: `story setup failed: ${error}`, setupFailed: true as const };
+}
+
 describe("workflowStage", () => {
   test.each(["complete", "complete-gate-open"] as const)("carries %s outcome", async (state) => {
     wire(async () => ({ ...OUTCOME, state }));
@@ -175,7 +176,7 @@ describe("workflowStage", () => {
     await expect(workflowStage.execute(makeTestContext({ abortSignal: ac.signal }))).rejects.toThrow("aborted");
   });
 
-  test("buildWorkflowCallContext throwing still continues and unsubscribes the dispatch listener", async () => {
+  test("buildWorkflowCallContext throwing stops the run and unsubscribes the dispatch listener", async () => {
     wire(async () => OUTCOME, {
       buildCallCtx: async () => {
         throw new Error("wiring failed");
@@ -196,53 +197,56 @@ describe("workflowStage", () => {
     const dir = makeTempDir("wf-stage-setup-");
     dirs.push(dir);
     const ctx = makeTestContext({ runtime, projectDir: dir, workdir: dir });
-    expect(await workflowStage.execute(ctx)).toEqual({ action: "continue" });
+    expect(await workflowStage.execute(ctx)).toEqual(setupStop("wiring failed"));
     expect(subscribed).toBe(1);
     expect(unsubscribed).toBe(1);
-    expect(ctx.agentResult?.success).toBe(true);
+    expect(ctx.agentResult).toBeUndefined();
   });
 
-  test.each(["call-context", "story-env", "partial-record"])(
-    "%s setup failure remains gate-open after completion and blocks readiness",
+  test.each(["call-context", "story-env", "partial-record", "brief"])(
+    "#3288 %s setup failure leaves the story unstarted and blocks readiness",
     async (failureAt) => {
       const dir = makeTempDir("wf-stage-setup-");
       dirs.push(dir);
       const ctx = makeTestContext({ projectDir: dir, workdir: dir });
       const runDir = workflowRunDir(dir, ctx.prd.feature, ctx.runtime.runId);
       let loopCalls = 0;
-      const disposed = wire(async () => {
-        loopCalls++;
-        return OUTCOME;
-      });
+      const closed: string[] = [];
+      const disposed = wire(
+        async () => {
+          loopCalls++;
+          return OUTCOME;
+        },
+        { closed },
+      );
       const fail = async () => {
         if (failureAt === "partial-record") {
           await upsertStoryRecord(
             runDir,
             { runId: ctx.runtime.runId, feature: ctx.prd.feature },
-            {
-              ...newStoryRecord(ctx.story.id, 5, "prior-start"),
-              round: 2,
-              reviewed: true,
-            },
+            { ...newStoryRecord(ctx.story.id, 5, "prior-start"), round: 2, reviewed: true },
           );
         }
         throw new Error("setup failed");
       };
       if (failureAt === "call-context") _workflowStageDeps.buildWorkflowCallContext = fail;
+      else if (failureAt === "brief") _workflowStageDeps.writeBrief = fail;
       else _workflowStageDeps.buildStoryEnv = fail;
-      _completionDeps.savePRD = async () => {};
-      _completionDeps.commitPrdProgress = async () => false;
 
-      expect(await workflowStage.execute(ctx)).toEqual({ action: "continue" });
-      await completionStage.execute(ctx);
+      expect(await workflowStage.execute(ctx)).toEqual(setupStop("setup failed"));
+
+      expect(loopCalls).toBe(0);
+      expect(closed).toEqual([]);
+      expect(disposed()).toBe(failureAt !== "call-context");
+      expect(ctx.workflowEndState).toBeUndefined();
+      expect(ctx.story.status).not.toBe("passed");
       const records = await collectStoryRecords(workflowFeatureDir(dir, ctx.prd.feature));
       const stories = summariseStories(ctx.prd, records);
-      expect(loopCalls).toBe(0);
-      expect(disposed()).toBe(failureAt !== "call-context");
-      expect(stories[0]).toMatchObject({ state: "complete-gate-open", reason: "workflow error: setup failed" });
-      expect(records[ctx.story.id]?.record).toMatchObject({ phase: "closed", state: "complete-gate-open" });
+      expect(stories[0]?.state).toBe("not-run");
+      // A record without an end state is what the next run resumes from.
       if (failureAt === "partial-record") {
-        expect(records[ctx.story.id]?.record).toMatchObject({ round: 2, reviewed: true, startedAt: "prior-start" });
+        const located = await loadPriorStory(workflowFeatureDir(dir, ctx.prd.feature), "next-run", ctx.story.id);
+        expect(located?.record).toMatchObject({ round: 2, reviewed: true, startedAt: "prior-start" });
       }
       expect(
         readinessReasons({
@@ -251,8 +255,8 @@ describe("workflowStage", () => {
           ci: "green",
           flagged: 0,
           branchReviewRan: true,
-        }),
-      ).toContain(`stories gate-open: ${ctx.story.id}`);
+        }).join("; "),
+      ).toContain(ctx.story.id);
     },
   );
 
@@ -265,22 +269,6 @@ describe("workflowStage", () => {
     const ac = new AbortController();
     ac.abort();
     await expect(workflowStage.execute(makeTestContext({ abortSignal: ac.signal }))).rejects.toThrow("aborted");
-  });
-
-  test("setup failure cannot continue when its gate-open record cannot be persisted", async () => {
-    const dir = makeTempDir("wf-stage-write-error-");
-    dirs.push(dir);
-    const ctx = makeTestContext({ projectDir: dir, workdir: dir });
-    const runDir = workflowRunDir(dir, ctx.prd.feature, ctx.runtime.runId);
-    await Bun.write(runDir, "blocks the run directory");
-    wire(async () => OUTCOME, {
-      buildCallCtx: async () => {
-        throw new Error("setup failed");
-      },
-    });
-    await expect(workflowStage.execute(ctx)).rejects.toThrow();
-    expect(ctx.agentResult).toBeUndefined();
-    expect(ctx.story.status).not.toBe("passed");
   });
 
   test("the brief is written on a fresh story and skipped on resume", async () => {

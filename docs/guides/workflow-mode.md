@@ -80,6 +80,10 @@ The story closes with one of three end states:
 | `complete-with-rulings` | Closed, but the advisor or the default hold ruled on at least one residual item |
 | `complete-gate-open` | A gate is still red, the implementer produced no work, the workflow errored, or the cost limit stopped the loop |
 
+A story whose setup fails before the implementer runs (for example git cannot be read) gets no end state. It
+stays pending and the run stops there with an error, because the next story would fail the same way. Fix the cause
+and run again.
+
 The cost limit is `execution.costLimit` (USD, default 30). When it is reached, the story loop stops with
 reason `cost-limit`.
 

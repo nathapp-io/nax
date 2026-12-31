@@ -69,7 +69,9 @@ export type ExitReason =
   /** The run's AbortSignal was aborted during an iteration delay (BUG-2 fix). */
   | "aborted"
   /** An operator PAUSE stopped the run at a between-story boundary; the run status is persisted as paused. */
-  | "queue-paused";
+  | "queue-paused"
+  /** A story's setup failed before it started (nax#3288); it and the later stories stay pending. */
+  | "setup-failed";
 
 export interface SequentialExecutionResult {
   prd: PRD;

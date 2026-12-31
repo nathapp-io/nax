@@ -73,6 +73,10 @@ async function runWorkflowEnd(
     });
     return { passed: false, reasons: ["run paused by operator"] };
   }
+  if (options.exitReason === "setup-failed") {
+    getSafeLogger()?.info("workflow", "Feature workflow skipped — a story could not be set up", { storyId: "_run" });
+    return { passed: false, reasons: ["story setup failed; the run stopped"] };
+  }
   try {
     const result = await deps.runWorkflowFeature({
       runtime: options.runtime,

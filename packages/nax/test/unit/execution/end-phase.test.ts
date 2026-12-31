@@ -90,6 +90,14 @@ describe("runEndPhase branch resolution", () => {
 });
 
 describe("runEndPhase (P4-R16)", () => {
+  test("#3288 a run stopped by a failed story setup does not run the feature workflow or pass", async () => {
+    _endPhaseDeps.resolveBranch = async () => "feat/x";
+    const { d, workflow } = deps();
+    const outcome = await runEndPhase(opts(WORKFLOW, { exitReason: "setup-failed" }), d);
+    expect(workflow).toHaveLength(0);
+    expect(outcome).toEqual({ passed: false, reasons: ["story setup failed; the run stopped"] });
+  });
+
   test("pipeline literal: runs workflow once and returns skipped outcome without url", async () => {
     _endPhaseDeps.resolveBranch = async () => "feat/x";
     const { d, workflow } = deps();
