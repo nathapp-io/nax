@@ -4,7 +4,8 @@
  *
  * `## nax tools` holds the `static` providers: text nax or the embedding host
  * writes. It is rendered in full, because a rule that is cut or dropped is a rule
- * the model never sees (#3291); an index inside it bounds its own entries.
+ * the model never sees (#3291). A provider that quotes files from disk bounds and
+ * flattens what it quotes (the skills and agents indexes do).
  *
  * `## MCP servers` holds everything else: what each MCP server said about itself
  * in its `initialize` result. Those instructions come from an external process,
@@ -15,7 +16,8 @@
  * context-burn report is about. A cut per-server text says so with
  * `…(truncated)`; a server that does not fit the total is dropped whole and the
  * section says how many were (a half-rendered set of instructions is worse than
- * one that admits it is incomplete).
+ * one that admits it is incomplete). It comes first: an ACP agent reads this text
+ * from its MCP client, which may cut it, and the bounded section is the one that fits.
  *
  * Control characters are stripped from both, not trusted (`provider-sanitize.ts`):
  * nax's own text quotes skill and agent files from disk. Line breaks and tabs are
@@ -88,13 +90,13 @@ function mcpSection(entries: readonly ProviderInstructionEntry[]): string {
 }
 
 /**
- * The sections that have an entry, nax's own first and each in provider order, or
+ * The sections that have an entry, the servers' first and each in provider order, or
  * `undefined` when there is nothing to say — an empty section would spend prompt on
  * a heading with no content under it.
  */
 export function renderProviderInstructions(entries: readonly ProviderInstructionEntry[]): string | undefined {
   const own = entries.filter((entry) => entry.kind === "static");
   const servers = entries.filter((entry) => entry.kind !== "static");
-  const sections = [...(own.length > 0 ? [ownSection(own)] : []), ...(servers.length > 0 ? [mcpSection(servers)] : [])];
+  const sections = [...(servers.length > 0 ? [mcpSection(servers)] : []), ...(own.length > 0 ? [ownSection(own)] : [])];
   return sections.length > 0 ? sections.join("\n\n") : undefined;
 }

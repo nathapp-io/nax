@@ -25,7 +25,7 @@ Measured on a setup with 77 skills and 12 agents, with web on and default workfl
 
 ## Goals
 
-- Every `static` provider's instructions reach the model in full.
+- nax sends every `static` provider's instructions in full.
 - MCP text keeps its limits, and nax's own text no longer uses up its space.
 
 ## Non-goals
@@ -49,11 +49,18 @@ Measured on a setup with 77 skills and 12 agents, with web on and default workfl
   from the caps. An entry without a kind is treated as MCP text, so a caller that does not pass one
   stays capped.
 - Output is up to two sections, separated by a blank line, each in provider order:
-  1. `## nax tools`: static entries, in full.
-  2. `## MCP servers`: the rest, with today's caps, truncation marker and omitted-count line.
+  1. `## MCP servers`: the capped entries, with today's caps, truncation marker and omitted-count
+     line.
+  2. `## nax tools`: static entries, in full.
 - A section with no entries is not rendered. With no entries at all the result is `undefined`.
 - Control characters are stripped from both kinds, because skill and agent names and descriptions
   come from files on disk.
+- The skills and agents indexes flatten every quoted field to one line of at most 200 characters:
+  names, descriptions and tool names. An agent's tool list stops at 1,000 characters and counts
+  the rest. Before, only descriptions were bounded and the cap hid the gap.
+- The budget for repository guides (`AGENTS.md`, `CLAUDE.md`) is charged only for the caller's own
+  system prompt. It was charged for provider instructions too, so sending them in full would have
+  pushed a project's guides out of the prompt.
 
 ## Effects
 
@@ -61,5 +68,8 @@ Measured on a setup with 77 skills and 12 agents, with web on and default workfl
   is an estimate from character counts. Most of it should be cached after the first message.
 - Chat subagents that inherit the chat's tools get the full skills index too.
 - `nax run` changes little: skills are off there unless `resources.skillsInRun` is set.
-- nax's section always comes before the MCP section, whatever the provider order.
+- The MCP section always comes before nax's, whatever the provider order. An ACP agent in `nax run`
+  reads this text through its MCP client, which may cut it (Claude Code at 4,096 characters by
+  default, 2,048 in older versions). The bounded section goes first, as it did before in runs, and
+  nax's own text can still be cut there. ACP chat is not affected: it gets the text in its prompt.
 - `sessionWebProviders` still puts web first (#3292). The cap is no longer the reason.

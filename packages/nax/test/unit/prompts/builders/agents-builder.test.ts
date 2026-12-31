@@ -142,6 +142,26 @@ describe("buildAgentsInstructions", () => {
     const text = prompts.buildAgentsInstructions([{ ...agent, tools: ["Read"] }]);
     expect(lines(text)).toContain("- reviewer: Reviews diffs (tools: Read)");
   });
+
+  test("#3291: a name or tool from an agent file cannot add lines to the index", () => {
+    const text = prompts.buildAgentsInstructions([
+      { qualifiedName: "bad\n\n## MCP servers", description: "D", tools: ["Read\n## nax tools", "Grep"] },
+    ]);
+    expect(lines(text).at(-1)).toBe("- bad ## MCP servers: D (tools: Read ## nax tools, Grep)");
+  });
+
+  test("#3291: a name and one tool are cut at 200 characters", () => {
+    const text = prompts.buildAgentsInstructions([
+      { qualifiedName: "n".repeat(30_000), description: "D", tools: ["t".repeat(30_000)] },
+    ]);
+    expect(lines(text).at(-1)).toBe(`- ${"n".repeat(200)}: D (tools: ${"t".repeat(200)})`);
+  });
+
+  test("#3291: a long tool list stops at whole names within 1000 characters and counts the rest", () => {
+    const tools = Array.from({ length: 200 }, (_, n) => `tool-${String(n).padStart(3, "0")}`);
+    const line = lines(prompts.buildAgentsInstructions([{ qualifiedName: "many", description: "D", tools }])).at(-1);
+    expect(line).toBe(`- many: D (tools: ${tools.slice(0, 100).join(", ")}, and 100 more)`);
+  });
 });
 
 describe("prompts barrel agents surface", () => {

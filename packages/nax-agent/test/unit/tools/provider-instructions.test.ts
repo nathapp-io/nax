@@ -69,15 +69,15 @@ describe("renderProviderInstructions by provider kind", () => {
     expect(renderProviderInstructions([own("nax-skills", text)])).toBe(`## nax tools\n\n### nax-skills\n${text}`);
   });
 
-  test("nax's section comes first and each section keeps provider order", () => {
+  test("the MCP section comes first and each section keeps provider order", () => {
     expect(renderProviderInstructions([server("a", "A"), own("b", "B"), server("c", "C"), own("d", "D")])).toBe(
-      "## nax tools\n\n### b\nB\n\n### d\nD\n\n## MCP servers\n\n### a\nA\n\n### c\nC",
+      "## MCP servers\n\n### a\nA\n\n### c\nC\n\n## nax tools\n\n### b\nB\n\n### d\nD",
     );
   });
 
   test("large nax text does not use up the MCP cap", () => {
     const rendered = renderProviderInstructions([own("nax-skills", "x".repeat(20_000)), server("cm", "Call me")]);
-    expect(rendered).toEndWith("## MCP servers\n\n### cm\nCall me");
+    expect(rendered).toStartWith("## MCP servers\n\n### cm\nCall me\n\n## nax tools\n\n### nax-skills\nx");
   });
 
   test("MCP text beside nax text is still cut, and only MCP servers are counted", () => {
@@ -85,7 +85,7 @@ describe("renderProviderInstructions by provider kind", () => {
     const rendered = renderProviderInstructions([own("nax-jobs", "x".repeat(20_000)), ...servers]) ?? "";
     expect(rendered).toContain("### s3");
     expect(rendered).not.toContain("### s4");
-    expect(rendered).toEndWith("(instructions omitted for 1 more MCP server(s))");
+    expect(rendered).toContain("(instructions omitted for 1 more MCP server(s))\n\n## nax tools");
   });
 
   test("control characters are stripped from nax's own text too", () => {

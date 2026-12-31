@@ -10,6 +10,10 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-31-instruction-cap-mcp-only-design.md`
 
+> **After review:** the MCP section renders first, repository guides no longer pay for provider
+> instructions, and the skills and agents indexes bound every field. The spec has the final design;
+> the steps below are the plan as first executed.
+
 ## Global Constraints
 
 - The caps stay 2,000 per server and 6,000 in total. `## MCP servers` output is unchanged for MCP-only input.

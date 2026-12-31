@@ -66,7 +66,11 @@ export class RepositoryInstructions {
       hash,
     }));
   }
-  /** Bytes conservatively upper-bound token count; host instructions consume the same system reserve. */
+  /**
+   * Bytes conservatively upper-bound token count. The caller's own prompt consumes the same
+   * system reserve; provider instructions do not, so a long skills index cannot push the
+   * guides out (#3291).
+   */
   setContextBudget(contextWindow: number | undefined, hostPrompt: string | undefined): void {
     const reserve = Math.floor((contextWindow ?? 16_384) / 4);
     const hostBytes = Buffer.byteLength(hostPrompt ?? "", "utf8") + 2;

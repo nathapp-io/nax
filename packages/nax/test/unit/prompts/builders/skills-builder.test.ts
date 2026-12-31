@@ -16,6 +16,12 @@ const skill: SkillResource = {
 const entries = [{ qualifiedName: "sp:b", description: "d" }];
 
 describe("buildSkillsInstructions", () => {
+  test("#3291: a plugin name in a skill's qualified name stays one bounded line", () => {
+    const message = prompts.buildSkillsInstructions([
+      { qualifiedName: `p\n## x${"y".repeat(300)}:s`, description: "d" },
+    ]);
+    expect(message.split("\n").at(-1)).toBe(`- p ## x${"y".repeat(194)}: d`);
+  });
   test("collapses spaces made adjacent by control removal", () => {
     const message = prompts.buildSkillsInstructions([{ qualifiedName: "clean", description: "a \u0007 b\u0080" }]);
     expect(message.split("\n").at(-1)).toBe("- clean: a b");

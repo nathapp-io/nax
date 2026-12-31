@@ -239,7 +239,7 @@ export class NativeSessionAdapter implements AgentSessionAdapter {
     assertImageInput(handle, resolved, opts.images);
     this.state.repositoryInstructions
       .get(handle.id)
-      ?.setContextBudget(contextWindow, this.state.systemPrompts.get(handle.id));
+      ?.setContextBudget(contextWindow, this.state.hostPrompts.get(handle.id));
     // Read BEFORE the turn: an absent setting must stay absent in TurnDeps, so
     // "this session recorded none" and "recorded settings that disable
     // compaction" stay distinguishable for the loop. The fallback the

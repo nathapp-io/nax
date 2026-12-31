@@ -164,6 +164,12 @@ export interface NativeSessionState {
    * lifecycle as the maps above: set on open, cleared on close.
    */
   readonly systemPrompts: Map<string, string>;
+  /**
+   * Session name -> the caller's `systemPrompt` alone, without the provider
+   * instructions `systemPrompts` folds in: the part the repository guides'
+   * budget is charged for (#3291). Same lifecycle.
+   */
+  readonly hostPrompts: Map<string, string>;
   readonly repositoryInstructions: Map<string, RepositoryInstructions>;
   /** Session name -> the gateway request tag, set at open, cleared on close. */
   readonly requestTags: Map<string, string>;
@@ -184,6 +190,7 @@ export function createNativeSessionState(): NativeSessionState {
     spinBreakers: new Map(),
     lastUsage: new Map(),
     systemPrompts: new Map(),
+    hostPrompts: new Map(),
     repositoryInstructions: new Map(),
     requestTags: new Map(),
   };
@@ -259,9 +266,8 @@ function openTranscriptStore(name: string, opts: OpenSessionOpts): TranscriptSto
  *
  * `providerInstructions` (the rendered provider instructions, #2517) is
  * folded in HERE rather than kept in a map of its own: the model sees one
- * `system` string, and every consumer of `state.systemPrompts`
- * (`systemFieldFor`, the adapter's context-budget setup) keeps working
- * unchanged.
+ * `system` string. `hostPrompts` keeps the caller's part on its own, because a
+ * long skills index must not cost the session its repository guides (#3291).
  */
 function recordSystemPrompt(
   state: NativeSessionState,
@@ -273,6 +279,8 @@ function recordSystemPrompt(
   );
   if (parts.length === 0) state.systemPrompts.delete(name);
   else state.systemPrompts.set(name, parts.join("\n\n"));
+  if (prompts.systemPrompt) state.hostPrompts.set(name, prompts.systemPrompt);
+  else state.hostPrompts.delete(name);
 }
 
 /** The request field for the session's system prompt: `{ system }`, or `{}` when it has none. */
@@ -368,6 +376,7 @@ export function clearNativeSessionState(state: NativeSessionState, sessionName: 
   state.spinBreakers.delete(sessionName);
   state.lastUsage.delete(sessionName);
   state.systemPrompts.delete(sessionName);
+  state.hostPrompts.delete(sessionName);
   state.repositoryInstructions.delete(sessionName);
   state.requestTags.delete(sessionName);
 }
