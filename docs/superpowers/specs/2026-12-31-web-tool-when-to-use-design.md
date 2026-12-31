@@ -1,6 +1,6 @@
 # Tell the agent when to use the web tools
 
-**Status:** approved 2026-12-31, not implemented
+**Status:** approved and implemented 2026-12-31
 
 ## Intent
 
@@ -54,8 +54,9 @@ descriptions after a single space. Exact text:
 
 ### Provider order
 
-`sessionWebProviders` (`packages/nax/src/chat/session-web.ts`) returns the web provider first. The
-others keep their order. A foreign provider with id `web` is still removed with a warning, and an
+`sessionWebProviders` (`packages/nax/src/chat/session-web.ts`) returns the web provider first
+among the host's providers; the native session still puts its own short to-do block ahead of them.
+The others keep their order. A foreign provider with id `web` is still removed with a warning, and an
 ACP session still gets no web provider.
 
 ## Effects
@@ -70,7 +71,7 @@ ACP session still gets no web provider.
 ## Known limits
 
 The cap also drops other blocks. By the same calculation, a chat with a large skills index loses
-the jobs block and everything after it. That is a separate defect and needs its own issue.
+the jobs block and everything after it. That is a separate defect, tracked in #3291.
 
 ## Success check
 

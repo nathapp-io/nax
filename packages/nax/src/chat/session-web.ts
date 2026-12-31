@@ -29,8 +29,9 @@ export function recordTypedUrls(web: ChatWeb | undefined, message: string): void
 
 /**
  * Only the per-open provider list changes; the host resources remain untouched. The web provider
- * goes first: provider instructions share a size cap that drops blocks from the end, and its
- * untrusted-data rule must not be one of them.
+ * goes first among the host's providers (the session puts its own to-do provider ahead of them):
+ * provider instructions share a size cap that drops blocks from the end, and the untrusted-data
+ * rule must not be one of them.
  */
 export function sessionWebProviders(input: {
   readonly providers: readonly ToolProvider[] | undefined;
