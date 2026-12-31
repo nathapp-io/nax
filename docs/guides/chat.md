@@ -260,6 +260,9 @@ Web search and fetch are off until you turn them on:
   `searxngUrl` (http or https) instead.
 - `maxResults` is 1-20 (default 8). `fetch.maxBytes` is 1,000-5,000,000 (default 200,000) and
   `fetch.timeoutMs` is 1,000-60,000 (default 15,000).
+- The agent is told to use the web only when you ask, give it a URL, or invoke a skill that needs
+  it. Otherwise it works from the repository and tools such as `gh api`, and asks you first if it
+  still needs the web. This is an instruction to the model, not a permission check.
 - **After reading the web, the session is exposed.** A page may contain instructions an attacker
   wrote, so from then on chat asks before any `git push`, any command that runs outside the
   sandbox or asks for full network access, and any `web__fetch` of a URL the session has not been
