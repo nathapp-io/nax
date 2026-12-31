@@ -140,9 +140,9 @@ describe("resolveProviderTools", () => {
   });
 
   test("returns an attached provider's instructions beside its tools", async () => {
-    const cm = provider({ id: "cm", instructions: async () => "use repo root" });
+    const cm = provider({ id: "cm", kind: "discovered", instructions: async () => "use repo root" });
     const { instructions } = await resolveProviderTools([cm], "run", "/w");
-    expect(instructions).toEqual([{ providerId: "cm", text: "use repo root" }]);
+    expect(instructions).toEqual([{ providerId: "cm", kind: "discovered", text: "use repo root" }]);
   });
 
   test("asks for instructions with the same hop root it passed to tools", async () => {
@@ -174,7 +174,7 @@ describe("resolveProviderTools", () => {
     const review = provider({ id: "review", stages: ["review"], instructions: async () => "review only" });
     const { instructions } = await resolveProviderTools([runOnly, review], "review", "/w");
     expect(asked).toEqual([]);
-    expect(instructions).toEqual([{ providerId: "review", text: "review only" }]);
+    expect(instructions).toEqual([{ providerId: "review", kind: "static", text: "review only" }]);
   });
 
   test("no instructions for a provider left with no admitted tools", async () => {
@@ -192,7 +192,7 @@ describe("resolveProviderTools", () => {
     });
     expect(tools.map((t) => t.name)).toEqual(["kept__probe"]);
     expect(asked).toEqual([]);
-    expect(rest.instructions).toEqual([{ providerId: "kept", text: "kept instructions" }]);
+    expect(rest.instructions).toEqual([{ providerId: "kept", kind: "static", text: "kept instructions" }]);
   });
 
   test("an empty instructions string contributes nothing", async () => {
@@ -200,7 +200,7 @@ describe("resolveProviderTools", () => {
     const speaking = provider({ id: "speaking", instructions: async () => "use repo root" });
     const { tools, ...rest } = await resolveProviderTools([blank, speaking], "run", "/w");
     expect(tools.map((t) => t.name)).toEqual(["blank__probe", "speaking__probe"]);
-    expect(rest.instructions).toEqual([{ providerId: "speaking", text: "use repo root" }]);
+    expect(rest.instructions).toEqual([{ providerId: "speaking", kind: "static", text: "use repo root" }]);
   });
 
   test("a provider whose instructions throw keeps its tools and costs one warn", async () => {

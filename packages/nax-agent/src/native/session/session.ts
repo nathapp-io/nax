@@ -257,7 +257,7 @@ function openTranscriptStore(name: string, opts: OpenSessionOpts): TranscriptSto
  * Records, or clears, the session's system prompt at open. A helper so that
  * openNativeSession gains no branch.
  *
- * `providerInstructions` (the rendered `## MCP servers` section, #2517) is
+ * `providerInstructions` (the rendered provider instructions, #2517) is
  * folded in HERE rather than kept in a map of its own: the model sees one
  * `system` string, and every consumer of `state.systemPrompts`
  * (`systemFieldFor`, the adapter's context-budget setup) keeps working

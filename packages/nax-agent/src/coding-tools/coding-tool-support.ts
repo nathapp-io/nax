@@ -66,7 +66,7 @@ export interface CodingToolSupport {
   /** nax#2500: the dispatch launcher's sandbox as data, attached by the nax resolver for ACP opens. */
   readonly acpSandbox?: import("#src/sandbox/types").SessionSandbox;
   /**
-   * The rendered `## MCP servers` section (nax#2517), built by the nax resolver
+   * The rendered provider instructions (nax#2517), built by the nax resolver
    * with `renderProviderInstructions` from this hop's resolved provider
    * instructions. The session open folds it into the session's `system` field
    * (native) or hands it to the ACP tool host. ABSENT when no attached provider
@@ -187,7 +187,7 @@ export function buildCodingToolSupport(args: {
   /** US-001: forwarded into ToolRunContext so Bash/Exec can SIGKILL on cancel. */
   abortSignal?: AbortSignal;
   /**
-   * The rendered `## MCP servers` section for this hop (nax#2517), produced by
+   * The rendered provider instructions for this hop (nax#2517), produced by
    * the resolver from `ResolvedProviderTools.instructions`; returned on the
    * support unchanged.
    */
