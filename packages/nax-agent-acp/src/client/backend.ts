@@ -128,7 +128,7 @@ function withTokens(options: ResolvedAcpOptions, tokens: readonly string[]): Res
 }
 
 /**
- * The host's options: nax#2517's rendered `## MCP servers` text, which the
+ * The host's options: nax#2517's rendered provider instructions, which the
  * agent's MCP client reads from `initialize`. Absent — an empty one counts as
  * absent, as in the native path — leaves the option off entirely.
  */

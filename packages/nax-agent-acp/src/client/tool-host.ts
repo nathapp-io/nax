@@ -38,7 +38,7 @@ const SERVER_INFO = { name: TOOL_HOST_SERVER_NAME, version: "1.0.0" };
 export interface ToolHostOptions {
   /**
    * nax#2517: the MCP `initialize` result's `instructions`, so the agent's own
-   * MCP client receives the same `## MCP servers` text a native session is
+   * MCP client receives the same provider instructions a native session is
    * given. The SDK drops an empty one (`server/index.js`), and so does the
    * backend before it gets here.
    */

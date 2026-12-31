@@ -47,11 +47,30 @@ export interface SubagentInstructionsInput {
   readonly allowedTools?: readonly string[];
 }
 
-/** One line per agent: its description, then the tools it declares, when it declares any. */
+/** The most characters one agent's tool names take on its index line. */
+const MAX_AGENT_TOOLS_LENGTH = 1000;
+
+/** The declared tools, each one bounded line, up to the last whole name that fits; the rest are counted. */
+function agentToolsText(tools: readonly string[]): string {
+  if (tools.length === 0) return "none";
+  const names = tools.map(cleanIndexDescription);
+  let length = 0;
+  const cut = names.findIndex((name, index) => {
+    length += name.length + (index === 0 ? 0 : ", ".length);
+    return length > MAX_AGENT_TOOLS_LENGTH;
+  });
+  if (cut === -1) return names.join(", ");
+  return `${names.slice(0, cut).join(", ")}, and ${names.length - cut} more`;
+}
+
+/**
+ * One line per agent: its description, then the tools it declares, when it declares any. Every
+ * field comes from an agent file, so each is flattened and bounded: the index is not capped (#3291).
+ */
 function agentEntryLine(entry: AgentsIndexEntry): string {
-  const head = `- ${entry.qualifiedName}: ${cleanIndexDescription(entry.description)}`;
+  const head = `- ${cleanIndexDescription(entry.qualifiedName)}: ${cleanIndexDescription(entry.description)}`;
   if (entry.tools === undefined) return head;
-  return `${head} (tools: ${entry.tools.length === 0 ? "none" : entry.tools.join(", ")})`;
+  return `${head} (tools: ${agentToolsText(entry.tools)})`;
 }
 
 /** Advertise available agents without inlining their prompts. */

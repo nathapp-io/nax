@@ -437,10 +437,8 @@ test("an import denied by its lexical alias cannot bypass exclusion through a pe
   expect(systemFieldFor(state, "one").system).not.toContain("ALIASED CONTENT");
 });
 
-test("small model windows bound repository system context while retaining complete instruction provenance", async () => {
-  const f = await fixture();
-  await f.put("AGENTS.md", `ROOT ${"guidance ".repeat(2500)}`);
-  await f.put("packages/a/AGENTS.md", "PACKAGE A RULE");
+/** The system field one turn sends on a model with this context window. */
+async function sentSystem(opts: OpenSessionOpts, contextWindow: number): Promise<string> {
   const realBuild = _clientDeps.build;
   const systems: string[] = [];
   const model: ResolvedModel = {
@@ -448,7 +446,7 @@ test("small model windows bound repository system context while retaining comple
     provider: "openai",
     protocol: "openai-responses",
     pricing: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: 8000,
+    contextWindow,
     supportsTools: true,
     thinkingLevels: [],
   };
@@ -467,26 +465,47 @@ test("small model windows bound repository system context while retaining comple
         },
       });
     const adapter = new NativeSessionAdapter();
-    const host = `HOST ${"h".repeat(495)}`;
     const handle = await adapter.openSession("budget", {
-      ...f.opts(["packages/a"]),
+      ...opts,
       modelDef: { provider: "openai", model: "openai/test" },
-      systemPrompt: host,
     });
     await adapter.sendTurn(handle, "go", { interactionHandler: { onInteraction: async () => null } });
-    expect(Buffer.byteLength(systems[0] ?? "", "utf8")).toBeLessThanOrEqual(2000);
-    expect(systems[0]).toContain(host);
-    expect(systems[0]).toContain("PACKAGE A RULE");
-    expect(systems[0]).toContain("omitted");
-    expect(f.docs.get("budget")?.instructionSources?.map((source) => source.path)).toEqual([
-      "AGENTS.md",
-      "packages/a/AGENTS.md",
-    ]);
     await adapter.closeSession(handle);
   } finally {
     _clientDeps.build = realBuild;
     _resetNativeClient();
   }
+  return systems[0] ?? "";
+}
+
+test("small model windows bound repository system context while retaining complete instruction provenance", async () => {
+  const f = await fixture();
+  await f.put("AGENTS.md", `ROOT ${"guidance ".repeat(2500)}`);
+  await f.put("packages/a/AGENTS.md", "PACKAGE A RULE");
+  const host = `HOST ${"h".repeat(495)}`;
+  const save = spyOn(f.store, "save");
+  const system = await sentSystem({ ...f.opts(["packages/a"]), systemPrompt: host }, 8000);
+  expect(Buffer.byteLength(system, "utf8")).toBeLessThanOrEqual(2000);
+  expect(system).toContain(host);
+  expect(system).toContain("PACKAGE A RULE");
+  expect(system).toContain("omitted");
+  expect(save.mock.calls.at(-1)?.[1].instructionSources?.map((source) => source.path)).toEqual([
+    "AGENTS.md",
+    "packages/a/AGENTS.md",
+  ]);
+});
+
+test("#3291 long provider instructions do not push the repository's own guides out", async () => {
+  const f = await fixture();
+  await f.put("AGENTS.md", `ROOT RULE ${"r".repeat(6_000)}`);
+  await f.put("packages/a/AGENTS.md", `PACKAGE A RULE ${"p".repeat(15_000)}`);
+  const providerInstructions = `## nax tools\n\n### nax-skills\n${"s".repeat(25_000)}`;
+  const opts = { ...f.opts(["packages/a"]), systemPrompt: "HOST", providerInstructions };
+  const system = await sentSystem(opts, 128_000);
+  expect(system).toContain(providerInstructions);
+  expect(system).toContain("ROOT RULE");
+  expect(system).toContain("PACKAGE A RULE");
+  expect(system).not.toContain("omitted");
 });
 
 test("protected lexical instruction aliases are refused before loader path resolution or reads", async () => {

@@ -74,6 +74,7 @@ describe("native closePhysicalSession — run teardown reaches the session maps"
     state.failed.add(name);
     state.lastUsage.set(name, { promptTokens: 10, anchorIndex: 0 });
     state.systemPrompts.set(name, "close-test prompt");
+    state.hostPrompts.set(name, "close-test prompt");
     state.requestTags.set(name, "US-001");
     expect(collectionsHolding(name)).toEqual(exportedCollections());
     await closeStorySessions(sm, "US-001", () => adapter);

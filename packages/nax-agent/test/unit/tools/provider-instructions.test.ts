@@ -1,7 +1,8 @@
 /**
- * The `## MCP servers` section nax folds into a session's system field (#2517):
- * control characters are stripped, each server's text is capped, and the whole
- * section is capped so a chatty server cannot take the prompt.
+ * The provider instructions nax folds into a session's system field (#2517, #3291):
+ * control characters are stripped, nax's own text is rendered in full, and MCP
+ * server text is capped per server and in total so a chatty server cannot take
+ * the prompt.
  */
 import { describe, expect, test } from "bun:test";
 import {
@@ -56,5 +57,40 @@ describe("renderProviderInstructions", () => {
     expect(MCP_INSTRUCTIONS_MAX_CHARS_PER_SERVER).toBe(2000);
     expect(MCP_INSTRUCTIONS_MAX_CHARS_TOTAL).toBe(6000);
     expect(MCP_INSTRUCTIONS_MAX_CHARS_PER_SERVER).toBeLessThanOrEqual(MCP_INSTRUCTIONS_MAX_CHARS_TOTAL);
+  });
+});
+
+const own = (providerId: string, text: string) => ({ providerId, kind: "static" as const, text });
+const server = (providerId: string, text: string) => ({ providerId, kind: "discovered" as const, text });
+
+describe("renderProviderInstructions by provider kind", () => {
+  test("nax's own text is rendered in full under its own heading", () => {
+    const text = "x".repeat(20_000);
+    expect(renderProviderInstructions([own("nax-skills", text)])).toBe(`## nax tools\n\n### nax-skills\n${text}`);
+  });
+
+  test("the MCP section comes first and each section keeps provider order", () => {
+    expect(renderProviderInstructions([server("a", "A"), own("b", "B"), server("c", "C"), own("d", "D")])).toBe(
+      "## MCP servers\n\n### a\nA\n\n### c\nC\n\n## nax tools\n\n### b\nB\n\n### d\nD",
+    );
+  });
+
+  test("large nax text does not use up the MCP cap", () => {
+    const rendered = renderProviderInstructions([own("nax-skills", "x".repeat(20_000)), server("cm", "Call me")]);
+    expect(rendered).toStartWith("## MCP servers\n\n### cm\nCall me\n\n## nax tools\n\n### nax-skills\nx");
+  });
+
+  test("MCP text beside nax text is still cut, and only MCP servers are counted", () => {
+    const servers = [1, 2, 3, 4].map((n) => server(`s${n}`, "x".repeat(1900)));
+    const rendered = renderProviderInstructions([own("nax-jobs", "x".repeat(20_000)), ...servers]) ?? "";
+    expect(rendered).toContain("### s3");
+    expect(rendered).not.toContain("### s4");
+    expect(rendered).toContain("(instructions omitted for 1 more MCP server(s))\n\n## nax tools");
+  });
+
+  test("control characters are stripped from nax's own text too", () => {
+    expect(renderProviderInstructions([own("nax-skills", "a\u0007b\r\nc")])).toBe(
+      "## nax tools\n\n### nax-skills\nab\nc",
+    );
   });
 });

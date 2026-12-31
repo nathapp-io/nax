@@ -12,7 +12,7 @@ import { getSafeLogger } from "#src/infra/index";
 import { adaptProviderTool } from "./provider-adapt.ts";
 import { expandProviderGrants, type ProviderGrantEntry } from "./provider-grants.ts";
 import { sanitizeProviderTools } from "./provider-sanitize.ts";
-import { type ProviderTool, providerAttachesTo, type ToolProvider } from "./provider-types.ts";
+import { type ProviderKind, type ProviderTool, providerAttachesTo, type ToolProvider } from "./provider-types.ts";
 import type { CodingTool } from "./registry.ts";
 import type { ToolGrant } from "./types.ts";
 
@@ -56,11 +56,12 @@ export interface ResolvedProviderTools {
    * it (#2517), in provider order — the raw texts, not the rendered section:
    * rendering is a prompt concern (`provider-instructions.ts`), and a caller
    * that reorders or drops entries must be able to (nax US-005 renders them).
+   * `kind` rides along because only an MCP server's text is capped (#3291).
    *
    * ABSENT when no provider contributed one, so "nobody spoke" and "everyone
    * was silent" stay distinguishable rather than collapsing to `[]`.
    */
-  readonly instructions?: readonly { providerId: string; text: string }[];
+  readonly instructions?: readonly { providerId: string; kind: ProviderKind; text: string }[];
   /**
    * Advertised (namespaced) names of tools from a `discovered` provider whose
    * `readOnly` is not `true`, in advertise order: the ones an ask-profile
@@ -120,7 +121,7 @@ export async function resolveProviderTools(
   const skipped: { providerId: string; reason: "stage-mismatch"; stages: readonly string[] }[] = [];
   const withheld: { providerId: string; localName: string; reason: "not-admitted" }[] = [];
   const providerIdByTool = new Map<string, string>();
-  const instructions: { providerId: string; text: string }[] = [];
+  const instructions: { providerId: string; kind: ProviderKind; text: string }[] = [];
   const askTools: string[] = [];
 
   for (const provider of providers) {
@@ -149,7 +150,7 @@ export async function resolveProviderTools(
       // the list, which is worse than saying nothing (#2517).
       if (localNames.length > 0) {
         const text = await instructionsFor(provider, workdir);
-        if (text !== undefined) instructions.push({ providerId: provider.id, text });
+        if (text !== undefined) instructions.push({ providerId: provider.id, kind: provider.kind, text });
       }
     } catch (error) {
       failures.push({ providerId: provider.id, reason: String(error) });

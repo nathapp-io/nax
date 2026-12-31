@@ -208,7 +208,7 @@ export interface OpenSessionOpts extends TrackedSpawnDeadlineOptions {
    */
   systemPrompt?: string;
   /**
-   * Native: the rendered `## MCP servers` section, appended to `systemPrompt`
+   * Native: the rendered provider instructions, appended to `systemPrompt`
    * after a blank line (#2517) — one `system` field, so the instructions reach
    * the model exactly where `systemPrompt` already goes and no second state
    * map is needed. Set together with `systemPrompt` by nax
