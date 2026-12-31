@@ -27,7 +27,11 @@ export function recordTypedUrls(web: ChatWeb | undefined, message: string): void
   web.exposure.recordUrls(extractWebUrls(parseMentionMessage(message)?.text ?? message));
 }
 
-/** Only the per-open provider list changes; the host resources remain untouched. */
+/**
+ * Only the per-open provider list changes; the host resources remain untouched. The web provider
+ * goes first: provider instructions share a size cap that drops blocks from the end, and its
+ * untrusted-data rule must not be one of them.
+ */
 export function sessionWebProviders(input: {
   readonly providers: readonly ToolProvider[] | undefined;
   readonly web?: ChatWeb;
@@ -38,7 +42,7 @@ export function sessionWebProviders(input: {
   const providers = input.providers ?? [];
   if (input.web && providers.some((provider) => provider.id === "web"))
     input.logger.warn("chat", "dropping conflicting provider web from this session", { providerId: "web" });
-  return [...providers.filter((provider) => provider.id !== "web"), ...(input.web ? [input.web.provider] : [])];
+  return [...(input.web ? [input.web.provider] : []), ...providers.filter((provider) => provider.id !== "web")];
 }
 
 function wrapWebSession(session: AgentSession, drain: () => Promise<void>): AgentSession {
