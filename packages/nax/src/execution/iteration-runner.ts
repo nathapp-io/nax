@@ -32,6 +32,8 @@ export interface IterationResult {
   reason?: string;
   /** True when an operator PAUSE stopped the run at this story's boundary; the run must stop dispatching. */
   operatorPause?: true;
+  /** True when the story's setup failed before it started (nax#3288); the run must stop dispatching. */
+  setupFailed?: true;
   /** Set when finalAction === "decomposed" — number of sub-stories created */
   subStoryCount?: number;
 }
@@ -64,23 +66,32 @@ export function releaseHeavyPipelineContext(ctx: PipelineContext): void {
  */
 async function consumeBoundaryQueue(
   pipelineContext: PipelineContext,
-  finalAction: string,
+  result: Pick<PipelineRunResult, "finalAction" | "setupFailed">,
 ): Promise<{ pause: boolean; mutated: boolean }> {
-  // The pipeline's own queue-check already consumed the queue for a pause outcome.
-  if (finalAction === "pause") return { pause: false, mutated: false };
+  // The pipeline's own queue-check already consumed the queue for a pause outcome. A failed setup
+  // comes from a later stage, so a PAUSE written since would otherwise hold the next run.
+  if (result.finalAction === "pause" && !result.setupFailed) return { pause: false, mutated: false };
   const { queueCheckStage } = await import("../pipeline/stages");
-  const result = await queueCheckStage.execute(pipelineContext);
-  return { pause: result.action === "pause" && result.runPause === true, mutated: result.action !== "continue" };
+  const queued = await queueCheckStage.execute(pipelineContext);
+  return { pause: queued.action === "pause" && queued.runPause === true, mutated: queued.action !== "continue" };
 }
 
 /**
  * An operator PAUSE stops the run, not the selected story: it is neither failed nor paused, so
- * the resumed run selects it again. Every other non-success goes to the failure handler.
+ * the resumed run selects it again. A failed setup (nax#3288) is the same: the story never started.
+ * Every other non-success goes to the failure handler.
  */
 async function settleNonSuccess(
   handlerCtx: Parameters<typeof handlePipelineFailure>[0],
   pipelineResult: PipelineRunResult,
 ): Promise<Awaited<ReturnType<typeof handlePipelineFailure>>> {
+  if (pipelineResult.setupFailed) {
+    getLogger().warn("pipeline", "Run stopped: the story could not be set up and stays pending", {
+      storyId: handlerCtx.story.id,
+      reason: pipelineResult.reason,
+    });
+    return { prd: handlerCtx.prd, prdDirty: false, costDelta: pipelineResult.stageCost ?? 0 };
+  }
   if (!pipelineResult.operatorPause) return handlePipelineFailure(handlerCtx, pipelineResult);
   getLogger().warn("pipeline", "Run paused by operator", {
     storyId: handlerCtx.story.id,
@@ -89,15 +100,19 @@ async function settleNonSuccess(
   return { prd: handlerCtx.prd, prdDirty: false, costDelta: pipelineResult.stageCost ?? 0 };
 }
 
-/** Flags the iteration as an operator pause, whether the in-stage or the boundary queue read saw it. */
-async function applyBoundaryPause(
+/**
+ * Flags the iteration as an operator pause, whether the in-stage or the boundary queue read saw it,
+ * or as a failed setup. Either one stops the run.
+ */
+async function applyRunStop(
   iterResult: IterationResult,
   pipelineContext: PipelineContext,
   pipelineResult: PipelineRunResult,
 ): Promise<void> {
-  const boundary = await consumeBoundaryQueue(pipelineContext, pipelineResult.finalAction);
+  const boundary = await consumeBoundaryQueue(pipelineContext, pipelineResult);
   if (boundary.pause || boundary.mutated) iterResult.prdDirty = true;
   if (boundary.pause || pipelineResult.operatorPause) iterResult.operatorPause = true;
+  if (pipelineResult.setupFailed) iterResult.setupFailed = true;
 }
 
 export async function runIteration(
@@ -315,7 +330,7 @@ export async function runIteration(
     };
   }
 
-  await applyBoundaryPause(iterResult, pipelineContext, pipelineResult);
+  await applyRunStop(iterResult, pipelineContext, pipelineResult);
 
   releaseHeavyPipelineContext(pipelineContext);
 

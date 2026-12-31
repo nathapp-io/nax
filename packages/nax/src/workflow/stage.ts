@@ -1,10 +1,10 @@
 /**
  * workflowStage (spec §5.2): one story through the A5 loop. Sets ctx.agentResult only
- * (P2-R1). completionStage still marks the story passed. Always returns continue, except
- * when the run is aborted or its setup failure cannot be recorded (W-R3).
+ * (P2-R1). completionStage still marks the story passed. Once the loop has started it always
+ * returns continue, except when the run is aborted (W-R3). A setup error before the loop stops
+ * the run instead: the story never started, so it must not be marked passed (nax#3288).
  */
 import { errorMessage } from "@nathapp/nax-agent/internal";
-import { resolveWorkflowConfig } from "@/config";
 import { NaxError } from "@/errors";
 import { getLogger } from "@/logger";
 import type { PipelineContext, PipelineStage, StageResult } from "@/pipeline/types";
@@ -12,7 +12,6 @@ import { writeBrief } from "./brief";
 import { buildWorkflowCallContext } from "./call-context";
 import { appendLedger } from "./ledger";
 import { workflowRunDir } from "./paths";
-import { newStoryRecord, readResult, upsertStoryRecord } from "./result";
 import { buildStoryEnv } from "./stage-env";
 import { runStoryLoop } from "./story-loop";
 import { startTokenMeter } from "./tokens";
@@ -38,6 +37,7 @@ export const workflowStage: PipelineStage = {
     const meter = startTokenMeter(ctx.runtime?.dispatchEvents);
     let storyEnv: Awaited<ReturnType<typeof _workflowStageDeps.buildStoryEnv>> | null = null;
     let dispose: (() => Promise<void>) | null = null;
+    // Set right before the loop: null in the catch means the story never started.
     let closeOnError: ((reason: string) => Promise<void>) | null = null;
     try {
       const built = await _workflowStageDeps.buildWorkflowCallContext(ctx);
@@ -46,9 +46,9 @@ export const workflowStage: PipelineStage = {
       const builtEnv = await _workflowStageDeps.buildStoryEnv(ctx, callCtx);
       storyEnv = builtEnv;
       const { sc, env } = builtEnv;
-      closeOnError = builtEnv.closeOnError;
       // A resumed story keeps its prior brief (copied into this run's dir); a missing one is rewritten.
       if (!env.resume || !(await Bun.file(sc.briefPath).exists())) await _workflowStageDeps.writeBrief(sc);
+      closeOnError = builtEnv.closeOnError;
       const outcome = await _workflowStageDeps.runStoryLoop(env);
       // An abort swallowed inside a step (e.g. a gate) must not close the story as passed.
       if (ctx.abortSignal?.aborted) throw abortError(ctx);
@@ -61,13 +61,13 @@ export const workflowStage: PipelineStage = {
       });
     } catch (err) {
       if (ctx.abortSignal?.aborted) throw err;
+      if (!closeOnError) return await stopOnSetupError(ctx, errorMessage(err));
       logger.error("workflow", "Workflow loop error — story closed gate-open", {
         storyId: ctx.story.id,
         error: errorMessage(err),
       });
       await appendLedgerSafe(ctx, `complete-gate-open (workflow error: ${errorMessage(err)})`);
-      if (closeOnError) await closeOnError(errorMessage(err));
-      else await closeSetupError(ctx, errorMessage(err));
+      await closeOnError(errorMessage(err));
       ctx.workflowEndState = "complete-gate-open";
     } finally {
       meter.stop();
@@ -88,23 +88,15 @@ export const workflowStage: PipelineStage = {
   },
 };
 
-/** Setup can fail before the environment supplies its error sink. Persist the failure before
- * completion marks the PRD passed, keeping any record already written during setup. A failed
- * write must propagate: without this evidence the feature summary would treat the story as clean.
+/**
+ * nax#3288: the story never started. Its record gets no end state, so the feature summary reads it
+ * as not run and the next run starts it, or resumes the record a prior run left.
  */
-async function closeSetupError(ctx: PipelineContext, reason: string): Promise<void> {
-  const header = { runId: ctx.runtime.runId, feature: ctx.prd.feature };
-  const runDir = workflowRunDir(ctx.projectDir, header.feature, header.runId);
-  const now = new Date().toISOString();
-  const existing = (await readResult(runDir))?.stories[ctx.story.id];
-  await upsertStoryRecord(runDir, header, {
-    ...(existing ?? newStoryRecord(ctx.story.id, resolveWorkflowConfig(ctx.rootConfig).maxFixRounds, now)),
-    state: "complete-gate-open",
-    reason: `workflow error: ${reason}`,
-    phase: "closed",
-    endedAt: now,
-  });
-  ctx.reportPhase?.("closed");
+async function stopOnSetupError(ctx: PipelineContext, error: string): Promise<StageResult> {
+  const reason = `story setup failed: ${error}`;
+  getLogger().error("workflow", "Story setup failed — the story did not start", { storyId: ctx.story.id, error });
+  await appendLedgerSafe(ctx, reason);
+  return { action: "pause", reason, setupFailed: true };
 }
 
 function abortError(ctx: PipelineContext): NaxError {
@@ -116,7 +108,7 @@ function abortError(ctx: PipelineContext): NaxError {
 
 async function appendLedgerSafe(ctx: PipelineContext, text: string): Promise<void> {
   try {
-    // The error is already logged ("Workflow loop error") just before this, so the mirror is off.
+    // Both callers log the error just before this, so the mirror is off.
     await appendLedger(workflowRunDir(ctx.projectDir, ctx.prd.feature, ctx.runtime.runId), ctx.story.id, text, {
       mirror: false,
     });

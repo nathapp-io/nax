@@ -209,6 +209,16 @@ export async function runSequentialDispatch(
   ctx.statusWriter.setCurrentStory(null);
   await ctx.statusWriter.update(totalCost, iterations);
 
+  // nax#3288: the cause is the host or the setup, so the next story would fail the same way. Checked before the
+  // operator pause: a PAUSE queued meanwhile must not hide the failure.
+  if (iter.setupFailed) {
+    return {
+      action: "return",
+      state: { prd, prdDirty, totalCost, storiesCompleted, storiesGateOpen, lastStoryId, warningSent },
+      exitReason: "setup-failed",
+    };
+  }
+
   // An operator PAUSE ends dispatch at this boundary, ahead of the all-passed shortcut: the run is
   // paused (not completed) so the feature workflow stays held until an explicit resume.
   if (iter.operatorPause) {

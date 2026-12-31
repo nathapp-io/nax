@@ -21,6 +21,8 @@ export interface PipelineRunResult {
   finalAction: "complete" | "skip" | "decomposed" | "fail" | "escalate" | "pause";
   /** True when the pause was the operator pausing the run, not a story needing a human. */
   operatorPause?: true;
+  /** True when the story's setup failed before it started (nax#3288); the run stops, the story stays pending. */
+  setupFailed?: true;
   /** Reason for non-complete outcomes */
   reason?: string;
   /** Number of sub-stories created (only set when finalAction === "decomposed") */
@@ -147,6 +149,7 @@ export async function runPipeline(
           success: false,
           finalAction: "pause",
           operatorPause: result.runPause,
+          setupFailed: result.setupFailed,
           reason: result.reason,
           stoppedAtStage: stage.name,
           context,

@@ -211,6 +211,11 @@ export type StageAction =
        * result handler must not mark the selected story paused. Absent = one story needs a human.
        */
       runPause?: true;
+      /**
+       * nax#3288: the story's setup failed before any agent ran, so it never started. The run stops
+       * and the story stays pending; the next run selects it again.
+       */
+      setupFailed?: true;
     };
 
 /**
