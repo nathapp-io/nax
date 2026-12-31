@@ -6,7 +6,19 @@ release may change the public API.
 
 ## [0.96.29-canary.6] - 2026-12-31
 
-- No changes in this package. Released in lockstep with the other nax packages.
+### Changed
+
+- The `web__search` and `web__fetch` descriptions say when to use them: when the person asks, gives a URL, or invokes a
+  skill that needs the web. Otherwise the model works from the repository and tools such as `gh api`, and asks first
+  (#3292).
+- `renderProviderInstructions` applies its size caps only to MCP server text. Instructions of `static` providers are
+  rendered in full in their own `## nax tools` section, after `## MCP servers`. Entries take an optional `kind`; one
+  without it stays capped. `ResolvedProviderTools.instructions` entries carry `kind` (#3293).
+
+### Fixed
+
+- Provider instructions no longer use up the budget for repository guides (`AGENTS.md`, `CLAUDE.md`) in native sessions
+  (#3293).
 
 ## [0.96.29-canary.5] - 2026-12-31
 
