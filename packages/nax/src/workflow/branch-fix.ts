@@ -16,6 +16,7 @@ import type { BranchStepContext } from "./branch-step-context";
 import { listUncommitted } from "./git";
 import { _workflowDeps } from "./step-context";
 import type { ImplementerReply, WorkflowFinding } from "./types";
+import { excludesFor, nameSome, readUntracked, type UntrackedFiles, unchangedUntracked } from "./untracked";
 
 export interface BranchFixOutcome {
   readonly reply?: ImplementerReply;
@@ -35,6 +36,46 @@ async function ensureReport(fc: BranchStepContext): Promise<void> {
   await Bun.write(fc.reportPath, `# Feature report — ${fc.feature}\n\nThe branch fix appends its section below.\n`);
 }
 
+/** `undefined` when the tree cannot be read: the leftover commit then takes everything, as it did before. */
+async function untrackedBefore(fc: BranchStepContext): Promise<UntrackedFiles | undefined> {
+  try {
+    return await readUntracked(fc.projectDir);
+  } catch (err) {
+    getSafeLogger()?.warn("workflow", "Could not list the untracked files before the session", {
+      storyId: FEATURE_SCOPE,
+      error: errorMessage(err),
+    });
+    return undefined;
+  }
+}
+
+/** nax#3295: what was untracked before the session and it did not touch, and how the commit leaves that out. */
+async function earlierUntracked(
+  fc: BranchStepContext,
+  before: UntrackedFiles | undefined,
+  uncommitted: readonly string[],
+): Promise<{ readonly paths: readonly string[]; readonly excludes: readonly string[] }> {
+  if (before === undefined || before.size === 0) return { paths: [], excludes: [] };
+  const paths = unchangedUntracked(before, await readUntracked(fc.projectDir));
+  const excludes = excludesFor(paths, uncommitted);
+  if (excludes === undefined) {
+    // Committing them too is bad; losing the session's edits because git cannot start is worse.
+    getSafeLogger()?.warn("workflow", "Too many earlier untracked files to leave out; the auto-commit takes them", {
+      storyId: FEATURE_SCOPE,
+      files: paths.length,
+    });
+    return { paths: [], excludes: [] };
+  }
+  if (paths.length > 0) {
+    getSafeLogger()?.warn(
+      "workflow",
+      `Left out of the auto-commit, untracked since before the session: ${nameSome(paths)}`,
+      { storyId: FEATURE_SCOPE, files: paths.length },
+    );
+  }
+  return { paths, excludes };
+}
+
 /**
  * Best-effort: a failed commit is logged and reported as dirty, never thrown (abort excepted). An
  * unreadable tree (`listUncommitted` throws, nax#2550) lands in the same catch: it is logged and not
@@ -43,12 +84,24 @@ async function ensureReport(fc: BranchStepContext): Promise<void> {
 async function commitLeftovers(
   fc: BranchStepContext,
   role: SessionRole,
+  before: UntrackedFiles | undefined,
 ): Promise<{ autoCommitted: boolean; dirty: boolean }> {
   let hasEdits = false;
   try {
-    if ((await listUncommitted(fc.projectDir)).length === 0) return { autoCommitted: false, dirty: false };
+    const uncommitted = await listUncommitted(fc.projectDir);
+    if (uncommitted.length === 0) return { autoCommitted: false, dirty: false };
     hasEdits = true;
-    await _workflowDeps.autoCommitIfDirty(fc.projectDir, "workflow", role, FEATURE_SCOPE, fc.dryRun, fc.runGit);
+    const { paths, excludes } = await earlierUntracked(fc, before, uncommitted);
+    if (new Set(uncommitted).isSubsetOf(new Set(paths))) return { autoCommitted: false, dirty: false };
+    await _workflowDeps.autoCommitIfDirty(
+      fc.projectDir,
+      "workflow",
+      role,
+      FEATURE_SCOPE,
+      fc.dryRun,
+      fc.runGit,
+      ...(excludes.length > 0 ? [excludes] : []),
+    );
     return { autoCommitted: true, dirty: false };
   } catch (err) {
     if (fc.runSignal?.aborted) throw err;
@@ -78,6 +131,12 @@ interface BranchFixInput {
    * review". The final-gate repair names no round and keeps the branch-fix prompt.
    */
   ciRepair?: { readonly round: number; readonly prUrl?: string };
+  /**
+   * nax#3295: keep files that were untracked before the session out of the leftover commit; `publish`
+   * then keeps the draft and names them. The bot leaves it off: it pushes only from a clean tree, and
+   * its checkout's own setup may have written files before the session.
+   */
+  leaveEarlierUntracked?: boolean;
 }
 
 /** The dispatch identity of one pass — the op to call, and the role its leftover edits are committed as. */
@@ -151,6 +210,7 @@ function promptFor(fc: BranchStepContext, input: BranchFixInput, memoryIndex?: s
 }
 
 export async function runBranchFix(fc: BranchStepContext, input: BranchFixInput): Promise<BranchFixOutcome> {
+  const before = input.leaveEarlierUntracked ? await untrackedBefore(fc) : undefined;
   await ensureReport(fc);
   const { op, role } = dispatchFor(input.kind);
   // The index is read before the session scope opens: rendering a mirror is not agent work, and it
@@ -158,5 +218,5 @@ export async function runBranchFix(fc: BranchStepContext, input: BranchFixInput)
   const memoryIndex = await memoryIndexFor(fc, input);
   const run = () => runFixSession(fc, op, { ...input, prompt: promptFor(fc, input, memoryIndex) });
   const session = await (fc.sessionScope ? fc.sessionScope(run) : run());
-  return { ...session, ...(await commitLeftovers(fc, role)) };
+  return { ...session, ...(await commitLeftovers(fc, role, before)) };
 }

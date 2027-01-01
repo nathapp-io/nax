@@ -223,7 +223,7 @@ describe("publish (P4-R3, P4-R11)", () => {
     const asked: string[] = [];
     const out = await publish(makeFeatureContext(), input({ advisor: advisor(true, asked) }));
     expect(asked).toEqual([]);
-    expect(out).toMatchObject({ outcome: "draft", reasons: ["uncommitted changes after the branch fix"] });
+    expect(out).toMatchObject({ outcome: "draft", reasons: ["uncommitted changes after the branch fix: `src/a.ts`"] });
     expect(calls.at(-1)?.keepDraft).toBe(true);
   });
 
@@ -231,7 +231,7 @@ describe("publish (P4-R3, P4-R11)", () => {
     wire();
     _workflowDeps.git = async () => ({ stdout: "?? new.ts\n", exitCode: 0 });
     const out = await publish(makeFeatureContext({ dryRun: true }), input());
-    expect(out.reasons).toEqual(["uncommitted changes after the branch fix", "dry run"]);
+    expect(out.reasons).toEqual(["uncommitted changes after the branch fix: `new.ts`", "dry run"]);
   });
 
   test("a PR a human already marked ready stays as is, with a reason", async () => {
@@ -309,7 +309,7 @@ describe("publish modes (US-002)", () => {
     _workflowDeps.git = async () => ({ stdout: "?? src/new.ts\n", exitCode: 0 });
     const dirty = await publish(withMode(makeFeatureContext(), "push"), input());
     expect(dirty.outcome).toBe("pushed");
-    expect(dirty.reasons).toContain("uncommitted changes after the branch fix");
+    expect(dirty.reasons).toContain("uncommitted changes after the branch fix: `src/new.ts`");
 
     _workflowDeps.git = async () => ({ stdout: "?? .nax/features/f/status.json\n", exitCode: 0 });
     const naxOnly = await publish(withMode(makeFeatureContext(), "push"), input());

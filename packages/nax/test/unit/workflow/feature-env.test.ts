@@ -242,6 +242,25 @@ describe("buildFeatureEnv repair routing (US-002)", () => {
     expect(ops).toEqual(["workflow-branch-fix"]);
   });
 
+  test.each([{}, { repair: true }])(
+    "leaves files untracked before the session uncommitted: %j (#3295)",
+    async (opts) => {
+      dispatched();
+      const { env, fc } = setup((runDir) => ({ projectDir: runDir, reportPath: join(runDir, "feature-report.md") }));
+      writeFileSync(join(fc.projectDir, "litter.txt"), "x");
+      _workflowDeps.git = async (args) => ({
+        stdout: args[0] === "rev-parse" ? fc.projectDir : args.includes("-z") ? "?? litter.txt\0" : "?? litter.txt\n",
+        exitCode: 0,
+      });
+      let commits = 0;
+      _workflowDeps.autoCommitIfDirty = async () => {
+        commits += 1;
+      };
+      expect(await env.steps.branchFix(findings, opts)).toMatchObject({ autoCommitted: false, dirty: false });
+      expect(commits).toBe(0);
+    },
+  );
+
   test("AC-3: a repair with a PR URL keeps the one forge read provider", async () => {
     const { ops, contexts } = dispatched();
     const { env } = setupWithReport();

@@ -212,6 +212,7 @@ export function isNaxAutoCommitSubject(subject: string): boolean {
  *   lives here rather than at each call site so a caller added later inherits it
  *   instead of silently reintroducing the bug. Sourced from `runtime.dryRun`.
  * @param runGit - Runner for all git calls, including restore and staging helpers.
+ * @param leaveOut - Paths from the repo root to leave uncommitted (nax#3295).
  */
 export async function autoCommitIfDirty(
   workdir: string,
@@ -220,6 +221,7 @@ export async function autoCommitIfDirty(
   storyId: string,
   dryRun?: boolean,
   runGit: typeof gitWithTimeout = gitWithTimeout,
+  leaveOut: readonly string[] = [],
 ): Promise<void> {
   const logger = _gitDeps.getSafeLogger();
   if (dryRun === true) {
@@ -294,7 +296,8 @@ export async function autoCommitIfDirty(
     // dirty and triggering the very escalation this function exists to avoid.
     // Use a longer budget and log (not throw — still best-effort) on failure.
     // Never a bare `git add -A`, nor a commit with nothing staged: both run status inside gitlinks (#2210).
-    const addOpts = { flags: ["-A"], timeoutMs: AUTO_COMMIT_GIT_TIMEOUT_MS };
+    const pathspecs = leaveOut.length > 0 ? [":/", ...leaveOut.map((path) => `:(exclude,literal)${path}`)] : [];
+    const addOpts = { flags: ["-A"], pathspecs, timeoutMs: AUTO_COMMIT_GIT_TIMEOUT_MS };
     const { exitCode: addExit, stderr: addStderr } = await gitlinkSafeAdd(runGit, realGitRoot, addOpts);
     if (addExit !== 0) {
       logger?.error(stage, "auto-commit: git add -A failed or timed out", {
