@@ -22,6 +22,7 @@ import { workflowRunDir, workflowStoryDir } from "@/workflow/paths";
 import { newStoryRecord, readResult, upsertStoryRecord } from "@/workflow/result";
 import { buildStoryEnv } from "@/workflow/stage-env";
 import { _workflowDeps } from "@/workflow/step-context";
+import { noteStrays } from "@/workflow/stray-files";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -497,6 +498,17 @@ describe("buildStoryEnv — fixDiffEmpty (US-002)", () => {
     await run("commit", "-qam", "fix: two");
     const { env } = await buildStoryEnv(ctx, makeMockCallContext());
     expect(await env.steps.fixDiffEmpty?.(base)).toBe(false);
+  });
+
+  test("nax#3298: files a gate left are neither a fix nor the implementer's uncommitted files", async () => {
+    const { ctx, dir, run } = await gitSetup();
+    const base = await run("rev-parse", "HEAD");
+    await Bun.write(join(dir, "gate.log"), "x");
+    const callCtx = makeMockCallContext();
+    await noteStrays(callCtx.runtime, dir, ctx.story.id);
+    const { env } = await buildStoryEnv(ctx, callCtx);
+    expect(await env.steps.fixDiffEmpty?.(base)).toBe(true);
+    expect(await env.steps.uncommitted()).toEqual([]);
   });
 
   test("AC-22: an uncommitted edit at the base is not an empty fix diff", async () => {

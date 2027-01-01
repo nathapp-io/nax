@@ -24,7 +24,10 @@ import { normalizeCommandSpec, type QualityCommandSpec } from "@nathapp/nax-agen
 import { DEFAULT_CONFIG, type NaxConfig } from "@/config";
 import { type CappedSpawnOptions, runCapped } from "@/quality";
 import { spawn } from "@/utils/bun-deps";
+import { gitWithTimeout } from "@/utils/git";
+import { UNTRACKED_STATUS_ARGS, untrackedPaths } from "@/utils/porcelain";
 import { getSafeLogger } from "../logger";
+import { keepAsWork, type StrayFiles } from "../runtime/stray-files";
 import { assertTrusted } from "../trust";
 import { parseCommandToArgv } from "../utils/command-argv";
 
@@ -85,7 +88,35 @@ function setupEnv(quality: Partial<SetupStripConfig> | undefined): Record<string
 const SETUP_TIMEOUT_MS = 600_000;
 
 /** Injectable process spawn and cap for testability. */
-export const _newPackageSetupDeps = { spawn, timeoutMs: SETUP_TIMEOUT_MS };
+export const _newPackageSetupDeps = { spawn, timeoutMs: SETUP_TIMEOUT_MS, git: gitWithTimeout };
+
+async function untrackedIn(packageDir: string): Promise<readonly string[] | undefined> {
+  try {
+    const { exitCode, stdout } = await _newPackageSetupDeps.git([...UNTRACKED_STATUS_ARGS], packageDir);
+    return exitCode === 0 ? untrackedPaths(stdout) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Runs `setup` and keeps the files it makes as work (nax#3298). It runs between two implementer turns,
+ * so a lockfile it writes would otherwise be taken for something a gate left behind.
+ */
+async function keepingNewFiles(
+  strayFiles: StrayFiles | undefined,
+  packageDir: string,
+  setup: () => Promise<void>,
+): Promise<void> {
+  if (!strayFiles) return setup();
+  const before = new Set(await untrackedIn(packageDir));
+  await setup();
+  // An unreadable "before" makes every file count as work, which can only commit too much.
+  keepAsWork(
+    strayFiles,
+    ((await untrackedIn(packageDir)) ?? []).filter((path) => !before.has(path)),
+  );
+}
 
 /**
  * Run `quality.commands.setup` for a newly-created package, once. No-op when the
@@ -94,7 +125,7 @@ export const _newPackageSetupDeps = { spawn, timeoutMs: SETUP_TIMEOUT_MS };
  * gate surfaces the real impact rather than this helper changing gate control flow.
  */
 export async function maybeRunNewPackageSetup(opts: {
-  runtime: object | undefined;
+  runtime: (object & { readonly strayFiles?: StrayFiles }) | undefined;
   storyId: string;
   packageDir: string;
   setupCommand: QualityCommandSpec | undefined;
@@ -110,9 +141,19 @@ export async function maybeRunNewPackageSetup(opts: {
   // catch, so an untrusted package fails the gate instead of being swallowed
   // as one failed setup entry.
   await assertTrusted(packageDir, "package-setup");
+  await keepingNewFiles(runtime.strayFiles, packageDir, () =>
+    runSetup(storyId, packageDir, setupCommand, opts.quality),
+  );
+}
 
+async function runSetup(
+  storyId: string,
+  packageDir: string,
+  setupCommand: QualityCommandSpec,
+  quality: Partial<SetupStripConfig> | undefined,
+): Promise<void> {
   const logger = getSafeLogger();
-  const env = setupEnv(opts.quality);
+  const env = setupEnv(quality);
   for (const command of normalizeCommandSpec(setupCommand)) {
     const argv = parseCommandToArgv(command);
     if (argv.length === 0) continue;

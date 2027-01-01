@@ -144,6 +144,7 @@ import { withRunMemory, withRunSkills } from "./run-tool-providers";
 import { createRunTurnHooks } from "./run-turn-hooks";
 import type { CreateRuntimeOptions } from "./runtime-options";
 import { createSessionRunHop } from "./session-run-hop";
+import { createStrayFiles, type StrayFiles } from "./stray-files";
 import type { IUsageAuditor } from "./usage-auditor";
 import { createNoOpUsageAuditor, UsageAuditor } from "./usage-auditor";
 
@@ -215,6 +216,8 @@ export interface NaxRuntime {
    * an empty cache; no explicit "clear on first story" heuristic is needed.
    */
   readonly routingCache: Map<string, RoutingDecision>;
+  /** Untracked files no implementer turn wrote, kept out of the run's auto-commits (nax#3298). */
+  readonly strayFiles: StrayFiles;
   /**
    * MCP connection pool for this run, keyed by (serverId, workdir). Closed by
    * `close()`. Exposed so the run rollup can read its lifecycle events.
@@ -504,6 +507,7 @@ export function createRuntime(config: NaxConfig, workdir: string, opts?: CreateR
     lastAdapterFailure,
     dryRun: opts?.dryRun ?? false,
     routingCache,
+    strayFiles: createStrayFiles(),
 
     get signal() {
       return controller.signal;

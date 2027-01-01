@@ -12,9 +12,10 @@ import {
   buildWorkflowRestartPrompt,
 } from "@/prompts";
 import { fixModelFor } from "./fix-round";
-import { listUncommitted, readHead } from "./git";
+import { readHead } from "./git";
 import { closeImplementerSession } from "./sessions";
 import { _workflowDeps, type StepContext } from "./step-context";
+import { noteStrays, noteTurnEnd, ownUncommitted, turnLeaveOut } from "./stray-files";
 import type { ImplementerReply, WorkflowFinding } from "./types";
 
 export type ImplementTurn =
@@ -126,14 +127,14 @@ function closesSessionFirst(turn: ImplementTurn): boolean {
 }
 
 /**
- * The edits a finished turn left behind. Fail-open on purpose (nax#2550): `listUncommitted` throws when
+ * The edits a finished turn left behind. Fail-open on purpose (nax#2550): `ownUncommitted` throws when
  * the repo cannot be read, and the auto-commit is best effort, so an unreadable tree skips it with a
  * warning rather than failing a turn that did its work. The gates and `publish`'s clean-tree check
  * still see the tree.
  */
 async function dirtyAfterTurn(sc: StepContext): Promise<string[]> {
   try {
-    return await listUncommitted(sc.projectDir);
+    return await ownUncommitted(sc);
   } catch (err) {
     getSafeLogger()?.warn("workflow", "Could not read the working tree after the turn; skipping the auto-commit", {
       storyId: sc.story.id,
@@ -159,7 +160,17 @@ export async function autoCommitTurnEdits(sc: StepContext): Promise<boolean> {
   if (dirty.length === 0) return false;
   const before = await headOrUndefined(sc);
   try {
-    await _workflowDeps.autoCommitIfDirty(sc.projectDir, "workflow", "wf-implementer", sc.story.id, sc.dryRun);
+    const { excludes } = await turnLeaveOut(sc, dirty);
+    const leaveOut: [runGit?: undefined, leaveOut?: readonly string[]] =
+      excludes.length > 0 ? [undefined, excludes] : [];
+    await _workflowDeps.autoCommitIfDirty(
+      sc.projectDir,
+      "workflow",
+      "wf-implementer",
+      sc.story.id,
+      sc.dryRun,
+      ...leaveOut,
+    );
   } catch (err) {
     getSafeLogger()?.warn("workflow", "Auto-commit of the implementer's edits failed; leaving them uncommitted", {
       storyId: sc.story.id,
@@ -185,6 +196,8 @@ async function headOrUndefined(sc: StepContext): Promise<string | undefined> {
 export async function runImplementerTurn(sc: StepContext, turn: ImplementTurn): Promise<ImplementOutcome> {
   if (closesSessionFirst(turn)) await closeImplementerSession(sc.sessionManager, sc.story.id);
   const model = implementerModelFor(sc, turn);
+  const { runtime } = sc.callCtx;
+  await noteStrays(runtime, sc.projectDir, sc.story.id);
   let reply: ImplementerReply;
   try {
     reply = await _workflowDeps.callOp(sc.callCtx, workflowImplementOp, {
@@ -197,6 +210,8 @@ export async function runImplementerTurn(sc: StepContext, turn: ImplementTurn): 
   } catch (err) {
     if (sc.runSignal?.aborted) throw err;
     return { failure: errorMessage(err), autoCommitted: false };
+  } finally {
+    await noteTurnEnd(runtime, sc.projectDir, sc.story.id);
   }
   if (reply.failure) return { reply, failure: reply.failure, autoCommitted: false };
   if (reply.interrupted) return { reply, autoCommitted: false };

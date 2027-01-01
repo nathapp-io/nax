@@ -16,4 +16,5 @@ export { runWorkflowPreflight } from "./preflight-run";
 export type { WorkflowTiming } from "./run-summary";
 export { readWorkflowRunSummary } from "./run-summary";
 export { workflowStage } from "./stage";
+export { runEndLeaveOut } from "./stray-files";
 export type * from "./types";

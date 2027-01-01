@@ -258,3 +258,16 @@ function splitRenameOldPath(pathField: string): string | null {
   if (arrowIdx < 0) return null;
   return pathField.slice(0, arrowIdx);
 }
+
+const UNTRACKED_PREFIX = "?? ";
+
+/** The `git status` call whose output `untrackedPaths` reads: every file by name, unquoted. */
+export const UNTRACKED_STATUS_ARGS: readonly string[] = ["status", "--porcelain", "-z", "--untracked-files=all"];
+
+/** The untracked paths, from the repo root, in `UNTRACKED_STATUS_ARGS` output; a nested repository is one path. */
+export function untrackedPaths(statusZ: string): string[] {
+  return statusZ
+    .split("\0")
+    .filter((record) => record.startsWith(UNTRACKED_PREFIX))
+    .map((record) => record.slice(UNTRACKED_PREFIX.length));
+}

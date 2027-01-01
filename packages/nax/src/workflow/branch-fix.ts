@@ -15,8 +15,9 @@ import { FEATURE_SCOPE } from "./advisor-live";
 import type { BranchStepContext } from "./branch-step-context";
 import { listUncommitted } from "./git";
 import { _workflowDeps } from "./step-context";
+import { leaveOutOf } from "./stray-files";
 import type { ImplementerReply, WorkflowFinding } from "./types";
-import { excludesFor, nameSome, readUntracked, type UntrackedFiles, unchangedUntracked } from "./untracked";
+import { readUntracked, type UntrackedFiles, unchangedUntracked } from "./untracked";
 
 export interface BranchFixOutcome {
   readonly reply?: ImplementerReply;
@@ -49,31 +50,10 @@ async function untrackedBefore(fc: BranchStepContext): Promise<UntrackedFiles | 
   }
 }
 
-/** nax#3295: what was untracked before the session and it did not touch, and how the commit leaves that out. */
-async function earlierUntracked(
-  fc: BranchStepContext,
-  before: UntrackedFiles | undefined,
-  uncommitted: readonly string[],
-): Promise<{ readonly paths: readonly string[]; readonly excludes: readonly string[] }> {
-  if (before === undefined || before.size === 0) return { paths: [], excludes: [] };
-  const paths = unchangedUntracked(before, await readUntracked(fc.projectDir));
-  const excludes = excludesFor(paths, uncommitted);
-  if (excludes === undefined) {
-    // Committing them too is bad; losing the session's edits because git cannot start is worse.
-    getSafeLogger()?.warn("workflow", "Too many earlier untracked files to leave out; the auto-commit takes them", {
-      storyId: FEATURE_SCOPE,
-      files: paths.length,
-    });
-    return { paths: [], excludes: [] };
-  }
-  if (paths.length > 0) {
-    getSafeLogger()?.warn(
-      "workflow",
-      `Left out of the auto-commit, untracked since before the session: ${nameSome(paths)}`,
-      { storyId: FEATURE_SCOPE, files: paths.length },
-    );
-  }
-  return { paths, excludes };
+/** nax#3295: what was untracked before the session and it did not touch. */
+async function earlierUntracked(fc: BranchStepContext, before: UntrackedFiles | undefined): Promise<string[]> {
+  if (before === undefined || before.size === 0) return [];
+  return unchangedUntracked(before, await readUntracked(fc.projectDir));
 }
 
 /**
@@ -91,7 +71,7 @@ async function commitLeftovers(
     const uncommitted = await listUncommitted(fc.projectDir);
     if (uncommitted.length === 0) return { autoCommitted: false, dirty: false };
     hasEdits = true;
-    const { paths, excludes } = await earlierUntracked(fc, before, uncommitted);
+    const { paths, excludes } = leaveOutOf(await earlierUntracked(fc, before), uncommitted, FEATURE_SCOPE);
     if (new Set(uncommitted).isSubsetOf(new Set(paths))) return { autoCommitted: false, dirty: false };
     await _workflowDeps.autoCommitIfDirty(
       fc.projectDir,
