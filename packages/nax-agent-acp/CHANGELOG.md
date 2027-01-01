@@ -3,6 +3,12 @@
 All notable changes to `@nathapp/nax-agent-acp` are recorded here. Versions move in
 step with `@nathapp/nax-agent`.
 
+## [0.96.29] - 2027-01-01
+
+- The server's native sessions follow `agent.native.gateway.fallback: "direct"` too. See `@nathapp/nax-agent`.
+- In the server's native sessions, a sandboxed command refused a built-in credential path such as `~/.kube` gets a note
+  naming that path. See `@nathapp/nax-agent`.
+
 ## [0.96.29-canary.6] - 2026-12-31
 
 - No changes in this package. Released in lockstep with the other nax packages.

@@ -4,6 +4,39 @@ All notable changes to `@nathapp/nax-agent` are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While the version is `0.x`, a minor
 release may change the public API.
 
+## [0.96.29] - 2027-01-01
+
+Everything from canary.1 to canary.6.
+
+### Added
+
+- `agent.native.gateway.fallback: "direct"` sends a routed request to its provider when the gateway cannot be reached
+  (#3271). Off by default. Only a failure to connect (connection refused, or a host name that does not resolve) counts:
+  any answer from the gateway, a rejected key or a reached limit included, stays final, and so do a reset connection, a
+  TLS error and a timeout.
+- After such a failure, routed requests of the process go direct for 60 seconds, with one warning. Direct requests use
+  nax's own credential for the provider, do not carry the gateway key or `tagHeader`, and are not counted by the gateway.
+
+### Changed
+
+- A sandboxed command refused a built-in credential path such as `~/.kube` now gets a note naming that path and the
+  `unsandboxed` next step. Before, the note listed the writable folders, which cannot fix a blocked read. A path that `filesystem.denyRead` also covers does not get the next step. On Linux the
+  sandbox hides the path instead of refusing it, so no note appears there.
+- The `web__search` and `web__fetch` descriptions say when to use them: when the person asks, gives a URL, or invokes a
+  skill that needs the web. Otherwise the model works from the repository and tools such as `gh api`, and asks first
+  (#3292).
+- `renderProviderInstructions` applies its size caps only to MCP server text. Instructions of `static` providers are
+  rendered in full in their own `## nax tools` section, after `## MCP servers`. Entries take an optional `kind`; one
+  without it stays capped. `ResolvedProviderTools.instructions` entries carry `kind` (#3293).
+
+### Fixed
+
+- With `agent.native.gateway.fallback: "direct"`, a classify request sent straight to the provider drops every credential
+  header before the provider's own is added, not only `authorization`, and is refused if a header still holds the gateway
+  key (#3276). No bundled model was affected.
+- Provider instructions no longer use up the budget for repository guides (`AGENTS.md`, `CLAUDE.md`) in native sessions
+  (#3293).
+
 ## [0.96.29-canary.6] - 2026-12-31
 
 ### Changed
