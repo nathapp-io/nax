@@ -17,6 +17,7 @@ import type { AgentGetFn } from "@/pipeline/types";
 import type { PluginRegistry } from "@/plugins/registry";
 import type { PRD } from "@/prd";
 import { isComplete } from "@/prd";
+import type { NaxRuntime } from "@/runtime";
 import { totalSpendUsd } from "@/runtime";
 import type { DispatchContext } from "@/runtime/dispatch-context";
 import { autoCommitIfDirty } from "@/utils/git";
@@ -113,6 +114,8 @@ export const _runnerCompletionDeps: {
   // the way acceptance-setup's did (nax#2126).
   loadConfigForPackage(projectDir: string, packageDir: string | undefined, from: NaxConfig): Promise<NaxConfig>;
   runWorkflowFeature(input: WorkflowFeatureInput): Promise<WorkflowFeatureResult | null>;
+  /** nax#3298: the files the run-end commit leaves out, because no implementer turn wrote them. */
+  runEndLeaveOut(runtime: NaxRuntime, projectDir: string): Promise<readonly string[]>;
   /** The run clock (wall ms); a seam so the workflow-duration split is testable. */
   now(): number;
 } = {
@@ -124,6 +127,10 @@ export const _runnerCompletionDeps: {
   async runWorkflowFeature(input) {
     const { runWorkflowFeature } = await import("@/workflow");
     return runWorkflowFeature(input);
+  },
+  async runEndLeaveOut(runtime, projectDir) {
+    const { runEndLeaveOut } = await import("@/workflow");
+    return runEndLeaveOut(runtime, projectDir);
   },
   now: () => Date.now(),
 };
@@ -315,7 +322,15 @@ async function finishRun(
 
     // Commit status.json and any other nax runtime files left dirty at run end
     logger?.debug("execution", "Completion phase — auto-committing dirty files");
-    await autoCommitIfDirty(options.workdir, "run.complete", "run-summary", options.feature, options.runtime?.dryRun);
+    await autoCommitIfDirty(
+      options.workdir,
+      "run.complete",
+      "run-summary",
+      options.feature,
+      options.runtime?.dryRun,
+      undefined,
+      options.runtime ? await _runnerCompletionDeps.runEndLeaveOut(options.runtime, options.workdir) : [],
+    );
 
     // Native finish phase (design 4.1). Must precede runtime.close(), whose own
     // comment below says it drains the cost aggregator and aborts the signal —

@@ -17,6 +17,9 @@
 
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { gitSpawnEnv } from "@nathapp/nax-agent/internal";
 import {
   makeMockRuntime,
   makeNaxConfig,
@@ -25,6 +28,7 @@ import {
   makeSpawn,
   makeStatusWriter,
   makeStory,
+  withTempDir,
 } from "@test/helpers";
 import type { NaxConfig } from "@/config";
 import type { RunCompletionResult } from "@/execution/lifecycle/run-completion";
@@ -183,5 +187,32 @@ describe("runCompletionPhase — US-001 reportedTotal seam", () => {
     expect(result.durationMs).toBe(100);
     expect(result.pluginGateFailed).toBe(false);
     expect(typeof result.runCompletedAt).toBe("string");
+  });
+});
+
+describe("runCompletionPhase — run-end commit (nax#3298)", () => {
+  test("takes edits to tracked files and leaves files no turn wrote", async () => {
+    _gitDeps.spawn = origGitSpawn;
+    await withTempDir(async (dir) => {
+      const git = (...args: string[]): string => {
+        const proc = Bun.spawnSync(["git", ...args], { cwd: dir, env: gitSpawnEnv() });
+        if (proc.exitCode !== 0) throw new Error(`git ${args.join(" ")} exited ${proc.exitCode}`);
+        return proc.stdout.toString().trim();
+      };
+      git("init", "-q");
+      git("config", "user.email", "t@t");
+      git("config", "user.name", "t");
+      writeFileSync(join(dir, "a.txt"), "one\n");
+      git("add", ".");
+      git("commit", "-qm", "seed");
+      writeFileSync(join(dir, "a.txt"), "two\n");
+      writeFileSync(join(dir, "gate.log"), "x");
+      await runCompletionPhase({ ...makeOpts(), workdir: dir });
+      expect(git("show", "--name-only", "--format=%s", "HEAD").split("\n").filter(Boolean)).toEqual([
+        "chore(test-feature): auto-commit after run-summary session",
+        "a.txt",
+      ]);
+      expect(git("status", "--porcelain").split("\n")).toContain("?? gate.log");
+    });
   });
 });

@@ -23,7 +23,7 @@ import {
 } from "./config-change";
 import { costLimitReached } from "./cost-limit";
 import { runStoryGates, runWorkflowSuiteGate } from "./gates";
-import { listUncommitted, readHead } from "./git";
+import { readHead } from "./git";
 import { autoCommitTurnEdits, runImplementerTurn } from "./implement";
 import { appendLedger, ensureLedger } from "./ledger";
 import { storyChangedFiles, storyWorkEvidence } from "./no-work";
@@ -34,6 +34,7 @@ import { _workflowDeps, type StepContext } from "./step-context";
 import { storyModelFor } from "./step-model";
 import { type StoryLoopEnv, type StoryLoopSteps, turnLabel } from "./story-loop";
 import { runStoryReview } from "./story-review";
+import { ownUncommitted } from "./stray-files";
 import { addRoleTokens } from "./tokens";
 import { withToolErrorOutcome } from "./tool-error-outcome";
 import type { WorkflowStoryRecord } from "./types";
@@ -171,11 +172,11 @@ export async function buildStoryEnv(
     // nax#2550: both throw on a git failure. The story loop does not catch them, so the stage closes the
     // story gate-open rather than fix against a base or a dirty list that git never reported.
     head: () => readHead(current.projectDir),
-    uncommitted: () => listUncommitted(current.projectDir),
+    uncommitted: () => ownUncommitted(current),
     // US-002: a fix round that changed nothing is not worth a re-review. Both reads throw on a git
     // failure, which the loop reads as "not empty" — it re-reviews rather than skipping the round.
     fixDiffEmpty: async (fixBase) => {
-      const [head, dirty] = await Promise.all([readHead(current.projectDir), listUncommitted(current.projectDir)]);
+      const [head, dirty] = await Promise.all([readHead(current.projectDir), ownUncommitted(current)]);
       return head === fixBase && dirty.length === 0;
     },
     workProduced: () => storyWorkEvidence(current),

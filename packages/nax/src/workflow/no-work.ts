@@ -10,11 +10,12 @@
  */
 import { errorMessage } from "@nathapp/nax-agent/internal";
 import { getLogger } from "@/logger";
-import { changedFilesSince, listUncommitted } from "./git";
+import { changedFilesSince } from "./git";
 import type { ImplementOutcome, ImplementTurn } from "./implement";
 import { ledgerText } from "./ledger";
 import type { StepContext } from "./step-context";
 import type { StoryLoopEnv } from "./story-loop";
+import { ownUncommitted } from "./stray-files";
 
 const NO_WORK_NOTE = "no work: reply carried no status block, no changes since the story base, no report";
 const NO_WORK_AFTER_RESTART = "no work after the restart: restarting fresh one tier up";
@@ -39,13 +40,10 @@ function isNaxOwned(path: string): boolean {
 
 /**
  * The real work-evidence check; `buildStoryEnv` wires this as `steps.workProduced`. Throws on a git
- * error, from `changedFilesSince` and (nax#2550) `listUncommitted` alike; `producedWork` reads a throw as work.
+ * error, from `changedFilesSince` and (nax#2550) `ownUncommitted` alike; `producedWork` reads a throw as work.
  */
 export async function storyWorkEvidence(sc: StepContext): Promise<boolean> {
-  const [changed, uncommitted] = await Promise.all([
-    changedFilesSince(sc.projectDir, sc.base),
-    listUncommitted(sc.projectDir),
-  ]);
+  const [changed, uncommitted] = await Promise.all([changedFilesSince(sc.projectDir, sc.base), ownUncommitted(sc)]);
   if (changed.some((path) => !isNaxOwned(path))) return true;
   if (uncommitted.length > 0) return true;
   return await Bun.file(sc.reportPath).exists();
@@ -62,10 +60,7 @@ export async function storyWorkEvidence(sc: StepContext): Promise<boolean> {
  * (`ImplementTurn.changedFiles` undefined).
  */
 export async function storyChangedFiles(sc: StepContext): Promise<string[]> {
-  const [changed, uncommitted] = await Promise.all([
-    changedFilesSince(sc.projectDir, sc.base),
-    listUncommitted(sc.projectDir),
-  ]);
+  const [changed, uncommitted] = await Promise.all([changedFilesSince(sc.projectDir, sc.base), ownUncommitted(sc)]);
   return [...new Set([...changed, ...uncommitted].filter((path) => !isNaxOwned(path)))];
 }
 

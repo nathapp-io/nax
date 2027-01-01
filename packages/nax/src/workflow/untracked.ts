@@ -6,13 +6,13 @@
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { NaxError } from "@/errors";
+import { UNTRACKED_STATUS_ARGS, untrackedPaths } from "@/utils/porcelain";
 import { safeCode } from "./pr-body-safe";
 import { _workflowDeps } from "./step-context";
 
 /** Untracked paths, from the repo root, each with a print that changes when the file is written to. */
 export type UntrackedFiles = ReadonlyMap<string, string>;
 
-const UNTRACKED_PREFIX = "?? ";
 const NAMED_PATHS = 5;
 /** Each one is an argument of a git command; far more of them and the command cannot start. */
 const MAX_EXCLUDES = 1000;
@@ -39,12 +39,8 @@ async function printOf(path: string): Promise<string | undefined> {
  * `WORKFLOW_GIT_FAILED` when git cannot read the tree.
  */
 export async function readUntracked(projectDir: string): Promise<UntrackedFiles> {
-  const status = await read(["status", "--porcelain", "-z", "--untracked-files=all"], projectDir);
-  const paths = status
-    .split("\0")
-    .filter((record) => record.startsWith(UNTRACKED_PREFIX))
-    .map((record) => record.slice(UNTRACKED_PREFIX.length))
-    .filter((path) => !path.startsWith(".nax/") && !path.startsWith(".nax-"));
+  const status = await read([...UNTRACKED_STATUS_ARGS], projectDir);
+  const paths = untrackedPaths(status).filter((path) => !path.startsWith(".nax/") && !path.startsWith(".nax-"));
   if (paths.length === 0) return new Map();
   // Status names paths from the repo root, also when it runs in a package directory.
   const root = (await read(["rev-parse", "--show-toplevel"], projectDir)).trim();
