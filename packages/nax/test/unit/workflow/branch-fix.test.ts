@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { join } from "node:path";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { gitSpawnEnv } from "@nathapp/nax-agent/internal";
 import { cleanupTempDir, makeFeatureContext, makeScriptedCallOp, makeTempDir } from "@test/helpers";
 import { workflowBranchFixOp, workflowRepairOp } from "@/operations";
 import { buildWorkflowBranchFixPrompt } from "@/prompts";
@@ -270,6 +272,115 @@ describe("runBranchFix", () => {
       await runBranchFix(fc, { findings, kind: "fix" });
       expect(ops[0]).toBe(workflowBranchFixOp);
       expect(commits[0]?.[2]).toBe("wf-branch-fix");
+    });
+  });
+
+  // #3295: real git, because what matters is which files the commit holds.
+  describe("untracked files from before the session", () => {
+    function git(dir: string, ...args: string[]): string {
+      const proc = Bun.spawnSync(["git", ...args], { cwd: dir, env: gitSpawnEnv() });
+      if (proc.exitCode !== 0) throw new Error(`git ${args.join(" ")} exited ${proc.exitCode}`);
+      return proc.stdout.toString().trim();
+    }
+    function write(dir: string, rel: string, content: string): void {
+      mkdirSync(dirname(join(dir, rel)), { recursive: true });
+      writeFileSync(join(dir, rel), content);
+    }
+    /** A repo with litter an earlier test run left: a loose file and a whole nested repository. */
+    function litteredRepo(): string {
+      const dir = makeTempDir("wf-bf-git-");
+      dirs.push(dir);
+      git(dir, "init", "-q");
+      git(dir, "config", "user.email", "t@t");
+      git(dir, "config", "user.name", "t");
+      write(dir, "a.txt", "one\n");
+      git(dir, "add", ".");
+      git(dir, "commit", "-qm", "seed");
+      write(dir, "test/.tmp [1]/origin.git/HEAD", "ref: refs/heads/main\n");
+      mkdirSync(join(dir, "test/.tmp2/clone"), { recursive: true });
+      const clone = join(dir, "test/.tmp2/clone");
+      git(clone, "init", "-q");
+      git(clone, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "nested");
+      return dir;
+    }
+    function run(dir: string, session: () => void, input: { leaveEarlierUntracked?: boolean } = {}) {
+      const runDir = makeTempDir("wf-bf-");
+      dirs.push(runDir);
+      const fc = makeFeatureContext({ projectDir: dir, runDir, reportPath: join(runDir, "feature-report.md") });
+      _workflowDeps.callOp = makeScriptedCallOp(() => {
+        session();
+        return done;
+      });
+      return runBranchFix(fc, { findings, kind: "repair", leaveEarlierUntracked: true, ...input });
+    }
+    const committed = (dir: string) => git(dir, "show", "--name-only", "--format=", "HEAD").split("\n").toSorted();
+
+    test("the auto-commit holds the session's edits and new files, not the litter", async () => {
+      const dir = litteredRepo();
+      const out = await run(dir, () => {
+        write(dir, "a.txt", "fixed\n");
+        write(dir, "new.test.ts", "x\n");
+      });
+      expect(out.autoCommitted).toBe(true);
+      expect(committed(dir)).toEqual(["a.txt", "new.test.ts"]);
+      expect(existsSync(join(dir, "test/.tmp [1]/origin.git/HEAD"))).toBe(true);
+      expect(git(dir, "status", "--porcelain")).toContain("?? test/");
+    });
+
+    test("20,000 litter files do not keep the session's edits out of the commit", async () => {
+      const dir = litteredRepo();
+      const litter = join(dir, "coverage-left-by-a-stopped-test-run/with-a-long-name");
+      mkdirSync(litter, { recursive: true });
+      for (let i = 0; i < 20_000; i++) writeFileSync(join(litter, `${i}.json`), "");
+      const out = await run(dir, () => write(dir, "a.txt", "fixed\n"));
+      expect(out.autoCommitted).toBe(true);
+      expect(committed(dir)).toEqual(["a.txt"]);
+    }, 30_000);
+
+    test("too many loose files to name: the edits are still committed, with the litter", async () => {
+      const dir = litteredRepo();
+      for (let i = 0; i < 1001; i++) write(dir, `loose-${i}.tmp`, "");
+      await run(dir, () => write(dir, "a.txt", "fixed\n"));
+      expect(committed(dir)).toContain("a.txt");
+      expect(committed(dir)).toContain("loose-0.tmp");
+    });
+
+    test("only litter left: nothing is committed or claimed", async () => {
+      const dir = litteredRepo();
+      const head = git(dir, "rev-parse", "HEAD");
+      const out = await run(dir, () => undefined);
+      expect(out).toMatchObject({ autoCommitted: false, dirty: false });
+      expect(git(dir, "rev-parse", "HEAD")).toBe(head);
+    });
+
+    test("an earlier file the session edited or staged is committed", async () => {
+      const dir = litteredRepo();
+      write(dir, "edited.txt", "x\n");
+      write(dir, "staged.txt", "x\n");
+      await run(dir, () => {
+        write(dir, "edited.txt", "x and more\n");
+        git(dir, "add", "staged.txt");
+      });
+      expect(committed(dir)).toEqual(["edited.txt", "staged.txt"]);
+    });
+
+    test("a tree that cannot be read before the session is committed whole, as before", async () => {
+      const dir = litteredRepo();
+      const real = _workflowDeps.git;
+      let reads = 0;
+      _workflowDeps.git = async (...args) => {
+        reads += 1;
+        return reads === 1 ? { stdout: "", stderr: "index locked", exitCode: 128 } : real(...args);
+      };
+      const out = await run(dir, () => write(dir, "a.txt", "fixed\n"));
+      expect(out.autoCommitted).toBe(true);
+      expect(committed(dir)).toContain("test/.tmp [1]/origin.git/HEAD");
+    });
+
+    test("without the option everything is committed: the bot pushes only from a clean tree", async () => {
+      const dir = litteredRepo();
+      await run(dir, () => write(dir, "a.txt", "fixed\n"), { leaveEarlierUntracked: false });
+      expect(committed(dir)).toContain("test/.tmp [1]/origin.git/HEAD");
     });
   });
 });

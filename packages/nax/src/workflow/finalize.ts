@@ -33,6 +33,7 @@ import { publishTarget } from "./publish-target";
 import { repairEvidence } from "./repair-evidence";
 import { _workflowDeps } from "./step-context";
 import type { ApprovalOutcome, CiFinalRecord, StorySummary, WorkflowFeatureRecord } from "./types";
+import { nameSome } from "./untracked";
 
 // US-004 (ci-final-head): the outcome types moved to `publish-outcome.ts` so this module stays within
 // its 600-line limit; re-exported here under the same names for every existing importer.
@@ -255,7 +256,8 @@ const DEFAULT_PUBLISH_MODE: WorkflowPublishMode = "pr";
 /** Edits the pushed branch lacks make every recorded gate and approval describe code that is not in the PR. */
 async function dirtyTreeReasons(fc: FeatureContext): Promise<string[]> {
   try {
-    return (await listUncommitted(fc.projectDir)).length > 0 ? [DIRTY_REASON] : [];
+    const uncommitted = await listUncommitted(fc.projectDir);
+    return uncommitted.length > 0 ? [`${DIRTY_REASON}: ${nameSome(uncommitted)}`] : [];
   } catch (err) {
     // nax#2550: a tree whose state cannot be read is not a verified clean one, so it keeps the draft.
     return [`could not verify a clean working tree: ${errorMessage(err)}`];
