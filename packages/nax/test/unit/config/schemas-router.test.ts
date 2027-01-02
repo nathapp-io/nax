@@ -5,13 +5,13 @@ import { RoutingConfigSchema } from "@/config/schemas-infra";
 
 describe("story router configuration", () => {
   test("AC-1: omitted router defaults mode to off", () => {
-    expect(RoutingConfigSchema.parse({ strategy: "keyword" }).router.mode).toBe("off");
+    expect(RoutingConfigSchema.parse({}).router.mode).toBe("off");
   });
   test("AC-2: omitted router defaults precedence to router", () => {
-    expect(RoutingConfigSchema.parse({ strategy: "keyword" }).router.precedence).toBe("router");
+    expect(RoutingConfigSchema.parse({}).router.precedence).toBe("router");
   });
   test("AC-3: omitted router defaults timeout to 5000", () => {
-    expect(RoutingConfigSchema.parse({ strategy: "keyword" }).router.timeoutMs).toBe(5000);
+    expect(RoutingConfigSchema.parse({}).router.timeoutMs).toBe(5000);
   });
   test("AC-4: root default disables the router", () => {
     expect(DEFAULT_CONFIG.routing.router?.mode).toBe("off");
@@ -21,14 +21,14 @@ describe("story router configuration", () => {
     ["AC-6", { precedence: "first" }],
     ["AC-7", { timeoutMs: 0 }],
   ])("%s: invalid router settings are rejected", (_, router) => {
-    expect(RoutingConfigSchema.safeParse({ strategy: "keyword", router }).success).toBe(false);
+    expect(RoutingConfigSchema.safeParse({ router }).success).toBe(false);
   });
   test("AC-8: explicit settings survive parsing", () => {
     const router = { mode: "apply", precedence: "plan", timeoutMs: 1500 } as const;
-    expect(RoutingConfigSchema.parse({ strategy: "keyword", router }).router).toEqual(router);
+    expect(RoutingConfigSchema.parse({ router }).router).toEqual(router);
   });
   test("AC-9: partial shadow settings receive inner defaults", () => {
-    expect(RoutingConfigSchema.parse({ strategy: "keyword", router: { mode: "shadow" } }).router).toEqual({
+    expect(RoutingConfigSchema.parse({ router: { mode: "shadow" } }).router).toEqual({
       mode: "shadow",
       precedence: "router",
       timeoutMs: 5000,
@@ -53,6 +53,6 @@ describe("story router configuration", () => {
     expect(FIELD_DESCRIPTIONS["routing.router.timeoutMs"].trim().length).toBeGreaterThan(0);
   });
   test.each([-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])("rejects invalid timeout %s", (timeoutMs) => {
-    expect(RoutingConfigSchema.safeParse({ strategy: "keyword", router: { timeoutMs } }).success).toBe(false);
+    expect(RoutingConfigSchema.safeParse({ router: { timeoutMs } }).success).toBe(false);
   });
 });

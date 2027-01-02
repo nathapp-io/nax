@@ -228,7 +228,6 @@ describe("#1710 — handleTierEscalation does not LLM-re-route", () => {
           resetMode: "initial",
         },
       },
-      routing: { strategy: "llm", llm: { mode: "hybrid" } },
       models: {},
     });
     const runtime = makeMockRuntime({ config, agentManager: makeMockAgentManager({ completeAsFn }) });
@@ -270,15 +269,15 @@ describe("#1710 — handleTierEscalation does not LLM-re-route", () => {
 // Integration guard: the tier the escalated retry actually runs at is the
 // next rung in tierOrder, written into the returned PRD's userStories entry.
 // The `resolveOperatingTier` precedence rule (escalated tier wins over a
-// lower-tier cache hit) is pinned at unit level in
+// lower derived tier) is pinned at unit level in
 // `test/unit/routing/operating-tier.test.ts`. This test pins the equivalent
 // invariant on the `handleTierEscalation` write path — the next iteration
 // will read `story.routing.modelTier` from this PRD and run at the escalated
-// tier regardless of any prior cache state.
+// tier.
 // ---------------------------------------------------------------------------
 
 describe("#1710 — escalation writes the escalated tier to the result PRD", () => {
-  test("an escalated tier wins over a lower-tier routing cache entry", async () => {
+  test("an escalated tier wins over the tier the complexity maps to", async () => {
     const config = makeNaxConfig({
       autoMode: {
         escalation: {
@@ -290,10 +289,6 @@ describe("#1710 — escalation writes the escalated tier to the result PRD", () 
           escalateEntireBatch: false,
           resetMode: "initial",
         },
-      },
-      routing: {
-        strategy: "llm",
-        llm: { mode: "hybrid", cacheDecisions: true, fallbackToKeywords: true },
       },
       models: {},
     });
@@ -314,13 +309,6 @@ describe("#1710 — escalation writes the escalated tier to the result PRD", () 
       pipelineResult: { reason: "Tests failed", context: {} },
       config,
       prd: makePRD({ userStories: [story] }),
-    });
-
-    runtime.routingCache.set(story.id, {
-      complexity: "simple",
-      modelTier: "fast",
-      testStrategy: "test-after",
-      reasoning: "lower-tier cached decision",
     });
 
     const result = await handleTierEscalation(ctx);
@@ -396,7 +384,6 @@ describe("#1745 / #1761 — INJECT-ed non-lead story inherits complexity from th
             resetMode: "initial",
           },
         },
-        routing: { strategy: "llm", llm: { mode: "hybrid" } },
         models: {},
       }),
       prd: makePRD({ userStories: [lead, nonLead] }),
@@ -436,7 +423,6 @@ describe("#1761 — routing-less story inherits complexity from the batch lead",
           resetMode: "initial",
         },
       },
-      routing: { llm: { mode: "per-story" }, strategy: "keyword" },
       models: {},
     });
 

@@ -49,7 +49,6 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
 
   // Routing
   routing: "Model routing strategy configuration",
-  "routing.strategy": "Routing strategy: keyword | llm",
   "routing.router.mode": "Story router mode: off (default), shadow (record only), apply (apply per precedence)",
   "routing.router.precedence":
     "In apply mode: router (default) replaces the plan profile; plan preserves an existing plan profile",
@@ -74,12 +73,6 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
   "routing.classifier.thresholds": "Difficulty score cut points that map the classifier score to a level",
   "routing.classifier.thresholds.level2At": "Difficulty score at or above which the decision is level 2",
   "routing.classifier.thresholds.level3At": "Difficulty score at or above which the decision is level 3",
-  "routing.llm": "LLM-based routing settings",
-  "routing.llm.model":
-    'Model selector for routing decisions. Accepts a tier string (for example "fast") or an explicit object like { agent: "codex", model: "gpt-5.4" }.',
-  "routing.llm.fallbackToKeywords": "Fall back to keyword routing on LLM failure",
-  "routing.llm.cacheDecisions": "Cache routing decisions per story ID",
-  "routing.llm.mode": "Routing mode: one-shot | per-story | hybrid",
 
   // Bot
   bot: "Pull request bot review and fix settings",

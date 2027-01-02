@@ -54,7 +54,7 @@ Plain-function builders sit alongside them: `buildDecomposePromptSync` (`decompo
 
 - `SectionAccumulator` — shared engine for joining sections, separator loading
 - `universal-sections.ts` — null-guarded section constructors used by all builders
-- `core/sections/` — pure section functions (findings, instructions, json-schema, prior-failures, routing-candidates)
+- `core/sections/` — pure section functions (findings, instructions, json-schema, prior-failures)
 
 **Rules:**
 - **Composition only** — builders wrap `SectionAccumulator`, never inherit from each other
@@ -187,8 +187,8 @@ export interface RoutingStrategy {
   route(story: UserStory, context: RoutingContext): RoutingDecision | null | Promise<RoutingDecision | null>;
 }
 
-// Each strategy implements the interface; the Router walks them in order
-// (keyword, LLM, plugin-provided), first non-null decision wins.
+// Plugins provide the strategies; the Router walks them in load order, the first
+// non-null decision wins, and keywords decide when none claims the story.
 ```
 
 **Rules:**
@@ -196,7 +196,7 @@ export interface RoutingStrategy {
 - Selection logic outside the strategies (the Router walks them, or config-driven)
 - Strategies are stateless when possible — receive all context via method params
 
-**Reference:** `src/routing/router.ts`, `src/routing/strategies/`
+**Reference:** `src/routing/router.ts`
 
 > Verification no longer uses a strategy-class hierarchy — scoped and full-suite verification are `callOp` Operations (`verifyScopedOp`, `fullSuiteGateOp`). See §37 and `.claude/rules/adapter-wiring.md`.
 

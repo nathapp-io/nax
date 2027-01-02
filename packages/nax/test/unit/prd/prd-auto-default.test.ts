@@ -8,11 +8,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { cleanupTempDir, makeTempDir } from "@test/helpers";
+import { cleanupTempDir, makeTempDir, routeByKeywords } from "@test/helpers";
 import { DEFAULT_CONFIG } from "@/config";
 import { loadPRD, savePRD } from "@/prd";
 import type { PersistedRepoScopedFix, PRD, UserStory } from "@/prd/types";
-import { routeTask } from "@/routing";
 
 /**
  * Wire-format view of a story in which the loader-defaulted fields are optional,
@@ -338,12 +337,12 @@ describe("PRD Auto-Default — missing fields are defaulted on load", () => {
 describe("Router Tags Defensive Fallback — undefined and null tags handled gracefully", () => {
   /**
    * Reads tags the way a hand-edited or legacy prd.json delivers them: the value
-   * crosses the untyped JSON boundary before routeTask's defensive fallback sees it.
+   * crosses the untyped JSON boundary before the keyword route's defensive fallback sees it.
    */
   const tagsFromDisk = (json: string) => JSON.parse(json);
 
-  test("routeTask handles undefined tags gracefully", () => {
-    const result = routeTask(
+  test("keywordRoute handles undefined tags gracefully", () => {
+    const result = routeByKeywords(
       "Fix typo",
       "Fix a typo in README",
       ["Typo fixed"],
@@ -357,8 +356,8 @@ describe("Router Tags Defensive Fallback — undefined and null tags handled gra
     expect(result.testStrategy).toBe("tdd-simple");
   });
 
-  test("routeTask handles null tags gracefully", () => {
-    const result = routeTask(
+  test("keywordRoute handles null tags gracefully", () => {
+    const result = routeByKeywords(
       "Fix typo",
       "Fix a typo in README",
       ["Typo fixed"],
@@ -372,15 +371,21 @@ describe("Router Tags Defensive Fallback — undefined and null tags handled gra
     expect(result.testStrategy).toBe("tdd-simple");
   });
 
-  test("routeTask with undefined tags does not crash on spread operation", () => {
-    // This test specifically verifies line ~277 in router.ts doesn't crash
+  test("keywordRoute with undefined tags does not crash on spread operation", () => {
+    // This test verifies that router.ts does not crash on the spread
     expect(() => {
-      routeTask("Add feature", "Add new feature", ["AC1", "AC2", "AC3"], tagsFromDisk("{}").tags, DEFAULT_CONFIG);
+      routeByKeywords("Add feature", "Add new feature", ["AC1", "AC2", "AC3"], tagsFromDisk("{}").tags, DEFAULT_CONFIG);
     }).not.toThrow();
   });
 
-  test("routeTask preserves existing tags behavior", () => {
-    const result = routeTask("Auth fix", "Fix JWT auth bypass", ["Auth works"], ["security", "auth"], DEFAULT_CONFIG);
+  test("keywordRoute preserves existing tags behavior", () => {
+    const result = routeByKeywords(
+      "Auth fix",
+      "Fix JWT auth bypass",
+      ["Auth works"],
+      ["security", "auth"],
+      DEFAULT_CONFIG,
+    );
 
     expect(result.complexity).toBe("complex");
     expect(result.testStrategy).toBe("three-session-tdd");

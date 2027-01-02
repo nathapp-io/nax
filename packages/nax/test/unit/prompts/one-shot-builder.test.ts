@@ -7,19 +7,13 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import type { OneShotRole, RoutingCandidate, SchemaDescriptor } from "@/prompts";
+import type { OneShotRole, SchemaDescriptor } from "@/prompts";
 import { OneShotPromptBuilder } from "@/prompts";
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
 
 const INSTRUCTIONS = "Classify the story into the correct model tier based on complexity.";
 const CONSTITUTION = "You are a routing expert. Be accurate and concise.";
-
-const CANDIDATES: RoutingCandidate[] = [
-  { tier: "fast", description: "Simple tasks with no ambiguity", costPerMillion: 0.25 },
-  { tier: "balanced", description: "Moderate complexity tasks", costPerMillion: 3.0 },
-  { tier: "powerful", description: "Complex multi-step reasoning", costPerMillion: 15.0 },
-];
 
 const SCHEMA: SchemaDescriptor = {
   name: "RoutingDecision",
@@ -41,11 +35,10 @@ describe("OneShotPromptBuilder — snapshot stability", () => {
     });
   }
 
-  test("router — full build with candidates and schema", () => {
+  test("router — full build with schema", () => {
     const result = OneShotPromptBuilder.for("router")
       .instructions(INSTRUCTIONS)
       .inputData("Story", STORY_INPUT)
-      .candidates(CANDIDATES)
       .jsonSchema(SCHEMA)
       .build();
     expect(result).toMatchSnapshot();
@@ -72,11 +65,10 @@ describe("OneShotPromptBuilder — fluent API", () => {
     expect(OneShotPromptBuilder.for("decomposer").getRole()).toBe("decomposer");
   });
 
-  test("all builder methods are chainable (instructions, constitution, inputData, candidates, jsonSchema)", () => {
+  test("all builder methods are chainable (instructions, constitution, inputData, jsonSchema)", () => {
     expect(OneShotPromptBuilder.for("router").instructions(INSTRUCTIONS)).toBeInstanceOf(OneShotPromptBuilder);
     expect(OneShotPromptBuilder.for("decomposer").constitution(CONSTITUTION)).toBeInstanceOf(OneShotPromptBuilder);
     expect(OneShotPromptBuilder.for("router").inputData("Story", STORY_INPUT)).toBeInstanceOf(OneShotPromptBuilder);
-    expect(OneShotPromptBuilder.for("router").candidates(CANDIDATES)).toBeInstanceOf(OneShotPromptBuilder);
     expect(OneShotPromptBuilder.for("router").jsonSchema(SCHEMA)).toBeInstanceOf(OneShotPromptBuilder);
   });
 
@@ -123,13 +115,6 @@ describe("OneShotPromptBuilder — section content", () => {
     expect(result).toContain("# CONTEXT");
     expect(result).toContain("Write to disk");
     expect(result).toContain("Read-only environment");
-  });
-
-  test("candidates section includes tier names", () => {
-    const result = OneShotPromptBuilder.for("router").instructions(INSTRUCTIONS).candidates(CANDIDATES).build();
-    for (const c of CANDIDATES) {
-      expect(result).toContain(c.tier);
-    }
   });
 
   test("jsonSchema section includes schema name and example", () => {

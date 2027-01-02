@@ -163,9 +163,6 @@ For full flag details, see the [CLI Reference](https://github.com/nathapp-io/nax
       "instructionFileName": "AGENTS.md"   // Repository instruction basename; e.g. "TEAM.md"
     }
   },
-  "routing": {
-    "strategy": "keyword"                  // "keyword" | "llm"
-  },
   "quality": {
     "commands": {
       "test": "bun test",                  // Root test command

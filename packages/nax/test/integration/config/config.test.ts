@@ -175,66 +175,6 @@ describe("Config Validation", () => {
   });
 });
 
-describe("LLM Routing Mode Config", () => {
-  test.each(["one-shot", "per-story", "hybrid"] as const)("accepts mode: %s", (mode) => {
-    const config = { ...DEFAULT_CONFIG, routing: { ...DEFAULT_CONFIG.routing, llm: { mode } } };
-    const result = NaxConfigSchema.safeParse(config);
-    expect(result.success).toBe(true);
-    if (result.success) expect(result.data.routing.llm?.mode).toBe(mode);
-  });
-
-  test("rejects invalid mode value", () => {
-    const config = {
-      ...DEFAULT_CONFIG,
-      routing: {
-        ...DEFAULT_CONFIG.routing,
-        llm: {
-          mode: "ultra-batch",
-        },
-      },
-    };
-    const result = NaxConfigSchema.safeParse(config);
-    expect(result.success).toBe(false);
-  });
-
-  test("defaults to hybrid when mode not specified", () => {
-    const config = {
-      ...DEFAULT_CONFIG,
-      routing: {
-        ...DEFAULT_CONFIG.routing,
-        strategy: "llm" as const,
-        llm: {
-          cacheDecisions: true,
-        },
-      },
-    };
-    const result = NaxConfigSchema.safeParse(config);
-    expect(result.success).toBe(true);
-    if (!result.success) return;
-    // Default is applied by loader, schema allows undefined
-    expect(result.data.routing.llm?.mode).toBeUndefined();
-  });
-
-  test("accepts deprecated batchMode alongside mode", () => {
-    const config = {
-      ...DEFAULT_CONFIG,
-      routing: {
-        ...DEFAULT_CONFIG.routing,
-        llm: {
-          mode: "one-shot" as const,
-          batchMode: true,
-        },
-      },
-    };
-    const result = NaxConfigSchema.safeParse(config);
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data.routing.llm?.mode).toBe("one-shot");
-      expect("batchMode" in (result.data.routing.llm ?? {})).toBe(false);
-    }
-  });
-});
-
 describe("TDD Strategy Config", () => {
   test("TestStrategy type includes three-session-tdd-lite", () => {
     // Type-level check: ensure 'three-session-tdd-lite' is assignable to TestStrategy
@@ -279,124 +219,6 @@ describe("TDD Strategy Config", () => {
     if (result.success) {
       expect(result.data.tdd.strategy).toBe("auto");
     }
-  });
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Config Loader — backward compatibility and plugin configuration (US-007)
-//
-// Tests backward compatibility mapping of batchMode to mode enum.
-//
-// NOTE: The backward compat feature (loader.ts line 94-107) has a known
-// limitation: The check `!("mode" in llm)` always fails because DEFAULT_CONFIG
-// has mode:"hybrid", which gets merged before the backward compat check runs.
-// This means batchMode->mode mapping never actually happens unless the user
-// provides an invalid mode value that fails Zod validation, or unless they
-// avoid the defaults entirely (global config).
-//
-// These tests document the ACTUAL behavior, not the intended behavior.
-// ─────────────────────────────────────────────────────────────────────────────
-
-describe("Config Loader - Backward Compatibility", () => {
-  let tempDir: string;
-  let globalConfigDirBackup: string | undefined;
-
-  beforeEach(() => {
-    // Create a temporary test directory
-    tempDir = makeTempDir("nax-test-");
-    mkdirSync(join(tempDir, ".nax"), { recursive: true });
-
-    // Isolate global config to test fixture (never touch real ~/.nax)
-    globalConfigDirBackup = process.env.NAX_GLOBAL_CONFIG_DIR;
-    process.env.NAX_GLOBAL_CONFIG_DIR = join(tempDir, ".nax-global");
-  });
-
-  afterEach(() => {
-    // Clean up temp directory (includes isolated global config dir)
-    if (tempDir) {
-      rmSync(tempDir, { recursive: true, force: true });
-    }
-
-    if (globalConfigDirBackup === undefined) {
-      delete process.env.NAX_GLOBAL_CONFIG_DIR;
-    } else {
-      process.env.NAX_GLOBAL_CONFIG_DIR = globalConfigDirBackup;
-    }
-  });
-
-  test("batchMode:true maps to mode:one-shot (backward compat)", async () => {
-    const configPath = join(tempDir, ".nax", "config.json");
-    const testConfig = {
-      routing: {
-        strategy: "llm",
-        llm: {
-          batchMode: true,
-          // mode not specified - should map from batchMode before default merge
-        },
-      },
-    };
-    writeFileSync(configPath, JSON.stringify(testConfig, null, 2));
-
-    const config = await loadConfig(join(tempDir, ".nax"));
-
-    // applyBatchModeCompat runs on raw projConf before deepMerge with defaults,
-    // so batchMode:true correctly maps to mode:"one-shot" overriding DEFAULT_CONFIG's "hybrid"
-    expect(config.routing.llm?.mode).toBe("one-shot");
-    expect("batchMode" in (config.routing.llm ?? {})).toBe(false);
-  });
-
-  test("explicit mode takes precedence over batchMode", async () => {
-    const configPath = join(tempDir, ".nax", "config.json");
-    const testConfig = {
-      routing: {
-        strategy: "llm",
-        llm: {
-          batchMode: true,
-          mode: "per-story", // Explicit mode overrides batchMode
-        },
-      },
-    };
-    writeFileSync(configPath, JSON.stringify(testConfig, null, 2));
-
-    const config = await loadConfig(join(tempDir, ".nax"));
-
-    // Explicit mode is used, batchMode is ignored
-    expect(config.routing.llm?.mode).toBe("per-story");
-    expect("batchMode" in (config.routing.llm ?? {})).toBe(false);
-  });
-
-  test("a non-boolean batchMode is dropped without mapping", async () => {
-    const configPath = join(tempDir, ".nax", "config.json");
-    const testConfig = {
-      routing: {
-        strategy: "llm",
-        llm: {
-          batchMode: "yes", // Invalid - must be boolean
-        },
-      },
-    };
-    writeFileSync(configPath, JSON.stringify(testConfig, null, 2));
-
-    // The shim maps booleans only; the schema no longer declares batchMode, so
-    // a non-boolean value is dropped and the default mode stands.
-    const config = await loadConfig(join(tempDir, ".nax"));
-    expect(config.routing.llm?.mode).toBe("hybrid");
-    expect("batchMode" in (config.routing.llm ?? {})).toBe(false);
-  });
-
-  test("uses DEFAULT_CONFIG mode when user config has no routing.llm", async () => {
-    const configPath = join(tempDir, ".nax", "config.json");
-    const testConfig = {
-      routing: {
-        strategy: "keyword", // Different strategy, no llm config
-      },
-    };
-    writeFileSync(configPath, JSON.stringify(testConfig, null, 2));
-
-    const config = await loadConfig(join(tempDir, ".nax"));
-
-    // Should get "hybrid" from DEFAULT_CONFIG.routing.llm.mode
-    expect(config.routing.llm?.mode).toBe("hybrid");
   });
 });
 
@@ -468,7 +290,7 @@ describe("Config Loader - Plugin Configuration (US-007)", () => {
     const configPath = join(tempDir, ".nax", "config.json");
     const testConfig = {
       routing: {
-        strategy: "keyword",
+        router: { mode: "off" },
       },
     };
     writeFileSync(configPath, JSON.stringify(testConfig, null, 2));

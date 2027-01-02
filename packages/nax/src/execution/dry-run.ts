@@ -9,13 +9,13 @@ import { getSafeLogger } from "../logger";
 import type { PluginRegistry } from "../plugins";
 import { markStoryPassed } from "../prd";
 import type { PRD, UserStory } from "../prd/types";
-import type { routeTask } from "../routing";
+import type { RoutingDecision } from "../routing";
 import type { StatusWriter } from "./status-writer";
 
 export interface DryRunContext {
   prd: PRD;
   storiesToExecute: UserStory[];
-  routing: ReturnType<typeof routeTask>;
+  routing: RoutingDecision;
   statusWriter: StatusWriter;
   pluginRegistry: PluginRegistry;
   runId: string;

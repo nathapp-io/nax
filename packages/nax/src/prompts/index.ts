@@ -188,7 +188,6 @@ export type { ComposeInput } from "./compose";
 // Wave 1 composition utilities — slot-ordered assembly and serialisation.
 export { composeSections, join } from "./compose";
 export type { SchemaDescriptor } from "./core/sections/json-schema";
-export type { RoutingCandidate } from "./core/sections/routing-candidates";
 // Core types — re-exported for callsites that need them
 export type { PromptSection, SectionSlot } from "./core/types";
 export { SLOT_ORDER } from "./core/types";

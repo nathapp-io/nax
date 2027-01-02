@@ -19,7 +19,7 @@ import { PluginRegistry } from "@/plugins/registry";
 import type { NaxPlugin } from "@/plugins/types";
 import type { UserStory } from "@/prd/types";
 import type { RoutingContext, RoutingStrategy } from "@/routing";
-import { resolveRouting, routeStory } from "@/routing/router";
+import { resolveRouting } from "@/routing/router";
 
 // ============================================================================
 // Test Helpers
@@ -145,7 +145,7 @@ describe("Plugin router precedence", () => {
     const story = createTestStory();
     const context = makeRoutingContext();
 
-    const decision = await routeStory(story, context, "/tmp", registry);
+    const decision = await resolveRouting(story, context.config, registry, context);
 
     expect(decision.reasoning).toBe("Plugin 1 decision");
     expect(decision.complexity).toBe("simple");
@@ -167,7 +167,7 @@ describe("Plugin router precedence", () => {
     const story = createTestStory();
     const context = makeRoutingContext();
 
-    const decision = await routeStory(story, context, "/tmp", registry);
+    const decision = await resolveRouting(story, context.config, registry, context);
 
     expect(decision.reasoning).toBe("Plugin 2 decision");
     expect(decision.complexity).toBe("medium");
@@ -197,7 +197,7 @@ describe("Plugin router precedence", () => {
     });
 
     const context = makeRoutingContext();
-    const decision = await routeStory(story, context, "/tmp", registry);
+    const decision = await resolveRouting(story, context.config, registry, context);
 
     // Plugin decision wins over keyword strategy
     expect(decision.complexity).toBe("expert");
@@ -224,7 +224,7 @@ describe("Plugin router precedence", () => {
     const story = createTestStory();
     const context = makeRoutingContext();
 
-    const decision = await routeStory(story, context, "/tmp", registry);
+    const decision = await resolveRouting(story, context.config, registry, context);
 
     expect(decision.reasoning).toBe("Plugin 3 decision");
   });
@@ -250,7 +250,7 @@ describe("Plugin router fallback to built-in strategy", () => {
     });
 
     const context = makeRoutingContext();
-    const decision = await routeStory(story, context, "/tmp", registry);
+    const decision = await resolveRouting(story, context.config, registry, context);
 
     // Keyword strategy decision (not from plugin)
     expect(decision.complexity).toBe("simple");
@@ -271,7 +271,7 @@ describe("Plugin router fallback to built-in strategy", () => {
     });
 
     const context = makeRoutingContext();
-    const decision = await routeStory(story, context, "/tmp", registry);
+    const decision = await resolveRouting(story, context.config, registry, context);
 
     // Keyword strategy should classify as complex
     expect(decision.complexity).toBe("complex");
@@ -291,7 +291,7 @@ describe("Plugin router fallback to built-in strategy", () => {
     });
 
     const context = makeRoutingContext();
-    const decision = await routeStory(story, context, "/tmp", registry);
+    const decision = await resolveRouting(story, context.config, registry, context);
 
     // Keyword strategy decision
     expect(decision.complexity).toBe("simple");
@@ -323,7 +323,7 @@ describe("Plugin router context", () => {
     });
 
     const context = makeRoutingContext();
-    await routeStory(story, context, "/tmp", registry);
+    await resolveRouting(story, context.config, registry, context);
 
     // Verify plugin received the story
     expect(receivedStory.value).not.toBeNull();
@@ -346,7 +346,7 @@ describe("Plugin router context", () => {
     const story = createTestStory();
     const context = makeRoutingContext();
 
-    await routeStory(story, context, "/tmp", registry);
+    await resolveRouting(story, context.config, registry, context);
 
     // Verify plugin received context with config
     expect(receivedContext.value).not.toBeNull();
@@ -372,7 +372,7 @@ describe("Plugin router context", () => {
     const story = createTestStory();
     const context = makeRoutingContext();
 
-    await routeStory(story, context, "/tmp", registry);
+    await resolveRouting(story, context.config, registry, context);
 
     // Both plugins should receive the same config
     expect(contexts).toHaveLength(2);
@@ -405,7 +405,7 @@ describe("Plugin router error handling", () => {
     const story = createTestStory();
     const context = makeRoutingContext();
 
-    const decision = await routeStory(story, context, "/tmp", registry);
+    const decision = await resolveRouting(story, context.config, registry, context);
 
     expect(decision.reasoning).toBe("Fallback router decision");
   });
@@ -431,7 +431,7 @@ describe("Plugin router error handling", () => {
     });
 
     const context = makeRoutingContext();
-    const decision = await routeStory(story, context, "/tmp", registry);
+    const decision = await resolveRouting(story, context.config, registry, context);
 
     // Should fall back to keyword strategy
     expect(decision.complexity).toBe("simple");

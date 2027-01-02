@@ -295,23 +295,6 @@ describe("configured model selector schema", () => {
     if (!result.success) return;
     expect(result.data.plan.model).toEqual({ agent: "codex", model: "gpt-5.4" });
   });
-
-  test("accepts object form for routing.llm.model", () => {
-    const result = NaxConfigSchema.safeParse({
-      ...DEFAULT_CONFIG,
-      routing: {
-        ...DEFAULT_CONFIG.routing,
-        llm: {
-          ...DEFAULT_CONFIG.routing?.llm,
-          model: { agent: "claude", model: "sonnet" },
-        },
-      },
-    });
-
-    expect(result.success).toBe(true);
-    if (!result.success) return;
-    expect(result.data.routing.llm?.model).toEqual({ agent: "claude", model: "sonnet" });
-  });
 });
 
 describe("ModelsSchema — DEFAULT_CONFIG compatibility", () => {

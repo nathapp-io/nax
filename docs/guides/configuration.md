@@ -51,9 +51,6 @@ Some blocks are restricted by layer:
   "tdd": {
     "strategy": "auto"
   },
-  "routing": {
-    "strategy": "keyword"
-  },
   "quality": {
     "commands": {
       "test": "bun test test/ --timeout=60000",
@@ -74,7 +71,7 @@ Some blocks are restricted by layer:
 | `agent` | `protocol: "hybrid"`, `default: "native"` | Agent selection, fallback, ACP/native transport, idle watchdog — [below](#agent-configuration) |
 | `autoMode` | `complexityRouting`: simple→fast, medium→balanced, complex/expert→powerful; `escalation.enabled: true`, 2 attempts per tier | Tier routing and escalation (fast → balanced → powerful) |
 | `autoRoute` | `enabled: false`, `minSamples: 8` | Adjust complexity→tier mapping from run history (see `nax routing calibrate`) |
-| `routing` | `strategy: "keyword"` | Story classification — [below](#routing) |
+| `routing` | `classifier.mode: "off"`, `router.mode: "off"` | Story classification — [below](#routing) |
 | `execution` | `mode: "workflow"`, `costLimit: 30`, `sessionTimeoutSeconds: 3600`, `permissionProfile: "unrestricted"` | Run cost limit, regression gate, permissions, sandbox. `mode` accepts only `workflow` — [below](#execution-mode) |
 | `auth` | unset | Global-only credential source for the `native` agent (`source`: `file`/`exec`, `onChange`: `warn`/`refuse`). See [CLI reference](cli-reference.md) (`nax auth`) |
 | `advisor` | `enabled: false`, every caller off, `model: "powerful"`, `memory: "stateless"` | Advisor rules on judgment calls instead of stopping the run — [below](#advisor) |
@@ -599,7 +596,7 @@ is a pin on the same id at `high` effort, exactly as if the literal id had been 
 |:---------|:--------|
 | A per-agent tier entry, written as a string | `"models": { "native": { "powerful": "@sol[medium]" } }` |
 | The `model` field of a per-agent tier entry | `"models": { "native": { "powerful": { "provider": "openai-codex", "model": "@sol" } } }` |
-| The `model` field of a `{ "agent": …, "model": … }` selector, at any depth, including inside arrays | `plan.model`, `routing.llm.model`, `review.semantic.model`, `review.adversarial.model`, `review.fixReview.model`, `advisor.model`, `advisor.fallbackModels[]`, `bot.models.*`, `workflow.models.*`, `finish.reviewers.*`, and an `agent.fallback.map` rung written as `{ agent, model }` |
+| The `model` field of a `{ "agent": …, "model": … }` selector, at any depth, including inside arrays | `plan.model`, `review.semantic.model`, `review.adversarial.model`, `review.fixReview.model`, `advisor.model`, `advisor.fallbackModels[]`, `bot.models.*`, `workflow.models.*`, `finish.reviewers.*`, and an `agent.fallback.map` rung written as `{ agent, model }` |
 
 Two subtrees are never walked: `routing.agents` (its `profiles[].target` is a tier field,
 so an `@` there is refused rather than expanded — see the failure table) and `chat` (its
@@ -820,30 +817,13 @@ In workflow mode these values only set the story's stored `routing.testStrategy`
 
 ### Routing
 
-Controls how nax classifies story complexity and selects model tier + test strategy.
-
-```json
-{
-  "routing": {
-    "strategy": "keyword"
-  }
-}
-```
-
-**Routing strategy options:** <a name="routing-strategy-options"></a>
-
-| Value | Behaviour |
-|:------|:----------|
-| `"keyword"` | **Default.** Fast, free, deterministic — classifies by keywords in title/description/tags. No API calls. |
-| `"llm"` | Uses the configured LLM to classify complexity. Better accuracy for ambiguous stories. Requires an agent to be configured. |
-
-**Priority order (regardless of strategy):**
+Controls how nax classifies story complexity and selects model tier + test strategy. nax uses the first of these that applies:
 
 1. **PRD routing (always wins)** — if a story has `routing.complexity` and `routing.testStrategy` set in `prd.json`, all other routing is skipped
 2. **Plugin routers** — registered plugins can override routing per-story
-3. **Strategy fallback** — keyword or LLM depending on `routing.strategy`
+3. **Keywords** — fast, free and deterministic: classifies by keywords in title, acceptance criteria and tags, with no API calls
 
-> **In practice, PRD routing always wins.** `nax plan` generates `routing.complexity`, `routing.testStrategy`, and `routing.reasoning` for every story in the PRD. Since `resolveRouting()` returns early when these fields are present, the plugin → LLM → keyword chain only fires for hand-written PRDs that omit routing fields. To let a plugin pick the starting agent profile of planned stories too, enable the story router (`routing.router`, off by default); see the [Story Router guide](story-router.md).
+> **In practice, PRD routing always wins.** `nax plan` generates `routing.complexity`, `routing.testStrategy`, and `routing.reasoning` for every story in the PRD. Since `resolveRouting()` returns early when these fields are present, the plugin → keyword chain only fires for hand-written PRDs that omit routing fields. To let a plugin pick the starting agent profile of planned stories too, enable the story router (`routing.router`, off by default); see the [Story Router guide](story-router.md).
 
 **Per-story routing in PRD (set by `nax plan`):**
 
@@ -864,37 +844,7 @@ Controls how nax classifies story complexity and selects model tier + test strat
 
 You can manually edit these fields in `prd.json` to override the plan agent's routing decisions before running `nax run`.
 
-**Fallback routing (for hand-written PRDs without routing fields):**
-
-The `routing.strategy` config controls how stories are classified when PRD routing is absent:
-
-```json
-{
-  "routing": {
-    "strategy": "keyword"
-  }
-}
-```
-
-**Opting into LLM fallback routing:**
-
-```json
-{
-  "routing": {
-    "strategy": "llm",
-    "llm": {
-      "model": "fast",
-      "fallbackToKeywords": true,
-      "cacheDecisions": true,
-      "mode": "hybrid"
-    }
-  }
-}
-```
-
-The `llm` values shown are the defaults. `llm.mode` is `one-shot`, `per-story` or `hybrid`.
-
-> **Note:** LLM routing requires an agent (e.g. `claude`) to be installed and configured. It makes real API calls, which incur cost and latency. For CI or contributor environments, prefer `"keyword"`.
+To have a model decide which tier a story starts on, use `routing.classifier`: `mode: "shadow"` records its decision, `"apply"` uses it. It needs a `model`; `nax config --explain` describes its settings.
 
 ---
 
@@ -1120,7 +1070,7 @@ Keys that only configured pipeline mode (or were never read) are removed. A conf
 | `optimizer` | the whole section |
 | `prompts` | `behavioralGuardrails`, `overrides` |
 | `plan` | `outputPath` |
-| `routing` | `llm.timeoutMs`, `agents.strategy` |
+| `routing` | `strategy`, `llm` (stories use the complexity in the PRD, else keywords; `classifier` has a model decide), `agents.strategy` |
 | `hooks` | the whole section (lifecycle hooks load from `.nax/hooks.json`) |
 | `execution` | `rectification.enabled`, `rectification.maxAttemptsPerStrategy`, `rectification.maxFailureSummaryChars`, `rectification.abortOnIncreasingFailures`, `rectification.consecutiveIncreasesToBail`, `rectification.abortOnNoProgress`, `rectification.consecutiveNoProgressToBail`, `rectification.storyScopedFixBudget`, `rectification.rethinkAtAttempt`, `rectification.urgencyAtAttempt`, `rectification.repoScopedFallback`, `flakeDetection`, `mutationCheck`, `commandInterceptor.provider`, `verificationTimeoutSeconds` (use `regressionGate.timeoutSeconds`), `regressionGate.mode`, `storyIsolation`, `worktreeDependencies` |
 

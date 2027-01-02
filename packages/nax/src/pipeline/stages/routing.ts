@@ -37,10 +37,6 @@ export const routingStage: PipelineStage = {
   async execute(ctx: PipelineContext): Promise<StageResult> {
     const logger = getLogger();
 
-    // The LLM routing cache lives on ctx.runtime.routingCache (BUG-19) — a
-    // fresh Map per createRuntime() call — so it already starts empty for
-    // this run. No explicit clear-on-first-story step is needed here.
-
     const consultation = await consultEligibleStoryRouter(ctx, _routingDeps.consultStoryRouter, logger);
 
     // Usable story routers must not also apply picks through the legacy chain.

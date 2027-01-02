@@ -18,15 +18,7 @@ import type {
   PreRunStepConfig,
   SmartTestRunnerConfig,
 } from "./runtime-types-execution";
-import type {
-  Complexity,
-  ComplexityRung,
-  ConfiguredModel,
-  LlmRoutingMode,
-  ModelsConfig,
-  RoutingStrategyName,
-  TddStrategy,
-} from "./schema-types";
+import type { Complexity, ComplexityRung, ConfiguredModel, ModelsConfig, TddStrategy } from "./schema-types";
 import type { AuthConfig } from "./schemas-auth";
 import type { CommandSafetyConfig } from "./schemas-command-safety";
 import type { AgentRoutingConfig } from "./schemas-infra";
@@ -301,33 +293,8 @@ export interface PrecheckConfig {
   storySizeGate: StorySizeGateConfig;
 }
 
-/** LLM routing config */
-export interface LlmRoutingConfig {
-  /** Model selector for routing call (tier string or explicit { agent, model }) */
-  model?: ConfiguredModel;
-  /** Fall back to keyword strategy on LLM failure (default: true) */
-  fallbackToKeywords?: boolean;
-  /** Max input tokens for story context (default: 2000) */
-  /** Cache routing decisions per story ID (default: true) */
-  cacheDecisions?: boolean;
-  /** Routing mode (default: "hybrid")
-   * - "one-shot": batch-route ALL pending stories once at run start, use keyword fallback on cache miss
-   * - "per-story": route each story individually just before execution (max LLM calls = N stories)
-   * - "hybrid": batch-route upfront, re-route individually on retry/failure (best quality + cost balance)
-   */
-  mode?: LlmRoutingMode;
-  /** Number of retries on LLM timeout or transient failure (default: 1) */
-  retries?: number;
-  /** Delay between retries in milliseconds (default: 1000) */
-  retryDelayMs?: number;
-}
-
 /** Routing config */
 export interface RoutingConfig {
-  /** Strategy to use (default: "keyword") */
-  strategy: RoutingStrategyName;
-  /** LLM routing settings (used when strategy = "llm") */
-  llm?: LlmRoutingConfig;
   /** Agent routing settings (plan-time agent selection) */
   agents?: AgentRoutingConfig;
   /** Opt-in story router settings */

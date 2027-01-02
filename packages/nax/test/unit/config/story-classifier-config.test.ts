@@ -86,7 +86,7 @@ describe("story classifier configuration", () => {
   });
 
   test("RoutingConfigSchema defaults classifier mode to off", () => {
-    expect(RoutingConfigSchema.parse({ strategy: "keyword" }).classifier.mode).toBe("off");
+    expect(RoutingConfigSchema.parse({}).classifier.mode).toBe("off");
   });
 
   test("root default config includes the classifier", () => {

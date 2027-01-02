@@ -187,10 +187,6 @@ export interface TierConfig {
   agent?: string;
 }
 
-export type RoutingStrategyName = "keyword" | "llm";
-
-export type LlmRoutingMode = "one-shot" | "per-story" | "hybrid";
-
 /**
  * Model names the `claude` agent resolves itself (the Claude CLI's own aliases).
  *

@@ -23,19 +23,11 @@ export { resolveOperatingTier } from "./operating-tier";
 export type { RoutingContext, RoutingDecision, RoutingStrategy } from "./router";
 // Main routing functions
 export {
-  _tryLlmBatchRouteDeps,
   classifyComplexity,
   complexityToModelTier,
   complexityToRungAgent,
   determineTestStrategy,
   isSecurityCriticalStory,
+  keywordRoute,
   resolveRouting,
-  routeStory,
-  routeTask,
-  tryLlmBatchRoute,
 } from "./router";
-// Shared prompt constants and cache management used by classifyRoute op and llm strategy
-export { clearCache, ROUTING_INSTRUCTIONS } from "./strategies/llm";
-// Shared validator used by classifyRoute op and llm parsing — single SSOT for
-// LLM routing-decision validation (config-aware tier check + testStrategy derivation).
-export { validateRoutingDecision } from "./strategies/llm-parsing";

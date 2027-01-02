@@ -77,7 +77,6 @@ const CONFIG = makeNaxConfig({
   plan: { mode: "single" },
   profile: "cross-agent",
   routing: {
-    strategy: "keyword",
     agents: {
       enabled: true,
       default: "claude-final",

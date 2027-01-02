@@ -174,15 +174,15 @@ describe("loadConfig — project local layer (.nax/config.local.json)", () => {
     expect(warnings.some((m) => m.includes("project local config"))).toBe(true);
   });
 
-  test("AC-17: compat shim remaps routing.strategy manual and warns", async () => {
+  test("AC-17: compat shims run and a removed key is dropped with one warning", async () => {
     await writeProject({});
-    await writeLocal({ routing: { strategy: "manual" } });
+    await writeLocal({ routing: { strategy: "manual" }, tdd: { strategy: "tdd-simple" } });
     let config: Awaited<ReturnType<typeof loadConfig>> | undefined;
     const warnings = await capture(async () => {
       config = await loadConfig(dir);
     });
-    expect(config?.routing.strategy).toBe("keyword");
-    expect(warnings.some((m) => m.includes("routing.strategy"))).toBe(true);
+    expect(config?.tdd.strategy).toBe("simple");
+    expect(warnings.filter((m) => m.includes('"routing.strategy" has been removed'))).toHaveLength(1);
   });
 
   test("AC-18: SEC-2 warning names project local and the key; precedence unchanged", async () => {

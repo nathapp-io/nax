@@ -61,7 +61,7 @@ function makeCtx(story: UserStory): PipelineContext {
     config: makeNaxConfig({
       tdd: { greenfieldDetection: false },
       autoMode: { complexityRouting: {} },
-      routing: { strategy: "llm", llm: { mode: "per-story" } },
+      routing: {},
       execution: { agent: "claude" },
     }),
     rootConfig: DEFAULT_CONFIG,

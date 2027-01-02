@@ -290,10 +290,6 @@ export function collectConfiguredModelPins(config: unknown): {
     const pin = pinFromConfiguredModel("plan.model", cfg.plan.model, defaultAgent, tierEntries);
     if (pin !== undefined) pins.push(pin);
   }
-  if (cfg.routing?.llm !== undefined) {
-    const pin = pinFromConfiguredModel("routing.llm.model", cfg.routing.llm.model, defaultAgent, tierEntries);
-    if (pin !== undefined) pins.push(pin);
-  }
 
   // every rung of autoMode.escalation.tierOrder
   const tierOrder = cfg.autoMode?.escalation?.tierOrder ?? [];

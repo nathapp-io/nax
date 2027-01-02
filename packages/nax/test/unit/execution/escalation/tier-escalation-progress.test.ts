@@ -39,7 +39,7 @@ describe("tier escalation commits PRD status writes (#2554)", () => {
           ],
         },
       },
-      routing: { llm: { mode: "per-story" } },
+      routing: {},
     });
 
     await preIterationTierCheck(story, routing, config, prd, "/p/prd.json", undefined, { hooks: {} }, "f", 0, "/tmp");
@@ -52,7 +52,7 @@ describe("tier escalation commits PRD status writes (#2554)", () => {
     const prd = makePRD({ userStories: [story] });
     const config = makeNaxConfig({
       autoMode: { escalation: { enabled: true, tierOrder: [{ tier: "fast", attempts: 1 }] } },
-      routing: { llm: { mode: "per-story" } },
+      routing: {},
     });
 
     await preIterationTierCheck(story, routing, config, prd, "/p/prd.json", undefined, { hooks: {} }, "f", 0, "/tmp");
@@ -78,7 +78,7 @@ describe("tier escalation commits PRD status writes (#2554)", () => {
               ],
             },
           },
-          routing: { llm: { mode: "per-story" }, strategy: "keyword" },
+          routing: {},
         }),
         prdPath: "/p/prd.json",
       }),

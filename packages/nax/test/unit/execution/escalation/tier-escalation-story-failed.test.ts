@@ -84,7 +84,7 @@ describe("preIterationTierCheck — story:failed event emission (BUG-5)", () => 
       const prd = makePRD({ userStories: [story] });
       const config = makeNaxConfig({
         autoMode: { escalation: { enabled: true, tierOrder: [{ tier: "fast", attempts: 1 }] } },
-        routing: { llm: { mode: "per-story" } },
+        routing: {},
       });
       const hooks: LoadedHooksConfig = { hooks: {} };
 
@@ -133,7 +133,7 @@ describe("preIterationTierCheck — story:failed event emission (BUG-5)", () => 
       const prd = makePRD({ userStories: [story] });
       const config = makeNaxConfig({
         autoMode: { escalation: { enabled: true, tierOrder: [{ tier: "fast", attempts: 1 }] } },
-        routing: { llm: { mode: "per-story" } },
+        routing: {},
       });
       const hooks: LoadedHooksConfig = { hooks: {} };
 
@@ -187,7 +187,7 @@ describe("preIterationTierCheck — story:failed event emission (BUG-5)", () => 
             ],
           },
         },
-        routing: { llm: { mode: "per-story" } },
+        routing: {},
       });
       const hooks: LoadedHooksConfig = { hooks: {} };
 
@@ -227,7 +227,7 @@ describe("preIterationTierCheck — story:failed event emission (BUG-5)", () => 
       const prd = makePRD({ userStories: [story] });
       const config = makeNaxConfig({
         autoMode: { escalation: { enabled: true, tierOrder: [{ tier: "fast", attempts: 1 }] } },
-        routing: { llm: { mode: "per-story" } },
+        routing: {},
       });
       const hooks: LoadedHooksConfig = { hooks: {} };
 
@@ -267,7 +267,7 @@ describe("preIterationTierCheck — story:failed event emission (BUG-5)", () => 
       const prd = makePRD({ userStories: [story] });
       const config = makeNaxConfig({
         autoMode: { escalation: { enabled: true, tierOrder: [{ tier: "fast", attempts: 1 }] } },
-        routing: { llm: { mode: "per-story" } },
+        routing: {},
       });
       const hooks: LoadedHooksConfig = { hooks: {} };
       const runtime = makeMockRuntime({ config });
@@ -361,7 +361,7 @@ describe("preIterationTierCheck — on-story-fail hook fires exactly once (regre
       const prd = makePRD({ userStories: [story] });
       const config = makeNaxConfig({
         autoMode: { escalation: { enabled: true, tierOrder: [{ tier: "fast", attempts: 1 }] } },
-        routing: { llm: { mode: "per-story" } },
+        routing: {},
       });
 
       const result = await preIterationTierCheck(

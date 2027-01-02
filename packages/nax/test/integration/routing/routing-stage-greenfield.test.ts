@@ -79,9 +79,7 @@ function createTestContext(
         escalateEntireBatch: true,
       },
     },
-    routing: {
-      strategy: "keyword",
-    },
+    routing: {},
     execution: {
       iterationDelayMs: 1000,
       costLimit: 50,

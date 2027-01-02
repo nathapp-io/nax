@@ -155,6 +155,6 @@ describe("MODEL_SELECTOR_SITES", () => {
     expect(found).toContain("plan.model");
     expect(found).toContain("memory.compact.model");
     expect(found).toContain("advisor.fallbackModels.*");
-    expect(found.length).toBeGreaterThanOrEqual(19);
+    expect(found.length).toBeGreaterThanOrEqual(18);
   });
 });

@@ -75,7 +75,6 @@ describe("decomposeOp — agent capability cards injection", () => {
   test("AC-T8-1: capability cards are NOT injected when routing.agents.enabled === false", () => {
     const ctx = makeBuildCtx({
       routing: {
-        strategy: "keyword",
         agents: {
           enabled: false,
           profiles: [SAMPLE_PROFILE],
@@ -93,7 +92,6 @@ describe("decomposeOp — agent capability cards injection", () => {
   test("AC-T8-2: capability cards are NOT injected when profiles is empty (enabled === true)", () => {
     const ctx = makeBuildCtx({
       routing: {
-        strategy: "keyword",
         agents: {
           enabled: true,
           profiles: [],
@@ -110,7 +108,6 @@ describe("decomposeOp — agent capability cards injection", () => {
   test("AC-T8-3: capability cards ARE injected when enabled === true and profiles are non-empty", () => {
     const ctx = makeBuildCtx({
       routing: {
-        strategy: "keyword",
         agents: {
           enabled: true,
           profiles: [SAMPLE_PROFILE],
@@ -152,7 +149,6 @@ describe("decomposeOp — parse: ADR-025 — no agent re-selection, raw output r
   test("AC-T9-3: story without agentProfileId leaves routing undefined (raw output pass-through)", () => {
     const ctx = makeBuildCtx({
       routing: {
-        strategy: "keyword",
         agents: { enabled: true, profiles: [SAMPLE_PROFILE] },
       },
     });
@@ -167,7 +163,6 @@ describe("decomposeOp — parse: ADR-025 — no agent re-selection, raw output r
   test("AC-T9-1: story with agentProfileId leaves routing unchanged — parse does not resolve profiles", () => {
     const ctx = makeBuildCtx({
       routing: {
-        strategy: "keyword",
         agents: { enabled: true, profiles: [SAMPLE_PROFILE] },
       },
     });
@@ -183,7 +178,6 @@ describe("decomposeOp — parse: ADR-025 — no agent re-selection, raw output r
   test("AC-T9-1b: hallucinated agentProfileId with empty profiles list also leaves routing unchanged", () => {
     const ctx = makeBuildCtx({
       routing: {
-        strategy: "keyword",
         agents: { enabled: true, profiles: [] },
       },
     });
@@ -200,7 +194,6 @@ describe("decomposeOp — parse: ADR-025 — no agent re-selection, raw output r
   test("AC-T9-2: story with valid agentProfileId in LLM output → routing still undefined (no resolution in parse)", () => {
     const ctx = makeBuildCtx({
       routing: {
-        strategy: "keyword",
         agents: { enabled: true, profiles: [SAMPLE_PROFILE] },
       },
     });
@@ -222,7 +215,6 @@ describe("decomposeOp — parse: ADR-025 — no agent re-selection, raw output r
     };
     const ctx = makeBuildCtx({
       routing: {
-        strategy: "keyword",
         agents: { enabled: true, profiles: [SAMPLE_PROFILE, secondProfile] },
       },
     });
@@ -244,7 +236,6 @@ describe("decomposeOp — parse: ADR-025 — no agent re-selection, raw output r
   test("AC-T9-2c: parse returns raw LLM output — no routing mutation", () => {
     const ctx = makeBuildCtx({
       routing: {
-        strategy: "keyword",
         agents: { enabled: true, profiles: [SAMPLE_PROFILE] },
       },
     });
@@ -259,7 +250,6 @@ describe("decomposeOp — parse: ADR-025 — no agent re-selection, raw output r
   test("AC-T9-1c: when agents.enabled === false, agentProfileId is still not resolved (ADR-025 — parse never resolves)", () => {
     const ctx = makeBuildCtx({
       routing: {
-        strategy: "keyword",
         agents: { enabled: false, profiles: [SAMPLE_PROFILE] },
       },
     });
@@ -273,7 +263,6 @@ describe("decomposeOp — parse: ADR-025 — no agent re-selection, raw output r
   test("AC-T9-4: default profile configured — parse still does not resolve (ADR-025)", () => {
     const ctx = makeBuildCtx({
       routing: {
-        strategy: "keyword",
         agents: {
           enabled: true,
           default: "fast-coder",
@@ -293,7 +282,6 @@ describe("decomposeOp — parse: ADR-025 — no agent re-selection, raw output r
   test("AC-T9-5: unknown agentProfileId + default configured — parse is still a pass-through", () => {
     const ctx = makeBuildCtx({
       routing: {
-        strategy: "keyword",
         agents: {
           enabled: true,
           default: "fast-coder",
@@ -312,7 +300,6 @@ describe("decomposeOp — parse: ADR-025 — no agent re-selection, raw output r
   test("AC-T9-6: agentProfileId unknown + no default → routing undefined (unchanged)", () => {
     const ctx = makeBuildCtx({
       routing: {
-        strategy: "keyword",
         agents: {
           enabled: true,
           profiles: [SAMPLE_PROFILE],
@@ -334,7 +321,6 @@ describe("decomposeOp — parse: ADR-025 — no agent re-selection, raw output r
     try {
       const ctx = makeBuildCtx({
         routing: {
-          strategy: "keyword",
           agents: {
             enabled: true,
             profiles: [SAMPLE_PROFILE],
@@ -357,7 +343,6 @@ describe("decomposeOp — build: agent profile instruction injection", () => {
   test("AC-T8-6: agent profile selection instruction is injected when enabled and profiles are non-empty", () => {
     const ctx = makeBuildCtx({
       routing: {
-        strategy: "keyword",
         agents: {
           enabled: true,
           profiles: [SAMPLE_PROFILE],
@@ -374,7 +359,6 @@ describe("decomposeOp — build: agent profile instruction injection", () => {
   test("AC-T8-6b: agent profile selection instruction is NOT injected when routing.agents.enabled === false", () => {
     const ctx = makeBuildCtx({
       routing: {
-        strategy: "keyword",
         agents: {
           enabled: false,
           profiles: [SAMPLE_PROFILE],
@@ -393,7 +377,6 @@ describe("decomposeOp — build: agent profile instruction injection", () => {
   test("AC-T8-6c: agent profile selection instruction is NOT injected when profiles is empty", () => {
     const ctx = makeBuildCtx({
       routing: {
-        strategy: "keyword",
         agents: {
           enabled: true,
           profiles: [],

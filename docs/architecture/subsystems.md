@@ -262,7 +262,7 @@ export interface Finding {
    - Defaults: simple → fast, medium → balanced, complex/expert → powerful
    - An entry may be rung-qualified (`{ tier, agent }`); `complexityToRungAgent()` reads the agent
 
-`resolveRouting()` / `routeStory()` (`router.ts`) run the priority chain below;
+`resolveRouting()` (`router.ts`) runs the priority chain below;
 `src/routing/calibrate/` backs `nax routing calibrate`, and the built-in
 `auto-route` plugin (`autoRoute` config, disabled by default) proposes tier
 upgrades/downgrades from run history.
@@ -272,8 +272,7 @@ upgrades/downgrades from run history.
 | Priority | Strategy | File |
 |:---------|:---------|:-----|
 | 1st | Plugin routers (`plugins.getRouters()`, first win) | Plugin system |
-| 2nd | LLM classification (when `routing.strategy === "llm"`; `classifyRouteOp`) | `strategies/llm.ts` (+ `llm-cache.ts`, `llm-parsing.ts`) |
-| 3rd | Keyword fallback (always available) | `router.ts` (internal) |
+| 2nd | Keyword fallback (always available) | `router.ts` (`keywordRoute`) |
 
 ### RoutingResult
 
@@ -1037,7 +1036,7 @@ export interface NaxRuntime {
   readonly signal: AbortSignal;              // scope-internal AbortController
   readonly dryRun: boolean;
   // …run-scoped stores: quarantineMemo, review iteration histories,
-  //   agentFallbacks, ladderSlots, lastAdapterFailure, routingCache, …
+  //   agentFallbacks, ladderSlots, lastAdapterFailure, …
   close(): Promise<void>;                    // idempotent
 }
 ```
@@ -1226,7 +1225,6 @@ One descriptor wraps N adapter sessions across the lifetime of one story attempt
 |:---|:---|:---|
 | `planInteractiveOp` / `planRefineOp` | run | `nax plan` (`src/operations/plan.ts`, `plan-refine.ts`) |
 | `decomposeOp` | complete | Story decomposition |
-| `classifyRouteOp` / `classifyRouteBatchOp` | complete | Routing stage |
 | `setupGenerateOp` | run | `nax setup` (LLM fill, `src/cli/setup-llm.ts`) |
 | `workflowImplementOp` / `workflowRepairOp` | run | Workflow implementer and repair sessions (`src/workflow/`) |
 | `workflowStoryReviewOp` / `workflowReReviewOp` / `workflowBranchReviewOp` / `workflowBranchFixOp` | run | Workflow story review, re-review, branch review and branch fix |

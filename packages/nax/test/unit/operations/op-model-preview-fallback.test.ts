@@ -11,7 +11,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import { makeMockAgentManager, makeMockCallContext, makeMockRuntime, makeNaxConfig } from "@test/helpers";
 import type { FallbackTarget } from "@/agents/swap-decision";
-import { classifyRouteOp, previewOpModel, workflowStoryReviewOp } from "@/operations";
+import { decomposeOp, previewOpModel, workflowStoryReviewOp } from "@/operations";
 import type { CallContext } from "@/operations/types";
 
 const MODELS = {
@@ -107,9 +107,10 @@ describe("previewOpModel — complete-kind ops", () => {
       unavailable: true,
       candidate: { agent: "claude", tier: "balanced" },
     });
-    expect(
-      previewOpModel(ctx, classifyRouteOp, { title: "t", description: "d", acceptanceCriteria: ["a"], tags: [] }),
-    ).toEqual({ agentName: "native", model: MODELS.native.fast });
+    expect(previewOpModel(ctx, decomposeOp, { specContent: "s", codebaseContext: "c" })).toEqual({
+      agentName: "native",
+      model: MODELS.native.balanced,
+    });
     expect(nextCandidate).not.toHaveBeenCalled();
   });
 });

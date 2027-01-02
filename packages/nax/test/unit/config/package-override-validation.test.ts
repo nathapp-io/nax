@@ -141,12 +141,12 @@ describe("per-package config validation (US-004)", () => {
     });
   });
 
-  test("AC-6: a removed routing strategy is migrated, not rejected", async () => {
+  test("AC-6: a removed routing strategy is dropped, not rejected", async () => {
     await writePackageConfig("packages/api", { routing: { strategy: "manual" } });
 
     const result = await loadOverride();
 
-    expect(result?.config.routing.strategy).toBe("keyword");
+    expect(result?.config.routing).not.toHaveProperty("strategy");
   });
 
   test("both entry points resolve an env reference and apply the same shim", async () => {
@@ -160,9 +160,9 @@ describe("per-package config validation (US-004)", () => {
       const fromOverride = await loadOverride();
 
       expect(fromWorkdir.quality.commands.test).toBe("bun run test:pkg");
-      expect(fromWorkdir.routing.strategy).toBe("keyword");
+      expect(fromWorkdir.routing).not.toHaveProperty("strategy");
       expect(fromOverride?.config.quality.commands.test).toBe("bun run test:pkg");
-      expect(fromOverride?.config.routing.strategy).toBe("keyword");
+      expect(fromOverride?.config.routing).not.toHaveProperty("strategy");
     });
   });
 
@@ -171,7 +171,7 @@ describe("per-package config validation (US-004)", () => {
 
     const warnings = await captureWarnings(() => loadOverride());
 
-    const matching = warnings.filter((w) => w.message.includes('routing.strategy="manual" was removed'));
+    const matching = warnings.filter((w) => w.message.includes('"routing.strategy" has been removed'));
     expect(matching).toHaveLength(1);
   });
 

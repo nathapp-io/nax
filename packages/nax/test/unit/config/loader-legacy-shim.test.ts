@@ -25,9 +25,8 @@ import { addSink, initLogger, resetLogger } from "@/logger";
 describe("_applyRemovedRoutingKeysShim — routing keys removed with ROUTE-001", () => {
   test("warns and strips routing.customStrategyPath", () => {
     const captured: string[] = [];
-    const result = _applyRemovedRoutingKeysShim(
-      { routing: { strategy: "keyword", customStrategyPath: "./my-strategy.ts" } },
-      (msg) => captured.push(msg),
+    const result = _applyRemovedRoutingKeysShim({ routing: { customStrategyPath: "./my-strategy.ts" } }, (msg) =>
+      captured.push(msg),
     );
 
     expect(captured.length).toBe(1);
@@ -39,7 +38,7 @@ describe("_applyRemovedRoutingKeysShim — routing keys removed with ROUTE-001",
   test("warns and strips routing.adaptive", () => {
     const captured: string[] = [];
     const result = _applyRemovedRoutingKeysShim(
-      { routing: { strategy: "keyword", adaptive: { costThreshold: 0.5, minSamples: 10 } } },
+      { routing: { adaptive: { costThreshold: 0.5, minSamples: 10 } } },
       (msg) => captured.push(msg),
     );
 
@@ -51,9 +50,8 @@ describe("_applyRemovedRoutingKeysShim — routing keys removed with ROUTE-001",
 
   test("warns once per removed key when both are present", () => {
     const captured: string[] = [];
-    _applyRemovedRoutingKeysShim(
-      { routing: { strategy: "keyword", adaptive: {}, customStrategyPath: "./x.ts" } },
-      (msg) => captured.push(msg),
+    _applyRemovedRoutingKeysShim({ routing: { adaptive: {}, customStrategyPath: "./x.ts" } }, (msg) =>
+      captured.push(msg),
     );
 
     expect(captured.length).toBe(2);
@@ -61,15 +59,15 @@ describe("_applyRemovedRoutingKeysShim — routing keys removed with ROUTE-001",
 
   test("leaves a routing config without removed keys untouched and silent", () => {
     const captured: string[] = [];
-    const input = { routing: { strategy: "llm", llm: { model: "sonnet" } } };
+    const input = { routing: { classifier: { mode: "shadow" } } };
     const result = _applyRemovedRoutingKeysShim(input, (msg) => captured.push(msg));
 
     expect(captured.length).toBe(0);
-    expect(result.routing).toEqual({ strategy: "llm", llm: { model: "sonnet" } });
+    expect(result.routing).toEqual({ classifier: { mode: "shadow" } });
   });
 
   test("does not mutate the input config", () => {
-    const input = { routing: { strategy: "keyword", customStrategyPath: "./x.ts" } };
+    const input = { routing: { customStrategyPath: "./x.ts" } };
     _applyRemovedRoutingKeysShim(input, () => {});
 
     expect(input.routing).toHaveProperty("customStrategyPath", "./x.ts");
@@ -255,7 +253,7 @@ describe("loadConfig — legacy key deprecation shim", () => {
   });
 
   test("loadConfig warns about removed routing keys end-to-end (proves the shim is wired)", async () => {
-    await writeProjectConfig({ routing: { strategy: "keyword", adaptive: { costThreshold: 0.5 } } });
+    await writeProjectConfig({ routing: { adaptive: { costThreshold: 0.5 } } });
 
     const captured: string[] = [];
     resetLogger();
@@ -283,23 +281,22 @@ describe("loadConfig — legacy key deprecation shim", () => {
 
   // BUG-51: profile/CLI config layers must run through the same compat-shim chain as
   // file-based layers (global/project config), or a legacy value set via a profile
-  // (or CLI override) hard-fails Zod validation instead of being remapped.
-  test("BUG-51: loadConfig remaps a removed routing.strategy set via a profile instead of failing", async () => {
+  // (or CLI override) hard-fails Zod validation instead of being migrated.
+  test("BUG-51: loadConfig migrates a legacy value set via a profile instead of failing", async () => {
     await Bun.write(
-      join(tempDir, ".nax", "profiles", "legacy-manual.json"),
-      JSON.stringify({ routing: { strategy: "manual" } }),
+      join(tempDir, ".nax", "profiles", "legacy-value.json"),
+      JSON.stringify({ tdd: { strategy: "tdd-simple" } }),
     );
 
-    const config = await loadConfig(tempDir, { profile: "legacy-manual" });
+    const config = await loadConfig(tempDir, { profile: "legacy-value" });
 
-    // "manual" was removed in ROUTE-001 and mapped to "keyword" by applyRemovedStrategyCompat.
-    expect(config.routing.strategy).toBe("keyword");
+    expect(config.tdd.strategy).toBe("simple");
   });
 
-  test("BUG-51: loadConfig remaps a removed routing.strategy set via a CLI override instead of failing", async () => {
-    const config = await loadConfig(tempDir, { routing: { strategy: "adaptive" } });
+  test("BUG-51: loadConfig migrates a legacy value set via a CLI override instead of failing", async () => {
+    const config = await loadConfig(tempDir, { tdd: { strategy: "tdd-simple" } });
 
-    expect(config.routing.strategy).toBe("keyword");
+    expect(config.tdd.strategy).toBe("simple");
   });
 
   // BUG-51's fix routed every layer (global, project, profile, CLI) through the
@@ -320,12 +317,25 @@ describe("loadConfig — legacy key deprecation shim", () => {
     return captured;
   }
 
+  test.each(["profile", "CLI"])(
+    "removed routing keys in the %s layer are dropped with one warning each",
+    async (layer) => {
+      const old = { routing: { strategy: "manual", llm: { mode: "hybrid" } } };
+      await Bun.write(join(tempDir, ".nax", "profiles", "old.json"), JSON.stringify(old));
+
+      const captured = await captureLoadWarnings(() => loadConfig(tempDir, layer === "CLI" ? old : { profile: "old" }));
+
+      expect(captured.filter((m) => m.includes('"routing.strategy" has been removed'))).toHaveLength(1);
+      expect(captured.filter((m) => m.includes('"routing.llm" has been removed'))).toHaveLength(1);
+    },
+  );
+
   test("a deprecation warning is emitted once even when several config layers carry the same legacy key", async () => {
     await Bun.write(
       join(tempDir, ".global-nax", "config.json"),
-      JSON.stringify({ routing: { strategy: "keyword", adaptive: { costThreshold: 0.1 } } }),
+      JSON.stringify({ routing: { adaptive: { costThreshold: 0.1 } } }),
     );
-    await writeProjectConfig({ routing: { strategy: "keyword", adaptive: { costThreshold: 0.5 } } });
+    await writeProjectConfig({ routing: { adaptive: { costThreshold: 0.5 } } });
     await Bun.write(
       join(tempDir, ".nax", "profiles", "legacy.json"),
       JSON.stringify({ routing: { adaptive: { costThreshold: 0.7 } } }),
@@ -341,7 +351,7 @@ describe("loadConfig — legacy key deprecation shim", () => {
 
   test("distinct deprecation warnings are all still emitted", async () => {
     await writeProjectConfig({
-      routing: { strategy: "keyword", adaptive: { costThreshold: 0.5 }, customStrategyPath: "./x.ts" },
+      routing: { adaptive: { costThreshold: 0.5 }, customStrategyPath: "./x.ts" },
     });
 
     const captured = await captureLoadWarnings(() => loadConfig(tempDir));
@@ -367,7 +377,7 @@ describe("loadConfig — legacy key deprecation shim", () => {
   });
 
   test("dedupe is scoped per load — a second loadConfig warns again", async () => {
-    await writeProjectConfig({ routing: { strategy: "keyword", adaptive: { costThreshold: 0.5 } } });
+    await writeProjectConfig({ routing: { adaptive: { costThreshold: 0.5 } } });
 
     const first = await captureLoadWarnings(() => loadConfig(tempDir));
     const second = await captureLoadWarnings(() => loadConfig(tempDir));
@@ -419,7 +429,7 @@ describe("loadConfig — legacy key deprecation shim", () => {
       join(tempDir, ".global-nax", "config.json"),
       JSON.stringify({ execution: { permissionProfile: "safe" } }),
     );
-    await writeProjectConfig({ routing: { strategy: "keyword" } });
+    await writeProjectConfig({ routing: { router: { mode: "off" } } });
 
     const captured = await captureLoadWarnings(() => loadConfig(tempDir));
 
@@ -491,7 +501,7 @@ describe("loadConfig — legacy key deprecation shim", () => {
     await writeProjectConfig({ execution: { permissionProfile: "safe" } });
     await Bun.write(
       join(tempDir, ".nax", "profiles", "neutral.json"),
-      JSON.stringify({ routing: { strategy: "keyword" } }),
+      JSON.stringify({ routing: { router: { mode: "off" } } }),
     );
 
     const captured = await captureLoadWarnings(() => loadConfig(tempDir, { profile: "neutral" }));
@@ -519,7 +529,7 @@ describe("loadConfig — legacy key deprecation shim", () => {
   test("SEC-2: does not warn when a CLI override does not touch a security-sensitive key", async () => {
     await writeProjectConfig({ execution: { permissionProfile: "safe" } });
 
-    const captured = await captureLoadWarnings(() => loadConfig(tempDir, { routing: { strategy: "keyword" } }));
+    const captured = await captureLoadWarnings(() => loadConfig(tempDir, { routing: { router: { mode: "off" } } }));
 
     expect(captured.some((m) => m.includes("execution.permissionProfile"))).toBe(false);
   });
@@ -602,18 +612,18 @@ describe("loadConfigForWorkdir — compat-shim chain on per-package overlays (#1
     return captured;
   }
 
-  test("applyRemovedStrategyCompat: a removed routing.strategy in an overlay maps to keyword instead of throwing", async () => {
+  test("a removed routing.strategy in an overlay is dropped instead of throwing", async () => {
     await writeRootConfig({});
     await writePackageOverride({ routing: { strategy: "manual" } });
 
     const config = await loadForPackage();
 
-    expect(config.routing.strategy).toBe("keyword");
+    expect(config.routing).not.toHaveProperty("strategy");
   });
 
-  test("applyRemovedStrategyCompat: the removed value in a per-package PROFILE maps to keyword too", async () => {
+  test("a removed routing.strategy in a per-package PROFILE is dropped too", async () => {
     await writeRootConfig({});
-    await writePackageOverride({ profile: "legacy", routing: { strategy: "keyword" } });
+    await writePackageOverride({ profile: "legacy" });
     // `costLimit` is a non-legacy companion value: it pins that the profile layer
     // really merged, so a future regression that drops package profiles entirely
     // cannot make the strategy assertion below pass vacuously.
@@ -622,7 +632,7 @@ describe("loadConfigForWorkdir — compat-shim chain on per-package overlays (#1
     const config = await loadForPackage();
 
     expect(config.execution.costLimit).toBe(7);
-    expect(config.routing.strategy).toBe("keyword");
+    expect(config.routing).not.toHaveProperty("strategy");
   });
 
   test("_applyRemovedRoutingKeysShim: routing.adaptive in an overlay is stripped WITH a warning", async () => {
@@ -643,24 +653,14 @@ describe("loadConfigForWorkdir — compat-shim chain on per-package overlays (#1
     expect(captured.filter((m) => m.includes("routing.customStrategyPath"))).toHaveLength(1);
   });
 
-  test("applyBatchModeCompat: routing.llm.batchMode in an overlay maps to routing.llm.mode", async () => {
+  test("routing.strategy and routing.llm in an overlay are dropped WITH one warning each", async () => {
     await writeRootConfig({});
-    await writePackageOverride({ routing: { llm: { batchMode: true } } });
-
-    const config = await loadForPackage();
-
-    // Root config always carries a resolved routing.llm.mode ("hybrid" by default),
-    // so the mapping only happens if the shim runs on the overlay LAYER, before merge.
-    expect(config.routing.llm?.mode).toBe("one-shot");
-  });
-
-  test("applyRoutingRetryDeprecationWarning: routing.llm.retries in an overlay warns", async () => {
-    await writeRootConfig({});
-    await writePackageOverride({ routing: { llm: { retries: 3 } } });
+    await writePackageOverride({ routing: { strategy: "llm", llm: { retries: 3 } } });
 
     const captured = await captureWorkdirWarnings(loadForPackage);
 
-    expect(captured.filter((m) => m.includes("routing.llm.retries"))).toHaveLength(1);
+    expect(captured.filter((m) => m.includes('"routing.strategy" has been removed'))).toHaveLength(1);
+    expect(captured.filter((m) => m.includes('"routing.llm" has been removed'))).toHaveLength(1);
   });
 
   test("migrateLegacyTestPattern: context.testCoverage.testPattern in an overlay migrates to smartTestRunner.testFilePatterns", async () => {

@@ -3,7 +3,7 @@ import { makeLogger, makeNaxConfig } from "@test/helpers";
 import { createConfigLoader, pickSelector, qualityConfigSelector } from "@/config";
 import { _packagesDeps, createPackageRegistry, type PackageView, packageOverrideKey } from "@/runtime/packages";
 
-const minConfig = makeNaxConfig({ routing: { strategy: "keyword" } });
+const minConfig = makeNaxConfig({ routing: {} });
 const routingSel = pickSelector("routing-pkg-test", "routing");
 
 describe("PackageRegistry", () => {

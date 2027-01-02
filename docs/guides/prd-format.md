@@ -70,6 +70,6 @@ User stories are defined in `.nax/features/<name>/prd.json`:
 
 > **`routing.testStrategy`** is stored and routed but selects no session layout: workflow mode runs one implementer session per story. `routing.complexity` still drives the model tier. See [Test Strategies](test-strategies.md).
 
-> **PRD routing always wins.** When `routing.complexity` and `routing.testStrategy` are present (which `nax plan` always generates), runtime routing (keyword/LLM/plugin) is skipped entirely. To change routing for a story, edit these fields directly in `prd.json` before running `nax run`.
+> **PRD routing always wins.** When `routing.complexity` and `routing.testStrategy` are present (which `nax plan` always generates), runtime routing (plugin/keyword) is skipped entirely. To change routing for a story, edit these fields directly in `prd.json` before running `nax run`.
 
 [Back to README](../../README.md)

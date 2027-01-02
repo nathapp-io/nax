@@ -82,7 +82,7 @@ describe("preIterationTierCheck — dry run never persists escalation (nax#1809)
             ],
           },
         },
-        routing: { llm: { mode: "per-story" }, strategy: "keyword" },
+        routing: {},
         models: { fast: { model: "test-fast", provider: "test" }, balanced: { model: "test-bal", provider: "test" } },
       });
 
@@ -141,7 +141,7 @@ function makeEscalationConfig() {
         escalateEntireBatch: false,
       },
     },
-    routing: { llm: { mode: "per-story" }, strategy: "keyword" },
+    routing: {},
   });
 }
 

@@ -32,8 +32,8 @@ Use the `retry` field. It accepts three forms:
 // 1. Declarative preset (most common — configurable at runtime)
 retry: (_input, ctx) => ({
   preset: "transient-network" as const,
-  maxAttempts: (ctx.config.routing.llm?.retries ?? 1) + 1,
-  baseDelayMs: ctx.config.routing.llm?.retryDelayMs ?? 1000,
+  maxAttempts: ctx.config.myOp.retries + 1,
+  baseDelayMs: ctx.config.myOp.retryDelayMs,
 }),
 
 // 2. Static preset (fixed policy, no config-driven tuning)

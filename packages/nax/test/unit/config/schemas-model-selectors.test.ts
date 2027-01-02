@@ -56,7 +56,6 @@ describe("NaxConfigSchema — explicit tier selector refusals", () => {
   test("AC-10: refuses a routing profile target carrying effort, naming effort", () => {
     const messages = messagesOf({
       routing: {
-        strategy: "keyword",
         agents: {
           enabled: true,
           profiles: [{ id: "p1", target: { agent: "claude", tier: "fast", effort: "high" }, strengths: ["x"] }],
@@ -67,7 +66,7 @@ describe("NaxConfigSchema — explicit tier selector refusals", () => {
   });
 
   const routing = (target: unknown) => ({
-    routing: { strategy: "keyword", agents: { profiles: [{ id: "p1", target, strengths: ["x"] }] } },
+    routing: { agents: { profiles: [{ id: "p1", target, strengths: ["x"] }] } },
   });
   const fallback = (target: unknown) => ({ agent: { fallback: { map: { claude: [target] } } } });
 

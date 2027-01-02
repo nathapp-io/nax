@@ -71,15 +71,6 @@
       "toolCallOnlyIdleTimeoutSeconds": 1800
     }
   },
-  "routing": {
-    "strategy": "llm",
-    "llm": {
-      "model": "fast",
-      "fallbackToKeywords": true,
-      "cacheDecisions": true,
-      "mode": "hybrid"
-    }
-  },
   "execution": {
     "permissionProfile": "unrestricted",
     "sessionTimeoutSeconds": 7200,

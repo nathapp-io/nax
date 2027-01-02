@@ -14,7 +14,6 @@ import type { PipelineEventEmitter } from "../pipeline/events";
 import type { AgentGetFn } from "../pipeline/types";
 import type { PluginRegistry } from "../plugins/registry";
 import { type PRD, pendingStoryIds } from "../prd";
-import { tryLlmBatchRoute } from "../routing";
 import type { DispatchContext } from "../runtime/dispatch-context";
 import { SessionManager } from "../session";
 import { storyPackageDir } from "../utils/path-frame";
@@ -221,9 +220,6 @@ export async function runExecutionPhase(
     batchingEnabled: useBatch,
   });
 
-  // The LLM routing cache is run-scoped (options.runtime.routingCache, BUG-19)
-  // and already starts empty — no explicit clear needed here.
-
   // Create package directories for stories targeting not-yet-existing packages
   // (new feature on a new package). Must run before any session opens — the
   // execution loop resolves the agent cwd to join(repoRoot, story.workdir), and an
@@ -279,8 +275,8 @@ export async function runExecutionPhase(
   // PERF-1: Precompute batch plan once from ready stories
   const readyStories = getAllReadyStories(prd);
 
-  // @design: BUG-068: debug log to diagnose unexpected storyCount in batch routing
-  logger?.debug("routing", "Ready stories for batch routing", {
+  // @design: BUG-068: debug log to diagnose unexpected storyCount in batch planning
+  logger?.debug("routing", "Ready stories for batch planning", {
     readyCount: readyStories.length,
     readyIds: readyStories.map((s) => s.id),
     allStories: prd.userStories.map((s) => ({
@@ -292,15 +288,6 @@ export async function runExecutionPhase(
   });
 
   const batchPlan = useBatch ? precomputeBatchPlan(readyStories, 4) : [];
-
-  // nax#1809: batch LLM routing is a real model spend under a dry run — skip it;
-  // the batch path itself never dispatches under dryRun (unified-executor.ts).
-  if (useBatch && !options.dryRun) {
-    await tryLlmBatchRoute(options.config, readyStories, "routing", {
-      agentManager: options.agentManager,
-      runtime: options.runtime,
-    });
-  }
 
   const { executeUnified } = await import("./unified-executor");
   const unifiedResult = await executeUnified(

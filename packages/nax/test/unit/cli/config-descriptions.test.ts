@@ -54,14 +54,6 @@ describe("FIELD_DESCRIPTIONS routing coherence with RoutingConfigSchema", () => 
 
     expect(documented.filter((k) => !schemaKeys.includes(k))).toEqual([]);
   });
-
-  test("routing.strategy description names only the strategies the schema accepts", () => {
-    const description = FIELD_DESCRIPTIONS["routing.strategy"];
-
-    for (const removed of ["manual", "adaptive", "custom"]) {
-      expect(description).not.toContain(removed);
-    }
-  });
 });
 
 describe("FIELD_DESCRIPTIONS.models (US-001-4)", () => {

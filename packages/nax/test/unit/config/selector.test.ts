@@ -6,9 +6,9 @@ describe("ConfigSelector", () => {
   describe("pickSelector", () => {
     test("select() picks named keys from config", () => {
       const sel = pickSelector("test", "routing");
-      const cfg = makeNaxConfig({ routing: { strategy: "keyword" } });
+      const cfg = makeNaxConfig({ routing: {} });
       expect(sel.select(cfg)).toMatchObject({
-        routing: { strategy: "keyword" },
+        routing: {},
       });
     });
 
@@ -20,7 +20,7 @@ describe("ConfigSelector", () => {
     test("picks multiple keys", () => {
       const sel = pickSelector("multi", "routing", "execution");
       const cfg = makeNaxConfig({
-        routing: { strategy: "keyword" },
+        routing: {},
         execution: { costLimit: 3 },
       });
       const result = sel.select(cfg);
@@ -30,7 +30,7 @@ describe("ConfigSelector", () => {
 
     test("omits keys it does not pick, even when the config carries them", () => {
       const sel = pickSelector("single", "routing");
-      const cfg = makeNaxConfig({ routing: { strategy: "keyword" }, execution: { costLimit: 3 } });
+      const cfg = makeNaxConfig({ routing: {}, execution: { costLimit: 3 } });
       expect(Object.keys(sel.select(cfg))).toEqual(["routing"]);
     });
   });
