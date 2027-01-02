@@ -46,6 +46,8 @@ interface RetryableProtocolError {
     /** Seconds, when the provider signals one (nax-ai types.ts ProtocolError.retryAfter). */
     readonly retryAfter?: number;
     readonly status?: number;
+    /** False when the request may have been done and billed (nax-ai types.ts ProtocolError.shouldRetry). */
+    readonly shouldRetry?: false;
     readonly cause?: unknown;
   };
 }
@@ -210,6 +212,10 @@ export interface TurnRetryDeps<T> {
  * Retries `attempt` while the thrown error is a transport/overloaded fault,
  * bounded by `config.maxAttempts`, the deadline and the abort signal.
  *
+ * A fault with `shouldRetry: false` may already be billed, so it gets one more
+ * attempt at most. Not none: without an answer the whole session fails and
+ * starts over, which costs more than one request paid twice.
+ *
  * Exhaustion, a non-retryable error, an expired deadline or an aborted
  * signal all rethrow the triggering error EXACTLY as thrown — never wrapped
  * or mutated. `runNativeTurn` records failure usage against the error's own
@@ -222,9 +228,14 @@ export async function retryTransportFault<T>(firstError: unknown, deps: TurnRetr
   const random = deps.random ?? Math.random;
   let err = firstError;
   let retryIndex = 0;
+  let resentBilled = false;
 
   for (;;) {
     if (!isRetryableTransportFault(err)) throw err;
+    if (err.protocolError.shouldRetry === false) {
+      if (resentBilled) throw err;
+      resentBilled = true;
+    }
     if (!canAttemptTurnRetry(retryIndex, deps.config)) throw err;
     if (deps.deadline?.expired() === true || deps.signal?.aborted === true) throw err;
 

@@ -11,7 +11,7 @@ import { realSleep } from "#src/native/session/turn-retry";
 
 /** Mirrors the fixture ProtocolStreamError used in turn-loop-compaction.test.ts. */
 class ProtocolStreamError extends Error {
-  constructor(readonly protocolError: { kind: string; message: string; retryAfter?: number }) {
+  constructor(readonly protocolError: { kind: string; message: string; retryAfter?: number; shouldRetry?: false }) {
     super(protocolError.message);
     this.name = "ProtocolStreamError";
   }
@@ -232,6 +232,40 @@ describe("retryTransportFault", () => {
       random: () => 0,
     });
     expect(result).toBe("recovered");
+  });
+
+  // torii marks a 429 too, when a later account took the request and said nothing.
+  test.each(["transport", "rate-limit"])("sends a %s fault that may be billed once more, not twice", async (kind) => {
+    const marked = () => new ProtocolStreamError({ kind, message: "no answer", shouldRetry: false });
+    const last = marked();
+    let attempts = 0;
+    await expect(
+      retryTransportFault(marked(), {
+        attempt: async () => {
+          attempts += 1;
+          throw last;
+        },
+        config,
+        sleep: noopSleep,
+      }),
+    ).rejects.toBe(last);
+    expect(attempts).toBe(1);
+  });
+
+  test("an earlier plain fault does not use up the one resend of a marked one", async () => {
+    const marked = new ProtocolStreamError({ kind: "transport", message: "502", shouldRetry: false });
+    let attempts = 0;
+    const result = await retryTransportFault(new ProtocolStreamError({ kind: "overloaded", message: "503" }), {
+      attempt: async () => {
+        attempts += 1;
+        if (attempts === 1) throw marked;
+        return "ok";
+      },
+      config,
+      sleep: noopSleep,
+    });
+    expect(result).toBe("ok");
+    expect(attempts).toBe(2);
   });
 
   test("does not retry auth or bad-request", async () => {

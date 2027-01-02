@@ -54,6 +54,7 @@ import {
   AuthResolutionError,
   classifyProviderError,
   classifyThrown,
+  forbidsRetry,
   ProtocolSetupError,
   parseRetryAfter,
   statusFromSdkMessage,
@@ -637,6 +638,7 @@ export function createPiProtocol(name: string, deps: PiDeps): Protocol {
                 ? undefined
                 : (observed?.status ?? statusFromSdkMessage(event.error.errorMessage));
               const retryAfter = directFailure ? undefined : parseRetryAfter(observed?.headers);
+              const noRetry = !directFailure && forbidsRetry(observed?.headers);
               const usage = toTokenUsage(event.error.usage);
               // Held blocks go out first, and with their thinking_end values:
               // a failed stream never delivered a terminal item, so there is
@@ -660,6 +662,7 @@ export function createPiProtocol(name: string, deps: PiDeps): Protocol {
                   message: upstreamMessage ?? `Upstream stream ended: ${event.reason}.`,
                   ...(status !== undefined ? { status } : {}),
                   ...(retryAfter !== undefined ? { retryAfter } : {}),
+                  ...(noRetry ? { shouldRetry: false as const } : {}),
                 },
               };
               return;

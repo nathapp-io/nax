@@ -241,6 +241,16 @@ export function parseRetryAfter(headers: Readonly<Record<string, string>> | unde
 }
 
 /**
+ * Whether the reply asks not to be sent the request again. The OpenAI and
+ * Anthropic SDKs keep to the same header; `true` adds nothing to our own rules.
+ */
+export function forbidsRetry(headers: Readonly<Record<string, string>> | undefined): boolean {
+  return Object.entries(headers ?? {}).some(
+    ([name, value]) => name.toLowerCase() === "x-should-retry" && value === "false",
+  );
+}
+
+/**
  * A status carried by a thrown value, when it has one.
  *
  * Provider SDKs are inconsistent about where they put it: some set `status`,
@@ -260,6 +270,8 @@ function thrownHeaders(cause: unknown): Readonly<Record<string, string>> | undef
   if (typeof cause !== "object" || cause === null) return undefined;
   const it = cause as { headers?: unknown; response?: { headers?: unknown } };
   const raw = it.headers ?? it.response?.headers;
+  // `Object.entries` finds nothing in a Headers instance.
+  if (raw instanceof Headers) return Object.fromEntries(raw);
   return typeof raw === "object" && raw !== null ? (raw as Record<string, string>) : undefined;
 }
 
@@ -321,12 +333,14 @@ export function classifyThrown(cause: unknown): ProtocolError {
   const status = thrownStatus(cause) ?? statusFromSdkMessage(message);
   if (status === undefined) return { kind: "transport", message, cause };
 
-  const retryAfter = parseRetryAfter(thrownHeaders(cause));
+  const headers = thrownHeaders(cause);
+  const retryAfter = parseRetryAfter(headers);
   return {
     kind: classifyProviderError(status, message),
     message,
     status,
     ...(retryAfter !== undefined ? { retryAfter } : {}),
+    ...(forbidsRetry(headers) ? { shouldRetry: false as const } : {}),
     cause,
   };
 }
