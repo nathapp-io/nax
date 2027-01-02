@@ -152,6 +152,8 @@ describe("connectMcp over SSE", () => {
     // The transport reports its close once; the connection must not report it a second time.
     probe.closeUnasked();
     expect(reasons).toEqual(["the server connection closed"]);
+    // Really closed: an open one would reconnect later, during another test.
+    await waitForCondition(() => server.openStreams() === 0, 1000);
     await connection.close();
   });
 });
