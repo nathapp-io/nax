@@ -483,16 +483,17 @@ export async function sseServer(
 export interface TransportProbe {
   /** For `_mcpTransportDeps.create`: builds the real handle and keeps it. */
   readonly create: (config: McpTransportConfig) => TransportHandle;
-  /** Fires the transport's own `onclose`, as a transport does when it closes. */
+  /** Closes the transport itself, which fires its `onclose`. */
   closeUnasked(): void;
 }
 
 /**
- * A pass-through for `_mcpTransportDeps.create` that keeps the handle it built, so a test can fire
- * the SDK transport's `onclose` without the connection's `close()`: the transport half of an
- * unasked close, which `connectMcp` reports (M10). `Protocol.connect()` installs
- * `transport.onclose` itself, so after a connect this fires the client's own `onclose` — the same
- * thing a transport that closed under the client would fire. The caller restores
+ * A pass-through for `_mcpTransportDeps.create` that keeps the handle it built, so a test can close
+ * the SDK transport without the connection's `close()`: the transport half of an unasked close,
+ * which `connectMcp` reports (M10). `Protocol.connect()` installs `transport.onclose` itself, so
+ * after a connect this fires the client's own `onclose`. Calling only `onclose` is not enough: the
+ * client then lets go of a transport that is still open, and its reconnect, a second or more later,
+ * goes to the global `fetch` of whichever test runs by then. The caller restores
  * `_mcpTransportDeps.create` in `afterEach`.
  */
 export function transportProbe(): TransportProbe {
@@ -503,6 +504,6 @@ export function transportProbe(): TransportProbe {
       latest = original(config);
       return latest;
     },
-    closeUnasked: () => latest?.transport.onclose?.(),
+    closeUnasked: () => void latest?.transport.close(),
   };
 }
