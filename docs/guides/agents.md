@@ -107,7 +107,10 @@ ACP turn loop, only when the failed attempt produced no output, with backoff
 `min(1000 * 2^n, 10000)` ms; the agent process may also absorb transient faults
 on its own. On native there is no child process — nax *is* the agent — so
 `agent.native.transportRetry` does the same job inside the native turn loop
-(nax#1870). Neither is a `RetryStrategy`: this
+(nax#1870). A reply with `x-should-retry: false` says that the request may have
+been done and billed, as torii does for its 502 after a silent provider: the turn
+loop sends it once more at most, and a layer above may still start a new session.
+Neither is a `RetryStrategy`: this
 layer sits below the dispatch tiers, inside the execution of a single call.
 
 When the availability layer fires, `AgentManager.runWithFallback` iterates the

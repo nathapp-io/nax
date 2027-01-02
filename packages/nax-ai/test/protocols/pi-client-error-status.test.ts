@@ -131,4 +131,31 @@ describe("createPiProtocol SDK error status recovery", () => {
     expect(deps.stream).toHaveBeenCalledTimes(1);
     expect(sleep).not.toHaveBeenCalled();
   });
+
+  it.each([
+    { headers: { "X-Should-Retry": "false" }, calls: 1, marked: { shouldRetry: false } },
+    { headers: { "x-should-retry": "true" }, calls: 3, marked: {} },
+    { headers: {}, calls: 3, marked: {} },
+  ])("sends a 502 with headers $headers $calls time(s)", async ({ headers, calls, marked }) => {
+    const message = "502 the provider did not answer";
+    const { protocol, deps } = fakeProtocol(message, { status: 502, headers });
+    const events = await collect(
+      retryTransportFaults(() => protocol.stream(REQUEST), { retries: 2, sleep: async () => {} }),
+    );
+    expect(deps.stream).toHaveBeenCalledTimes(calls);
+    expect(events).toEqual([{ type: "error", error: { kind: "transport", message, status: 502, ...marked } }]);
+  });
+
+  it.each([
+    { shape: "a record", headers: { "x-should-retry": "false" } },
+    { shape: "Headers", headers: new Headers({ "x-should-retry": "false" }) },
+  ])("does not send a thrown 502 again when its headers, as $shape, say so", async ({ headers }) => {
+    const thrown = Object.assign(new Error("no answer"), { status: 502, headers });
+    const { protocol, deps } = fakeProtocol("unused", undefined, thrown);
+    const events = await collect(
+      retryTransportFaults(() => protocol.stream(REQUEST), { retries: 2, sleep: async () => {} }),
+    );
+    expect(deps.stream).toHaveBeenCalledTimes(1);
+    expect(events).toMatchObject([{ type: "error", error: { kind: "transport", status: 502, shouldRetry: false } }]);
+  });
 });

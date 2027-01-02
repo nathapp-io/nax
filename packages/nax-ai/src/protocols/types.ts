@@ -66,6 +66,12 @@ export interface ProtocolError {
   readonly status?: number;
   /** Seconds, when the provider signals one. The consumer owns the retry loop. */
   readonly retryAfter?: number;
+  /**
+   * Present when the reply said `x-should-retry: false`: the request may have
+   * been done and billed, so nax-ai does not send it again. Whether it is worth
+   * paying for twice stays with the consumer.
+   */
+  readonly shouldRetry?: false;
   readonly cause?: unknown;
 }
 

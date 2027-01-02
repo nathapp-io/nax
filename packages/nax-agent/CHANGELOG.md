@@ -4,6 +4,13 @@ All notable changes to `@nathapp/nax-agent` are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). While the version is `0.x`, a minor
 release may change the public API.
 
+## [Unreleased]
+
+### Fixed
+
+- The native turn loop sends a failed request whose reply says `x-should-retry: false` once more at most. Before, it
+  could send a request that a provider may already have billed nine times.
+
 ## [0.96.29] - 2027-01-01
 
 Everything from canary.1 to canary.6.

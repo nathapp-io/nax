@@ -37,7 +37,7 @@ function isRetryableErrorEvent(event: ProtocolEvent): boolean {
   // 503/529 classify as "overloaded", not "transport" (see errors.ts and
   // its test) — deliberately excluded here, along with rate-limit, auth and
   // bad-request. Only a fault with no policy content is ours to retry.
-  return event.type === "error" && event.error.kind === "transport";
+  return event.type === "error" && event.error.kind === "transport" && event.error.shouldRetry !== false;
 }
 
 function abortError(signal: AbortSignal): unknown {
@@ -103,7 +103,8 @@ export async function* retryTransportFaults(
       // auth and bad-request for the consumer; only a genuine transport fault
       // -- typically a throw with no HTTP status at all -- is ours to retry.
       if (emitted || retryIndex >= retries) throw cause;
-      if (classifyThrown(cause).kind !== "transport") throw cause;
+      const { kind, shouldRetry } = classifyThrown(cause);
+      if (kind !== "transport" || shouldRetry === false) throw cause;
       await abortableSleep(backoffMs(retryIndex), sleep, signal);
       retryIndex += 1;
       continue;
