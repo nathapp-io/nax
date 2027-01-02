@@ -33,9 +33,7 @@ const mockAgentAdapter = makeAgentAdapter({
 function makeBaseConfig(): Omit<NaxConfig, "plugins"> {
   const { plugins: _plugins, ...base } = makeNaxConfig({
     agent: { protocol: "acp", default: "mock" },
-    routing: {
-      strategy: "keyword",
-    },
+    routing: {},
     autoMode: {
       complexityRouting: { simple: "fast", medium: "balanced", complex: "advanced" },
       escalation: { enabled: false, tierOrder: [] },

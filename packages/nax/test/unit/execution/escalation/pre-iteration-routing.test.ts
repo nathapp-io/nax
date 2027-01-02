@@ -38,7 +38,7 @@ describe("#1762 — pre-iteration escalation routing", () => {
             ],
           },
         },
-        routing: { llm: { mode: "per-story" }, strategy: "keyword" },
+        routing: {},
         models: {},
       }),
       prd,

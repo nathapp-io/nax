@@ -12,7 +12,7 @@ exports[`OneShotPromptBuilder — snapshot stability minimal build — decompose
 Classify the story into the correct model tier based on complexity."
 `;
 
-exports[`OneShotPromptBuilder — snapshot stability router — full build with candidates and schema 1`] = `
+exports[`OneShotPromptBuilder — snapshot stability router — full build with schema 1`] = `
 "# INSTRUCTIONS
 
 Classify the story into the correct model tier based on complexity.
@@ -23,14 +23,6 @@ Classify the story into the correct model tier based on complexity.
 
 Title: Add login page
 Description: Implement a basic login form.
-
----
-
-# AVAILABLE TIERS
-
-- **fast** ($0.25/M tokens): Simple tasks with no ambiguity
-- **balanced** ($3/M tokens): Moderate complexity tasks
-- **powerful** ($15/M tokens): Complex multi-step reasoning
 
 ---
 

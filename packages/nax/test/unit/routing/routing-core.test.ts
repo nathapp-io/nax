@@ -3,12 +3,12 @@
  * Routing Tests
  *
  * Consolidated test suite for routing system including:
- * - Core routing logic (classifyComplexity, determineTestStrategy, routeTask)
+ * - Core routing logic (classifyComplexity, determineTestStrategy, keywordRoute)
  * - Tier escalation logic
  */
 
 import { describe, expect, test } from "bun:test";
-import { assertDefined, makeNaxConfig } from "@test/helpers";
+import { assertDefined, makeNaxConfig, routeByKeywords } from "@test/helpers";
 import type { NaxConfig } from "@/config";
 import { DEFAULT_CONFIG } from "@/config";
 import { escalateTier } from "@/execution/runner";
@@ -18,7 +18,6 @@ import {
   complexityToRungAgent,
   determineTestStrategy,
   isSecurityCriticalStory,
-  routeTask,
 } from "@/routing";
 
 describe("classifyComplexity", () => {
@@ -133,16 +132,16 @@ describe("determineTestStrategy", () => {
   });
 });
 
-describe("routeTask", () => {
+describe("keywordRoute", () => {
   // #408: keyword fallback no longer produces "medium" — AC count removed.
   // medium only comes from the plan LLM. Keyword fallback: simple | complex | expert.
   test("routes all keyword-detectable complexity levels correctly (#408)", () => {
-    const simpleResult = routeTask("Fix typo", "Fix a typo", ["Typo fixed"], [], DEFAULT_CONFIG);
+    const simpleResult = routeByKeywords("Fix typo", "Fix a typo", ["Typo fixed"], [], DEFAULT_CONFIG);
     expect(simpleResult.complexity).toBe("simple");
     expect(simpleResult.modelTier).toBe("fast");
     expect(simpleResult.testStrategy).toBe("tdd-simple");
 
-    const complexResult = routeTask(
+    const complexResult = routeByKeywords(
       "Auth refactor",
       "Refactor JWT authentication",
       ["Token works"],
@@ -153,7 +152,7 @@ describe("routeTask", () => {
     expect(complexResult.modelTier).toBe("powerful");
     expect(complexResult.testStrategy).toBe("three-session-tdd"); // security override
 
-    const expertResult = routeTask(
+    const expertResult = routeByKeywords(
       "Real-time sync",
       "Real-time distributed consensus",
       ["Sync works"],
@@ -188,7 +187,7 @@ describe("routeTask", () => {
       "three-session-tdd-lite",
     ],
   ] as const)("%s", (_label, title, desc, acs, tags, complexity, modelTier, strategy) => {
-    const result = routeTask(title, desc, [...acs], [...tags], DEFAULT_CONFIG);
+    const result = routeByKeywords(title, desc, [...acs], [...tags], DEFAULT_CONFIG);
     expect(result.complexity).toBe(complexity);
     if (modelTier !== undefined) expect(result.modelTier).toBe(modelTier);
     expect(result.testStrategy).toBe(strategy);
@@ -201,27 +200,29 @@ describe("routeTask", () => {
     });
 
     test.each([
-      ["strict", "Fix typo", "Fix a typo", ["Typo fixed"], [], "three-session-tdd", "strategy:strict"],
-      ["lite", "Fix typo", "Fix a typo", ["Typo fixed"], [], "three-session-tdd-lite", "strategy:lite"],
-    ] as const)(
-      "strategy='%s' forces correct testStrategy and reasoning",
-      (strategy, title, desc, acs, tags, expectedStrategy, expectedReasoning) => {
-        const result = routeTask(title, desc, [...acs], [...tags], makeConfig(strategy));
-        expect(result.testStrategy).toBe(expectedStrategy);
-        expect(result.reasoning).toContain(expectedReasoning);
-      },
-    );
+      ["strict", "Fix typo", "Fix a typo", ["Typo fixed"], [], "three-session-tdd"],
+      ["lite", "Fix typo", "Fix a typo", ["Typo fixed"], [], "three-session-tdd-lite"],
+    ] as const)("strategy='%s' forces correct testStrategy", (strategy, title, desc, acs, tags, expectedStrategy) => {
+      const result = routeByKeywords(title, desc, [...acs], [...tags], makeConfig(strategy));
+      expect(result.testStrategy).toBe(expectedStrategy);
+    });
 
     test("config.tdd.strategy='off' forces test-after even on complex/security tasks", () => {
-      const result = routeTask("Auth refactor", "JWT auth security", ["Token works"], ["security"], makeConfig("off"));
+      const result = routeByKeywords(
+        "Auth refactor",
+        "JWT auth security",
+        ["Token works"],
+        ["security"],
+        makeConfig("off"),
+      );
       expect(result.testStrategy).toBe("test-after");
     });
 
     test("default config (strategy='auto') routes simple to tdd-simple (TS-001)", () => {
-      const simpleResult = routeTask("Fix typo", "Fix a typo", ["Typo fixed"], [], DEFAULT_CONFIG);
+      const simpleResult = routeByKeywords("Fix typo", "Fix a typo", ["Typo fixed"], [], DEFAULT_CONFIG);
       expect(simpleResult.testStrategy).toBe("tdd-simple");
 
-      const complexResult = routeTask(
+      const complexResult = routeByKeywords(
         "Auth refactor",
         "Refactor JWT authentication",
         ["Token works"],
@@ -283,19 +284,19 @@ describe("isSecurityCriticalStory", () => {
 });
 
 describe("routing — stripped config (issue #745 Phase 4d)", () => {
-  test("complexityToModelTier and routeTask accept Pick<NaxConfig, routing|autoMode|tdd>", () => {
+  test("complexityToModelTier and keywordRoute accept Pick<NaxConfig, routing|autoMode|tdd>", () => {
     // Config typed as the narrowed slice — proves the signature accepts it without casting.
     const strippedConfig: Pick<NaxConfig, "routing" | "autoMode" | "tdd"> = makeNaxConfig({
       autoMode: { complexityRouting: { simple: "fast", complex: "balanced", expert: "powerful" } },
       tdd: { strategy: "auto" },
-      routing: { strategy: "keyword" },
+      routing: {},
     });
 
     expect(complexityToModelTier("simple", strippedConfig)).toBe("fast");
     expect(complexityToModelTier("complex", strippedConfig)).toBe("balanced");
     expect(complexityToModelTier("expert", strippedConfig)).toBe("powerful");
 
-    const decision = routeTask("Fix typo", "Fix a typo", ["Typo is gone"], [], strippedConfig);
+    const decision = routeByKeywords("Fix typo", "Fix a typo", ["Typo is gone"], [], strippedConfig);
     expect(decision.modelTier).toBe("fast");
     expect(decision.complexity).toBe("simple");
   });

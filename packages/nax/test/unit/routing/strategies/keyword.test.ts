@@ -25,7 +25,7 @@ function keywordRoute(story: UserStory, config: NaxConfig): RoutingDecision {
   return { complexity, modelTier, testStrategy, reasoning: `${testStrategy}: ${complexity} task` };
 }
 
-const cfg: NaxConfig = { ...DEFAULT_CONFIG, routing: { ...DEFAULT_CONFIG.routing, llm: undefined } };
+const cfg: NaxConfig = DEFAULT_CONFIG;
 
 // ---------------------------------------------------------------------------
 // Fixtures

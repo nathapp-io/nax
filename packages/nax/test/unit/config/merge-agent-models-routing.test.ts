@@ -20,16 +20,13 @@ function makeRoot(): NaxConfig {
       claude: { fast: "haiku", balanced: "sonnet", powerful: "opus" },
     },
     routing: {
-      strategy: "keyword",
-      llm: {
-        model: "fast",
-        fallbackToKeywords: true,
-        cacheDecisions: true,
-        mode: "hybrid",
-      },
+      router: { mode: "off", precedence: "router", timeoutMs: 5_000 },
+      agents: { enabled: true, profiles: [] },
     },
   };
 }
+
+const SHADOW_ROUTER = { mode: "shadow" as const, precedence: "router" as const, timeoutMs: 5_000 };
 
 describe("mergePackageConfig — agent section", () => {
   test("merges agent.protocol when packageOverride provides it", () => {
@@ -194,22 +191,11 @@ describe("mergePackageConfig — models section", () => {
 });
 
 describe("mergePackageConfig — routing section", () => {
-  test("merges routing.strategy for a package", () => {
+  test("merges routing.router for a package", () => {
     const root = makeRoot();
-    const result = mergePackageConfig(root, { routing: { strategy: "llm" } });
-    expect(result.routing?.strategy).toBe("llm");
-    expect(result.routing?.llm).toEqual(root.routing?.llm); // root llm preserved
-  });
-
-  test("deep-merges routing.llm fields", () => {
-    const root = makeRoot();
-    const result = mergePackageConfig(root, {
-      routing: { llm: { model: "balanced", retries: 3 } },
-    } as Partial<NaxConfig>);
-    expect(result.routing?.llm?.model).toBe("balanced");
-    expect(result.routing?.llm?.retries).toBe(3);
-    expect(result.routing?.llm?.fallbackToKeywords).toBe(true); // root preserved
-    expect(result.routing?.strategy).toBe("keyword"); // root preserved
+    const result = mergePackageConfig(root, { routing: { router: SHADOW_ROUTER } });
+    expect(result.routing?.router?.mode).toBe("shadow");
+    expect(result.routing?.agents).toEqual(root.routing?.agents); // root preserved
   });
 
   test("returns root.routing unchanged when packageOverride has no routing field", () => {
@@ -220,14 +206,12 @@ describe("mergePackageConfig — routing section", () => {
 
   test("does not mutate root.routing", () => {
     const root = makeRoot();
-    const origStrategy = root.routing?.strategy;
-    mergePackageConfig(root, { routing: { strategy: "llm" } });
-    expect(root.routing?.strategy).toBe(origStrategy);
+    mergePackageConfig(root, { routing: { router: SHADOW_ROUTER } });
+    expect(root.routing?.router?.mode).toBe("off");
   });
 
   // BUG-06: same `!== undefined` vs. `!= null` gap as agent — `routing: null`
-  // crashed on `packageOverride.routing.llm` (no optional chaining on the
-  // direct `.llm` access) instead of falling back to root.routing.
+  // must fall back to root.routing.
   test("BUG-06: routing: null falls back to root.routing instead of throwing", () => {
     const root = makeRoot();
     const override = { routing: null } as unknown as Partial<NaxConfig>; // test-ratchet-allow: as-unknown-as
@@ -243,7 +227,7 @@ describe("mergePackageConfig — combined override", () => {
     const override = makeNaxConfig({
       agent: { maxInteractionTurns: 20 },
       models: { claude: { fast: "sonnet", balanced: "opus", powerful: "opus" } },
-      routing: { strategy: "llm" },
+      routing: { router: SHADOW_ROUTER },
       quality: { commands: { test: "npm test" } },
     });
     const result = mergePackageConfig(root, override);
@@ -251,7 +235,7 @@ describe("mergePackageConfig — combined override", () => {
     expect(result.agent?.protocol).toBe("hybrid");
     expect(result.agent?.maxInteractionTurns).toBe(20);
     expect(result.models.claude?.fast).toBe("sonnet");
-    expect(result.routing?.strategy).toBe("llm");
+    expect(result.routing?.router?.mode).toBe("shadow");
     expect(result.quality.commands.test).toBe("npm test");
   });
 });

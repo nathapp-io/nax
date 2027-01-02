@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { cleanupTempDir, makeTempDir } from "@test/helpers";
+import { cleanupTempDir, makeTempDir, routeByKeywords } from "@test/helpers";
 import { DEFAULT_CONFIG } from "@/config";
 import type { RunOptions } from "@/execution/runner";
 import { run } from "@/execution/runner";
@@ -545,15 +545,12 @@ describe("execution runner — lite mode routing", () => {
   });
 
   test("config tdd.strategy='lite' routes complex stories to three-session-tdd-lite", async () => {
-    // Using routeTask directly to verify routing decision
-    const { routeTask } = await import("@/routing");
-
     const configWithLiteStrategy = {
       ...TEST_CONFIG,
       tdd: { ...TEST_CONFIG.tdd, strategy: "lite" as const },
     };
 
-    const routing = routeTask(
+    const routing = routeByKeywords(
       "Implement complex authentication",
       "Complete JWT authentication with security enhancements, refresh tokens, and audit logging",
       ["JWT tokens properly validated", "Refresh tokens implemented", "Rate limiting", "Audit logging"],
@@ -566,14 +563,12 @@ describe("execution runner — lite mode routing", () => {
   });
 
   test("config tdd.strategy='strict' routes complex stories to three-session-tdd", async () => {
-    const { routeTask } = await import("@/routing");
-
     const configWithStrictStrategy = {
       ...TEST_CONFIG,
       tdd: { ...TEST_CONFIG.tdd, strategy: "strict" as const },
     };
 
-    const routing = routeTask(
+    const routing = routeByKeywords(
       "Implement complex authentication",
       "Complete JWT authentication with security enhancements, refresh tokens, and audit logging",
       ["JWT tokens properly validated", "Refresh tokens implemented", "Rate limiting", "Audit logging"],
@@ -588,10 +583,8 @@ describe("execution runner — lite mode routing", () => {
   // #408: complex (non-security) always routes to three-session-tdd-lite regardless of tags.
   // LITE_TAGS logic removed — tags no longer affect strategy selection.
   test("config tdd.strategy='auto' routes complex stories to three-session-tdd-lite (#408)", async () => {
-    const { routeTask } = await import("@/routing");
-
     // complex keyword in title → complex complexity → three-session-tdd-lite
-    const routing = routeTask(
+    const routing = routeByKeywords(
       "Redesign dashboard layout system",
       "Overhaul the dashboard layout",
       ["Layout renders correctly", "Responsive on all screen sizes"],

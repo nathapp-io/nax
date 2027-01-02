@@ -235,7 +235,7 @@ export type { ConfigSecretFinding, ConfigSecretKind, ConfigSecretScan } from "./
 export { scanConfigSecrets } from "./secret-scan";
 export type { ConfigSelector } from "./selector";
 export { pickSelector } from "./selector";
-export type { AgentManagerConfig, ContextToolRuntimeConfig, LlmRoutingConfig, TestPatternConfig } from "./selectors";
+export type { AgentManagerConfig, ContextToolRuntimeConfig, TestPatternConfig } from "./selectors";
 export {
   advisorConfigSelector,
   agentManagerConfigSelector,

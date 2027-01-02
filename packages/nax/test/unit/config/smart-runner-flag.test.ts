@@ -57,7 +57,7 @@ describe("execution.smartTestRunner config flag", () => {
         complexityRouting: { simple: "fast", medium: "balanced", complex: "powerful", expert: "powerful" },
         escalation: { enabled: true, tierOrder: [{ tier: "fast", attempts: 1 }] },
       },
-      routing: { strategy: "keyword" },
+      routing: {},
       execution: {
         iterationDelayMs: 0,
         costLimit: 1,
@@ -141,7 +141,7 @@ describe("execution.smartTestRunner config flag", () => {
 
   test("loadConfig defaults smartTestRunner to enabled object when not in project config", async () => {
     const configPath = join(tempDir, ".nax", "config.json");
-    await Bun.write(configPath, JSON.stringify({ routing: { strategy: "keyword" } }, null, 2));
+    await Bun.write(configPath, JSON.stringify({ routing: {} }, null, 2));
 
     const config = await loadConfig(join(tempDir, ".nax"));
     expect(config.execution.smartTestRunner).toEqual({
@@ -198,7 +198,7 @@ function buildMinimalConfig() {
       complexityRouting: { simple: "fast", medium: "balanced", complex: "powerful", expert: "powerful" },
       escalation: { enabled: true, tierOrder: [{ tier: "fast", attempts: 1 }] },
     },
-    routing: { strategy: "keyword" as const },
+    routing: {},
     execution: {
       iterationDelayMs: 0,
       costLimit: 1,

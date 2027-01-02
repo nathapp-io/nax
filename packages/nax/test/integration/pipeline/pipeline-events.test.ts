@@ -45,9 +45,7 @@ const mockConfig: NaxConfig = makeNaxConfig({
     sessionTimeoutSeconds: 300,
     maxStoriesPerFeature: 100,
   },
-  routing: {
-    strategy: "keyword" as const,
-  },
+  routing: {},
   quality: {
     commands: {},
   },

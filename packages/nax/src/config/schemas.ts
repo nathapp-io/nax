@@ -140,13 +140,6 @@ export const NaxConfigSchema = z
       downgrade: { firstPassRate: 0.9, escalationRate: 0.05 },
     }),
     routing: RoutingConfigSchema.default({
-      strategy: "keyword",
-      llm: {
-        model: "fast",
-        fallbackToKeywords: true,
-        cacheDecisions: true,
-        mode: "hybrid",
-      },
       agents: { enabled: true, profiles: [] },
       router: { mode: "off", precedence: "router", timeoutMs: 5_000 },
       classifier: {

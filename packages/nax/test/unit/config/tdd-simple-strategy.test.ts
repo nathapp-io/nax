@@ -16,11 +16,9 @@ import { join } from "node:path";
 import { cleanupTempDir, makeTempDir } from "@test/helpers";
 import { TddConfigSchema } from "@/config";
 import { _applyTddStrategyAliasShim } from "@/config/compat-shims";
-import { DEFAULT_CONFIG } from "@/config/defaults";
 import { _clearRootConfigCache, loadConfig } from "@/config/loader";
 import { initLogger, resetLogger } from "@/logger";
 import { determineTestStrategy } from "@/routing/classify";
-import { validateRoutingDecision } from "@/routing/strategies/llm";
 
 beforeEach(() => {
   resetLogger();
@@ -64,36 +62,6 @@ describe("TS-001: determineTestStrategy returns tdd-simple for simple complexity
 
     expect(validStrategies).toContain(result);
     expect(result as string).toBe("tdd-simple");
-  });
-});
-
-// ---------------------------------------------------------------------------
-// TS-001: LLM-derived testStrategy via validateRoutingDecision uses tdd-simple
-// ---------------------------------------------------------------------------
-
-describe("TS-001: LLM routing derives tdd-simple for simple stories", () => {
-  test("validateRoutingDecision derives tdd-simple for simple complexity", () => {
-    const story = {
-      id: "TS-001",
-      title: "Add submit button",
-      description: "Simple UI feature",
-      acceptanceCriteria: ["Button renders"],
-      tags: [],
-      dependencies: [],
-      status: "pending" as const,
-      passes: false,
-      escalations: [],
-      attempts: 0,
-    };
-
-    const parsed = {
-      complexity: "simple",
-      modelTier: "fast",
-      reasoning: "Simple button addition",
-    };
-
-    const decision = validateRoutingDecision(parsed, DEFAULT_CONFIG, story);
-    expect(decision.testStrategy as string).toBe("tdd-simple");
   });
 });
 

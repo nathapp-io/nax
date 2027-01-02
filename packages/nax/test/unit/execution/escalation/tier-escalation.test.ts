@@ -56,7 +56,7 @@ describe("handleTierEscalation — tier escalation regression guard", () => {
               resetMode: "initial",
             },
           },
-          routing: { llm: { mode: "per-story" }, strategy: "keyword" },
+          routing: {},
           models: {},
         }),
         prd: makePRD({
@@ -133,7 +133,7 @@ describe("handleTierEscalation — cross-agent escalation (US-004)", () => {
               resetMode: "initial",
             },
           },
-          routing: { llm: { mode: "per-story" }, strategy: "keyword" },
+          routing: {},
           models: {},
         }),
         prd: makePRD({
@@ -204,7 +204,7 @@ describe("handleTierEscalation — cross-agent escalation (US-004)", () => {
               resetMode: "initial",
             },
           },
-          routing: { llm: { mode: "per-story" }, strategy: "keyword" },
+          routing: {},
           models: {},
         }),
         prd: makePRD({
@@ -269,7 +269,7 @@ describe("handleTierEscalation — cross-agent escalation (US-004)", () => {
               resetMode: "initial",
             },
           },
-          routing: { llm: { mode: "per-story" }, strategy: "keyword" },
+          routing: {},
           models: {},
         }),
         prd: makePRD({
@@ -354,7 +354,7 @@ describe("preIterationTierCheck — story:escalated event emission", () => {
             ],
           },
         },
-        routing: { llm: { mode: "per-story" }, strategy: "keyword" },
+        routing: {},
         models: {},
       });
 
@@ -419,7 +419,7 @@ describe("preIterationTierCheck — story:escalated event emission", () => {
             ],
           },
         },
-        routing: { llm: { mode: "per-story" }, strategy: "keyword" },
+        routing: {},
         models: {},
       });
 
@@ -499,7 +499,7 @@ describe("handleTierEscalation — story:escalated event emission", () => {
               resetMode: "initial",
             },
           },
-          routing: { llm: { mode: "per-story" }, strategy: "keyword" },
+          routing: {},
           models: {},
         }),
         prd: makePRD({
@@ -579,7 +579,7 @@ describe("preIterationTierCheck — M2: unmatched rung on non-empty agent ladder
             ],
           },
         },
-        routing: { llm: { mode: "per-story" }, strategy: "keyword" },
+        routing: {},
         models: {},
       });
 
@@ -662,7 +662,7 @@ describe("preIterationTierCheck — ADR-025 gap #3: prior context captured on bu
           },
         },
         // per-story mode bypasses LLM re-route
-        routing: { llm: { mode: "per-story" }, strategy: "keyword" },
+        routing: {},
         models: {},
       });
 
@@ -760,7 +760,7 @@ describe("handleTierEscalation — ADR-025 gap #2: cross-agent escalation proven
               resetMode: "initial",
             },
           },
-          routing: { llm: { mode: "per-story" }, strategy: "keyword" },
+          routing: {},
           models: {},
         }),
         prd: makePRD({
@@ -826,7 +826,7 @@ describe("handleTierEscalation — tier advance invariants (US-001)", () => {
           resetMode: "initial",
         },
       },
-      routing: { llm: { mode: "per-story" }, strategy: "keyword" },
+      routing: {},
       models: {},
     });
   }

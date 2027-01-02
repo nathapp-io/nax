@@ -112,7 +112,6 @@ import type { RunMemory } from "../memory";
 import { loadResourceCatalog } from "../resources";
 import type { IReviewAuditor } from "../review/review-audit";
 import { createNoOpReviewAuditor, ReviewAuditor } from "../review/review-audit";
-import type { RoutingDecision } from "../routing/decision";
 import { repairRunState } from "../runstate";
 import type { ISessionManager } from "../session";
 import { SessionManager } from "../session";
@@ -205,17 +204,6 @@ export interface NaxRuntime {
    * here, exactly as agent-swap hops do (nax#1707). Last write wins.
    */
   readonly lastAdapterFailure: Map<string, import("../context/engine").AdapterFailure>;
-  /**
-   * Run-scoped LLM routing-decision cache (BUG-19). Previously a module-level
-   * singleton keyed by bare `story.id`, which persisted across `createRuntime()`
-   * calls in the same process and could leak a decision from one feature/run
-   * into another whose first story happened to route concurrently (or whose
-   * `stories[0]` was skipped/paused) — see BUG-19 in
-   * docs/reviews/2026-08-11-code-review-latent-bugs-v2.md for the full
-   * mechanism. Scoping the cache to the runtime means each run starts with
-   * an empty cache; no explicit "clear on first story" heuristic is needed.
-   */
-  readonly routingCache: Map<string, RoutingDecision>;
   /** Untracked files no implementer turn wrote, kept out of the run's auto-commits (nax#3298). */
   readonly strayFiles: StrayFiles;
   /**
@@ -413,7 +401,6 @@ export function createRuntime(config: NaxConfig, workdir: string, opts?: CreateR
   const agentFallbacks = new Map<string, AgentFallbackRecord[]>();
   const ladderSlots = new Map<string, import("../agents/ladder-slot").LadderSlot>();
   const lastAdapterFailure = new Map<string, import("../context/engine").AdapterFailure>();
-  const routingCache = new Map<string, RoutingDecision>();
 
   // The one teardown, awaited by every later `close()`. An arrow, not a hoisted declaration:
   // a declaration is created before `agentManager` is assigned, costing the body its narrowing.
@@ -506,7 +493,6 @@ export function createRuntime(config: NaxConfig, workdir: string, opts?: CreateR
     ladderSlots,
     lastAdapterFailure,
     dryRun: opts?.dryRun ?? false,
-    routingCache,
     strayFiles: createStrayFiles(),
 
     get signal() {

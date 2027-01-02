@@ -185,7 +185,7 @@ async function applyProfileChainLayer(
     // lands in the run config as the literal unresolved string (BUG-17).
     const resolvedProfileData = await resolveProfileEnvVars(name, projectRoot, profileData, `Profile "${name}"`);
     // Same compat-shim chain as the file layers above (BUG-51) — a profile can carry
-    // the same legacy shapes (e.g. routing.strategy: "manual") and must be remapped
+    // the same legacy shapes (e.g. tdd.strategy: "tdd-simple") and must be remapped
     // rather than hard-failing Zod validation.
     const shimmedProfileData = applyConfigCompatShims(resolvedProfileData, ctx.logger, ctx.warnDedupe);
     rejectPipelineModeKeys(shimmedProfileData, `profile "${name}"`);
@@ -526,7 +526,7 @@ export async function loadConfigForWorkdir(
   // #1620: every overlay layer runs the SAME compat-shim chain as the root layers
   // (global, project, profile, CLI). Without it a legacy value the root config
   // migrates with a warning instead hard-failed `PER_PACKAGE_PROFILE_INVALID` here
-  // (e.g. `routing.strategy: "manual"`), and the mapping/warning shims that do not
+  // (e.g. `tdd.strategy: "tdd-simple"`), and the mapping/warning shims that do not
   // hard-fail lost their migration or their warning silently.
   //
   // The chain itself lives in `package-layer.ts`, shared with the runtime

@@ -44,7 +44,7 @@ function makeStory(workdir?: string): UserStory {
 function makeCtx(story: UserStory, repoRoot: string): PipelineContext {
   return makeTestContext({
     config: makeNaxConfig({
-      routing: { strategy: "llm" },
+      routing: {},
       tdd: { greenfieldDetection: true },
       autoMode: {
         complexityRouting: { simple: "fast", medium: "balanced", complex: "powerful", expert: "powerful" },

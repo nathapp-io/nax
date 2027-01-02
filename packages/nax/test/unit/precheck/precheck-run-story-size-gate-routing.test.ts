@@ -69,7 +69,7 @@ function makeConfig(action: "block" | "warn" | "skip") {
       complexityRouting: { simple: "fast", medium: "balanced", complex: "powerful", expert: "powerful" },
       escalation: { enabled: false, tierOrder: [] },
     },
-    routing: { strategy: "keyword" },
+    routing: {},
     execution: {
       iterationDelayMs: 1000,
       costLimit: 10,

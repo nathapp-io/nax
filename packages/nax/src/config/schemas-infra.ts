@@ -36,15 +36,6 @@ export const PlanConfigSchema = z.object({
   specGuard: z.boolean().default(false),
 });
 
-const LlmRoutingConfigSchema = z.object({
-  model: ConfiguredModelSchema.optional(),
-  fallbackToKeywords: z.boolean().optional(),
-  cacheDecisions: z.boolean().optional(),
-  mode: z.enum(["one-shot", "per-story", "hybrid"]).optional(),
-  retries: z.number().int().min(0, { message: "llm.retries must be >= 0" }).optional(),
-  retryDelayMs: z.number().int().min(0, { message: "llm.retryDelayMs must be >= 0" }).optional(),
-});
-
 /** The two shapes a routing profile target takes: a tier of an agent, or a model id. */
 export type AgentRoutingTarget = { agent: string; tier: string } | { agent: string; model: string };
 
@@ -137,8 +128,6 @@ export const AgentRoutingConfigSchema = z
 export type AgentRoutingConfig = z.infer<typeof AgentRoutingConfigSchema>;
 
 export const RoutingConfigSchema = z.object({
-  strategy: z.enum(["keyword", "llm"]),
-  llm: LlmRoutingConfigSchema.optional(),
   router: StoryRouterConfigSchema.prefault({}),
   classifier: StoryClassifierConfigSchema.prefault({}),
   agents: AgentRoutingConfigSchema.default({ enabled: true, profiles: [] }),

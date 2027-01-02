@@ -57,7 +57,7 @@ const FRESH_ROUTING_RESULT = {
   complexity: "medium" as const,
   modelTier: "balanced" as const,
   testStrategy: "three-session-tdd" as const,
-  reasoning: "classified by routeStory",
+  reasoning: "classified by resolveRouting",
 };
 
 // ---------------------------------------------------------------------------

@@ -189,8 +189,8 @@ describe("Config Command --diff", () => {
       mkdirSync(naxDir, { recursive: true });
       const projectConfig = {
         routing: {
-          llm: {
-            retries: 3, // Not set by default
+          classifier: {
+            floorAcCount: 3, // Not set by default
           },
         },
       };
@@ -204,7 +204,7 @@ describe("Config Command --diff", () => {
       const output = consoleOutput.join("\n");
 
       // Should show nested path
-      expect(output).toContain("routing.llm.retries");
+      expect(output).toContain("routing.classifier.floorAcCount");
       expect(output).toContain("3");
     });
 
@@ -303,8 +303,8 @@ describe("Config Command --diff", () => {
       const naxDir = join(tempDir, ".nax");
       mkdirSync(naxDir, { recursive: true });
       const projectConfig = {
-        routing: {
-          strategy: "manual", // Use "manual" to ensure it's different from any global
+        tdd: {
+          strategy: "lite", // Not the default
         },
       };
       writeFileSync(join(naxDir, "config.json"), JSON.stringify(projectConfig, null, 2));
@@ -316,8 +316,8 @@ describe("Config Command --diff", () => {
 
       const output = consoleOutput.join("\n");
 
-      expect(output).toContain("routing.strategy");
-      expect(output).toContain('"manual"'); // Project value
+      expect(output).toContain("tdd.strategy");
+      expect(output).toContain('"lite"'); // Project value
       // Global value will vary, just verify the field is shown
     });
 

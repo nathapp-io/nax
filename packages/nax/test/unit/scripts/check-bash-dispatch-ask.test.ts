@@ -153,7 +153,7 @@ describe("bashCarryingNames", () => {
     for (const name of ["workflowImplementOp", "workflowBranchFixOp", "workflowRepairOp"]) {
       expect(names.has(name)).toBe(true);
     }
-    expect(names.has("classifyRouteOp")).toBe(false);
+    expect(names.has("decomposeOp")).toBe(false);
   });
 });
 

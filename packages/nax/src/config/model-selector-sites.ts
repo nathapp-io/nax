@@ -35,7 +35,6 @@ export function valuesAtSite(
  */
 export const MODEL_SELECTOR_SITES: readonly (readonly string[])[] = [
   ["plan", "model"],
-  ["routing", "llm", "model"],
   ["review", "semantic", "model"],
   ["review", "adversarial", "model"],
   ["review", "fixReview", "model"],

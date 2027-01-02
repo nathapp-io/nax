@@ -89,7 +89,7 @@ export type InteractionConfig = Pick<NaxConfig, "interaction">;
  *
  * US-1984 (model-resolution precheck) adds `models`, `plan`, `autoMode` and
  * `routing`: the check walks `models`, `plan.model`,
- * `autoMode.escalation.tierOrder[*]` and `routing.llm.model` literal pins.
+ * and `autoMode.escalation.tierOrder[*]` literal pins.
  */
 export type PrecheckConfig = Pick<
   NaxConfig,
@@ -109,13 +109,6 @@ export type ContextConfig = Pick<NaxConfig, "context">;
  * callers don't have to compose two.
  */
 export type ContextToolRuntimeConfig = Pick<NaxConfig, "context" | "execution" | "project" | "quality">;
-/**
- * LLM routing — `classifyWithLlm` / `routeBatch` / `callLlm` need `routing.llm`,
- * `models` + `agent` for resolution, `tdd` for strategy derivation, and
- * `execution` + `precheck` for the `agentManager.complete()` wiring layer.
- */
-export type LlmRoutingConfig = Pick<NaxConfig, "routing" | "models" | "agent" | "tdd" | "execution" | "precheck">;
-
 /** US-001 (fix-review) — `review.fixReview` slice.
  *
  * Uses `z.infer` (the parsed shape, not the input shape) so `enabled` and

@@ -169,9 +169,6 @@ export async function initializeAfterLock(options: InitializeAfterLockOptions): 
       config.reporters,
     );
 
-    // The LLM routing cache is run-scoped (runtime.routingCache, BUG-19) and
-    // already starts empty for this run — no explicit clear needed here.
-
     // US-004: hand the run's plugin loop handlers to the run's session manager —
     // this is the only place they can be delivered, since the run's plugins are
     // loaded here. Those plugins declared `loop-handlers`, so their handlers
@@ -198,13 +195,11 @@ export async function initializeAfterLock(options: InitializeAfterLockOptions): 
     });
 
     // Log run start
-    const routingMode = config.routing.llm?.mode ?? "hybrid";
     logger?.info("run.start", `Starting feature: ${feature} [nax ${NAX_BUILD_INFO}]`, {
       runId,
       feature,
       workdir,
       dryRun,
-      routingMode,
       naxVersion: NAX_VERSION,
       naxCommit: NAX_COMMIT,
     });

@@ -309,9 +309,7 @@ export default {
   test("undefined config.plugins in project config uses global config plugins if present", async () => {
     // Create config without plugins field
     const configContent = {
-      routing: {
-        strategy: "keyword",
-      },
+      routing: {},
     };
     await fs.writeFile(path.join(naxDir, "config.json"), JSON.stringify(configContent, null, 2), "utf-8");
 

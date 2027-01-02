@@ -26,7 +26,7 @@ describe("SmartTestRunner config coercion", () => {
         complexityRouting: { simple: "fast", medium: "balanced", complex: "powerful", expert: "powerful" },
         escalation: { enabled: true, tierOrder: [{ tier: "fast", attempts: 1 }] },
       },
-      routing: { strategy: "keyword" },
+      routing: {},
       execution: {
         iterationDelayMs: 0,
         costLimit: 1,

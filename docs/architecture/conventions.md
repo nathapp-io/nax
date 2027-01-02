@@ -59,7 +59,7 @@ packages/nax/src/                       # @nathapp/nax: CLI orchestrator
 ├── prompts/          # Prompt building (domain builders, core engine)
 │   ├── builders/     # Domain-specific prompt builders (rectifier, one-shot, plan, decompose, setup, workflow, advisor, bot)
 │   ├── core/         # Shared prompt engine (SectionAccumulator, universal sections, wrappers, types)
-│   │   └── sections/ # Pure section functions (findings, instructions, json-schema, prior-failures, routing-candidates)
+│   │   └── sections/ # Pure section functions (findings, instructions, json-schema, prior-failures)
 │   └── sections/     # Reusable prompt sections (conventions, hermetic, isolation, role-task, story, out-of-scope, verdict, …)
 ├── quality/          # Quality command runner (lint, typecheck, build) and the test command resolver (SSOT)
 ├── queue/            # Mid-run queue control (PAUSE, ABORT, SKIP, RETRY, PRIORITY, INJECT)
@@ -67,7 +67,7 @@ packages/nax/src/                       # @nathapp/nax: CLI orchestrator
 ├── review/           # Review runner, reviewer guard, review audit, diff utilities
 ├── routing/          # Complexity classification and model-tier routing
 │   ├── calibrate/    # `nax routing calibrate`
-│   └── strategies/   # LLM-based routing strategy (llm.ts, llm-cache.ts, llm-parsing.ts)
+│   └── classifier/   # Story classifier (`routing.classifier`)
 ├── runstate/         # Run-state store activation and repair (§64)
 ├── runtime/          # Run-scoped NaxRuntime (createRuntime), dispatch events, agent middleware, cost aggregation, run-turn hooks
 ├── schedule/         # Schedule parsing and waiting for deferred runs (library module)
@@ -226,7 +226,6 @@ The `_deps` pattern is used extensively (200+ modules). Key examples by subsyste
 | | `packages/nax-agent/src/tools/bash.ts` | `_bashToolDeps` | Native `Bash` tool execution |
 | | `packages/nax-agent/src/command-safety/shadow.ts` | `_commandShadowDeps` | Command-safety shadow classifier |
 | **Other** | `packages/nax-agent/src/internal/git-exec.ts` (re-exported by `src/utils/git.ts`) | `_gitDeps` | All git commands |
-| | `src/routing/router.ts` | `_tryLlmBatchRouteDeps` | LLM batch routing |
 | | `src/worktree/manager.ts` | `_worktreeManagerDeps` | Worktree management |
 | | `src/project/detector.ts` | `_detectorDeps` | Project detection |
 | | `src/quality/runner.ts` | `_qualityRunnerDeps` | Quality command execution |

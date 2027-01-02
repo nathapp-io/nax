@@ -21,7 +21,7 @@ import type { PluginRegistry } from "../plugins";
 import type { PostRunStatusWriter } from "../prd";
 import { countStories, markStoryFailed, markStoryPaused, savePrdProgress } from "../prd";
 import type { PRD, UserStory } from "../prd/types";
-import type { routeTask } from "../routing";
+import type { RoutingDecision } from "../routing";
 import { storySpendUsd } from "../runtime";
 import type { DispatchContext } from "../runtime/dispatch-context";
 import { captureDiffSummary, captureOutputFiles } from "../utils/git";
@@ -186,7 +186,7 @@ export interface PipelineHandlerContext extends DispatchContext {
   pluginRegistry: PluginRegistry;
   story: UserStory;
   storiesToExecute: UserStory[];
-  routing: ReturnType<typeof routeTask>;
+  routing: RoutingDecision;
   isBatchExecution: boolean;
   allStoryMetrics: StoryMetrics[];
   storyGitRef: string | null | undefined;

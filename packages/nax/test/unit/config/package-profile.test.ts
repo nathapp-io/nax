@@ -44,7 +44,7 @@ describe("loadPackageProfileLayers", () => {
       await Bun.write(
         join(repo, "packages/api/.nax/profiles", `${name}.json`),
         JSON.stringify({
-          routing: { strategy: "manual" },
+          routing: { adaptive: { minSamples: 10 } },
           quality: { commands: { lint: "$PACKAGE_LINT" } },
         }),
       );
@@ -59,11 +59,11 @@ describe("loadPackageProfileLayers", () => {
     });
     expect(result.layers).toEqual(
       ["a", "b"].map(() => ({
-        routing: { strategy: "keyword" },
+        routing: {},
         quality: { commands: { lint: "false && true" } },
       })),
     );
-    expect(warnings.filter((message) => message.includes("routing.strategy"))).toHaveLength(1);
+    expect(warnings.filter((message) => message.includes("routing.adaptive"))).toHaveLength(1);
     expect(warnings.filter((message) => message.includes("&&"))).toHaveLength(1);
     expect(process.env.PACKAGE_LINT).toBe(ambientLint);
   });

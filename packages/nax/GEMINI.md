@@ -89,8 +89,8 @@ Runner.run()  [src/execution/runner.ts — thin orchestrator]
 | `src/execution/lifecycle/` | Run lifecycle phases (setup, init, completion, cleanup) |
 | `src/pipeline/stages/` | Workflow stage list: queue-check, routing, constitution, context, completion (the workflow stage lives in `src/workflow/`) |
 | `src/pipeline/subscribers/` | Event-driven hooks (interaction, hooks.ts) |
-| `src/routing/` | Model-tier routing — keyword, LLM, plugin chain |
-| `src/routing/strategies/` | llm.ts, llm-cache.ts, llm-parsing.ts |
+| `src/routing/` | Model-tier routing — PRD value, plugin routers, keywords |
+| `src/routing/classifier/` | Story classifier (`routing.classifier`): picks the starting tier in apply mode |
 | `src/interaction/` | Interaction triggers + chain + plugins (CLI, Telegram, Webhook) |
 | `src/plugins/` | Plugin system — loader, registry, validator (8 extension points) |
 | `src/verification/` | Test execution, smart runner, scoped runner (per-story verify via verifyScopedOp / fullSuiteGateOp) |

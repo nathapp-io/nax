@@ -349,8 +349,8 @@ describe("a contestant profile is prepared as `nax run --profile` prepares it", 
     return buildContestantConfig(makeNaxConfig(), result.profileData.p ?? {});
   }
 
-  it("maps a removed routing strategy instead of rejecting it", async () => {
-    expect((await contestantConfig({ routing: { strategy: "manual" } })).routing.strategy).toBe("keyword");
+  it("migrates a legacy value instead of rejecting it", async () => {
+    expect((await contestantConfig({ tdd: { strategy: "tdd-simple" } })).tdd.strategy).toBe("simple");
   });
 
   it("resolves $VAR references from the profile's own .env", async () => {

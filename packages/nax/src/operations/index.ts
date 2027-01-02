@@ -26,8 +26,6 @@ export type { BuildHopCallbackContext } from "./build-hop-callback";
 export { _buildHopCallbackDeps, buildHopCallback } from "./build-hop-callback";
 export { _callOpDeps, _runPostParseForTest, callOp } from "./call";
 export { newCorrelationId } from "./call-resolvers";
-export type { ClassifyRouteInput, ClassifyRouteOutput } from "./classify-route";
-export { classifyRouteBatchOp, classifyRouteOp } from "./classify-route";
 export type { DecomposeOpInput, DecomposeOpOutput } from "./decompose";
 export { decomposeOp } from "./decompose";
 export type {

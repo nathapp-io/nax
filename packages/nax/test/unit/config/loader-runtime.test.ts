@@ -3,7 +3,7 @@ import { makeNaxConfig } from "@test/helpers";
 import { createConfigLoader } from "@/config/loader-runtime";
 import { pickSelector } from "@/config/selector";
 
-const minConfig = makeNaxConfig({ routing: { strategy: "keyword" } });
+const minConfig = makeNaxConfig({ routing: {} });
 const routingSel = pickSelector("routing-test", "routing");
 
 describe("createConfigLoader", () => {

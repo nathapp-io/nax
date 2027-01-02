@@ -144,11 +144,11 @@ describe("mergePackageConfig", () => {
     const root = makeRoot();
     const result = mergePackageConfig(root, {
       quality: { commands: { test: "npm test" } },
-      routing: { strategy: "llm" } as NaxConfig["routing"],
+      routing: { router: { mode: "shadow" as const, precedence: "router" as const, timeoutMs: 5_000 } },
     } as Partial<NaxConfig>);
 
     // routing is now merged
-    expect(result.routing?.strategy).toBe("llm");
+    expect(result.routing?.router?.mode).toBe("shadow");
     // quality.commands also merged
     expect(result.quality.commands.test).toBe("npm test");
   });

@@ -98,7 +98,6 @@ directly inside a retry loop.
 | Inline `while` / `for` retry loops with hardcoded counters | `retry` field on `CompleteOperation`, or `RetryStrategy` injected at construction |
 | `while (true)` retry loops | `while (attempt <= MAX_COMPLETE_RETRY_ATTEMPTS)` — or better, declare `retry` on the op |
 | Hardcoded `await Bun.sleep(2000)` between attempts | `_callOpDeps.sleep(decision.delayMs, signal)` (testable, cancellable) |
-| New readers of `config.routing.llm?.retries` / `retryDelayMs` outside `classify-route.ts` | Op-level `retry` resolver reading from config slice. Both keys are deprecated (#856) and warn at load time |
 | `MAX_RATE_LIMIT_RETRIES` constant (deleted) | `defaultRetryStrategy` / `RetryPreset.maxAttempts` |
 | Hand-rolled parse-retry loops inside an `op.hopBody` | `ctx.sendWithParseRetry` — declare `op.retry` and call `sendWithParseRetry` in the body; the loop is already there |
 | Strategy `validate` and `op.parse` having different acceptance criteria | Define a shared validator helper (e.g. `validateLLMShape`) and call it from both |

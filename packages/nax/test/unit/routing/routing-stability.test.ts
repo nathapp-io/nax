@@ -3,17 +3,13 @@
  * v0.18.4 Routing Stability Tests
  *
  * BUG-031: Keyword classifier inconsistency across retries
- * BUG-033: LLM routing retry on timeout — config fields and defaults
  */
 
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
-import { assertDefined, makeStory } from "@test/helpers";
-import type { ConfigSelector, NaxConfig } from "@/config";
+import { makeStory } from "@test/helpers";
+import type { NaxConfig } from "@/config";
 import { DEFAULT_CONFIG } from "@/config/defaults";
-import type { RoutingConfig } from "@/config/selectors";
 import { initLogger, resetLogger } from "@/logger";
-import { classifyRouteBatchOp, classifyRouteOp } from "@/operations";
-import type { BuildContext } from "@/operations/types";
 import type { UserStory } from "@/prd/types";
 import { classifyComplexity, complexityToModelTier, determineTestStrategy } from "@/routing";
 
@@ -26,7 +22,7 @@ function keywordRoute(story: UserStory, config: NaxConfig) {
   return { complexity, modelTier, testStrategy };
 }
 
-const routeCtxConfig: NaxConfig = { ...DEFAULT_CONFIG, routing: { ...DEFAULT_CONFIG.routing, llm: undefined } };
+const routeCtxConfig: NaxConfig = DEFAULT_CONFIG;
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -100,167 +96,5 @@ describe("keyword classifier produces identical results across retries", () => {
 
     expect(keywordRoute(simple, routeCtxConfig).complexity).toBe("simple");
     expect(keywordRoute(complex, routeCtxConfig).testStrategy).toBe("three-session-tdd");
-  });
-});
-
-// ---------------------------------------------------------------------------
-// BUG-033: LLM routing config — retries and timeout defaults
-// ---------------------------------------------------------------------------
-
-// BUG-033
-describe("LLM routing config accepts retry and timeout fields with correct defaults", () => {
-  test("LlmRoutingConfig accepts retries and retryDelayMs fields", () => {
-    const config = {
-      ...DEFAULT_CONFIG,
-      routing: {
-        ...DEFAULT_CONFIG.routing,
-        llm: {
-          mode: "per-story" as const,
-          timeoutMs: 30000,
-          retries: 2,
-          retryDelayMs: 500,
-          fallbackToKeywords: true,
-          cacheDecisions: true,
-        },
-      },
-    };
-
-    const llm = config.routing.llm;
-    assertDefined(llm, "config.routing.llm");
-    expect(llm.retries).toBe(2);
-    expect(llm.retryDelayMs).toBe(500);
-  });
-
-  test("retries defaults to undefined — callLlm uses 1 internally", () => {
-    const config = {
-      ...DEFAULT_CONFIG,
-      routing: {
-        ...DEFAULT_CONFIG.routing,
-        llm: {
-          mode: "per-story" as const,
-          fallbackToKeywords: true,
-          cacheDecisions: true,
-        } as NaxConfig["routing"]["llm"],
-      },
-    };
-
-    const llm = config.routing.llm;
-    assertDefined(llm, "config.routing.llm");
-    expect(llm.retries).toBeUndefined();
-  });
-
-  test("retries: 0 disables retry (single attempt only)", () => {
-    const config = {
-      ...DEFAULT_CONFIG,
-      routing: {
-        ...DEFAULT_CONFIG.routing,
-        llm: { mode: "per-story" as const, retries: 0, fallbackToKeywords: true, cacheDecisions: true },
-      },
-    };
-
-    const llm = config.routing.llm;
-    assertDefined(llm, "config.routing.llm");
-    expect(llm.retries).toBe(0);
-  });
-
-  test("NaxConfigSchema validates retries and retryDelayMs", async () => {
-    const { NaxConfigSchema } = await import("@/config/schemas");
-
-    const result = NaxConfigSchema.safeParse({
-      ...DEFAULT_CONFIG,
-      routing: {
-        strategy: "llm",
-        llm: {
-          mode: "per-story",
-          retries: 2,
-          retryDelayMs: 1000,
-          fallbackToKeywords: true,
-          cacheDecisions: true,
-        },
-      },
-    });
-
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data.routing.llm?.retries).toBe(2);
-      expect(result.data.routing.llm?.retryDelayMs).toBe(1000);
-    }
-  });
-
-  test("NaxConfigSchema rejects negative retries", async () => {
-    const { NaxConfigSchema } = await import("@/config/schemas");
-
-    const result = NaxConfigSchema.safeParse({
-      ...DEFAULT_CONFIG,
-      routing: {
-        strategy: "llm",
-        llm: { mode: "per-story", retries: -1, fallbackToKeywords: true, cacheDecisions: true },
-      },
-    });
-
-    expect(result.success).toBe(false);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Issue #856 site #4: classifyRouteOp / classifyRouteBatchOp retry preset
-// ---------------------------------------------------------------------------
-
-describe("classifyRouteOp declares retry preset (issue #856 site #4)", () => {
-  test("classifyRouteOp has a retry field", () => {
-    expect(classifyRouteOp.retry).toBeDefined();
-  });
-
-  test("classifyRouteBatchOp has a retry field", () => {
-    expect(classifyRouteBatchOp.retry).toBeDefined();
-  });
-
-  test("retry resolver uses routing.llm.retries when set (deprecation bridge)", () => {
-    const config: NaxConfig = {
-      ...DEFAULT_CONFIG,
-      routing: { ...DEFAULT_CONFIG.routing, llm: { mode: "per-story" as const, retries: 3, retryDelayMs: 2000 } },
-    };
-    const buildCtx: BuildContext<RoutingConfig> = {
-      packageView: {
-        packageDir: "/tmp",
-        repoRoot: "/tmp",
-        hasOverride: false,
-        config,
-        relativeFromRoot: "",
-        select: <C>(sel: ConfigSelector<C>) => sel.select(config),
-      },
-      config: { routing: config.routing, autoMode: config.autoMode, tdd: config.tdd },
-    };
-    const resolver = classifyRouteOp.retry as (
-      input: unknown,
-      ctx: typeof buildCtx,
-    ) => { maxAttempts: number; baseDelayMs: number } | undefined;
-    const preset = resolver({}, buildCtx);
-    expect(preset?.maxAttempts).toBe(4); // retries: 3 → maxAttempts: 4
-    expect(preset?.baseDelayMs).toBe(2000);
-  });
-
-  test("retry resolver yields maxAttempts: 1 when retries: 0 (single attempt, no retry)", () => {
-    const config: NaxConfig = {
-      ...DEFAULT_CONFIG,
-      routing: { ...DEFAULT_CONFIG.routing, llm: { mode: "per-story" as const, retries: 0, retryDelayMs: 500 } },
-    };
-    const buildCtx: BuildContext<RoutingConfig> = {
-      packageView: {
-        packageDir: "/tmp",
-        repoRoot: "/tmp",
-        hasOverride: false,
-        config,
-        relativeFromRoot: "",
-        select: <C>(sel: ConfigSelector<C>) => sel.select(config),
-      },
-      config: { routing: config.routing, autoMode: config.autoMode, tdd: config.tdd },
-    };
-    const resolver = classifyRouteOp.retry as (
-      input: unknown,
-      ctx: typeof buildCtx,
-    ) => { maxAttempts: number } | undefined;
-    const preset = resolver({}, buildCtx);
-    expect(preset?.maxAttempts).toBe(1);
   });
 });

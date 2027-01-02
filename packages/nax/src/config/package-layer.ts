@@ -171,10 +171,9 @@ export function resolveEnvVarsWarnOnFailure(
  *
  * Applied per LAYER (pre-merge), not to the merged result, because several
  * shims only fire when the canonical key is absent — and the merged result
- * always carries the root's resolved value for it. `routing.llm.batchMode` ->
- * `mode` and `context.testCoverage.testPattern` ->
- * `execution.smartTestRunner.testFilePatterns` would both silently no-op if
- * the chain ran post-merge.
+ * always carries the root's resolved value for it. `context.testCoverage.testPattern` ->
+ * `execution.smartTestRunner.testFilePatterns` would silently no-op if the chain
+ * ran post-merge.
  *
  * @param fields - The package config's own fields (no `profile` key).
  * @param packageDir - Package directory relative to the repo root, for messages.

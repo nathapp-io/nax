@@ -160,7 +160,7 @@ describe("loadConfigForWorkdir", () => {
     mkdirSync(join(tempDir, ".nax", "mono", "packages", "web"), { recursive: true });
     writeFileSync(
       join(tempDir, ".nax", "mono", "packages", "web", "config.json"),
-      JSON.stringify({ routing: { strategy: "keyword" } }),
+      JSON.stringify({ routing: { router: { mode: "off" } } }),
     );
 
     const rootConfigPath = join(tempDir, ".nax", "config.json");
@@ -235,18 +235,18 @@ describe("loadConfigForWorkdir", () => {
     expect(result.agent?.maxInteractionTurns).toBe(5);
   });
 
-  test("per-package routing.strategy override is applied", async () => {
-    writeFileSync(join(tempDir, ".nax", "config.json"), JSON.stringify({ routing: { strategy: "keyword" } }));
+  test("per-package routing.router override is applied", async () => {
+    writeFileSync(join(tempDir, ".nax", "config.json"), JSON.stringify({ routing: { router: { mode: "off" } } }));
     mkdirSync(join(tempDir, ".nax", "mono", "packages", "ml"), { recursive: true });
     writeFileSync(
       join(tempDir, ".nax", "mono", "packages", "ml", "config.json"),
-      JSON.stringify({ routing: { strategy: "llm" } }),
+      JSON.stringify({ routing: { router: { mode: "shadow" } } }),
     );
 
     const rootConfigPath = join(tempDir, ".nax", "config.json");
     const result = await loadConfigForWorkdir(rootConfigPath, "packages/ml");
 
-    expect(result.routing?.strategy).toBe("llm");
+    expect(result.routing?.router?.mode).toBe("shadow");
   });
 
   // BUG-05: same gap for the legacy-rectification-key guard on the no-profile
@@ -284,12 +284,12 @@ describe("loadConfigForWorkdir", () => {
       mkdirSync(join(tempDir, ".nax", "mono", "packages", "api"), { recursive: true });
       writeFileSync(
         join(tempDir, ".nax", "mono", "packages", "api", "config.json"),
-        JSON.stringify({ routing: { strategy: "keyword" } }),
+        JSON.stringify({ routing: { router: { mode: "off" } } }),
       );
       mkdirSync(join(tempDir, ".nax", "mono", "packages", "web"), { recursive: true });
       writeFileSync(
         join(tempDir, ".nax", "mono", "packages", "web", "config.json"),
-        JSON.stringify({ routing: { strategy: "keyword" } }),
+        JSON.stringify({ routing: { router: { mode: "off" } } }),
       );
 
       const rootConfigPath = join(tempDir, ".nax", "config.json");
@@ -444,7 +444,7 @@ describe("loadConfigForWorkdir", () => {
       mkdirSync(join(tempDir, ".nax", "mono", "packages", "api"), { recursive: true });
       writeFileSync(
         join(tempDir, ".nax", "mono", "packages", "api", "config.json"),
-        JSON.stringify({ routing: { strategy: "keyword" } }),
+        JSON.stringify({ routing: { router: { mode: "off" } } }),
       );
       const profilesDir = join(tempDir, ".nax", "profiles");
       mkdirSync(profilesDir, { recursive: true });

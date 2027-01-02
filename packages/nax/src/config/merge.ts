@@ -130,10 +130,7 @@ export function mergePackageConfig(root: NaxConfig, packageOverride: Partial<Nax
           }
         : root.agent,
     models: packageOverride.models != null ? mergeModels(root.models, packageOverride.models) : root.models,
-    routing:
-      packageOverride.routing != null
-        ? { ...root.routing, ...packageOverride.routing, llm: { ...root.routing?.llm, ...packageOverride.routing.llm } }
-        : root.routing,
+    routing: packageOverride.routing != null ? { ...root.routing, ...packageOverride.routing } : root.routing,
     execution: {
       ...root.execution,
       ...packageOverride.execution,

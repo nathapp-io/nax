@@ -69,7 +69,7 @@ function createTestContext(workdir: string, overrides?: Partial<PipelineContext>
         escalateEntireBatch: true,
       },
     },
-    routing: { strategy: "keyword" },
+    routing: {},
     execution: {
       iterationDelayMs: 1000,
       costLimit: 50,

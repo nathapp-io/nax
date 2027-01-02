@@ -90,8 +90,6 @@ export interface AllowedBareSite {
  * ops the context is used for; none of them declares `Bash`.
  */
 export const ALLOWED_BARE_SITES: readonly AllowedBareSite[] = [
-  { file: "src/routing/router.ts", fn: "resolveRouting", reason: "classifyRouteOp (complete-kind, no tools)" },
-  { file: "src/routing/router.ts", fn: "tryLlmBatchRoute", reason: "classifyRouteBatchOp (complete-kind, no tools)" },
   { file: "src/plan/strategies/single.ts", fn: "execute", reason: "planInteractiveOp (Read/Glob/Grep/Write)" },
   { file: "src/plan/strategies/refine.ts", fn: "execute", reason: "planRefineOp (Read/Glob/Grep/Write)" },
   { file: "src/cli/setup.ts", fn: "buildCallContext", reason: "setupGenerateOp (read-only default tools)" },

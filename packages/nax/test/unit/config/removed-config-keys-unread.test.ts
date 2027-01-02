@@ -15,6 +15,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { cleanupTempDir, makeTempDir } from "@test/helpers";
 import { _clearRootConfigCache, loadConfig, loadConfigForWorkdir } from "@/config/loader";
+import { LLM_ROUTING_REMOVED_HINT } from "@/config/removed-config-keys";
 import { NaxError } from "@/errors";
 import { addSink, initLogger, resetLogger } from "@/logger";
 
@@ -230,7 +231,6 @@ const HOOKS_SECTION_HINT = "nothing reads this key; lifecycle hooks are read fro
 describe("removed keys unread before C1", () => {
   test.each([
     ["plan.outputPath", "out/prd.json"],
-    ["routing.llm.timeoutMs", 5000],
     ["routing.agents.strategy", "llm"],
   ] as const)("%s loads, warns once and is dropped", async (path, value) => {
     await expectStripped(path, rawAtPath(path, value), NEVER_READ_HINT);
@@ -245,30 +245,27 @@ describe("removed keys unread before C1", () => {
     const config = await loadConfig(root);
     expect(config.routing.agents?.profiles).toEqual([]);
   });
+});
 
-  test("routing.llm.batchMode still maps to mode with its deprecation warning", async () => {
-    const root = await writeProjectConfig({ routing: { llm: { batchMode: true } } });
-    const { result, messages } = await captureWarnings(() => loadConfig(root));
-    const llm = result.routing.llm ?? {};
-    expect(llm.mode).toBe("one-shot");
-    expect("batchMode" in llm).toBe(false);
-    expect(messages.filter((msg) => msg.includes("routing.llm.batchMode is deprecated"))).toHaveLength(1);
-    expect(removedKeyWarnings(messages)).toEqual([]);
+// ─────────────────────────────────────────────────────────────────────────────
+// the one-shot routing prompt (nax#3191)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("removed keys of the one-shot routing prompt", () => {
+  test.each([
+    ["routing.strategy", "llm"],
+    ["routing.strategy", "keyword"],
+    ["routing.strategy", "manual"],
+    ["routing.llm", { mode: "hybrid", batchMode: true, retries: -1, model: "fast" }],
+  ] as const)("%s (%j) loads, warns once and is dropped", async (path, value) => {
+    await expectStripped(path, rawAtPath(path, value), LLM_ROUTING_REMOVED_HINT);
   });
 
-  test("batchMode beside mode is dropped silently", async () => {
-    const root = await writeProjectConfig({ routing: { llm: { batchMode: true, mode: "per-story" } } });
-    const { result, messages } = await captureWarnings(() => loadConfig(root));
-    const llm = result.routing.llm ?? {};
-    expect(llm.mode).toBe("per-story");
-    expect("batchMode" in llm).toBe(false);
-    expect(messages.filter((msg) => msg.includes("batchMode"))).toEqual([]);
-  });
-
-  test("routing.llm.mode and routing.strategy survive", async () => {
-    const root = await writeProjectConfig({ routing: { strategy: "llm", llm: { mode: "hybrid", timeoutMs: 10 } } });
+  test("the routing settings beside them stay", async () => {
+    const root = await writeProjectConfig({
+      routing: { strategy: "llm", llm: { mode: "hybrid" }, classifier: { mode: "shadow" } },
+    });
     const config = await loadConfig(root);
-    expect(config.routing.strategy).toBe("llm");
-    expect(config.routing.llm?.mode).toBe("hybrid");
+    expect(config.routing.classifier?.mode).toBe("shadow");
   });
 });

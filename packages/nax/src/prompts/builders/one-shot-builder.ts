@@ -1,7 +1,7 @@
 /**
  * OneShotPromptBuilder — escape hatch for structurally trivial one-shot prompts.
  *
- * Covers router, decomposer, and classifier: each is a short instruction +
+ * Covers router and decomposer: each is a short instruction +
  * optional input data + optional JSON schema. They share no domain and do
  * not justify dedicated builder classes.
  *
@@ -10,14 +10,8 @@
  */
 
 import type { AgentRoutingProfile } from "@/config";
-import type { RoutingCandidate, SchemaDescriptor } from "../core";
-import {
-  instructionsSection,
-  jsonSchemaSection,
-  routingCandidatesSection,
-  SectionAccumulator,
-  universalConstitutionSection,
-} from "../core";
+import type { SchemaDescriptor } from "../core";
+import { instructionsSection, jsonSchemaSection, SectionAccumulator, universalConstitutionSection } from "../core";
 
 export type OneShotRole = "router" | "decomposer";
 
@@ -65,12 +59,6 @@ export class OneShotPromptBuilder {
     return this;
   }
 
-  /** Available model tiers — used by the router role. */
-  candidates(cs: RoutingCandidate[]): this {
-    this.acc.add(routingCandidatesSection(cs));
-    return this;
-  }
-
   /** Describes the expected JSON output shape. */
   jsonSchema(schema: SchemaDescriptor): this {
     this.acc.add(jsonSchemaSection(schema));
@@ -112,11 +100,6 @@ export class OneShotPromptBuilder {
       "4. If more than one remains, choose the LOWEST cost profile.",
       "5. If none clearly fit, omit `agentProfileId` entirely — never invent a profile id.",
     ].join("\n");
-  }
-
-  /** Role content for the story classifier (classifyRouteOp / classifyRouteBatchOp). */
-  static classifierRoleContent(): string {
-    return "You are a story classifier that assigns complexity and model tier to user stories.\nRespond with JSON only — no explanation text before or after.";
   }
 
   /**

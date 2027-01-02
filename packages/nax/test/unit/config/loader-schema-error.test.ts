@@ -38,7 +38,7 @@ describe("loadConfig — root schema validation throws coded NaxError (US-004 AC
   test("AC-5: rejects with a coded NaxError whose message lists every failing field path", async () => {
     // Two independent invalid values across two separate branches of the
     // schema — quality.requireLint is a dead flag (caught by the pre-parse
-    // guard) and routing.strategy is a value outside the enum. The dead-flag
+    // guard) and routing.router.mode is a value outside the enum. The dead-flag
     // guard fails-fast before Zod, so the test focuses on a Zod-only failure
     // path by using values the schema rejects but the guards do not.
     await Bun.write(
@@ -49,8 +49,8 @@ describe("loadConfig — root schema validation throws coded NaxError (US-004 AC
           commands: { test: 42 },
         },
         routing: {
-          // 'strategy' is a Zod enum — 'nonsense' fails it.
-          strategy: "nonsense",
+          // 'router.mode' is a Zod enum — 'nonsense' fails it.
+          router: { mode: "nonsense" },
         },
       }),
     );
@@ -60,17 +60,17 @@ describe("loadConfig — root schema validation throws coded NaxError (US-004 AC
     // Every failing field path must still appear in the message so the user
     // can debug which keys to fix.
     expect(err.message).toContain("quality.commands.test");
-    expect(err.message).toContain("routing.strategy");
+    expect(err.message).toContain("routing.router.mode");
   });
 
   // Single-field failure still produces a coded NaxError — the bare-error
   // regression was the same shape for any number of failed paths.
   test("AC-5: a single failing field path also rejects with a coded NaxError", async () => {
-    await Bun.write(join(root, ".nax", "config.json"), JSON.stringify({ routing: { strategy: "nonsense" } }));
+    await Bun.write(join(root, ".nax", "config.json"), JSON.stringify({ routing: { router: { mode: "nonsense" } } }));
 
     const err = await loadConfig(root).catch((e: unknown) => e);
     assertNaxError(err, "loadConfig rejection on single bad field");
-    expect(err.message).toContain("routing.strategy");
+    expect(err.message).toContain("routing.router.mode");
   });
 
   // Sanity: a valid project config still loads — proves the new error path

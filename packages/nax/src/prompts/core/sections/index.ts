@@ -11,5 +11,3 @@ export type { SchemaDescriptor } from "./json-schema";
 export { jsonSchemaSection } from "./json-schema";
 export type { FailureRecord } from "./prior-failures";
 export { priorFailuresSection } from "./prior-failures";
-export type { RoutingCandidate } from "./routing-candidates";
-export { routingCandidatesSection } from "./routing-candidates";

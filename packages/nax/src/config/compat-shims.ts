@@ -66,30 +66,11 @@ export function createConfigWarnDedupe(sink: (msg: string) => void = defaultConf
   };
 }
 
-/** @internal Map removed routing strategies to 'keyword' with a deprecation warning.
- * Strategies removed in ROUTE-001: manual, adaptive, custom → mapped to 'keyword'.
- * Returns a new object (immutable -- does not mutate the input). */
-function applyRemovedStrategyCompat(
-  conf: Record<string, unknown>,
-  warn: (msg: string) => void = defaultConfigWarn,
-): Record<string, unknown> {
-  const routing = conf.routing as Record<string, unknown> | undefined;
-  const strategy = routing?.strategy;
-  const REMOVED_STRATEGIES = ["manual", "adaptive", "custom"];
-  if (typeof strategy === "string" && REMOVED_STRATEGIES.includes(strategy)) {
-    warn(
-      `routing.strategy="${strategy}" was removed in ROUTE-001 and is no longer supported. Falling back to "keyword". Update your config to use "keyword" or "llm".`,
-    );
-    return { ...conf, routing: { ...routing, strategy: "keyword" } };
-  }
-  return conf;
-}
-
 /**
  * @internal Strip routing keys whose feature was removed in ROUTE-001, warning per key.
  *
  * `routing.customStrategyPath` and `routing.adaptive` only ever applied to the `custom` and
- * `adaptive` strategies, which `applyRemovedStrategyCompat` maps to `keyword`. They are absent
+ * `adaptive` strategies; `routing.strategy` itself is in `REMOVED_CONFIG_KEYS`. They are absent
  * from `RoutingConfigSchema`, so Zod's strip() would drop them silently — the warn is the point.
  *
  * @param conf - Raw merged config object
@@ -178,33 +159,6 @@ export function _applyRemovedAcpTransportShim(
   return { ...conf, agent: { ...agent, acp: rest } };
 }
 
-/** @internal Backward compat: map deprecated routing.llm.batchMode to routing.llm.mode.
- * Returns a new object (immutable -- does not mutate the input). */
-function applyBatchModeCompat(
-  conf: Record<string, unknown>,
-  warn: (msg: string) => void = defaultConfigWarn,
-): Record<string, unknown> {
-  const routing = conf.routing as Record<string, unknown> | undefined;
-  const llm = routing?.llm as Record<string, unknown> | undefined;
-  if (llm && "batchMode" in llm && !("mode" in llm)) {
-    const batchMode = llm.batchMode;
-    if (typeof batchMode === "boolean") {
-      const mappedMode = batchMode ? "one-shot" : "per-story";
-      warn(
-        `routing.llm.batchMode is deprecated and will be removed in v1.0. Mapped to mode="${mappedMode}". Update your config to use routing.llm.mode instead.`,
-      );
-      return {
-        ...conf,
-        routing: {
-          ...routing,
-          llm: { ...llm, mode: mappedMode },
-        },
-      };
-    }
-  }
-  return conf;
-}
-
 /**
  * @internal Strip removed config keys (US-005c) and warn per removed key.
  *
@@ -258,40 +212,6 @@ export function _applyLegacyReviewExecutionShim(
   }
 
   return result;
-}
-
-/**
- * @internal Warn when deprecated routing.llm.retries / retryDelayMs are present.
- *
- * These keys are deprecated in favour of op-level `retry` presets (issue #856).
- * Values are preserved for the classifyRouteOp.retry resolver during the transition
- * period — this function only emits a warning so users know to remove them.
- *
- * Returns the same object — values must not be stripped yet.
- */
-export function applyRoutingRetryDeprecationWarning(
-  conf: Record<string, unknown>,
-  warn: (msg: string) => void = defaultConfigWarn,
-): Record<string, unknown> {
-  const routing = conf.routing as Record<string, unknown> | undefined;
-  const llm = routing?.llm as Record<string, unknown> | undefined;
-  if (!llm) return conf;
-
-  if ("retries" in llm) {
-    warn(
-      "routing.llm.retries is deprecated (issue #856). " +
-        "This value is still applied but will be removed in v1.0. " +
-        "Retry policy is now declared on each operation — remove this key from your config.",
-    );
-  }
-  if ("retryDelayMs" in llm) {
-    warn(
-      "routing.llm.retryDelayMs is deprecated (issue #856). " +
-        "This value is still applied but will be removed in v1.0. " +
-        "Retry policy is now declared on each operation — remove this key from your config.",
-    );
-  }
-  return conf;
 }
 
 /**
@@ -471,7 +391,7 @@ export function _applyTddStrategyAliasShim(conf: Record<string, unknown>): Recor
  *
  * Every layer that can carry legacy config shape (global file, project file, profile
  * overlays, CLI overrides) must run through this same chain before merging — otherwise
- * a legacy value set via a profile or CLI (e.g. `routing.strategy: "manual"`) skips the
+ * a legacy value set via a profile or CLI (e.g. `tdd.strategy: "tdd-simple"`) skips the
  * remap that file-based config gets and hard-fails Zod validation instead of being
  * migrated (BUG-51).
  *
@@ -491,9 +411,6 @@ export function applyConfigCompatShims(
 
   let out = migrateLegacyTestPattern(conf, log);
   out = migrateLegacyReviewModelKey(out, log);
-  out = applyRemovedStrategyCompat(out, warn);
-  out = applyBatchModeCompat(out, warn);
-  out = applyRoutingRetryDeprecationWarning(out, warn);
   out = _applyRemovedRoutingKeysShim(out, warn);
   out = _applyLegacyReviewExecutionShim(out, warn);
   out = _applyRemovedAcpTransportShim(out, warn);
